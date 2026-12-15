@@ -7,12 +7,13 @@ use crate::molecule::{ArrowKind, BondOrder};
 use crate::testkit::{chord, run_frame, run_frame_with_modifiers, run_ui, CANVAS};
 use crate::widget::{ChemStructEditor, Tool};
 
-const ALL_TOOLS: [Tool; 5] = [
+const ALL_TOOLS: [Tool; 6] = [
     Tool::Select,
     Tool::Bond,
     Tool::Eraser,
     Tool::Arrow(ArrowKind::Reaction),
     Tool::Text,
+    Tool::Rotate3D,
 ];
 
 fn mid() -> egui::Pos2 {
@@ -344,4 +345,99 @@ fn a_bond_out_of_a_ring_nh_takes_the_place_of_the_h() {
         assert!(off < 1.0, "{how}: the new bond at {angle:.0}°, the H was at {outward:.0}°");
         assert_eq!(editor.molecule.neighbor_atom_ids(n).len(), 3, "{how}: N keeps three bonds");
     }
+}
+
+// ── The 3D rotation tool ─────────────────────────────────────────────────────
+
+/// A bent three-carbon chain (the first carbon at the canvas centre) and a lone carbon far off.
+fn bent_chain() -> (ChemStructEditor, [u32; 3], u32) {
+    let mut editor = ChemStructEditor { tool: Tool::Rotate3D, ..Default::default() };
+    let a = editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+    let b = editor.molecule.add_atom("C".to_string(), [1.3, 0.75], 0);
+    let c = editor.molecule.add_atom("C".to_string(), [2.6, 0.0], 0);
+    editor.molecule.add_bond(a, b, BondOrder::Single);
+    editor.molecule.add_bond(b, c, BondOrder::Single);
+    let lone = editor.molecule.add_atom("C".to_string(), [-8.0, -6.0], 0);
+    (editor, [a, b, c], lone)
+}
+
+/// Press at the canvas centre and drag by `by` in five moves, without releasing.
+fn drag_from_mid(ctx: &egui::Context, editor: &mut ChemStructEditor, by: egui::Vec2) {
+    frame(ctx, editor, vec![egui::Event::PointerMoved(mid())]);
+    frame(ctx, editor, vec![button(mid(), true)]);
+    for k in 1..=5 {
+        frame(ctx, editor, vec![egui::Event::PointerMoved(mid() + by * (k as f32 / 5.0))]);
+    }
+}
+
+fn length_3d(editor: &ChemStructEditor, a: u32, b: u32) -> f32 {
+    let p = editor.molecule.points_3d(&[a, b]);
+    let (p, q) = (p[0].1, p[1].1);
+    ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+}
+
+/// A drag from an atom turns its structure in space as the pointer goes, about the structure's
+/// centroid: the bonds keep their length in space, the drawing is the projection, and the
+/// release keeps it as one undo step. A structure not dragged stays flat.
+#[test]
+fn the_3d_tool_turns_the_structure_dragged_in_one_undo_step() {
+    let ctx = egui::Context::default();
+    let (mut editor, [a, b, c], lone) = bent_chain();
+    let before = editor.molecule.clone();
+    let lengths = [length_3d(&editor, a, b), length_3d(&editor, b, c)];
+    drag_from_mid(&ctx, &mut editor, egui::vec2(120.0, 0.0));
+    assert!(matches!(editor.gesture(), Some(Gesture::Rotate3D(_))));
+    // Live: the drawing follows the drag before the release.
+    assert_ne!(editor.molecule, before);
+    frame(&ctx, &mut editor, vec![button(mid() + egui::vec2(120.0, 0.0), false)]);
+    assert!(editor.gesture().is_none());
+    assert_eq!(editor.undo_stack.len(), 1, "one undo step");
+    for id in [a, b, c] {
+        assert!(editor.molecule.atom_by_id(id).unwrap().z.is_some(), "each atom has its depth");
+    }
+    assert_eq!(editor.molecule.atom_by_id(lone).unwrap(), before.atom_by_id(lone).unwrap());
+    let now = [length_3d(&editor, a, b), length_3d(&editor, b, c)];
+    for (l0, l1) in lengths.iter().zip(now) {
+        assert!((l0 - l1).abs() < 1e-4, "{l0} → {l1}");
+    }
+    // A horizontal drag turns about the vertical axis: y stays, x shrinks towards the centre.
+    let width = |m: &crate::molecule::Molecule| m.atom_by_id(c).unwrap().pos[0] - m.atom_by_id(a).unwrap().pos[0];
+    assert!(width(&editor.molecule) < width(&before) - 0.1);
+    for id in [a, b, c] {
+        assert!((editor.molecule.atom_by_id(id).unwrap().pos[1] - before.atom_by_id(id).unwrap().pos[1]).abs() < 1e-4);
+    }
+    assert!(editor.undo());
+    assert_eq!(editor.molecule, before);
+}
+
+/// Escape during a 3D turn puts the structure back and leaves no undo step.
+#[test]
+fn escape_mid_3d_turn_puts_it_back() {
+    let ctx = egui::Context::default();
+    let (mut editor, _, _) = bent_chain();
+    let before = editor.molecule.clone();
+    drag_from_mid(&ctx, &mut editor, egui::vec2(40.0, 70.0));
+    assert_ne!(editor.molecule, before);
+    key(&ctx, &mut editor, "Escape");
+    assert!(editor.gesture().is_none());
+    assert_eq!(editor.molecule, before);
+    assert!(editor.undo_stack.is_empty());
+}
+
+/// With a selection, the selection turns, whatever the drag starts on.
+#[test]
+fn the_3d_tool_turns_the_selection() {
+    let ctx = egui::Context::default();
+    let (mut editor, [a, b, c], lone) = bent_chain();
+    editor.selected_atoms = [b, c].into_iter().collect();
+    let before = editor.molecule.clone();
+    drag_from_mid(&ctx, &mut editor, egui::vec2(0.0, 90.0));
+    frame(&ctx, &mut editor, vec![button(mid() + egui::vec2(0.0, 90.0), false)]);
+    assert_eq!(editor.molecule.atom_by_id(a).unwrap(), before.atom_by_id(a).unwrap());
+    assert_eq!(editor.molecule.atom_by_id(lone).unwrap(), before.atom_by_id(lone).unwrap());
+    let (b0, b1) = (before.atom_by_id(b).unwrap(), editor.molecule.atom_by_id(b).unwrap());
+    assert!((b0.pos[0] - b1.pos[0]).abs() < 1e-4, "a vertical drag turns about the horizontal axis");
+    assert_ne!(b0.pos, b1.pos);
+    assert!(b1.z.is_some());
+    assert_eq!(editor.undo_stack.len(), 1);
 }

@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond (draw), Eraser (erase), Arrow (place), Text (type), Curly arrow (select one) |
 //! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow (a second click) |
-//! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one) |
+//! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one), 3D rotate (turn in space) |
 //! | keys | the drawing shortcuts, Delete, Escape, arrows | — |
 //!
 //! Some things belong to no tool and are not overridable: the selection's rotation handle and
@@ -37,6 +37,7 @@ mod bond;
 mod curly;
 pub(crate) mod default;
 mod eraser;
+pub(crate) mod rotate3d;
 mod text;
 
 use super::interact::{self, ObjectDrag, PrimaryDrag, RotateDrag};
@@ -140,6 +141,7 @@ impl Tool {
             Tool::Arrow(_) => &arrow::Arrow,
             Tool::Text => &text::Text,
             Tool::CurlyArrow(_) => &curly::Curly,
+            Tool::Rotate3D => &rotate3d::Rotate3D,
         }
     }
 }
@@ -163,6 +165,8 @@ pub(crate) enum Gesture {
     Object(ObjectDrag),
     /// Turning the selection about its centroid.
     Rotate(RotateDrag),
+    /// Turning a structure in space (the 3D rotation tool).
+    Rotate3D(rotate3d::Rotate3DDrag),
 }
 
 impl Gesture {
@@ -172,6 +176,7 @@ impl Gesture {
             self,
             Gesture::MoveAtom { .. }
                 | Gesture::Rotate(_)
+                | Gesture::Rotate3D(_)
                 | Gesture::Object(
                     ObjectDrag::Move { .. }
                         | ObjectDrag::ArrowEnd { .. }
@@ -343,6 +348,9 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         cx.ui.ctx().set_cursor_icon(if rotating { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     } else if hover.is_some_and(on_flip) {
         cx.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else if editor.tool == Tool::Rotate3D && hover.is_some_and(|p| response.rect.contains(p)) {
+        let turning = matches!(editor.gesture(), Some(Gesture::Rotate3D(_)));
+        cx.ui.ctx().set_cursor_icon(if turning { egui::CursorIcon::Grabbing } else { egui::CursorIcon::AllScroll });
     }
 
     // A press on the canvas, this frame: what makes the clicks and drags that follow this
@@ -481,6 +489,12 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
                 *r = rot;
             }
         }
+        Gesture::Rotate3D(mut turn) => {
+            rotate3d::drag(editor, &mut turn, at);
+            if let Some(Gesture::Rotate3D(t)) = editor.gesture_mut() {
+                *t = turn;
+            }
+        }
     }
 }
 
@@ -494,7 +508,7 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {
             interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.shift())
         }
-        Gesture::MoveAtom { .. } | Gesture::Object(_) | Gesture::Rotate(_) => {}
+        Gesture::MoveAtom { .. } | Gesture::Object(_) | Gesture::Rotate(_) | Gesture::Rotate3D(_) => {}
     }
 }
 
