@@ -16,6 +16,8 @@ mod curly_tests;
 #[cfg(test)]
 mod render_tests;
 #[cfg(test)]
+mod lasso_fill_tests;
+#[cfg(test)]
 mod appearance_tests;
 pub mod rich_text;
 pub mod scene;
