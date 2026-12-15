@@ -256,6 +256,32 @@ pub struct Atom {
     /// (`cdx_appearance`), and every atom of it reads back with the shadow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
+    /// Bold and italic over the atom's whole label as drawn: the element or abbreviation, its
+    /// hydrogens and counts, and its charge ("**OH**", "//NH₂//"). Only the look: the label's
+    /// chemistry ([`element`](Self::element), hydrogen counts, charge) is the same either way.
+    /// Plain (the default) for an atom drawn without it. Independent of a style the label's
+    /// own markup gives part of it (the italic *t* of an abbreviation such as `//t//Bu`).
+    /// Written to CDX and CDXML as the face of the label's text (bold 1, italic 2, ChemDraw's
+    /// bits, on top of the formula face of an element's label) and read back from a face
+    /// that covers the whole label.
+    #[serde(default, skip_serializing_if = "LabelStyle::is_plain")]
+    pub label_style: LabelStyle,
+}
+
+/// The style of an atom's whole label ([`Atom::label_style`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct LabelStyle {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bold: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub italic: bool,
+}
+
+impl LabelStyle {
+    /// Neither bold nor italic.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -430,7 +456,7 @@ impl Molecule {
 
     pub fn add_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
-        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h: false, color: None, shadow: None });
+        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h: false, color: None, shadow: None, label_style: LabelStyle::default() });
         id
     }
 
@@ -439,7 +465,7 @@ impl Molecule {
     pub(crate) fn add_fragment_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
         let group_h = element == "H";
-        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h, color: None, shadow: None });
+        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h, color: None, shadow: None, label_style: LabelStyle::default() });
         id
     }
 

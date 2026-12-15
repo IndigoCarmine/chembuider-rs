@@ -299,13 +299,37 @@ pub(super) fn node_rules(mol: &impl AtomLookup, atom: &super::Atom) -> NodeRules
     let label = shown.then(|| {
         let shown = depict::atom_label(mol, atom);
         let (mut runs, text) = runs_of(&shown.rich);
-        // An element's label is a formula, written the way ChemDraw writes its own.
+        // An element's label is a formula, written the way ChemDraw writes its own, in the
+        // atom's bold and italic (an abbreviation's runs carry them already).
         if z.is_some() {
-            runs = vec![(0, FACE_FORMULA)];
+            runs = vec![(0, FACE_FORMULA | label_face(atom.label_style))];
         }
         NodeLabel { runs, text, right: shown.mirrored }
     });
     NodeRules { kind, num_hydrogens, charge: atom.charge, label }
+}
+
+/// The bold and italic bits of the face of a label in `style`.
+fn label_face(style: super::LabelStyle) -> u16 {
+    let mut face = 0;
+    if style.bold {
+        face |= FACE_BOLD;
+    }
+    if style.italic {
+        face |= FACE_ITALIC;
+    }
+    face
+}
+
+/// The style a node's label `rich` has all over ([`Atom::label_style`](super::Atom::label_style)):
+/// bold where every character is bold, italic where every one is italic. Plain for no text.
+fn whole_label_style(rich: &RichText) -> super::LabelStyle {
+    let mut spans = rich.spans.iter().filter(|s| !s.text.is_empty()).peekable();
+    if spans.peek().is_none() {
+        return super::LabelStyle::default();
+    }
+    let (bold, italic) = spans.fold((true, true), |(b, i), s| (b && s.style.bold, i && s.style.italic));
+    super::LabelStyle { bold, italic }
 }
 
 /// Style runs (start char, face) for rich text, and its characters.
@@ -770,10 +794,14 @@ fn read_fragment_mapped(
             Some(own) => colors.rgba(own),
             None => colors.rgba(run_color().unwrap_or(colors.inherited())),
         };
+        // Bold or italic over the whole label is the atom's (the face ChemDraw gives a label
+        // made bold); a style on part of it stays in an abbreviation's markup.
+        let label_style = label.as_ref().map(whole_label_style).unwrap_or_default();
         let element = match node.prop_i16(PROP_NODE_ELEMENT) {
             Some(z) if node_type == NODE_ELEMENT => elements::symbol(z as u16).unwrap_or("C").to_string(),
             None if node_type == NODE_ELEMENT => "C".to_string(),
-            // A label of its own (Ph, CO2Et, R): the text, without the charge the editor adds back.
+            // A label of its own (Ph, CO2Et, R): the text, without the charge the editor adds back
+            // and the style the atom carries.
             _ => match label {
                 Some(mut rich) => {
                     if charge != 0 {
@@ -782,6 +810,10 @@ fn read_fragment_mapped(
                         }
                     }
                     rich.spans.retain(|s: &RichSpan| !s.text.is_empty());
+                    for span in &mut rich.spans {
+                        span.style.bold &= !label_style.bold;
+                        span.style.italic &= !label_style.italic;
+                    }
                     let markup = compact_markup(&rich);
                     if markup.is_empty() { "C".to_string() } else { markup }
                 }
@@ -796,6 +828,7 @@ fn read_fragment_mapped(
         if let Some(a) = mol.atoms.last_mut() {
             a.color = color;
             a.z = z;
+            a.label_style = label_style;
         }
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);

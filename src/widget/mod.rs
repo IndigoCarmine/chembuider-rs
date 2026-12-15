@@ -62,6 +62,10 @@ struct ClipAtom {
     /// `color`: a pasted structure keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shadow: Option<crate::molecule::Shadow>,
+    /// The label's bold and italic ([`Atom::label_style`](crate::molecule::Atom::label_style)),
+    /// as for `color`.
+    #[serde(default, skip_serializing_if = "crate::molecule::LabelStyle::is_plain")]
+    label_style: crate::molecule::LabelStyle,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -926,7 +930,7 @@ impl ChemStructEditor {
         let atoms = ids.iter().map(|&id| {
             let a = self.molecule.atom_by_id(id).unwrap();
             let shadow = shadows.get(&id).copied();
-            ClipAtom { element: a.element.clone(), pos: a.pos, z: a.z, charge: a.charge, group_h: a.group_h, color: a.color, shadow }
+            ClipAtom { element: a.element.clone(), pos: a.pos, z: a.z, charge: a.charge, group_h: a.group_h, color: a.color, shadow, label_style: a.label_style }
         }).collect();
         let bonds = self.molecule.bonds.iter().filter_map(|b| {
             Some(ClipBond {
@@ -1017,6 +1021,7 @@ impl ChemStructEditor {
                 atom.z = a.z;
                 atom.color = a.color;
                 atom.shadow = a.shadow;
+                atom.label_style = a.label_style;
             }
             id
         }).collect();
@@ -1104,6 +1109,7 @@ impl ChemStructEditor {
                 atom.z = a.z;
                 atom.color = a.color;
                 atom.shadow = a.shadow;
+                atom.label_style = a.label_style;
             }
             map.insert(a.id, id);
         }
