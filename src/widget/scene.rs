@@ -805,6 +805,10 @@ pub fn build_bonds(
 ) -> Vec<SceneBond> {
     let vs = xf.visual_scale;
     let index = MolIndex::new(mol);
+    // Where a structure is turned in 3D, its atoms' depths in pixels: the lines of a multiple
+    // bond are laid out in the structure's own plane there (see `bond_frame_3d`).
+    let depths = mol.depths();
+    let depth_px = |id: u32| depths.get(&id).map(|z| z * xf.coord_scale);
     let mut out = Vec::new();
     for bond in &mol.bonds {
         let width = style.bond_width * vs * bond.line_scale();
@@ -818,11 +822,12 @@ pub fn build_bonds(
         let p2 = xf.apply(b.pos);
 
         let trim_rect = |id: u32| labels.get(&id).map(|l| l.mask.expand(style.label_trim_pad * vs));
-        let Some((tp1, tp2)) =
-            trimmed_bond_endpoints(p1, p2, trim_rect(bond.begin), trim_rect(bond.end))
+        let Some((t1, t2)) =
+            trimmed_bond_params(p1, p2, trim_rect(bond.begin), trim_rect(bond.end))
         else {
             continue;
         };
+        let (tp1, tp2) = (p1 + (p2 - p1) * t1, p1 + (p2 - p1) * t2);
 
         let mut strokes = Vec::new();
         let mut fills = Vec::new();
@@ -831,37 +836,69 @@ pub fn build_bonds(
                 // Whether each end carries other bonds: a bare terminal end (vinyl CH₂) has
                 // nothing to make room for, so the inner line runs to the end there.
                 let mut inset_ends = (false, false);
+                // The neighbours on screen, and in space when the bond's structure is turned
+                // in 3D (its ends and neighbours have depths).
+                let mut neighbors: Vec<Pos2> = Vec::new();
+                let mut neighbors_3d: Vec<[f32; 3]> = Vec::new();
+                let ends_3d = depth_px(bond.begin).zip(depth_px(bond.end));
+                if !matches!(bond.order, BondOrder::Single) {
+                    for (end, other) in [(bond.begin, bond.end), (bond.end, bond.begin)] {
+                        for nid in index.neighbor_atom_ids(end) {
+                            if nid == other {
+                                continue;
+                            }
+                            if let Some(na) = index.atom_by_id(nid) {
+                                let p = xf.apply(na.pos);
+                                neighbors.push(p);
+                                if let Some(z) = depth_px(nid) {
+                                    neighbors_3d.push([p.x, p.y, z]);
+                                }
+                                if end == bond.begin {
+                                    inset_ends.0 = true;
+                                } else {
+                                    inset_ends.1 = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                // The bond in space and the normal of its structure's plane there: `None` for a
+                // flat drawing, and for a bond whose neighbours span no plane with it (a lone
+                // ethene, a nitrile), which keeps the lines square to the bond on screen.
+                let frame = ends_3d.and_then(|(z1, z2)| {
+                    let (a3, b3) = ([p1.x, p1.y, z1], [p2.x, p2.y, z2]);
+                    Some((a3, b3, plane_normal(a3, b3, &neighbors_3d)?))
+                });
                 let placement = if matches!(bond.order, BondOrder::Double) {
-                    let (nx, ny) = perp_normal(p1, p2);
-                    let mut neighbors: Vec<Pos2> = Vec::new();
-                    for nid in index.neighbor_atom_ids(bond.begin) {
-                        if nid == bond.end {
-                            continue;
-                        }
-                        if let Some(na) = index.atom_by_id(nid) {
-                            neighbors.push(xf.apply(na.pos));
-                            inset_ends.0 = true;
-                        }
-                    }
-                    for nid in index.neighbor_atom_ids(bond.end) {
-                        if nid == bond.begin {
-                            continue;
-                        }
-                        if let Some(na) = index.atom_by_id(nid) {
-                            neighbors.push(xf.apply(na.pos));
-                            inset_ends.1 = true;
-                        }
-                    }
                     // A side the user chose wins over the one the substituents suggest.
-                    chosen_double_placement(bond.double_position)
-                        .unwrap_or_else(|| double_bond_placement(p1, p2, (nx, ny), &neighbors))
+                    chosen_double_placement(bond.double_position).unwrap_or_else(|| match frame {
+                        Some((a3, b3, plane)) => {
+                            double_bond_placement_3d(a3, b3, plane, &neighbors_3d)
+                        }
+                        None => double_bond_placement(p1, p2, perp_normal(p1, p2), &neighbors),
+                    })
                 } else {
                     DoubleBondPlacement::Symmetric
                 };
+                // The drawn (trimmed) bond and the side its other lines go to: in space, square
+                // to the bond in its structure's plane, then projected; else on screen.
+                let (e1, e2, normal) = match frame {
+                    Some((a3, b3, plane)) => {
+                        let depth_at = |t: f32| a3[2] + (b3[2] - a3[2]) * t;
+                        let (e1, e2) = ([tp1.x, tp1.y, depth_at(t1)], [tp2.x, tp2.y, depth_at(t2)]);
+                        // `trimmed_bond_params` leaves a bond at least a pixel long on screen.
+                        (e1, e2, cross3(plane, unit3(sub3(e2, e1))))
+                    }
+                    None => {
+                        let (nx, ny) = perp_normal(tp1, tp2);
+                        ([tp1.x, tp1.y, 0.0], [tp2.x, tp2.y, 0.0], [nx, ny, 0.0])
+                    }
+                };
                 push_bond_order(
                     &mut strokes,
-                    tp1,
-                    tp2,
+                    e1,
+                    e2,
+                    normal,
                     &bond.order,
                     width,
                     style.double_bond_offset * vs,
@@ -942,12 +979,29 @@ pub(crate) fn segment_rect_exit(p: Pos2, q: Pos2, rect: Rect) -> Option<f32> {
 
 /// Trim a bond's endpoints at the (already padded) label rects of its endpoint atoms. `None`
 /// rect = unlabeled endpoint, no trim there. Returns `None` when the labels swallow the whole bond.
+#[cfg(test)]
 pub(crate) fn trimmed_bond_endpoints(
     p1: Pos2,
     p2: Pos2,
     r1: Option<Rect>,
     r2: Option<Rect>,
 ) -> Option<(Pos2, Pos2)> {
+    let (t1, t2) = trimmed_bond_params(p1, p2, r1, r2)?;
+    let at = |t: f32| p1 + (p2 - p1) * t;
+    Some((at(t1), at(t2)))
+}
+
+/// Where the bond `p1 → p2` is trimmed at the (already padded) label rects of its endpoint
+/// atoms, as fractions `(t1, t2)` of its length from `p1`, `0 ≤ t1 < t2 ≤ 1`: the trimmed bond
+/// runs from `p1 + (p2 - p1) * t1` to `p1 + (p2 - p1) * t2`. `None` rect = unlabeled endpoint,
+/// no trim there. Returns `None` when the labels swallow the whole bond (or leave less than a
+/// pixel of it).
+pub(crate) fn trimmed_bond_params(
+    p1: Pos2,
+    p2: Pos2,
+    r1: Option<Rect>,
+    r2: Option<Rect>,
+) -> Option<(f32, f32)> {
     let t1 = match r1.map(|r| segment_rect_exit(p1, p2, r)) {
         None => 0.0,
         Some(Some(t)) => t,
@@ -962,8 +1016,7 @@ pub(crate) fn trimmed_bond_endpoints(
     if len < 1e-3 || (t2 - t1) * len < 1.0 {
         return None;
     }
-    let at = |t: f32| p1 + (p2 - p1) * t;
-    Some((at(t1), at(t2)))
+    Some((t1, t2))
 }
 
 /// The placement a user-chosen [`DoublePosition`] asks for, or `None` for `Auto`.
@@ -988,73 +1041,74 @@ pub(crate) enum DoubleBondPlacement {
     Centered(f32),
 }
 
+/// The lines of a plain bond of `order` from `p1` to `p2`, its other lines put to the side
+/// `normal` (a unit vector square to the bond) as `placement` asks. Laid out in space and
+/// projected straight onto the screen (z dropped): for a flat drawing the points have z = 0 and
+/// `normal` is the bond's [`perp_normal`]; for a structure turned in 3D they are where the bond
+/// is in space and `normal` lies in the structure's plane, so the lines are turned and
+/// foreshortened with it. Lengths (`double_bond_offset`, the inner line's insets) are in space.
+#[allow(clippy::too_many_arguments)]
 fn push_bond_order(
     strokes: &mut Vec<SceneStroke>,
-    p1: Pos2,
-    p2: Pos2,
+    p1: [f32; 3],
+    p2: [f32; 3],
+    normal: [f32; 3],
     order: &BondOrder,
     width: f32,
     double_bond_offset: f32,
     placement: DoubleBondPlacement,
     inset_ends: (bool, bool),
 ) {
-    let stroke = |a: Pos2, b: Pos2| SceneStroke { a, b, width };
+    let stroke = |a: [f32; 3], b: [f32; 3]| SceneStroke {
+        a: Pos2::new(a[0], a[1]),
+        b: Pos2::new(b[0], b[1]),
+        width,
+    };
+    // `p` moved by `off` along `normal`.
+    let beside = |p: [f32; 3], off: f32| {
+        [
+            p[0] + normal[0] * off,
+            p[1] + normal[1] * off,
+            p[2] + normal[2] * off,
+        ]
+    };
     match order {
         BondOrder::Single => strokes.push(stroke(p1, p2)),
         BondOrder::Double => match placement {
             DoubleBondPlacement::Symmetric => {
-                let (nx, ny) = perp_normal(p1, p2);
                 let half = double_bond_offset * 0.5;
-                strokes.push(stroke(
-                    Pos2::new(p1.x + nx * half, p1.y + ny * half),
-                    Pos2::new(p2.x + nx * half, p2.y + ny * half),
-                ));
-                strokes.push(stroke(
-                    Pos2::new(p1.x - nx * half, p1.y - ny * half),
-                    Pos2::new(p2.x - nx * half, p2.y - ny * half),
-                ));
+                strokes.push(stroke(beside(p1, half), beside(p2, half)));
+                strokes.push(stroke(beside(p1, -half), beside(p2, -half)));
             }
             DoubleBondPlacement::Centered(side) => {
                 strokes.push(stroke(p1, p2));
-                let (nx, ny) = perp_normal(p1, p2);
-                let dx = p2.x - p1.x;
-                let dy = p2.y - p1.y;
-                let len = (dx * dx + dy * dy).sqrt();
-                let (ox, oy) = (nx * double_bond_offset * side, ny * double_bond_offset * side);
+                let d = sub3(p2, p1);
+                let len = norm3(d);
+                let o = scale3(normal, double_bond_offset);
+                let o = scale3(o, side);
                 // Shorten the inner line only at ends that carry other bonds, so it stays clear
                 // of them; at a bare terminal end it lines up with the main line.
                 let inset = 0.15 * len;
                 let in1 = if inset_ends.0 { inset } else { 0.0 };
                 let in2 = if inset_ends.1 { inset } else { 0.0 };
-                let (ux, uy) = if len > 0.001 { (dx / len, dy / len) } else { (0.0, 0.0) };
+                let u = if len > 0.001 { unit3(d) } else { [0.0; 3] };
                 strokes.push(stroke(
-                    Pos2::new(p1.x + ux * in1 + ox, p1.y + uy * in1 + oy),
-                    Pos2::new(p2.x - ux * in2 + ox, p2.y - uy * in2 + oy),
+                    [0, 1, 2].map(|i| p1[i] + u[i] * in1 + o[i]),
+                    [0, 1, 2].map(|i| p2[i] - u[i] * in2 + o[i]),
                 ));
             }
         },
         BondOrder::Triple => {
-            let (nx, ny) = perp_normal(p1, p2);
             let off = double_bond_offset;
             strokes.push(stroke(p1, p2));
-            strokes.push(stroke(
-                Pos2::new(p1.x + nx * off, p1.y + ny * off),
-                Pos2::new(p2.x + nx * off, p2.y + ny * off),
-            ));
-            strokes.push(stroke(
-                Pos2::new(p1.x - nx * off, p1.y - ny * off),
-                Pos2::new(p2.x - nx * off, p2.y - ny * off),
-            ));
+            strokes.push(stroke(beside(p1, off), beside(p2, off)));
+            strokes.push(stroke(beside(p1, -off), beside(p2, -off)));
         }
         BondOrder::Quadruple => {
             // Four evenly spaced lines, symmetric about the axis.
-            let (nx, ny) = perp_normal(p1, p2);
             for k in [-1.5_f32, -0.5, 0.5, 1.5] {
                 let off = double_bond_offset * k;
-                strokes.push(stroke(
-                    Pos2::new(p1.x + nx * off, p1.y + ny * off),
-                    Pos2::new(p2.x + nx * off, p2.y + ny * off),
-                ));
+                strokes.push(stroke(beside(p1, off), beside(p2, off)));
             }
         }
     }
@@ -1211,11 +1265,38 @@ pub(crate) fn double_bond_placement(
     neighbors: &[Pos2],
 ) -> DoubleBondPlacement {
     let mid = Pos2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
+    placement_by_sides(
+        neighbors
+            .iter()
+            .map(|n| (n.x - mid.x) * normal.0 + (n.y - mid.y) * normal.1),
+    )
+}
+
+/// [`double_bond_placement`] in space, for a bond `p1 → p2` of a structure turned in 3D whose
+/// plane there has the normal `plane` ([`plane_normal`]): the neighbours are counted on either
+/// side of the bond in that plane, `+1` being the side `plane × (p2 - p1)`: the right of the
+/// bond on screen, as for [`perp_normal`], since `plane` has z ≥ 0.
+pub(crate) fn double_bond_placement_3d(
+    p1: [f32; 3],
+    p2: [f32; 3],
+    plane: [f32; 3],
+    neighbors: &[[f32; 3]],
+) -> DoubleBondPlacement {
+    let normal = cross3(plane, unit3(sub3(p2, p1)));
+    let mid = [0, 1, 2].map(|i| (p1[i] + p2[i]) * 0.5);
+    placement_by_sides(neighbors.iter().map(|n| {
+        (n[0] - mid[0]) * normal[0] + (n[1] - mid[1]) * normal[1] + (n[2] - mid[2]) * normal[2]
+    }))
+}
+
+/// The placement of a double bond whose neighbours are `dots` from its middle along a normal
+/// to it: its inset line goes to the side with more of them, and it is centred when neither
+/// side has more.
+fn placement_by_sides(dots: impl Iterator<Item = f32>) -> DoubleBondPlacement {
     let eps = 1e-3_f32;
     let mut positive = 0;
     let mut negative = 0;
-    for n in neighbors {
-        let dot = (n.x - mid.x) * normal.0 + (n.y - mid.y) * normal.1;
+    for dot in dots {
         if dot > eps {
             positive += 1;
         } else if dot < -eps {
@@ -1227,6 +1308,84 @@ pub(crate) fn double_bond_placement(
         (p, n) if n > p => DoubleBondPlacement::Centered(-1.0),
         _ => DoubleBondPlacement::Symmetric,
     }
+}
+
+// ─── Bonds in space (structures turned in 3D) ─────────────────────────────────
+
+/// The unit normal of the plane a bond `p1 → p2` lies in with its `neighbors` (points in
+/// space), turned to face away from the viewer (z ≥ 0, so that for a flat structure it is
+/// `(0, 0, 1)` and `normal × bond` is the bond's [`perp_normal`]). Each neighbour off the bond's
+/// line spans a plane with it; their normals are summed, each weighted by how far the neighbour
+/// is from the line and turned to the side of the farthest one's. `None` when there is no
+/// neighbour off the line (a lone ethene, a nitrile's): the bond has no plane of its own.
+pub(crate) fn plane_normal(p1: [f32; 3], p2: [f32; 3], neighbors: &[[f32; 3]]) -> Option<[f32; 3]> {
+    let axis = sub3(p2, p1);
+    let len = norm3(axis);
+    if !len.is_finite() || len <= 1e-3 {
+        return None;
+    }
+    let along = unit3(axis);
+    let mid = [0, 1, 2].map(|i| (p1[i] + p2[i]) * 0.5);
+    // A neighbour less than about a degree off the bond's line, as seen from its middle, spans
+    // no plane worth the name with it.
+    let normals: Vec<[f32; 3]> = neighbors
+        .iter()
+        .map(|&n| cross3(along, sub3(n, mid)))
+        .filter(|c| norm3(*c) > 0.02 * len)
+        .collect();
+    let reference = normals
+        .iter()
+        .copied()
+        .max_by(|a, b| norm3(*a).total_cmp(&norm3(*b)))?;
+    let sum = normals.iter().fold([0.0_f32; 3], |s, &c| {
+        let c = if dot3(c, reference) < 0.0 {
+            scale3(c, -1.0)
+        } else {
+            c
+        };
+        [s[0] + c[0], s[1] + c[1], s[2] + c[2]]
+    });
+    let size = norm3(sum);
+    if !size.is_finite() || size <= 1e-6 {
+        return None;
+    }
+    let normal = unit3(sum);
+    Some(if normal[2] < 0.0 {
+        scale3(normal, -1.0)
+    } else {
+        normal
+    })
+}
+
+fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn scale3(a: [f32; 3], k: f32) -> [f32; 3] {
+    [a[0] * k, a[1] * k, a[2] * k]
+}
+
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm3(a: [f32; 3]) -> f32 {
+    (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
+}
+
+/// `a` divided by its length (each component divided, as [`perp_normal`] does, so a vector
+/// in the page's plane comes out bit for bit as it does there).
+fn unit3(a: [f32; 3]) -> [f32; 3] {
+    let len = norm3(a);
+    [a[0] / len, a[1] / len, a[2] / len]
 }
 
 #[cfg(test)]
