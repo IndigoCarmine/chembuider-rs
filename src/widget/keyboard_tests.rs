@@ -475,13 +475,14 @@ fn an_ion_typed_into_a_label_is_a_charged_element() {
     }
 }
 
-/// Ctrl+1/2/3 switch tools; without this the keyboard cannot leave the Bond tool.
+/// Ctrl+1/2/3/4 switch tools; without this the keyboard cannot leave the Bond tool.
 #[test]
 fn tool_switching_is_reachable_by_keyboard() {
     use crate::Tool;
     assert_eq!(type_keys("").tool, Tool::Bond, "Bond is the default tool");
     assert_eq!(type_keys("Ctrl+1").tool, Tool::Select);
     assert_eq!(type_keys("Ctrl+3").tool, Tool::Eraser);
+    assert_eq!(type_keys("Ctrl+4").tool, Tool::Rotate3D);
     assert_eq!(type_keys("Ctrl+1 Ctrl+2").tool, Tool::Bond);
 }
 

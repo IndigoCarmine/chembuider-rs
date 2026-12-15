@@ -2583,12 +2583,13 @@ impl ChemStructEditor {
             }
         }
 
-        // Ctrl+1/2/3: switch tool. Handled here, above the tool dispatch, which takes no
+        // Ctrl+1/2/3/4: switch tool. Handled here, above the tool dispatch, which takes no
         // Ctrl-modified key but the selection shortcuts.
         for (key, tool) in [
             (egui::Key::Num1, Tool::Select),
             (egui::Key::Num2, Tool::Bond),
             (egui::Key::Num3, Tool::Eraser),
+            (egui::Key::Num4, Tool::Rotate3D),
         ] {
             if ui.input(|i| chord_pressed(i, key, |m| m.ctrl)) {
                 self.set_tool(tool);
