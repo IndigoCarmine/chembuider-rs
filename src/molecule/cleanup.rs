@@ -251,10 +251,20 @@ pub struct CleanupState {
     // cleanup.  For a selection cleanup only the selected ones; the others still pull on them
     // through bonds, angles and repulsion but never move themselves.
     movable: Vec<u32>,
-    // `None` for a whole-page cleanup, which keeps the structure centred on the origin.  For a
-    // selection cleanup, the groups of selected atoms that no bond ties to an unselected atom,
-    // each held at the centroid it was drawn at in place of that recentring.
-    free_groups: Option<Vec<FreeGroup>>,
+    // The atoms nothing holds in place, each group kept from drifting or spinning about its
+    // centroid: for a whole-page cleanup every atom, as one group centred on the origin (see
+    // `drawn_centroid`); for a selection cleanup, the groups of selected atoms that no bond
+    // ties to an unselected atom, each at the centroid it was drawn at.
+    free_groups: Vec<FreeGroup>,
+    // Whole-page cleanup: the centroid the drawing was drawn at.  The relaxation itself keeps
+    // the drawing centred on the origin from its first step on (so it does the same arithmetic
+    // wherever the drawing sits on the page); `positions` and `apply` move the result back
+    // here, so the cleaned-up drawing stays where it was drawn.  `None` for a selection
+    // cleanup, which relaxes in page coordinates (its unselected atoms never move).
+    drawn_centroid: Option<[f32; 2]>,
+    // Whether `pos` is centred on the origin rather than in page coordinates: set by the first
+    // step of a whole-page cleanup.
+    on_origin: bool,
     // forces holds F(x_current) — used for the first half-kick of the next VV step.
     forces: HashMap<u32, [f32; 2]>,
     bonds: Vec<(u32, u32)>,         // cached from mol (immutable during relaxation)
@@ -281,15 +291,17 @@ pub struct CleanupState {
     steps_since_ref: usize,
 }
 
-/// Selection cleanup: selected atoms bonded, through selected atoms, to no unselected one
-/// (a whole fragment).  Nothing anchors them, so like a whole-page cleanup they are kept from
-/// drifting or spinning, about the centroid they were drawn at.
+/// Atoms nothing anchors, kept from drifting or spinning about their centroid: the whole
+/// drawing in a whole-page cleanup, or in a selection cleanup selected atoms bonded, through
+/// selected atoms, to no unselected one (a whole fragment), at the centroid they were drawn at.
 struct FreeGroup {
     ids: Vec<u32>,
     centroid: [f32; 2],
 }
 
 impl CleanupState {
+    /// Clean up the whole drawing.  It stays where it was drawn: the centroid of its atoms in
+    /// `positions` and `apply` is the one they had in `mol`.
     pub fn new(mol: &Molecule) -> Self {
         Self::build(mol, None)
     }
@@ -309,6 +321,9 @@ impl CleanupState {
     fn build(mol: &Molecule, selection: Option<&HashSet<u32>>) -> Self {
         let atom_ids: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
         let mut pos: HashMap<u32, [f32; 2]> = mol.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        // Before the dative spread below moves anything.
+        let drawn_centroid =
+            (selection.is_none() && !atom_ids.is_empty()).then(|| centroid_of(&atom_ids, &pos));
         let vel: HashMap<u32, [f32; 2]> = atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
         let mut forces: HashMap<u32, [f32; 2]> =
             atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
@@ -348,7 +363,10 @@ impl CleanupState {
             None => {
                 has_rings = any_cycle;
                 movable = atom_ids.clone();
-                free_groups = None;
+                free_groups = vec![FreeGroup {
+                    ids: atom_ids.clone(),
+                    centroid: [0.0, 0.0],
+                }];
             }
             Some(sel) => {
                 // Friction damps the oscillation of any ring a moving atom sits in; the ring
@@ -359,7 +377,7 @@ impl CleanupState {
                         .any(|ring| ring.iter().any(|id| sel.contains(id)));
                 cycles.retain(|ring| ring.iter().all(|id| sel.contains(id)));
                 movable = atom_ids.iter().copied().filter(|id| sel.contains(id)).collect();
-                free_groups = Some(free_groups_of(&adj, &movable, sel, &pos));
+                free_groups = free_groups_of(&adj, &movable, sel, &pos);
                 separate_coincident(&mut pos, &adj, &atom_ids, &movable);
             }
         }
@@ -372,7 +390,7 @@ impl CleanupState {
         let ref_pos: Vec<[f32; 2]> = movable.iter().map(|id| pos[id]).collect();
 
         CleanupState {
-            pos, vel, atom_ids, movable, free_groups, forces, bonds, adj, bonded,
+            pos, vel, atom_ids, movable, free_groups, drawn_centroid, forces, bonds, adj, bonded,
             dative,
             linear_atoms,
             cycles,
@@ -382,6 +400,7 @@ impl CleanupState {
             has_rings,
             ref_pos,
             steps_since_ref: 0,
+            on_origin: false,
         }
     }
 
@@ -395,6 +414,18 @@ impl CleanupState {
 
     /// Put the atoms back at a snapshot taken with `positions()` and restart from rest.
     pub fn restore(&mut self, snapshot: &[(u32, [f32; 2])]) {
+        let relaxed: Vec<(u32, [f32; 2])> = match (self.on_origin, self.drawn_centroid) {
+            (true, Some(o)) => snapshot
+                .iter()
+                .map(|&(id, p)| (id, [p[0] - o[0], p[1] - o[1]]))
+                .collect(),
+            _ => snapshot.to_vec(),
+        };
+        self.restore_relaxed(&relaxed);
+    }
+
+    /// `restore` from a `relaxed_positions` snapshot, bit for bit.
+    fn restore_relaxed(&mut self, snapshot: &[(u32, [f32; 2])]) {
         for &(id, p) in snapshot {
             if let Some(q) = self.pos.get_mut(&id) {
                 *q = p;
@@ -479,14 +510,10 @@ impl CleanupState {
                 q[0] += v[0] * dt;
                 q[1] += v[1] * dt;
             }
-            match &self.free_groups {
-                None => recenter(&mut self.pos, &self.atom_ids, [0.0, 0.0]),
-                Some(groups) => {
-                    for g in groups {
-                        recenter(&mut self.pos, &g.ids, g.centroid);
-                    }
-                }
+            for g in &self.free_groups {
+                recenter(&mut self.pos, &g.ids, g.centroid);
             }
+            self.on_origin |= self.drawn_centroid.is_some();
 
             // 3. Compute forces at the new positions (overwrites self.forces).
             compute_forces(
@@ -596,13 +623,8 @@ impl CleanupState {
 
             // 11. Drain whole-structure translation/rotation so the next drift only relaxes
             //     internal geometry (otherwise residual spin never lets positions converge).
-            match &self.free_groups {
-                None => remove_rigid_motion(&self.pos, &mut self.vel, &self.atom_ids, [0.0, 0.0]),
-                Some(groups) => {
-                    for g in groups {
-                        remove_rigid_motion(&self.pos, &mut self.vel, &g.ids, g.centroid);
-                    }
-                }
+            for g in &self.free_groups {
+                remove_rigid_motion(&self.pos, &mut self.vel, &g.ids, g.centroid);
             }
 
             // self.forces already holds F(x_new), ready for the next step's first half-kick.
@@ -617,7 +639,7 @@ impl CleanupState {
     pub fn apply(&self, mol: &mut Molecule) {
         for &id in &self.movable {
             if let Some(atom) = mol.atom_by_id_mut(id) {
-                atom.pos = self.pos[&id];
+                atom.pos = self.on_page(self.pos[&id]);
             }
         }
     }
@@ -628,7 +650,24 @@ impl CleanupState {
     /// would snap it back to where it was when the run started — undoing, say, a drag of it
     /// made while the run goes on.
     pub fn positions(&self) -> Vec<(u32, [f32; 2])> {
+        self.movable
+            .iter()
+            .map(|&id| (id, self.on_page(self.pos[&id])))
+            .collect()
+    }
+
+    /// `positions` in the frame the relaxation works in (see `drawn_centroid`), for
+    /// `restore_relaxed`.
+    fn relaxed_positions(&self) -> Vec<(u32, [f32; 2])> {
         self.movable.iter().map(|&id| (id, self.pos[&id])).collect()
+    }
+
+    /// A relaxed position moved back to where the drawing is on the page.
+    fn on_page(&self, p: [f32; 2]) -> [f32; 2] {
+        match (self.on_origin, self.drawn_centroid) {
+            (true, Some(o)) => [p[0] + o[0], p[1] + o[1]],
+            _ => p,
+        }
     }
 }
 
@@ -637,6 +676,7 @@ impl CleanupState {
 // layout (`reaction::edit`), tests and the fragment-cleanup script. The interactive editor
 // uses `CleanupJob` (background thread + cancel) instead so it never freezes.
 
+/// Clean up the whole drawing, which keeps its centroid (see [`CleanupState::new`]).
 pub fn cleanup_2d(mol: &mut Molecule) {
     let mut schedule = CleanupSchedule::new(mol);
     // One call per relaxation pass; `advance` never runs more than one pass's budget.
@@ -753,7 +793,7 @@ impl CleanupSchedule {
         if self.stage == Stage::Rescue
             && self.state.ring_crossing_count() >= self.crossings_before
         {
-            self.state.restore(&self.rescue_snapshot);
+            self.state.restore_relaxed(&self.rescue_snapshot);
             self.stage = Stage::Done;
             return;
         }
@@ -763,7 +803,7 @@ impl CleanupSchedule {
             return;
         }
         self.crossings_before = crossings;
-        self.rescue_snapshot = self.state.positions();
+        self.rescue_snapshot = self.state.relaxed_positions();
         self.state.apply_ring_fix();
         self.rescue_passes += 1;
         self.steps_in_pass = 0;
@@ -775,7 +815,7 @@ impl CleanupSchedule {
     /// Does nothing once the schedule is finished.
     pub fn cancel(&mut self) {
         if self.stage == Stage::Rescue {
-            self.state.restore(&self.rescue_snapshot);
+            self.state.restore_relaxed(&self.rescue_snapshot);
         }
         self.stage = Stage::Done;
     }
@@ -1547,6 +1587,15 @@ fn components(n: usize, edges: impl Iterator<Item = (usize, usize)>) -> Vec<usiz
     (0..n).map(|i| root(&mut parent, i)).collect()
 }
 
+/// The centroid of the atoms `ids` (at least one).
+fn centroid_of(ids: &[u32], pos: &HashMap<u32, [f32; 2]>) -> [f32; 2] {
+    let n = ids.len() as f32;
+    let (sx, sy) = ids.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), id| {
+        (ax + pos[id][0], ay + pos[id][1])
+    });
+    [sx / n, sy / n]
+}
+
 /// Move the atoms `ids` together so their centroid is at `target`.  (Subtracting a zero
 /// `target` is exact, so recentring on the origin is unchanged by the parameter.)
 fn recenter(pos: &mut HashMap<u32, [f32; 2]>, ids: &[u32], target: [f32; 2]) {
@@ -1595,9 +1644,8 @@ fn free_groups_of(
             k += 1;
         }
         if !anchored {
-            let n = ids.len() as f32;
-            let (sx, sy) = ids.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), id| (ax + pos[id][0], ay + pos[id][1]));
-            groups.push(FreeGroup { ids, centroid: [sx / n, sy / n] });
+            let centroid = centroid_of(&ids, pos);
+            groups.push(FreeGroup { ids, centroid });
         }
     }
     groups
@@ -2006,7 +2054,10 @@ mod tests {
     // A safety net for restructuring how the two-phase schedule (relax → ring rescue) is
     // driven: `cleanup_2d` and the native `CleanupJob` must keep producing exactly the
     // coordinates they produce now.  The fingerprints below were recorded from the code as it
-    // stood, not derived from any expectation of what a "good" layout is.  The f32 trig calls
+    // stood, not derived from any expectation of what a "good" layout is.  They pin the
+    // relaxation, which keeps the drawing centred on the origin (they were recorded when
+    // `cleanup_2d` still returned it there); the result is that, moved back to the centroid
+    // the drawing was drawn at, which the test checks separately.  The f32 trig calls
     // (`atan2`) come from the platform's libm and 100k relaxation steps amplify a 1-ulp
     // difference, so they were recorded on x86_64-pc-windows-msvc; if they disagree on another
     // platform without any code change, that is the libm, not a regression.
@@ -2028,7 +2079,8 @@ mod tests {
         name: &'static str,
         mol: Molecule,
         rescue: Rescue,
-        /// `fingerprint` of the coordinates `cleanup_2d` produces today.
+        /// `fingerprint` of the coordinates the relaxation behind `cleanup_2d` ends on (centred
+        /// on the origin).
         fingerprint: u64,
     }
 
@@ -2185,7 +2237,25 @@ mod tests {
             let rescue = observed_rescue(fx.name, &fx.mol, &got, &mol);
             assert_eq!(rescue, fx.rescue, "{}: route through the ring rescue changed", fx.name);
 
-            let fp = fingerprint(&got);
+            let mut schedule = CleanupSchedule::new(&fx.mol);
+            while !schedule.advance(JOB_PHASE_BUDGET) {}
+            let relaxed = schedule.state.relaxed_positions();
+            let moved_back: Vec<(u32, [f32; 2])> = relaxed
+                .iter()
+                .map(|&(id, p)| (id, schedule.state.on_page(p)))
+                .collect();
+            assert_eq!(
+                got,
+                position_bits(&moved_back),
+                "{}: not the relaxation moved back",
+                fx.name
+            );
+            if !fx.mol.atoms.is_empty() {
+                let (was, now) = (centroid_of_all(&fx.mol), centroid_of_all(&mol));
+                assert_same_point(now, was, 1e-5, &format!("{}: centroid", fx.name));
+            }
+
+            let fp = fingerprint(&position_bits(&relaxed));
             if fp != fx.fingerprint {
                 mismatches.push(format!(
                     "{}: fingerprint 0x{fp:016x} (recorded 0x{:016x}), coordinates {:?}",
@@ -2758,7 +2828,7 @@ mod tests {
             assert!((d - L).abs() < 0.05, "bond {}-{} is {d}", w[0], w[1]);
         }
 
-        // Its shape is the one a plain cleanup of the fragment alone gives, moved back.
+        // Its shape and place are the ones a plain cleanup of the fragment alone gives.
         let mut alone = Molecule::default();
         for &id in &fragment {
             alone.add_atom("C".to_string(), mol.atom_by_id(id).unwrap().pos, 0);
@@ -2771,8 +2841,11 @@ mod tests {
         for (&id, &aid) in fragment.iter().zip(&alone_ids) {
             let p = m.atom_by_id(id).unwrap().pos;
             let q = alone.atom_by_id(aid).unwrap().pos;
-            let (dx, dy) = (p[0] - was[0] - q[0], p[1] - was[1] - q[1]);
-            assert!(dx.hypot(dy) < 0.02, "atom {id} at {p:?}, plain cleanup puts it at {q:?} + {was:?}");
+            let (dx, dy) = (p[0] - q[0], p[1] - q[1]);
+            assert!(
+                dx.hypot(dy) < 0.02,
+                "atom {id} at {p:?}, plain cleanup puts it at {q:?}"
+            );
         }
     }
 
@@ -2995,6 +3068,208 @@ mod tests {
         assert_eq!(m.objects, mol.objects);
         let d = bond_length(m, reactant[2], reactant[3]);
         assert!((d - L).abs() < 0.05, "boundary bond is {d}");
+    }
+
+    // ─── Cleanup keeps the drawing where it was ──────────────────────────────
+
+    /// The centroid of all the atoms of `mol`.
+    fn centroid_of_all(mol: &Molecule) -> [f32; 2] {
+        let ids: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
+        centroid(mol, &ids)
+    }
+
+    fn assert_same_point(got: [f32; 2], want: [f32; 2], tol: f32, what: &str) {
+        assert!(
+            (got[0] - want[0]).abs() < tol && (got[1] - want[1]).abs() < tol,
+            "{what}: {got:?}, want {want:?}"
+        );
+    }
+
+    /// `mol` with every atom moved by `d`.
+    fn shifted(mol: &Molecule, d: [f32; 2]) -> Molecule {
+        let mut out = mol.clone();
+        for a in &mut out.atoms {
+            a.pos = [a.pos[0] + d[0], a.pos[1] + d[1]];
+        }
+        out
+    }
+
+    /// A distorted toluene drawn far from the origin, with its centroid at (300, 200).
+    fn toluene_far_from_the_origin() -> Molecule {
+        let mol = fixture("toluene_distorted");
+        let c = centroid_of_all(&mol);
+        shifted(&mol, [300.0 - c[0], 200.0 - c[1]])
+    }
+
+    /// The whole-page cleanup redraws the structure where it was drawn: the centroid of its
+    /// atoms does not move.  Only the shape changes, and it is the shape the same drawing gets
+    /// when it sits on the origin (the cleanup does not depend on where the drawing is).
+    #[test]
+    fn whole_cleanup_keeps_the_centroid() {
+        let mol = toluene_far_from_the_origin();
+        let was = centroid_of_all(&mol);
+        let mut cleaned = mol.clone();
+
+        cleanup_2d(&mut cleaned);
+
+        assert_same_point(
+            centroid_of_all(&cleaned),
+            was,
+            1e-3,
+            "centroid after cleanup_2d",
+        );
+        let mut at_origin = shifted(&mol, [-was[0], -was[1]]);
+        cleanup_2d(&mut at_origin);
+        for (a, b) in cleaned.atoms.iter().zip(&at_origin.atoms) {
+            let p = [a.pos[0] - was[0], a.pos[1] - was[1]];
+            assert_same_point(p, b.pos, 2e-3, "shape relative to the centroid");
+        }
+        for (a, b) in mol.atoms.iter().zip(&cleaned.atoms) {
+            assert_ne!(a.pos, b.pos, "the drawing needs cleaning up");
+        }
+    }
+
+    /// Every entry point of the whole-page cleanup keeps the centroid: the synchronous
+    /// `cleanup_2d`, a chunked `CleanupSchedule` and the job the editor polls.
+    #[test]
+    fn every_whole_cleanup_entry_point_keeps_the_centroid() {
+        let mol = toluene_far_from_the_origin();
+        let was = centroid_of_all(&mol);
+        let mean = |positions: &[(u32, [f32; 2])]| {
+            let n = positions.len() as f32;
+            let (sx, sy) = positions
+                .iter()
+                .fold((0.0, 0.0), |(x, y), (_, p)| (x + p[0], y + p[1]));
+            [sx / n, sy / n]
+        };
+
+        let mut schedule = CleanupSchedule::new(&mol);
+        while !schedule.advance(JOB_CHUNK) {
+            assert_same_point(mean(&schedule.positions()), was, 1e-3, "schedule mid-run");
+        }
+        assert_same_point(
+            mean(&schedule.positions()),
+            was,
+            1e-3,
+            "schedule at the end",
+        );
+
+        let from_job = run_polled(DefaultCleanupEngine.start(&mol));
+        assert_same_point(mean(&from_job), was, 1e-3, "default engine job");
+    }
+
+    /// Run the editor's Cleanup the way the UI does, checking `check` on the molecule after
+    /// every frame of the live preview (and before the first).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn run_editor_cleanup_watching(
+        editor: &mut crate::widget::ChemStructEditor,
+        mut check: impl FnMut(&Molecule),
+    ) {
+        editor.toggle_cleanup();
+        check(&editor.molecule);
+        while editor.poll_cleanup() {
+            check(&editor.molecule);
+            std::thread::yield_now();
+        }
+        check(&editor.molecule);
+    }
+
+    /// The editor's animated cleanup of the whole drawing never jumps or drifts: every frame
+    /// of the live preview, and the result, keeps the centroid the drawing had.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editor_cleanup_keeps_the_centroid_in_every_frame() {
+        let mol = toluene_far_from_the_origin();
+        let was = centroid_of_all(&mol);
+        let mut editor = crate::widget::ChemStructEditor::default();
+        editor.molecule = mol.clone();
+        let mut frames = 0;
+
+        run_editor_cleanup_watching(&mut editor, |m| {
+            frames += 1;
+            assert_same_point(
+                centroid_of_all(m),
+                was,
+                1e-3,
+                &format!("centroid in frame {frames}"),
+            );
+        });
+
+        let mut expected = mol;
+        cleanup_2d(&mut expected);
+        assert_eq!(coord_bits(&editor.molecule), coord_bits(&expected));
+    }
+
+    /// With two structures on the page, the whole-page cleanup leaves each where it was: the
+    /// centroid of each one stays put (they are far apart, so nothing pushes one off the other).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editor_cleanup_of_two_structures_keeps_each_in_place() {
+        let mut mol = Molecule::default();
+        let chain = zigzag_chain(&mut mol, 5, [280.0, 190.0]);
+        mol.atom_by_id_mut(chain[2]).unwrap().pos[1] += 0.8;
+        mol.atom_by_id_mut(chain[4]).unwrap().pos[0] += 0.6;
+        let ring: Vec<u32> = [
+            [320.0, 214.0],
+            [321.6, 213.5],
+            [322.4, 215.2],
+            [321.2, 216.9],
+            [319.6, 216.4],
+            [319.1, 215.0],
+        ]
+        .iter()
+        .map(|&p| mol.add_atom("C".to_string(), p, 0))
+        .collect();
+        for i in 0..6 {
+            mol.add_bond(ring[i], ring[(i + 1) % 6], BondOrder::Single);
+        }
+        let mut editor = crate::widget::ChemStructEditor::default();
+        editor.molecule = mol.clone();
+        let (chain_was, ring_was) = (centroid(&mol, &chain), centroid(&mol, &ring));
+
+        run_editor_cleanup_watching(&mut editor, |m| {
+            assert_same_point(centroid(m, &chain), chain_was, 1e-3, "chain centroid");
+            assert_same_point(centroid(m, &ring), ring_was, 1e-3, "ring centroid");
+        });
+
+        let m = &editor.molecule;
+        for w in chain.windows(2) {
+            let d = bond_length(m, w[0], w[1]);
+            assert!((d - L).abs() < 0.05, "chain bond {}-{} is {d}", w[0], w[1]);
+        }
+        for i in 0..6 {
+            let d = bond_length(m, ring[i], ring[(i + 1) % 6]);
+            assert!((d - L).abs() < 0.05, "ring bond {i} is {d}");
+        }
+    }
+
+    /// Cleaning up one of two structures (selected) far from the origin keeps it where it was
+    /// in every frame, and leaves the other exactly as drawn.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn editor_cleanup_of_a_selected_structure_keeps_it_in_place_in_every_frame() {
+        let mut mol = toluene_far_from_the_origin();
+        let toluene: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
+        zigzag_chain(&mut mol, 4, [250.0, 150.0]);
+        let selected: HashSet<u32> = toluene.iter().copied().collect();
+        let was = centroid(&mol, &toluene);
+        let mut editor = crate::widget::ChemStructEditor::default();
+        editor.molecule = mol.clone();
+        editor.selected_atoms = selected.clone();
+
+        run_editor_cleanup_watching(&mut editor, |m| {
+            assert_same_point(
+                centroid(m, &toluene),
+                was,
+                1e-3,
+                "selected structure's centroid",
+            );
+            assert_eq!(
+                unselected_bits(m, &selected),
+                unselected_bits(&mol, &selected)
+            );
+        });
+        assert_ne!(editor.molecule, mol, "the selection was cleaned up");
     }
 
     /// `CleanupSchedule` advanced in small chunks (as a worker or a per-frame poll would) lands

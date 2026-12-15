@@ -2224,6 +2224,41 @@ mod tests {
         assert!(!cleanup_scheme_structure(&mut scheme, 99), "out of range");
     }
 
+    /// Cleanup redraws a scheme structure where it was: its atoms' centroid does not move.
+    #[test]
+    fn cleanup_scheme_structure_keeps_the_centroid() {
+        use crate::molecule::{BondOrder, Molecule};
+
+        let mut mol = Molecule::default();
+        let ids: Vec<u32> = [[300.0, 200.0], [305.0, 200.5], [306.0, 203.0]]
+            .iter()
+            .map(|&p| mol.add_atom("C".to_string(), p, 0))
+            .collect();
+        mol.add_bond(ids[0], ids[1], BondOrder::Single);
+        mol.add_bond(ids[1], ids[2], BondOrder::Single);
+        let centroid = |m: &Molecule| {
+            let n = m.atoms.len() as f32;
+            let (x, y) = m
+                .atoms
+                .iter()
+                .fold((0.0, 0.0), |(x, y), a| (x + a.pos[0], y + a.pos[1]));
+            [x / n, y / n]
+        };
+        let was = centroid(&mol);
+        let mut scheme = ReactionScheme::new().structure(mol);
+
+        assert!(cleanup_scheme_structure(&mut scheme, 0));
+
+        let SchemeItem::Structure(relaxed) = &scheme.items[0] else {
+            panic!("item 0 is a structure")
+        };
+        let now = centroid(relaxed);
+        assert!(
+            (now[0] - was[0]).abs() < 1e-3 && (now[1] - was[1]).abs() < 1e-3,
+            "centroid moved from {was:?} to {now:?}"
+        );
+    }
+
     // ── Drag to reorder ─────────────────────────────────────────────────────
 
     /// The drop slot is the number of items whose centre sits left of the pointer, so it runs
