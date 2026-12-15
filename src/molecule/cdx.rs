@@ -37,6 +37,10 @@ pub(crate) const OBJ_TEXT: u16 = 0x8006;
 // Properties (kCDXProp_*).
 const PROP_CREATION_PROGRAM: u16 = 0x0003;
 pub(crate) const PROP_2D_POSITION: u16 = 0x0200;
+/// kCDXProp_3DPosition (CDXML `xyz`): a node's point in space, x, y and z in CDX units, as
+/// ChemDraw writes for a structure turned with its 3D rotation tool. Its x and y are the node's
+/// `p`.
+pub(crate) const PROP_3D_POSITION: u16 = 0x0201;
 pub(crate) const PROP_BOUNDING_BOX: u16 = 0x0204;
 const PROP_NODE_TYPE: u16 = 0x0400;
 const PROP_NODE_ELEMENT: u16 = 0x0402;
@@ -170,6 +174,11 @@ pub(crate) fn parse_cdx_string(v: &[u8]) -> Option<(Vec<(usize, u16)>, String)> 
     // Windows-1252 in practice; the ASCII part is what labels use.
     let text = v.get(2 + n * 10..)?.iter().map(|&b| b as char).collect();
     Some((runs, text))
+}
+
+/// A CDXPoint3D: x, y, z (in that order, unlike a CDXPoint2D).
+pub(crate) fn point3(x: f64, y: f64, z: f64) -> Vec<u8> {
+    [x, y, z].iter().flat_map(|v| (v.round() as i32).to_le_bytes()).collect()
 }
 
 pub(crate) fn point(x: f64, y: f64) -> Vec<u8> {
@@ -449,6 +458,9 @@ pub(crate) fn fragments_mapped(
     } else {
         HashMap::new()
     };
+    // The depth of each atom of a structure turned in 3D (none at all in a flat drawing): its
+    // nodes are written with `xyz` too, every one of them, so ChemDraw can turn it on.
+    let depths = mol.depths();
     let mut out = Vec::new();
     let mut fragment_ids = Vec::with_capacity(structures.len());
     for (members, bonds) in structures {
@@ -465,6 +477,9 @@ pub(crate) fn fragments_mapped(
             bbox = Some(union(bbox, [at.0, at.1, at.0, at.1]));
             let mut node = CdxObject::new(OBJ_NODE, node_id);
             node.set(PROP_2D_POSITION, point(at.0, at.1));
+            if let Some(&z) = depths.get(&atom.id) {
+                node.set(PROP_3D_POSITION, point3(at.0, at.1, z as f64 * SCALE));
+            }
             let rules = node_rules(&index, atom);
             match rules.kind {
                 NodeKind::Carbon => {}
@@ -737,6 +752,11 @@ fn read_fragment_mapped(
             ),
             None => (0.0, 0.0),
         };
+        // The depth of a node ChemDraw turned in 3D; its x and y are the `p` read above.
+        let z = node
+            .prop(PROP_3D_POSITION)
+            .filter(|p| p.len() >= 12)
+            .map(|p| (i32::from_le_bytes([p[8], p[9], p[10], p[11]]) as f64 / SCALE) as f32);
         let charge = node.prop_int(PROP_ATOM_CHARGE).unwrap_or(0).clamp(-128, 127) as i8;
         let label_text = node.children.iter().find(|c| c.tag == OBJ_TEXT).and_then(|t| t.prop(PROP_TEXT));
         let label = label_text.and_then(parse_cdx_string).map(|(runs, text)| rich_of(&runs, &text));
@@ -775,6 +795,7 @@ fn read_fragment_mapped(
         let atom = mol.add_atom(element, pos, charge);
         if let Some(a) = mol.atoms.last_mut() {
             a.color = color;
+            a.z = z;
         }
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);

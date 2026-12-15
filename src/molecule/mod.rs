@@ -16,6 +16,7 @@ pub mod depict;
 pub mod page;
 pub mod bracket;
 pub mod curly;
+pub mod depth;
 pub(crate) mod cdx_bracket;
 pub(crate) mod cdx_curly;
 pub(crate) mod cdx_appearance;
@@ -222,6 +223,17 @@ pub struct Atom {
     pub id: u32,
     pub element: String,
     pub pos: [f32; 2],
+    /// The atom's depth, in the units of [`pos`](Self::pos), for a structure turned in 3D
+    /// (ChemDraw's "3D rotate"): the atom stands at `(pos[0], pos[1], z)` and is drawn where
+    /// that point projects straight onto the page, which is `pos` (ChemDraw's convention: a
+    /// node's `p` is the x and y of its `xyz`). z grows away from the viewer (x right, y down,
+    /// z into the page). `None` for an atom that was only ever drawn flat; such an atom in a
+    /// structure that has depths is given one where a depth is needed ([`Molecule::depths`]).
+    /// Read from and written to CDX and CDXML as the node's `xyz` (kCDXProp_3DPosition).
+    /// Moving or turning the drawing in its plane keeps it; a 2D cleanup that lays an atom out
+    /// anew drops it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub z: Option<f32>,
     pub charge: i8,
     /// A hydrogen that arrived as part of a group (OH, NH₂, SiH₃, …) rather than being drawn
     /// on purpose. Such a hydrogen is the materialisation of a *label*: it is folded into its
@@ -418,7 +430,7 @@ impl Molecule {
 
     pub fn add_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
-        self.atoms.push(Atom { id, element, pos, charge, group_h: false, color: None, shadow: None });
+        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h: false, color: None, shadow: None });
         id
     }
 
@@ -427,7 +439,7 @@ impl Molecule {
     pub(crate) fn add_fragment_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
         let group_h = element == "H";
-        self.atoms.push(Atom { id, element, pos, charge, group_h, color: None, shadow: None });
+        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h, color: None, shadow: None });
         id
     }
 

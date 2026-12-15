@@ -392,7 +392,8 @@ impl Molecule {
         let groups = structures(self);
         let texts: Vec<usize> = (0..self.objects.len()).filter(|&i| self.objects[i].as_text().is_some()).collect();
         // The drawing as it is, for what ends up left as drawn.
-        let drawn_atoms: HashMap<u32, [f32; 2]> = self.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let drawn_atoms: HashMap<u32, ([f32; 2], Option<f32>)> =
+            self.atoms.iter().map(|a| (a.id, (a.pos, a.z))).collect();
         let drawn_texts: Vec<PageObject> = texts.iter().map(|&i| self.objects[i].clone()).collect();
 
         // Who rides on which arrow, and which text is whose caption, from the drawing as it is.
@@ -434,6 +435,8 @@ impl Molecule {
             for atom in self.atoms.iter_mut() {
                 if let Some(p) = at.get(&atom.id) {
                     atom.pos = [p[0] + shift[0], p[1] + shift[1]];
+                    // Laid out flat anew: a depth from a 3D turn no longer fits it.
+                    atom.z = None;
                 }
             }
         }
@@ -528,8 +531,9 @@ impl Molecule {
                 }
                 (&Member::Structure(s), None) => {
                     for atom in self.atoms.iter_mut().filter(|a| groups[s].contains(&a.id)) {
-                        if let Some(&p) = drawn_atoms.get(&atom.id) {
+                        if let Some(&(p, z)) = drawn_atoms.get(&atom.id) {
                             atom.pos = p;
+                            atom.z = z;
                         }
                     }
                     for t in (0..texts.len()).filter(|&t| text_roles[t] == Role::Caption(s)) {

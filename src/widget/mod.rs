@@ -44,6 +44,10 @@ const CLIP_PREFIX: &str = "chembuilder-mol:";
 struct ClipAtom {
     element: String,
     pos: [f32; 2],
+    /// The depth of a structure turned in 3D ([`Atom::z`](crate::molecule::Atom::z)), so a
+    /// pasted copy turns on as the original does; left out when there is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    z: Option<f32>,
     charge: i8,
     /// Carried across so a copy/paste does not turn a group's folded hydrogen into a drawn
     /// one. Defaulted, so clipboard text (and the test fixtures) written before it existed
@@ -181,6 +185,15 @@ pub enum Tool {
     /// back), and the ends can be dragged onto another atom, bond or empty space, which changes
     /// its roles. A click on an arrow selects it.
     CurlyArrow(crate::molecule::CurlyKind),
+    /// Turn a structure in space, as ChemDraw's 3D rotation tool does: drag to turn the
+    /// selection, or with nothing selected the structure the drag starts on (from empty canvas,
+    /// the whole drawing), about its centroid like a trackball — sideways about the screen's
+    /// vertical axis, up and down about its horizontal one. The drawing is the turned
+    /// structure's projection onto the page; each atom keeps its depth
+    /// ([`Atom::z`](crate::molecule::Atom::z)), written to CDX and CDXML as `xyz` so ChemDraw
+    /// can turn it on. Escape during the drag puts it back; each drag is one undo step. Wedges
+    /// and hashes are left as they are. Clicks and keys are the Select tool's.
+    Rotate3D,
 }
 
 impl std::fmt::Display for Tool {
@@ -194,6 +207,7 @@ impl std::fmt::Display for Tool {
             Tool::Text => write!(f, "Text"),
             Tool::CurlyArrow(crate::molecule::CurlyKind::Pair) => write!(f, "Curly Arrow"),
             Tool::CurlyArrow(crate::molecule::CurlyKind::Single) => write!(f, "Fish-hook Arrow"),
+            Tool::Rotate3D => write!(f, "3D Rotate"),
         }
     }
 }
@@ -912,7 +926,7 @@ impl ChemStructEditor {
         let atoms = ids.iter().map(|&id| {
             let a = self.molecule.atom_by_id(id).unwrap();
             let shadow = shadows.get(&id).copied();
-            ClipAtom { element: a.element.clone(), pos: a.pos, charge: a.charge, group_h: a.group_h, color: a.color, shadow }
+            ClipAtom { element: a.element.clone(), pos: a.pos, z: a.z, charge: a.charge, group_h: a.group_h, color: a.color, shadow }
         }).collect();
         let bonds = self.molecule.bonds.iter().filter_map(|b| {
             Some(ClipBond {
@@ -1000,6 +1014,7 @@ impl ChemStructEditor {
                 [a.pos[0] + OFFSET[0], a.pos[1] + OFFSET[1]], a.charge);
             if let Some(atom) = self.molecule.atom_by_id_mut(id) {
                 atom.group_h = a.group_h;
+                atom.z = a.z;
                 atom.color = a.color;
                 atom.shadow = a.shadow;
             }
@@ -1086,6 +1101,7 @@ impl ChemStructEditor {
             let id = self.molecule.add_atom(a.element.clone(), pos, a.charge);
             if let Some(atom) = self.molecule.atom_by_id_mut(id) {
                 atom.group_h = a.group_h;
+                atom.z = a.z;
                 atom.color = a.color;
                 atom.shadow = a.shadow;
             }
@@ -1296,6 +1312,8 @@ impl ChemStructEditor {
         for (id, pos) in job.latest() {
             if let Some(atom) = self.molecule.atom_by_id_mut(id) {
                 atom.pos = pos;
+                // Laid out flat anew: a depth from a 3D turn no longer fits it.
+                atom.z = None;
             }
         }
         if done {
@@ -1392,6 +1410,35 @@ impl ChemStructEditor {
         self.push_undo();
         let pivot = interact::selection_centroid(self);
         interact::rotate_selection(self, pivot, degrees.to_radians());
+        true
+    }
+
+    /// Turn the selected atoms in space by `rotation` about their centroid (in x, y and z), as
+    /// one undo step: what the 3D rotation tool ([`Tool::Rotate3D`]) does with a drag (the
+    /// hydrogens folded into a selected atom's label turn with it). With nothing selected the
+    /// whole drawing turns. Each atom's [`pos`](crate::molecule::Atom::pos)
+    /// becomes its projection onto the page and its [`z`](crate::molecule::Atom::z) its depth;
+    /// an atom without a depth starts from the one
+    /// [`Molecule::depths`](crate::molecule::Molecule::depths) gives it (0 in a flat structure).
+    /// Page objects stay where they are, and wedges and hashes as they are.
+    ///
+    /// Build `rotation` with [`depth::axis_angle`](crate::molecule::depth::axis_angle) (x right,
+    /// y down, z into the page). Returns false, changing nothing, when fewer than two atoms
+    /// would turn or `rotation` is not a finite matrix.
+    pub fn rotate_selection_3d(&mut self, rotation: crate::molecule::depth::Rotation3) -> bool {
+        if !rotation.iter().flatten().all(|v| v.is_finite()) {
+            return false;
+        }
+        let ids = tools::rotate3d::atoms_to_turn(self, tools::Hit::Empty);
+        let points = self.molecule.points_3d(&ids);
+        if points.len() < 2 {
+            return false;
+        }
+        let Some(center) = crate::molecule::depth::centroid(&points) else { return false };
+        // A running cleanup would write its flat layout over the turn.
+        self.cancel_cleanup();
+        self.push_undo();
+        self.molecule.place_turned(&points, center, &rotation);
         true
     }
 
@@ -2536,12 +2583,13 @@ impl ChemStructEditor {
             }
         }
 
-        // Ctrl+1/2/3: switch tool. Handled here, above the tool dispatch, which takes no
+        // Ctrl+1/2/3/4: switch tool. Handled here, above the tool dispatch, which takes no
         // Ctrl-modified key but the selection shortcuts.
         for (key, tool) in [
             (egui::Key::Num1, Tool::Select),
             (egui::Key::Num2, Tool::Bond),
             (egui::Key::Num3, Tool::Eraser),
+            (egui::Key::Num4, Tool::Rotate3D),
         ] {
             if ui.input(|i| chord_pressed(i, key, |m| m.ctrl)) {
                 self.set_tool(tool);

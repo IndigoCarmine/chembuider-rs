@@ -109,13 +109,13 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |
 | `Ctrl`+`C` / `Ctrl`+`V` | copy / paste (Windows) |
 | `Ctrl`+`0` | fit the whole structure to the view |
-| `Ctrl`+`1` / `2` / `3` | switch to the Select / Bond / Eraser tool |
+| `Ctrl`+`1` / `2` / `3` / `4` | switch to the Select / Bond / Eraser / 3D rotate tool |
 
 While a text field has focus (the label editor or a toolbar field), the canvas ignores the
 tools' keys, mouse gestures, and middle-button pan, as well as `Ctrl`+`C` / `Ctrl`+`V` and
-`Ctrl`+`0`; undo/redo, `Ctrl`+`K`, and `Ctrl`+`1`/`2`/`3` still act on the canvas. While a
+`Ctrl`+`0`; undo/redo, `Ctrl`+`K`, and `Ctrl`+`1`–`4` still act on the canvas. While a
 clean-up runs, the tools' keys and mouse gestures and the middle-button pan are off;
-`Ctrl`+`K` (stop), `Ctrl`+`0`, zoom, `Ctrl`+`1`/`2`/`3`, and copy/paste still work. An undo
+`Ctrl`+`K` (stop), `Ctrl`+`0`, zoom, `Ctrl`+`1`–`4`, and copy/paste still work. An undo
 cancels the clean-up and restores the structure from before it; a redo or a paste first stops the
 clean-up where it is. See
 [docs/MANUAL.ja.md](docs/MANUAL.ja.md) §2 for the full table.

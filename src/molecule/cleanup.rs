@@ -633,13 +633,15 @@ impl CleanupState {
     }
 
     /// Write the current relaxed positions of the atoms that move back to the molecule (every
-    /// atom for a whole-page cleanup, the selected ones for a selection cleanup).
+    /// atom for a whole-page cleanup, the selected ones for a selection cleanup). They are laid
+    /// out flat anew, so a depth they had ([`Atom::z`](super::Atom::z)) goes.
     /// Used through `CleanupSchedule::apply` by the synchronous `cleanup_2d`; the interactive
     /// path streams positions through `CleanupJob` instead.
     pub fn apply(&self, mol: &mut Molecule) {
         for &id in &self.movable {
             if let Some(atom) = mol.atom_by_id_mut(id) {
                 atom.pos = self.on_page(self.pos[&id]);
+                atom.z = None;
             }
         }
     }
