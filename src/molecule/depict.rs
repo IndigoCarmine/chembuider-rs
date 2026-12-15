@@ -195,6 +195,15 @@ pub(crate) fn atom_label(
         c => rich = rich.superscript(format!("{}-", -c)),
     }
 
+    // The atom's own style covers the whole label, hydrogens, counts and charge included.
+    let style = atom.label_style;
+    if !style.is_plain() {
+        for span in &mut rich.spans {
+            span.style.bold |= style.bold;
+            span.style.italic |= style.italic;
+        }
+    }
+
     // Anchor on the element token; degenerate labels fall back to the first char.
     let token_len = element_token_len(&element_flat);
     let (start, len) = if token_len == 0 { (0, 1) } else { (anchor_start, token_len) };
