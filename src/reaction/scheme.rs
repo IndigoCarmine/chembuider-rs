@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::StyleConfig;
 use crate::molecule::Molecule;
+use crate::render::{DisplayList, RenderOpts};
 use crate::widget::rich_text::{RichText, RichTextStyle};
 use crate::widget::{ChemStructEditor, draw as structure_draw};
 
@@ -808,7 +809,8 @@ pub fn structure_bounds(
     for label in scene.labels.values() {
         grow(label.rect);
     }
-    if let Some(shadow) = structure_draw::shadow_bounds(&scene) {
+    let list = DisplayList::from_scene(&scene, &RenderOpts::default());
+    if let Some(shadow) = crate::render::egui::shadow_bounds(&list) {
         grow(shadow);
     }
     bounds.unwrap_or(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO))
@@ -826,11 +828,8 @@ pub fn draw_structure(
 ) {
     load(mol, style, structure_style, scratch);
     let scene = structure_draw::structure_scene(scratch, painter, origin, false);
-    structure_draw::draw_shadows(scratch, painter, &scene);
-    structure_draw::draw_bonds(scratch, painter, &scene);
-    structure_draw::draw_atom_backgrounds(painter, &scene);
-    structure_draw::draw_shadows_under_labels(scratch, painter, &scene);
-    structure_draw::draw_atom_labels(scratch, painter, origin, &scene.labels);
+    let list = DisplayList::from_scene(&scene, &RenderOpts::default());
+    structure_draw::draw_structures(scratch, painter, origin, &list);
 }
 
 /// Measure one arrow label: nothing, laid-out text, or a structure (whose screen bounds are

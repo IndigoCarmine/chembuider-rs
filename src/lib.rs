@@ -27,7 +27,6 @@ pub mod label_chain;
 pub mod molecule;
 pub mod naming;
 pub mod reaction;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod render;
 pub mod widget;
 

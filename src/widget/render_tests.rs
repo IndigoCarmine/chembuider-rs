@@ -325,6 +325,79 @@ fn drop_shadow_is_pinned() {
     assert_fingerprint("drop_shadow", &shadowed_fingerprint(), DROP_SHADOW);
 }
 
+/// A concave ring fill (a U-shaped macrocycle) is filled where the ring is, its notch left
+/// open: egui fills a path as a fan, right for convex rings only, so it is meshed instead.
+#[test]
+fn a_concave_ring_fill_leaves_its_notch_open() {
+    let ctx = egui::Context::default();
+    let mut editor = ChemStructEditor::default();
+    let m = &mut editor.molecule;
+    let corners = [
+        [0.0, 0.0],
+        [1.5, 0.0],
+        [1.5, 3.0],
+        [3.0, 3.0],
+        [3.0, 0.0],
+        [4.5, 0.0],
+        [4.5, 4.5],
+        [0.0, 4.5],
+    ];
+    let ring: Vec<u32> = corners
+        .iter()
+        .map(|&p| m.add_atom("C".to_string(), p, 0))
+        .collect();
+    for (i, &a) in ring.iter().enumerate() {
+        m.add_bond(a, ring[(i + 1) % ring.len()], BondOrder::Single);
+    }
+    let rgba = [0, 120, 200, 160];
+    m.set_ring_fill(ring, rgba);
+    let raw = egui::RawInput {
+        screen_rect: Some(CANVAS),
+        ..Default::default()
+    };
+    let output = crate::testkit::run_ui(&ctx, raw, |ui| {
+        editor.ui(ui);
+    });
+    let fill = egui::Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+    let meshes: Vec<&egui::Mesh> = output
+        .shapes
+        .iter()
+        .filter_map(|c| match &c.shape {
+            egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == fill) => {
+                Some(&**mesh)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(meshes.len(), 1, "the ring fill, meshed");
+    assert!(
+        !output
+            .shapes
+            .iter()
+            .any(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == fill)),
+        "and not filled as a path (its hull)"
+    );
+    let covered = |p: [f32; 2]| {
+        let p = editor.mol_to_screen(p, CANVAS.center());
+        let mesh = meshes[0];
+        mesh.indices.as_chunks::<3>().0.iter().any(|t| {
+            let [a, b, c] = [0, 1, 2].map(|k| mesh.vertices[t[k] as usize].pos);
+            let side = |u: egui::Pos2, v: egui::Pos2| (v - u).x * (p - u).y - (v - u).y * (p - u).x;
+            let s = [side(a, b), side(b, c), side(c, a)];
+            s.iter().all(|&x| x >= 0.0) || s.iter().all(|&x| x <= 0.0)
+        })
+    };
+    for arm in [[0.75, 1.0], [3.75, 1.0], [2.25, 4.0], [0.2, 4.3]] {
+        assert!(covered(arm), "{arm:?} is inside the ring");
+    }
+    for notch in [[2.25, 0.2], [2.25, 1.5], [1.6, 2.9], [2.9, 2.9]] {
+        assert!(
+            !covered(notch),
+            "{notch:?} is in the notch, outside the ring"
+        );
+    }
+}
+
 /// The fingerprint must not depend on anything carried between contexts (font atlas state,
 /// ids, hashing order): building the same scenes again in fresh contexts gives the same text.
 #[test]
