@@ -1,6 +1,6 @@
 //! Render a `Molecule` to a bitmap (Windows DIB) / PNG / EMF for the clipboard, like ChemDraw's
 //! image flavor. The raster path draws to an SVG, rasterized with resvg; the EMF path draws GDI
-//! records. Windows-only (depends on resvg).
+//! and EMF+ records. Windows-only (depends on resvg).
 //!
 //! Both paths build their geometry from [`crate::widget::scene`] — the exact same backend-neutral
 //! primitive list the on-screen editor draws — so the copied/exported picture matches the canvas:
@@ -164,8 +164,9 @@ pub fn molecule_to_emf(mol: &Molecule) -> Option<isize> {
 /// by [`crate::render::emf::to_emf`]. Everything is drawn as the canvas draws it: bond strokes
 /// at their own widths with flat ends, ring fills and stereo wedges, all cut away under each
 /// label (in the shapes themselves), every glyph at egui's layout position as the filled outline
-/// of the font the raster path uses, and the blurred shadows as one bitmap under the structures
-/// (the picture then being an EMF+ dual metafile). Translucent colours are blended over white.
+/// of the font the raster path uses, and the blurred shadows as one bitmap under the structures.
+/// The picture is an EMF+ dual metafile: EMF+ players (Office's) draw it with true alpha, GDI's
+/// (and the Windows metafile it converts to) with translucent colours blended over white.
 pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isize> {
     if mol.is_blank() {
         return None;
@@ -1290,6 +1291,218 @@ mod tests {
             if shadowed {
                 let (e, r) = (grey(0), grey(1));
                 assert!(e > 2000.0 && (e / r - 1.0).abs() < 0.15, "{e} grey pixels in the metafile, {r} in the raster");
+            }
+        }
+    }
+
+    /// The bounds sample (its ring fill translucent green) casting the default shadow, which
+    /// shows through the ring fill.
+    fn translucent_ring_over_its_shadow() -> Molecule {
+        let mut mol = bounds_sample();
+        shadow_all(&mut mol, crate::molecule::Shadow::default());
+        mol
+    }
+
+    /// Page objects drawn over one another, in this order: a large red text, an arrow across
+    /// it, and a large translucent blue text over the arrow's head.
+    fn overlapping_objects() -> Molecule {
+        use crate::molecule::{ArrowKind, PageObject};
+        let mut mol = Molecule::default();
+        let colour = |mol: &mut Molecule, id: u32, rgba: [u8; 4]| {
+            if let Some(PageObject::Text(t)) = mol.object_by_id_mut(id) {
+                t.color = Some(rgba);
+            }
+        };
+        let red = mol.add_text([0.0, 0.0], "{@,30:WWW}");
+        colour(&mut mol, red, [220, 0, 0, 255]);
+        mol.add_arrow([-0.3, -0.35], [5.2, -0.35], ArrowKind::Reaction);
+        let blue = mol.add_text([4.4, 0.0], "{@,30:MM}");
+        colour(&mut mol, blue, [0, 0, 255, 110]);
+        mol
+    }
+
+    /// `mol` with `recolour` applied to every translucent colour (ring fills, bonds, labels,
+    /// texts).
+    fn with_translucent(mol: &Molecule, recolour: impl Fn(&mut [u8; 4])) -> Molecule {
+        let each = |c: &mut [u8; 4]| {
+            if c[3] < 255 {
+                recolour(c)
+            }
+        };
+        let mut mol = mol.clone();
+        mol.ring_fills.iter_mut().for_each(|f| each(&mut f.color));
+        mol.bonds
+            .iter_mut()
+            .filter_map(|b| b.color.as_mut())
+            .for_each(each);
+        mol.atoms
+            .iter_mut()
+            .filter_map(|a| a.color.as_mut())
+            .for_each(each);
+        for object in &mut mol.objects {
+            if let crate::molecule::PageObject::Text(t) = object
+                && let Some(c) = t.color.as_mut()
+            {
+                each(c)
+            }
+        }
+        mol
+    }
+
+    /// GDI+ (as Office's player does) draws the metafile's EMF+ records, every item with its
+    /// colour's own alpha and in the list's order: what is under a translucent colour shows
+    /// through it (a shadow under a ring fill, an arrow under a text) and a later page object
+    /// covers an earlier one (an arrow a text), as in the raster picture. GDI draws its GDI
+    /// records: the same, but for the translucent colours, which are laid over white and cover
+    /// what is under them. Writes the playbacks to `target/emf_compare` for a look.
+    #[test]
+    fn emf_plus_plays_back_translucency_and_stacking_as_the_raster_picture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("emf_compare");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, mol) in [
+            ("ring_over_shadow", translucent_ring_over_its_shadow()),
+            ("overlapping_objects", overlapping_objects()),
+        ] {
+            let white = Some(resvg::tiny_skia::Color::WHITE);
+            let render =
+                |mol: &Molecule| render_pixmap(mol, &StyleConfig::default(), white).unwrap();
+            let raster = render(&mol);
+            // Translucent colours laid over white (and so the shadows they cast deeper, which
+            // the metafile's are not: this picture is GDI's only where they are).
+            let over_white = |c: &mut [u8; 4]| {
+                let a = c[3] as f32 / 255.0;
+                for v in &mut c[..3] {
+                    *v = (*v as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                }
+                c[3] = 255;
+            };
+            let flat = render(&with_translucent(&mol, over_white));
+            // Where they are: the pictures without shadows with them over white and without them.
+            let mut bare = mol.clone();
+            bare.atoms.iter_mut().for_each(|a| a.shadow = None);
+            let (with, without) = (
+                render(&with_translucent(&bare, over_white)),
+                render(&with_translucent(&bare, |c| c[3] = 0)),
+            );
+
+            let ([left, top], [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
+            let plus = play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w as i32, h as i32);
+            for (player, pixels) in [("gdi", &gdi), ("gdiplus", &plus)] {
+                let mut p = resvg::tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+                for (px, src) in p
+                    .data_mut()
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(pixels.as_chunks::<4>().0)
+                {
+                    px.copy_from_slice(&[src[2], src[1], src[0], 255]);
+                }
+                p.save_png(dir.join(format!("{name}_{player}.png")))
+                    .unwrap();
+            }
+
+            // RGB of a player's pixel and of a raster picture's at the same place (white off it).
+            let played = |pixels: &[u8], x: usize, y: usize| -> [i32; 3] {
+                let p = &pixels[(y * w + x) * 4..];
+                [p[2] as i32, p[1] as i32, p[0] as i32]
+            };
+            let drawn = |raster: &resvg::tiny_skia::Pixmap, x: usize, y: usize| -> [i32; 3] {
+                let (rx, ry) = (x as i32 + left, y as i32 + top);
+                raster
+                    .pixel(rx as u32, ry as u32)
+                    .filter(|_| rx >= 0 && ry >= 0)
+                    .map_or([255; 3], |p| {
+                        [p.red() as i32, p.green() as i32, p.blue() as i32]
+                    })
+            };
+            let differ =
+                |a: [i32; 3], b: [i32; 3], by: i32| (0..3).any(|i| (a[i] - b[i]).abs() > by);
+            let gdis = |x: usize, y: usize| {
+                if differ(drawn(&with, x, y), drawn(&without, x, y), 6) {
+                    drawn(&flat, x, y)
+                } else {
+                    drawn(&raster, x, y)
+                }
+            };
+            let pluses = |x: usize, y: usize| drawn(&raster, x, y);
+            // The pixels inside a patch of one colour (not white) of both pictures: away from
+            // edges, which anti-aliasing (the raster's, GDI+'s; GDI has none) draws apart.
+            let inside: Vec<(usize, usize)> = (1..h - 1)
+                .flat_map(|y| (1..w - 1).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    pluses(x, y) != [255; 3]
+                        && (-1..=1).all(|j: i32| {
+                            (-1..=1).all(|i: i32| {
+                                let (xx, yy) = ((x as i32 + i) as usize, (y as i32 + j) as usize);
+                                !differ(pluses(xx, yy), pluses(x, y), 6)
+                                    && !differ(gdis(xx, yy), gdis(x, y), 6)
+                            })
+                        })
+                })
+                .collect();
+            // Where translucency shows: the two pictures differ.
+            let see_through: Vec<(usize, usize)> = inside
+                .iter()
+                .copied()
+                .filter(|&(x, y)| differ(pluses(x, y), gdis(x, y), 30))
+                .collect();
+            assert!(
+                inside.len() > 2000 && see_through.len() > 150,
+                "{name}: {} pixels inside, {} see-through",
+                inside.len(),
+                see_through.len()
+            );
+            // The share of `at` where the player draws the expected colour.
+            let agree = |pixels: &[u8],
+                         expected: &dyn Fn(usize, usize) -> [i32; 3],
+                         at: &[(usize, usize)]| {
+                at.iter()
+                    .filter(|&&(x, y)| !differ(played(pixels, x, y), expected(x, y), 12))
+                    .count() as f32
+                    / at.len() as f32
+            };
+            let numbers = [
+                agree(&plus, &pluses, &inside),
+                agree(&plus, &pluses, &see_through),
+                agree(&gdi, &gdis, &inside),
+                agree(&gdi, &gdis, &see_through),
+            ];
+            eprintln!(
+                "{name}: {} inside, {} see-through; GDI+ and GDI agree: {numbers:?}",
+                inside.len(),
+                see_through.len()
+            );
+            let [plus_all, plus_through, gdi_all, gdi_through] = numbers;
+            assert!(
+                plus_all > 0.97 && plus_through > 0.95,
+                "{name}: GDI+ agrees with the raster picture at {plus_all} inside, {plus_through} see-through"
+            );
+            assert!(
+                gdi_all > 0.97 && gdi_through > 0.95,
+                "{name}: GDI agrees with the picture over white at {gdi_all} inside, {gdi_through} see-through"
+            );
+
+            // What is black (the arrow, the bonds, the black labels) is black in the same places:
+            // nothing drawn before it covers it.
+            let black = |c: [i32; 3]| c.iter().all(|&v| v < 128);
+            for (player, pixels, expected) in [
+                ("GDI+", &plus, &pluses as &dyn Fn(usize, usize) -> [i32; 3]),
+                ("GDI", &gdi, &gdis),
+            ] {
+                let from_player = dark_grid(w, h, |x, y| black(played(pixels, x, y)));
+                let from_raster = dark_grid(w, h, |x, y| black(expected(x, y)));
+                let (a, b) = (
+                    covered(&from_player, &from_raster, 1),
+                    covered(&from_raster, &from_player, 1),
+                );
+                eprintln!("{name}: {player}'s black {a} in the raster's, {b} the other way");
+                assert!(
+                    a > 0.97 && b > 0.97,
+                    "{name}: {a} of {player}'s black is the raster's, {b} the other way"
+                );
             }
         }
     }
