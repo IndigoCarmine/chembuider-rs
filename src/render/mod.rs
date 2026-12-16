@@ -8,3 +8,6 @@ pub mod display;
 pub mod svg;
 
 pub use display::{Cap, DisplayList, Item, Layer, Prim, RenderOpts, Shadow, Tag};
+
+#[cfg(windows)]
+pub mod emf;
