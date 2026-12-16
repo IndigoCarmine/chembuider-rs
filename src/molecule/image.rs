@@ -2117,4 +2117,159 @@ mod tests {
             }
         }
     }
+
+    // ─── The metafile's records, pinned ───
+
+    const EMR_HEADER: u32 = 1;
+    const EMR_CREATEBRUSHINDIRECT: u32 = 39;
+    const EMR_EXTCREATEPEN: u32 = 95;
+    const EMR_DELETEOBJECT: u32 = 40;
+
+    /// FNV-1a of `bytes`, carried on from `hash`.
+    fn fnv(hash: u64, bytes: &[u8]) -> u64 {
+        bytes
+            .iter()
+            .fold(hash, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+    }
+
+    const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+    /// What pins a metafile, record by record (frees it): how many records of each type, a hash
+    /// of every record's type, coordinates and parameters, and a hash of its bitmaps' pixels.
+    ///
+    /// Left out, as they belong to the machine rather than to the picture: the header beyond its
+    /// bounds (its frame and device size are the reference display's) and the display's DPI in
+    /// the EMF+ header. The pixels are the GDI bitmap's bits and the EMF+ image objects (the
+    /// shadow's PNG); everything else of those records (where the bitmap goes, its size, the
+    /// raster operation) is in the first hash.
+    ///
+    /// Labels come out of a `HashMap`, so the order their glyphs are drawn in varies from run to
+    /// run: the records are hashed in drawing units (each starting where a brush or a pen is
+    /// made, or after one is deleted), and within a run of glyph outlines (units with a path)
+    /// the units' order is not; nor is the order of the holes the labels cut in a polygon.
+    fn emf_fingerprint(hemf: isize) -> (Vec<(u32, usize)>, u64, u64) {
+        let (records, bounds) = emf_records(hemf);
+        let mut histogram = std::collections::BTreeMap::<u32, usize>::new();
+        let mut units: Vec<(u64, bool)> = Vec::new();
+        let mut pixels = FNV_START;
+        // Whether the last unit is done with (its brush or pen deleted).
+        let mut closed = true;
+        for (kind, data) in &records {
+            *histogram.entry(*kind).or_default() += 1;
+            let mut shape: Vec<u8> = data.clone();
+            match *kind {
+                EMR_HEADER => shape.clear(),
+                EMR_STRETCHDIBITS => {
+                    // offBitsSrc and cbBitsSrc, counted from the record's start (8 bytes before
+                    // `data`).
+                    let d = ints(data);
+                    let (at, n) = (d[12] as usize - 8, d[13] as usize);
+                    pixels = fnv(pixels, &data[at..at + n]);
+                    shape.truncate(at);
+                }
+                EMR_GDICOMMENT if data.get(4..8) == Some(b"EMF+") => {
+                    match u16::from_le_bytes([data[8], data[9]]) {
+                        // EmfPlusObject: the image.
+                        0x4008 => {
+                            pixels = fnv(pixels, data);
+                            shape.clear();
+                        }
+                        // EmfPlusHeader: the reference display's DPI.
+                        0x4001 => shape[28..36].fill(0),
+                        _ => {}
+                    }
+                }
+                // The holes the labels cut, in the labels' order: sorted.
+                EMR_POLYPOLYGON16 => {
+                    let d = ints(data);
+                    let counts: Vec<usize> = d[6..6 + d[4] as usize]
+                        .iter()
+                        .map(|&n| n as usize)
+                        .collect();
+                    let mut at = 4 * (6 + counts.len());
+                    let mut polygons: Vec<&[u8]> = counts
+                        .iter()
+                        .map(|n| {
+                            at += 4 * n;
+                            &data[at - 4 * n..at]
+                        })
+                        .collect();
+                    polygons[1..].sort_unstable();
+                    shape.truncate(24);
+                    for polygon in polygons {
+                        shape.extend((polygon.len() as u32).to_le_bytes());
+                        shape.extend(polygon);
+                    }
+                }
+                _ => {}
+            }
+            if closed || [EMR_CREATEBRUSHINDIRECT, EMR_EXTCREATEPEN].contains(kind) {
+                units.push((FNV_START, false));
+            }
+            let unit = units.last_mut().unwrap();
+            unit.0 = fnv(fnv(unit.0, &kind.to_le_bytes()), &shape);
+            unit.1 |= *kind == EMR_BEGINPATH;
+            closed = *kind == EMR_DELETEOBJECT;
+        }
+        // Each run of glyph outlines in an order of its own.
+        let mut ordered = Vec::with_capacity(units.len());
+        for run in units.chunk_by(|a, b| a.1 == b.1) {
+            let mut hashes: Vec<u64> = run.iter().map(|u| u.0).collect();
+            if run[0].1 {
+                hashes.sort_unstable();
+            }
+            ordered.extend(hashes);
+        }
+        let shapes = ordered.iter().fold(
+            fnv(FNV_START, &bounds.map(i32::to_le_bytes).concat()),
+            |h, u| fnv(h, &u.to_le_bytes()),
+        );
+        (histogram.into_iter().collect(), shapes, pixels)
+    }
+
+    /// Pins the metafile of the bounds sample (labels O and NH, a double bond, a wedge and a
+    /// translucent ring fill) record by record, so that drawing it from another description of
+    /// the picture cannot change a single record.
+    #[test]
+    fn emf_records_are_pinned() {
+        let print = emf_fingerprint(
+            molecule_to_emf_styled(&bounds_sample(), &StyleConfig::default()).unwrap(),
+        );
+        #[rustfmt::skip]
+        let histogram = vec![
+            (1, 1), (9, 1), (11, 1), (14, 1), (17, 1), (18, 1), (19, 3), (27, 11), (37, 26), (39, 7),
+            (40, 12), (54, 42), (59, 5), (60, 5), (61, 6), (62, 5), (86, 1), (88, 72), (91, 1), (95, 5),
+        ];
+        // No bitmap: nothing casts a shadow.
+        assert_eq!(
+            print,
+            (histogram, 6110681238554277498, FNV_START),
+            "{print:?}"
+        );
+    }
+
+    /// Pins the metafile of a shadowed structure record by record, the shadow's pixels (the GDI
+    /// bitmap and the EMF+ PNG, which resvg draws the same way every time) included.
+    #[test]
+    fn emf_records_of_a_shadow_are_pinned() {
+        let mut mol = benzylidene_barbiturate();
+        shadow_all(&mut mol, crate::molecule::Shadow::default());
+        let print = emf_fingerprint(molecule_to_emf_styled(&mol, &StyleConfig::default()).unwrap());
+        assert_eq!(
+            print,
+            emf_fingerprint(molecule_to_emf_styled(&mol, &StyleConfig::default()).unwrap()),
+            "the same metafile twice"
+        );
+        #[rustfmt::skip]
+        let histogram = vec![
+            (1, 1), (9, 2), (11, 2), (14, 1), (17, 2), (18, 2), (19, 4), (21, 1), (27, 32), (33, 1),
+            (34, 1), (37, 64), (39, 9), (40, 31), (54, 62), (59, 7), (60, 7), (61, 10), (62, 7),
+            (70, 4), (81, 1), (88, 116), (91, 2), (95, 22),
+        ];
+        assert_eq!(
+            print,
+            (histogram, 10955093495834209073, 9155298090760447840),
+            "{print:?}"
+        );
+    }
 }
