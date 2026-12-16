@@ -6,10 +6,9 @@
 //! are those of the same SVG text laid out by usvg with the same fonts, and the shadows are the
 //! SVG's blur filters rasterized by resvg, so the metafile shows what the raster picture shows.
 //!
-//! The order is the list's but for the page objects' text, which comes after every object's
-//! lines and shapes. Translucent colours are blended over white.
+//! The order is the list's. Translucent colours are blended over white.
 
-use super::display::{DisplayList, Item, Layer, Prim};
+use super::display::{DisplayList, Item, Prim};
 use super::svg::{
     MARGIN_PX, SvgFont, egui_font, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open,
 };
@@ -37,14 +36,43 @@ pub(crate) struct Outline {
 
 /// The outlines of the glyphs `push` writes (as [`push_glyphs_svg`] does): the very shapes the
 /// raster path fills, since the same SVG text is laid out by the same code with the same fonts.
+#[cfg(test)]
 pub(crate) fn glyph_outlines(bounds: Rect, push: impl FnOnce(&mut String)) -> Vec<Outline> {
+    let mut svg = svg_open(bounds);
+    let empty = svg.len();
+    push(&mut svg);
+    if svg.len() == empty {
+        return Vec::new();
+    }
+    svg.push_str("</g></svg>");
+    parse_outlines(&svg, 1).pop().unwrap_or_default()
+}
+
+/// The id of the SVG group that holds the glyphs of item `i` (see [`outlines_of`]).
+const ITEM_GROUP: &str = "item";
+
+/// The glyph outlines of the SVG `svg`, into `slots` lists: those inside a group with the id
+/// [`ITEM_GROUP`] and a number go to that number's list, the others to the first.
+fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
     use resvg::usvg;
-    fn collect(group: &usvg::Group, text: Option<usvg::Transform>, out: &mut Vec<Outline>) {
+    fn collect(
+        group: &usvg::Group,
+        text: Option<usvg::Transform>,
+        slot: usize,
+        out: &mut [Vec<Outline>],
+    ) {
         for node in group.children() {
             match node {
-                usvg::Node::Group(g) => collect(g, text, out),
+                usvg::Node::Group(g) => {
+                    let slot = g
+                        .id()
+                        .strip_prefix(ITEM_GROUP)
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(slot);
+                    collect(g, text, slot, out)
+                }
                 // A text's outlines are in the text's own coordinates.
-                usvg::Node::Text(t) => collect(t.flattened(), Some(t.abs_transform()), out),
+                usvg::Node::Text(t) => collect(t.flattened(), Some(t.abs_transform()), slot, out),
                 usvg::Node::Path(p) => {
                     let Some(fill) = p.fill() else { continue };
                     let usvg::Paint::Color(c) = fill.paint() else {
@@ -92,46 +120,46 @@ pub(crate) fn glyph_outlines(bounds: Rect, push: impl FnOnce(&mut String)) -> Ve
                         }
                     }
                     let alpha = (fill.opacity().get() * 255.0).round() as u8;
-                    out.push(Outline {
-                        segments,
-                        rgba: [c.red, c.green, c.blue, alpha],
-                    });
+                    if let Some(list) = out.get_mut(slot) {
+                        list.push(Outline {
+                            segments,
+                            rgba: [c.red, c.green, c.blue, alpha],
+                        });
+                    }
                 }
                 usvg::Node::Image(_) => {}
             }
         }
     }
 
-    let mut svg = svg_open(bounds);
-    let empty = svg.len();
-    push(&mut svg);
-    if svg.len() == empty {
-        return Vec::new();
-    }
-    svg.push_str("</g></svg>");
     let opt = usvg::Options {
         fontdb: egui_font().0,
         ..Default::default()
     };
-    let mut out = Vec::new();
-    if let Ok(tree) = usvg::Tree::from_str(&svg, &opt) {
-        collect(tree.root(), None, &mut out);
+    let mut out: Vec<Vec<Outline>> = (0..slots).map(|_| Vec::new()).collect();
+    if let Ok(tree) = usvg::Tree::from_str(svg, &opt) {
+        collect(tree.root(), None, 0, &mut out);
     }
     out
 }
 
-/// The outlines of the glyphs of `items`' text (their other items have none), in their order.
-fn outlines_of<'i, 'a: 'i>(
-    bounds: Rect,
-    items: impl Iterator<Item = &'i Item<'a>>,
-) -> Vec<Outline> {
-    glyph_outlines(bounds, |s| {
-        for item in items {
-            if let Prim::Glyphs { galley, origin } = item.prim {
-                push_glyphs_svg(s, origin, galley);
-            }
+/// The glyph outlines of every item of `list`, by item (none for an item that is not text):
+/// one SVG of all the text, each item's in a group of its own, laid out once.
+fn outlines_of(list: &DisplayList, bounds: Rect) -> Vec<Vec<Outline>> {
+    let mut svg = svg_open(bounds);
+    let empty = svg.len();
+    for (i, item) in list.items.iter().enumerate() {
+        if let Prim::Glyphs { galley, origin } = item.prim {
+            svg.push_str(&format!(r#"<g id="{ITEM_GROUP}{i}">"#));
+            push_glyphs_svg(&mut svg, origin, galley);
+            svg.push_str("</g>");
         }
-    })
+    }
+    if svg.len() == empty {
+        return (0..list.items.len()).map(|_| Vec::new()).collect();
+    }
+    svg.push_str("</g></svg>");
+    parse_outlines(&svg, list.items.len())
 }
 
 /// The shadows of `list` alone, blurred, as the raster path draws them: the part of the picture
@@ -365,13 +393,14 @@ pub(crate) fn polygon_area2(points: &[Pos2]) -> f32 {
 /// The shadows come first, under everything: GDI has neither blur nor alpha, so they are one
 /// bitmap, laid over white and ANDed onto the page for GDI (and the Windows metafile it converts
 /// to), and with its alpha in EMF+ records for EMF+ players such as Office's, the picture then
-/// being an EMF+ dual metafile. Then the items that the labels cut ([`Layer::is_cut`]: ring
-/// fills, then bonds' lines at their own widths with flat ends and their wedges), with every
-/// cut taken out of the shapes themselves (Word misplaces a GDI clip region in this metafile's
-/// units); the labels' glyphs, each at egui's layout position as the filled outline of the font
-/// the raster path uses (so sub- and superscripts, named fonts and faux bold come out as
-/// on-screen, whatever fonts the reader has); every page object's lines and shapes; and last
-/// every page object's text. Translucent colours are blended over white.
+/// being an EMF+ dual metafile. Then the items, in the list's order: those that the labels cut
+/// ([`Layer::is_cut`](super::display::Layer::is_cut): ring fills, then bonds' lines at their
+/// own widths with flat ends and their wedges), with every cut taken out of the shapes
+/// themselves (Word misplaces a GDI clip region in this metafile's units); the labels' glyphs,
+/// each at egui's layout position as the filled outline of the font the raster path uses (so
+/// sub- and superscripts, named fonts and faux bold come out as on-screen, whatever fonts the
+/// reader has); and each page object's lines, shapes and text, so that one drawn over another
+/// covers it as in the SVG. Translucent colours are blended over white.
 pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
     #[repr(C)]
     struct Point_ {
@@ -459,8 +488,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
     let ty = |y: f32| unit(y + dy);
 
     // What is not GDI's to draw: the glyph outlines and the shadows' pixels.
-    let label_outlines = outlines_of(bounds, list.items.iter().filter(|i| i.z == Layer::Label));
-    let text_outlines = outlines_of(bounds, list.items.iter().filter(|i| i.z == Layer::Object));
+    let outlines = outlines_of(list, bounds);
     let shadows = shadow_bitmap(list, bounds);
 
     unsafe {
@@ -542,6 +570,13 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         set_up();
         let no_pen = CreatePen(5, 0, WHITE); // PS_NULL
         let old_pen = SelectObject(hdc, no_pen);
+        // The polygon fill mode, set only when it changes (the items take turns at it).
+        let mode = std::cell::Cell::new(0);
+        let fill_mode = |m: i32| {
+            if mode.replace(m) != m {
+                SetPolyFillMode(hdc, m);
+            }
+        };
 
         // A filled polygon in `color`, without an outline and without what of it is in `cuts`:
         // those parts are second outlines, which the alternate fill mode leaves empty.
@@ -568,7 +603,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
                     .chain(holes.iter().map(Vec::len))
                     .map(|n| n as i32)
                     .collect();
-                SetPolyFillMode(hdc, 1); // ALTERNATE
+                fill_mode(1); // ALTERNATE
                 PolyPolygon(hdc, pts.as_ptr(), counts.as_ptr(), counts.len() as i32);
             }
             SelectObject(hdc, old);
@@ -622,7 +657,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
                 x: unit(p[0]),
                 y: unit(p[1]),
             };
-            SetPolyFillMode(hdc, 2); // WINDING, how font outlines are filled
+            fill_mode(2); // WINDING, how font outlines are filled
             for outline in outlines.iter().filter(|o| o.rgba[3] > 0) {
                 let brush = CreateSolidBrush(over_white(outline.rgba));
                 let old = SelectObject(hdc, brush);
@@ -653,20 +688,16 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             }
         };
 
-        // Ring fills (backmost), then bonds' lines and wedges, cut away under each label (rather
-        // than covered with white), so the background stays transparent there.
-        for item in list.items.iter().filter(|i| i.z.is_cut()) {
-            shape(item, &list.cuts);
+        // The items in the list's order: ring fills (backmost), then bonds' lines and wedges, cut
+        // away under each label (rather than covered with white), so the background stays
+        // transparent there; the labels; and each page object's lines, shapes and text.
+        for (item, outlines) in list.items.iter().zip(&outlines) {
+            match item.prim {
+                Prim::Glyphs { .. } => fill_outlines(outlines),
+                _ if item.z.is_cut() => shape(item, &list.cuts),
+                _ => shape(item, &[]),
+            }
         }
-
-        // Labels.
-        fill_outlines(&label_outlines);
-
-        // Page objects: arrow shafts and heads, then all of their text.
-        for item in list.items.iter().filter(|i| i.z == Layer::Object) {
-            shape(item, &[]);
-        }
-        fill_outlines(&text_outlines);
 
         SelectObject(hdc, old_pen);
         DeleteObject(no_pen);
