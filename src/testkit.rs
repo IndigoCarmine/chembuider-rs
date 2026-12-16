@@ -539,6 +539,23 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
                 fp_stroke(t.underline),
             )
         }
+        // An image (a drop shadow's texture): where, which part of it and in what tint. Its
+        // pixels are not here (see `run_ui_with_images`).
+        Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+            let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |r, v| {
+                r.union(egui::Rect::from_min_max(v.uv, v.uv))
+            });
+            format!(
+                "image rect={} uv={} tint={} vertices={} indices={}",
+                fp_rect(m.calc_bounds()),
+                fp_rect(uv),
+                m.vertices
+                    .first()
+                    .map_or_else(|| "none".to_string(), |v| fp_color(v.color)),
+                m.vertices.len(),
+                m.indices.len(),
+            )
+        }
         Shape::Mesh(m) => format!("mesh vertices={} indices={}", m.vertices.len(), m.indices.len()),
         Shape::QuadraticBezier(b) => {
             let pts: Vec<String> = b.points.iter().map(|q| fp_pos(*q)).collect();
