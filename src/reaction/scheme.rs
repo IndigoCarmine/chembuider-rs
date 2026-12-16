@@ -1415,24 +1415,37 @@ mod tests {
             .unwrap();
         assert!(at < first_bond, "the fill goes under the bonds");
 
-        // Its shadow: the same hexagon moved by the shadow's offset, painted before it.
+        // Its shadow: one texture in the shadow's colour, painted before the fill, moved down
+        // and right by the offset, so it holds the hexagon moved the same way.
+        let tint = crate::render::egui::color32(shadow.color);
         let cast = shapes[..at]
             .iter()
-            .filter_map(path)
-            .find(|p| {
-                let d = p.points[0] - filled.points[0];
-                d.length() > 1.0
-                    && p.points
-                        .iter()
-                        .zip(&filled.points)
-                        .all(|(a, b)| (*a - *b - d).length() < 1e-3)
+            .find_map(|s| match s {
+                egui::Shape::Mesh(m)
+                    if m.texture_id != egui::TextureId::default()
+                        && m.vertices[0].color == tint =>
+                {
+                    Some(m.calc_bounds())
+                }
+                _ => None,
             })
             .expect("the ring fill casts a shadow");
+        let centroid = |points: &[Pos2]| {
+            points.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / points.len() as f32
+        };
+        let d = cast.center().to_vec2() - centroid(&filled.points);
+        assert!(d.x > 1.0 && d.y > 1.0, "moved by the offset: {d:?}");
+        assert!(
+            filled.points.iter().all(|p| cast.expand(1.0).contains(*p + d)),
+            "{cast:?} must hold the hexagon moved by {d:?}"
+        );
         let layout = measure(&scheme, &ReactionStyle::default());
         let item = layout.items[0].rect.translate(Vec2::new(20.0, 20.0));
+        // The texture keeps a couple of empty pixels round the blur; what it casts is the moved
+        // hexagon, and that is measured with the structure.
         assert!(
-            cast.points.iter().all(|p| item.expand(1e-3).contains(*p)),
-            "{item:?} must hold the fill's shadow"
+            filled.points.iter().all(|p| item.expand(1e-3).contains(*p + d)),
+            "{item:?} must hold the fill's shadow, the hexagon moved by {d:?}"
         );
     }
 
