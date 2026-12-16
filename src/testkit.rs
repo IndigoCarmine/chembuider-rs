@@ -47,6 +47,32 @@ pub(crate) fn run_ui(
     output
 }
 
+/// As [`run_ui`], also returning the images the frame uploads whole (a drop shadow's texture),
+/// by texture, but egui's font atlas.
+pub(crate) fn run_ui_with_images(
+    ctx: &egui::Context,
+    raw: egui::RawInput,
+    f: impl FnMut(&mut egui::Ui),
+) -> (
+    egui::FullOutput,
+    std::collections::HashMap<egui::TextureId, std::sync::Arc<egui::ColorImage>>,
+) {
+    let mut output = ctx.run_ui(raw, f);
+    let images = output
+        .textures_delta
+        .set
+        .iter()
+        .filter(|(id, _)| **id != egui::TextureId::default())
+        .filter_map(|(id, deltas)| {
+            let whole = deltas.iter().rev().find(|d| d.pos.is_none())?;
+            let egui::ImageData::Color(image) = &whole.image;
+            Some((*id, image.clone()))
+        })
+        .collect();
+    output.textures_delta.clear();
+    (output, images)
+}
+
 /// As [`run_frame`], but also sets the frame-level modifier state.
 ///
 /// Some handlers read the *frame-level* modifier state rather than the per-event copy —
