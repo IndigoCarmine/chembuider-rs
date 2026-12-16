@@ -4,7 +4,7 @@
 //! | | how |
 //! |---|---|
 //! | cuts | white rects, with the shadows painted again inside each ([`paint_cuts`]) |
-//! | shadows | egui has no blur: layers, each a little wider and as faint ([`paint_shadows`]) |
+//! | shadows | a texture of the blurred alpha, as the export blurs it ([`paint_shadows`], [`shadow`]) |
 //! | polygons | a path when convex, otherwise a mesh of the inside ([`polygon`]) |
 //! | text | the galleys, from egui's font atlas |
 //!
@@ -17,9 +17,10 @@
 //! [`Tag`]: `Some` colour replaces the item's own for its lines and polygons. Text keeps its
 //! spans' colours.
 
+pub(crate) mod shadow;
+
 use super::display::{Cap, DisplayList, Item, Layer, Prim, Shadow, Tag};
-use ::egui::epaint::{PathShape, PathStroke};
-use ::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, Vec2};
+use ::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId};
 
 /// Paint all of `list`: the shadows, then its items layer by layer, the label cuts (as white
 /// rects) between the bonds and the labels.
@@ -74,137 +75,56 @@ pub fn paint_cuts(painter: &Painter, list: &DisplayList) {
     for cut in &list.cuts {
         painter.rect_filled(*cut, 0.0, Color32::WHITE);
     }
-    if list.shadows.is_empty() {
+    if list.shadows.is_empty() || list.cuts.is_empty() {
         return;
     }
-    for cut in &list.cuts {
-        paint_shadows(&painter.with_clip_rect(*cut), list);
-    }
-}
-
-/// How many layers past the sharp one a blurred shadow is painted in (egui has no blur): each a
-/// little wider and as faint, so the stack fades out over the blur radius. A blur under a pixel
-/// is painted as one sharp layer.
-const SHADOW_LAYERS: usize = 4;
-
-/// The layers of `shadow` to paint: how far each spreads past the shape (pixels) and its colour.
-fn shadow_layers(shadow: &Shadow) -> Vec<(f32, Color32)> {
-    let color = color32(shadow.rgba);
-    if shadow.blur < 1.0 {
-        return vec![(0.0, color)];
-    }
-    let n = SHADOW_LAYERS + 1;
-    (0..n)
-        .map(|k| {
-            let spread = shadow.blur * k as f32 / SHADOW_LAYERS as f32;
-            (spread, color.gamma_multiply(1.0 / n as f32))
+    // The textures the shadows were painted with (cached: nothing is drawn again).
+    let shadows: Vec<(&Shadow, TextureId, Rect)> = list
+        .shadows
+        .iter()
+        .filter(|s| s.rgba[3] > 0)
+        .filter_map(|s| {
+            let (id, rect) = shadow::texture(painter, list, s)?;
+            Some((s, id, rect.translate(s.offset)))
         })
-        .collect()
+        .collect();
+    for cut in &list.cuts {
+        let clipped = painter.with_clip_rect(*cut);
+        for (s, id, rect) in &shadows {
+            if rect.intersects(clipped.clip_rect()) {
+                paint_shadow_texture(&clipped, s, *id, *rect);
+            }
+        }
+    }
 }
 
-/// The drop shadows of `list`, under everything else: what casts each ([`DisplayList::casting`])
-/// moved by its offset, in its colour, blurred by layering. What is
-/// transparent casts none, and a translucent thing a fainter one. Each item casts its own, so
-/// where two overlap the shadow is darker (an SVG shadow is one shape). A shadow wholly outside
-/// the painter's clip rect is skipped.
+/// The drop shadows of `list`, under everything else, as the exported pictures draw them: the
+/// alpha of what casts each ([`DisplayList::casting`]) as one shape, blurred, moved by its
+/// offset and in its colour ([`shadow`]): what is transparent casts none, a translucent thing a
+/// fainter one, and where two things overlap the shadow is no darker. Each is a texture, kept
+/// from frame to frame while its structure only pans. A shadow wholly outside the painter's
+/// clip rect is skipped.
 pub fn paint_shadows(painter: &Painter, list: &DisplayList) {
-    for shadow in &list.shadows {
-        if !shadow_extent(list, shadow).intersects(painter.clip_rect()) {
+    for s in &list.shadows {
+        if s.rgba[3] == 0 || !shadow_extent(list, s).intersects(painter.clip_rect()) {
             continue;
         }
-        let d = shadow.offset;
-        for (spread, color) in shadow_layers(shadow) {
-            for item in list.casting(shadow) {
-                paint_cast(painter, item, d, spread, color);
-            }
+        if let Some((id, rect)) = shadow::texture(painter, list, s) {
+            paint_shadow_texture(painter, s, id, rect.translate(s.offset));
         }
     }
 }
 
-/// One layer of the shadow `item` casts: moved by `d`, grown by `spread`, in `color` scaled by
-/// the item's own opacity.
-fn paint_cast(painter: &Painter, item: &Item, d: Vec2, spread: f32, color: Color32) {
-    let opacity = |a: u8| a as f32 / 255.0;
-    match item.prim {
-        Prim::Polygon { points, rgba } => {
-            let color = color.gamma_multiply(opacity(rgba[3]));
-            if color.a() == 0 {
-                return;
-            }
-            let moved: Vec<Pos2> = points.iter().map(|p| *p + d).collect();
-            let stroke = if spread > 0.0 {
-                PathStroke::new(2.0 * spread, color)
-            } else {
-                PathStroke::NONE
-            };
-            if is_convex(points) {
-                painter.add(PathShape {
-                    points: moved,
-                    closed: true,
-                    fill: color,
-                    stroke,
-                });
-            } else {
-                painter.add(fill_mesh(&moved, color));
-                if spread > 0.0 {
-                    painter.add(PathShape {
-                        points: moved,
-                        closed: true,
-                        fill: Color32::TRANSPARENT,
-                        stroke,
-                    });
-                }
-            }
-        }
-        Prim::Line {
-            a, b, width, rgba, ..
-        } => {
-            let color = color.gamma_multiply(opacity(rgba[3]));
-            if color.a() == 0 {
-                return;
-            }
-            painter.line_segment([a + d, b + d], Stroke::new(width + 2.0 * spread, color));
-        }
-        Prim::Glyphs { galley, origin } => {
-            // A layer of a blurred glyph: copies spread around the offset point.
-            let around: &[Vec2] = if spread > 0.0 {
-                &[
-                    Vec2::new(1.0, 1.0),
-                    Vec2::new(1.0, -1.0),
-                    Vec2::new(-1.0, 1.0),
-                    Vec2::new(-1.0, -1.0),
-                ]
-            } else {
-                &[Vec2::ZERO]
-            };
-            // The text's own opacity: its colour's (a label is drawn in one).
-            let alpha = galley.parts.iter().map(|p| p.color.a()).max().unwrap_or(0);
-            let color = color.gamma_multiply(opacity(alpha) / around.len() as f32);
-            if color.a() == 0 {
-                return;
-            }
-            for v in around {
-                galley.paint_in(painter, origin + d + *v * spread * 0.5, color);
-            }
-        }
-    }
+/// The texture `id` of shadow `s` over `rect`, tinted with its colour (the texture is white).
+fn paint_shadow_texture(painter: &Painter, s: &Shadow, id: TextureId, rect: Rect) {
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    painter.image(id, rect, uv, color32(s.rgba));
 }
 
 /// The rect `shadow` covers: what casts it, moved by its offset and grown by three standard
 /// deviations of its blur. [`Rect::NOTHING`] when it is cast by nothing.
 pub fn shadow_extent(list: &DisplayList, shadow: &Shadow) -> Rect {
-    let mut r = Rect::NOTHING;
-    for item in list.casting(shadow) {
-        match item.prim {
-            Prim::Polygon { points, .. } => points.iter().for_each(|p| r.extend_with(*p)),
-            Prim::Line { a, b, width, .. } => {
-                r = r.union(Rect::from_two_pos(a, b).expand(width * 0.5));
-            }
-            Prim::Glyphs { galley, origin } => {
-                r = r.union(Rect::from_min_size(origin, galley.size()));
-            }
-        }
-    }
+    let r = shadow::casting_extent(list, shadow);
     if r.min.x > r.max.x {
         return Rect::NOTHING;
     }
@@ -345,6 +265,7 @@ fn crossing_y(e: (Pos2, Pos2), f: (Pos2, Pos2)) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ::egui::epaint::PathStroke;
     use ::egui::pos2;
 
     /// A U: two arms joined at the bottom, the notch between them open at the top.

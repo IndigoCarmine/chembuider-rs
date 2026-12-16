@@ -1221,15 +1221,38 @@ mod tests {
             egui::Shape::LineSegment { stroke, .. } => Some(stroke.color),
             _ => None,
         };
-        let first_shadow = shapes.iter().position(|s| line(s) == Some(tint)).expect("the shadow's bonds");
-        let first_bond = shapes.iter().position(|s| line(s) == Some(egui::Color32::BLACK)).unwrap();
+        // A shadow is one texture, tinted with its colour.
+        let image = |s: &egui::Shape| match s {
+            egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+                Some((m.vertices[0].color, m.calc_bounds()))
+            }
+            _ => None,
+        };
+        let first_shadow = shapes
+            .iter()
+            .position(|s| image(s).is_some_and(|(c, _)| c == tint))
+            .expect("the shadow");
+        let first_bond = shapes
+            .iter()
+            .position(|s| line(s) == Some(egui::Color32::BLACK))
+            .unwrap();
         assert!(first_shadow < first_bond, "the shadow goes under the bonds");
-        // Anisole casts none: under phenol, as many shadow lines as its bond lines (they are
-        // painted again inside its label's background, before its label).
-        let shadows = shapes[..first_bond].iter().filter(|s| line(s) == Some(tint)).count();
-        let plain = painted(&ReactionScheme::new().structure(demo::phenol()));
-        let phenol_lines = plain.iter().filter(|s| line(s) == Some(egui::Color32::BLACK)).count();
-        assert_eq!(shadows, phenol_lines);
+        // Anisole casts none: every shadow painted is phenol's (the first, then again inside
+        // its label's background).
+        let shadows: Vec<egui::Rect> = shapes.iter().filter_map(image).map(|(_, r)| r).collect();
+        assert!(
+            shadows.iter().all(|r| *r == shadows[0]),
+            "one shadow: {shadows:?}"
+        );
+        // Where phenol's is when it is drawn alone, first in the figure as here.
+        let alone = painted(&ReactionScheme::new().structure(phenol.clone()));
+        let alone = alone.iter().find_map(image).expect("phenol's shadow").1;
+        assert!(
+            (shadows[0].min.x - alone.min.x).abs() < 1.0
+                && (shadows[0].max.x - alone.max.x).abs() < 1.0,
+            "{:?} is phenol's {alone:?}",
+            shadows[0]
+        );
 
         let width = |mol: &crate::molecule::Molecule| {
             let mut w = 0.0;

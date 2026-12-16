@@ -9,8 +9,8 @@
 //! label backgrounds, rich labels, the per-atom ring order (hotspot → selection → hover →
 //! over-valence → label, also all on one atom), hovered bonds under a non-default camera,
 //! solid and hashed wedges (the bond `fills` path, plain and hovered), the bond-preview
-//! and lasso overlays, and a soft drop shadow (its layers, and its repaint inside a label's
-//! background).
+//! and lasso overlays, and a soft drop shadow (its texture, summed up, and its repaint inside a
+//! label's background).
 
 use super::ChemStructEditor;
 use crate::molecule::{BondOrder, BondStereo, Shadow};
@@ -28,6 +28,34 @@ fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::E
         editor.ui(ui);
     });
     shape_fingerprint(&output.shapes)
+}
+
+/// As [`frame`], also summing up each image the frame uploads (a drop shadow's texture): its
+/// size and the sum and most of its alpha, a line each, in order.
+fn frame_with_images(ctx: &egui::Context, editor: &mut ChemStructEditor) -> (String, Vec<String>) {
+    let raw = egui::RawInput {
+        screen_rect: Some(CANVAS),
+        focused: true,
+        ..Default::default()
+    };
+    let (output, images) = crate::testkit::run_ui_with_images(ctx, raw, |ui| {
+        editor.ui(ui);
+    });
+    let mut summed: Vec<String> = images
+        .values()
+        .map(|image| {
+            let alpha = image.pixels.iter().map(|p| p.a() as u64);
+            format!(
+                "texture {}x{} alpha sum={} max={}",
+                image.size[0],
+                image.size[1],
+                alpha.clone().sum::<u64>(),
+                alpha.max().unwrap_or(0)
+            )
+        })
+        .collect();
+    summed.sort();
+    (shape_fingerprint(&output.shapes), summed)
 }
 
 fn pointer_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
@@ -211,9 +239,9 @@ fn overlays_fingerprint() -> String {
 }
 
 /// A structure with a blurred drop shadow, a ring fill and labels, one of its bonds selected:
-/// the shadow's layers (fills, bonds, label copies), the ring fill, the bonds trimmed at the
-/// labels, the label backgrounds with the shadow painted again inside each, and the labels, all
-/// built from one frame's scene parts.
+/// the shadow's texture (summed up at the end), the ring fill, the bonds trimmed at the labels,
+/// the label backgrounds with the shadow painted again inside each, and the labels, all built
+/// from one frame's scene parts.
 fn shadowed_ring_with_labels_fingerprint() -> String {
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();
@@ -232,7 +260,8 @@ fn shadowed_ring_with_labels_fingerprint() -> String {
     };
     m.atoms.iter_mut().for_each(|a| a.shadow = Some(shadow));
     editor.selected_bonds.insert(selected);
-    label_clips_sorted(&frame(&ctx, &mut editor, Vec::new()))
+    let (fp, images) = frame_with_images(&ctx, &mut editor);
+    [vec![label_clips_sorted(&fp)], images].concat().join("\n")
 }
 
 /// `fp` with each run of blocks painted under a clip other than the first (the canvas's) put in
@@ -272,9 +301,9 @@ fn shadowed_ring_with_labels_is_pinned_for_one_scene() {
 }
 
 /// An oxirene — a filled three-membered ring with a double bond and a labelled oxygen — casting
-/// the default drop shadow, soft-edged: the shadow's layers under the ring fill, the bonds and
+/// the default drop shadow, soft-edged: the shadow's texture under the ring fill, the bonds and
 /// the label, and painted again inside the label's background, so the canvas's shadows are
-/// pinned.
+/// pinned (the texture summed up at the end: drawn in the first frame, kept in the second).
 fn shadowed_fingerprint() -> String {
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();
@@ -287,12 +316,14 @@ fn shadowed_fingerprint() -> String {
     m.add_bond(o, c1, BondOrder::Single);
     m.set_ring_fill(vec![c1, c2, o], [0, 200, 0, 128]);
     let shadow = crate::molecule::Shadow::default();
-    assert!(shadow.blur > 0.0, "a soft shadow, painted in layers");
+    assert!(shadow.blur > 0.0, "a soft shadow, blurred");
     for atom in &mut editor.molecule.atoms {
         atom.shadow = Some(shadow);
     }
-    frame(&ctx, &mut editor, Vec::new());
-    frame(&ctx, &mut editor, Vec::new())
+    let (_, drawn) = frame_with_images(&ctx, &mut editor);
+    let (fp, again) = frame_with_images(&ctx, &mut editor);
+    assert!(again.is_empty(), "the texture is kept");
+    [vec![fp], drawn].concat().join("\n")
 }
 
 #[test]
@@ -414,48 +445,7 @@ fn fingerprints_are_reproducible() {
 const DROP_SHADOW: &str = r#"
 clip (100.000,100.000)-(900.000,700.000)
 rect (100.000,100.000)-(900.000,700.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-path closed=true fill=#00000009 stroke=0.000/#00000000 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=3.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=3.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=3.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=3.125/#00000012
-text "O" at=(523.344,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000012 opacity=1.000 angle=0.000 fallback=#00000012 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=2.500/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=5.625/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=5.625/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=5.625/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=5.625/#00000012
-text "O" at=(523.969,441.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(523.969,440.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.719,441.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.719,440.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=5.000/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=8.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=8.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=8.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=8.125/#00000012
-text "O" at=(524.594,442.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(524.594,439.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.094,442.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.094,439.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=7.500/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=10.625/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=10.625/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=10.625/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=10.625/#00000012
-text "O" at=(525.219,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(525.219,439.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(521.469,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(521.469,439.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=10.000/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=13.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=13.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=13.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=13.125/#00000012
-text "O" at=(525.844,443.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(525.844,438.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(520.844,443.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(520.844,438.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
+image rect=(494.938,394.938)-(592.438,511.188) uv=(0.000,0.000)-(1.000,1.000) tint=#0000005a vertices=4 indices=6
 path closed=true fill=#00640080 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (537.500,465.000)] kind=Middle
 line (500.000,400.000) (575.000,400.000) stroke=3.125/#000000ff
 line (511.250,413.542) (563.750,413.542) stroke=3.125/#000000ff
@@ -463,50 +453,10 @@ line (575.000,400.000) (551.490,440.750) stroke=3.125/#000000ff
 line (523.510,440.750) (500.000,400.000) stroke=3.125/#000000ff
 rect (516.177,442.833)-(559.510,489.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 clip (516.177,442.833)-(559.510,489.167)
-path closed=true fill=#00000009 stroke=0.000/#00000000 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=3.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=3.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=3.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=3.125/#00000012
-text "O" at=(523.344,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000012 opacity=1.000 angle=0.000 fallback=#00000012 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=2.500/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=5.625/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=5.625/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=5.625/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=5.625/#00000012
-text "O" at=(523.969,441.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(523.969,440.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.719,441.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.719,440.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=5.000/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=8.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=8.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=8.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=8.125/#00000012
-text "O" at=(524.594,442.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(524.594,439.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.094,442.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(522.094,439.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=7.500/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=10.625/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=10.625/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=10.625/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=10.625/#00000012
-text "O" at=(525.219,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(525.219,439.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(521.469,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(521.469,439.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-path closed=true fill=#00000009 stroke=10.000/#00000009 pts=[(506.000,406.000) (581.000,406.000) (543.500,471.000)] kind=Middle
-line (506.000,406.000) (581.000,406.000) stroke=13.125/#00000012
-line (517.250,419.542) (569.750,419.542) stroke=13.125/#00000012
-line (581.000,406.000) (557.490,446.750) stroke=13.125/#00000012
-line (529.510,446.750) (506.000,406.000) stroke=13.125/#00000012
-text "O" at=(525.844,443.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(525.844,438.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(520.844,443.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
-text "O" at=(520.844,438.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#00000005 opacity=1.000 angle=0.000 fallback=#00000005 underline=0.000/#00000000
+image rect=(494.938,394.938)-(592.438,511.188) uv=(0.000,0.000)-(1.000,1.000) tint=#0000005a vertices=4 indices=6
 clip (100.000,100.000)-(900.000,700.000)
 text "O" at=(517.344,435.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+texture 78x93 alpha sum=317452 max=189
 "#;
 
 const VALENCE_RING_ORDER: &str = r#"
@@ -613,60 +563,7 @@ path closed=true fill=#00000000 stroke=1.500/#5082ffff pts=[(380.000,310.000) (4
 const SHADOWED_RING_WITH_LABELS: &str = r#"
 clip (100.000,100.000)-(900.000,700.000)
 rect (100.000,100.000)-(900.000,700.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-path closed=true fill=#04040517 stroke=0.000/#00000000 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=3.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=3.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=3.125/#06070824
-text "NH" at=(561.536,377.500) sections=["NH":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-text "O" at=(522.344,442.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=1.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=4.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=4.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=4.625/#06070824
-text "NH" at=(561.911,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.911,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=3.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=6.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=6.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=6.125/#06070824
-text "NH" at=(562.286,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.286,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=4.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=7.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=7.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=7.625/#06070824
-text "NH" at=(562.661,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.661,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=6.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=9.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=9.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=9.125/#06070824
-text "NH" at=(563.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(563.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
+image rect=(496.938,371.000)-(641.938,509.000) uv=(0.000,0.000)-(1.000,1.000) tint=#1c232ab4 vertices=4 indices=6
 path closed=true fill=#004b7da0 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (537.500,465.000)] kind=Middle
 line (500.000,400.000) (554.286,400.000) stroke=3.125/#000000ff
 line (560.433,425.250) (551.490,440.750) stroke=3.125/#5082ffff
@@ -674,116 +571,11 @@ line (523.510,440.750) (500.000,400.000) stroke=3.125/#000000ff
 rect (516.177,442.833)-(559.510,489.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 rect (556.370,378.833)-(629.703,423.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 clip (516.177,442.833)-(559.510,489.167)
-path closed=true fill=#04040517 stroke=0.000/#00000000 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=3.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=3.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=3.125/#06070824
-text "NH" at=(561.536,377.500) sections=["NH":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-text "O" at=(522.344,442.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=1.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=4.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=4.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=4.625/#06070824
-text "NH" at=(561.911,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.911,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=3.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=6.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=6.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=6.125/#06070824
-text "NH" at=(562.286,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.286,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=4.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=7.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=7.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=7.625/#06070824
-text "NH" at=(562.661,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.661,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=6.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=9.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=9.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=9.125/#06070824
-text "NH" at=(563.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(563.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
+image rect=(496.938,371.000)-(641.938,509.000) uv=(0.000,0.000)-(1.000,1.000) tint=#1c232ab4 vertices=4 indices=6
 clip (556.370,378.833)-(629.703,423.167)
-path closed=true fill=#04040517 stroke=0.000/#00000000 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=3.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=3.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=3.125/#06070824
-text "NH" at=(561.536,377.500) sections=["NH":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-text "O" at=(522.344,442.500) sections=["O":#000000ff@52.083] families=[Proportional] override=#06070824 opacity=1.000 angle=0.000 fallback=#06070824 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=1.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=4.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=4.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=4.625/#06070824
-text "NH" at=(561.911,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.911,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.875) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(561.161,377.125) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(522.719,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.875) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.969,442.125) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=3.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=6.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=6.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=6.125/#06070824
-text "NH" at=(562.286,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.286,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,378.250) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.786,376.750) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.094,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,443.250) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.594,441.750) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=4.500/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=7.625/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=7.625/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=7.625/#06070824
-text "NH" at=(562.661,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(562.661,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,378.625) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.411,376.375) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.469,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,443.625) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(521.219,441.375) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-path closed=true fill=#04040517 stroke=6.000/#04040517 pts=[(505.000,407.500) (580.000,407.500) (542.500,472.500)] kind=Middle
-line (505.000,407.500) (559.286,407.500) stroke=9.125/#06070824
-line (565.433,432.750) (556.490,448.250) stroke=9.125/#06070824
-line (528.510,448.250) (505.000,407.500) stroke=9.125/#06070824
-text "NH" at=(563.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(563.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,379.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "NH" at=(560.036,376.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(523.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,444.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
-text "O" at=(520.844,441.000) sections=["O":#000000ff@52.083] families=[Proportional] override=#02020209 opacity=1.000 angle=0.000 fallback=#02020209 underline=0.000/#00000000
+image rect=(496.938,371.000)-(641.938,509.000) uv=(0.000,0.000)-(1.000,1.000) tint=#1c232ab4 vertices=4 indices=6
 clip (100.000,100.000)-(900.000,700.000)
 text "NH" at=(556.536,370.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
 text "O" at=(517.344,435.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+texture 145x138 alpha sum=640230 max=229
 "#;

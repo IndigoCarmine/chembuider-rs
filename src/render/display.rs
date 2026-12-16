@@ -6,7 +6,7 @@
 //! |---|---|---|
 //! | SVG ([`super::svg`]) | a mask | a blur filter |
 //! | EMF | holes in the polygons | one blurred bitmap |
-//! | canvas | white rects | layers |
+//! | canvas | white rects | one blurred texture |
 //!
 //! The items borrow the scene's points and laid-out text, so building the list copies no
 //! geometry and lays out nothing.

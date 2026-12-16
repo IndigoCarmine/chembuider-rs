@@ -47,6 +47,32 @@ pub(crate) fn run_ui(
     output
 }
 
+/// As [`run_ui`], also returning the images the frame uploads whole (a drop shadow's texture),
+/// by texture, but egui's font atlas.
+pub(crate) fn run_ui_with_images(
+    ctx: &egui::Context,
+    raw: egui::RawInput,
+    f: impl FnMut(&mut egui::Ui),
+) -> (
+    egui::FullOutput,
+    std::collections::HashMap<egui::TextureId, std::sync::Arc<egui::ColorImage>>,
+) {
+    let mut output = ctx.run_ui(raw, f);
+    let images = output
+        .textures_delta
+        .set
+        .iter()
+        .filter(|(id, _)| **id != egui::TextureId::default())
+        .filter_map(|(id, deltas)| {
+            let whole = deltas.iter().rev().find(|d| d.pos.is_none())?;
+            let egui::ImageData::Color(image) = &whole.image;
+            Some((*id, image.clone()))
+        })
+        .collect();
+    output.textures_delta.clear();
+    (output, images)
+}
+
 /// As [`run_frame`], but also sets the frame-level modifier state.
 ///
 /// Some handlers read the *frame-level* modifier state rather than the per-event copy —
@@ -511,6 +537,23 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
                 fp_num(t.angle),
                 fp_color(t.fallback_color),
                 fp_stroke(t.underline),
+            )
+        }
+        // An image (a drop shadow's texture): where, which part of it and in what tint. Its
+        // pixels are not here (see `run_ui_with_images`).
+        Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
+            let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |r, v| {
+                r.union(egui::Rect::from_min_max(v.uv, v.uv))
+            });
+            format!(
+                "image rect={} uv={} tint={} vertices={} indices={}",
+                fp_rect(m.calc_bounds()),
+                fp_rect(uv),
+                m.vertices
+                    .first()
+                    .map_or_else(|| "none".to_string(), |v| fp_color(v.color)),
+                m.vertices.len(),
+                m.indices.len(),
             )
         }
         Shape::Mesh(m) => format!("mesh vertices={} indices={}", m.vertices.len(), m.indices.len()),
