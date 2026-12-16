@@ -9,20 +9,20 @@
 //! positions each label glyph at egui's own layout coordinates and (when available) rasterizes it
 //! with egui's own bundled font, so the label placement is pixel-faithful to the widget.
 //!
-//! The SVG itself is written by [`super::svg`] (on every desktop platform); its API is
-//! re-exported here.
+//! The SVG itself is written by [`crate::render::svg`] from the display list (on every desktop
+//! platform); its API is re-exported here.
 
 use super::Molecule;
 #[cfg(test)]
 use super::svg::build_scene;
-use super::svg::{
-    MARGIN_PX, egui_font, layout_scene, molecule_to_svg_styled, push_glyphs_svg,
-    push_label_mask_svg, push_shadows_svg, svg_open,
-};
 pub use super::svg::{SvgFont, SvgOptions, molecule_to_svg_with};
+use super::svg::{layout_scene, molecule_to_svg_styled};
 use crate::config::StyleConfig;
+use crate::render::svg::{
+    MARGIN_PX, egui_font, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open,
+};
+use crate::render::{DisplayList, RenderOpts};
 use crate::widget::SCALE_FACTOR;
-use crate::widget::scene::MoleculeScene;
 
 /// Render the molecule in `style` to an RGBA pixmap. `background` paints an opaque fill (e.g.
 /// white); None leaves the background transparent.
@@ -237,16 +237,16 @@ fn glyph_outlines(bounds: egui::Rect, push: impl FnOnce(&mut String)) -> Vec<Out
     out
 }
 
-/// The structures' blurred shadows alone, as the raster path draws them: the part of the
-/// picture they cover (its left, top, width and height in picture pixels) and its pixels,
-/// premultiplied BGRA, top row first. `None` when nothing casts a visible shadow.
-fn shadow_bitmap(scene: &MoleculeScene, bounds: egui::Rect) -> Option<([u32; 4], Vec<u8>)> {
-    if scene.shadows.iter().all(|s| s.rgba[3] == 0) {
+/// The shadows of `list` alone, blurred, as the raster path draws them: the part of the picture
+/// they cover (its left, top, width and height in picture pixels) and its pixels, premultiplied
+/// BGRA, top row first. `None` when nothing casts a visible shadow.
+fn shadow_bitmap(list: &DisplayList, bounds: egui::Rect) -> Option<([u32; 4], Vec<u8>)> {
+    if list.shadows.iter().all(|s| s.rgba[3] == 0) {
         return None;
     }
     let mut svg = svg_open(bounds);
-    let masked = push_label_mask_svg(&mut svg, scene, bounds);
-    push_shadows_svg(&mut svg, scene, bounds, masked, SvgFont::EguiBundled);
+    let masked = push_label_mask_svg(&mut svg, list, bounds);
+    push_shadows_svg(&mut svg, list, bounds, masked, SvgFont::EguiBundled);
     svg.push_str("</g></svg>");
     let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
@@ -531,7 +531,8 @@ pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isi
             push_glyphs_svg(s, line.rect.min, &line.galley);
         }
     });
-    let shadows = shadow_bitmap(&scene, bounds);
+    let list = DisplayList::from_scene(&scene, &RenderOpts::default());
+    let shadows = shadow_bitmap(&list, bounds);
 
     unsafe {
         let hdc = CreateEnhMetaFileW(0, std::ptr::null(), std::ptr::null(), std::ptr::null());
