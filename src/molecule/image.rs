@@ -1,6 +1,6 @@
 //! Render a `Molecule` to a bitmap (Windows DIB) / PNG / EMF for the clipboard, like ChemDraw's
 //! image flavor. The raster path draws to an SVG, rasterized with resvg; the EMF path draws GDI
-//! records. Windows-only (depends on resvg).
+//! and EMF+ records. Windows-only (depends on resvg).
 //!
 //! Both paths build their geometry from [`crate::widget::scene`] — the exact same backend-neutral
 //! primitive list the on-screen editor draws — so the copied/exported picture matches the canvas:
@@ -8,47 +8,24 @@
 //! labels (H counts, charges) / ring fills, all from one source. The SVG path additionally
 //! positions each label glyph at egui's own layout coordinates and (when available) rasterizes it
 //! with egui's own bundled font, so the label placement is pixel-faithful to the widget.
+//!
+//! The SVG itself is written by [`crate::render::svg`] from the display list (on every desktop
+//! platform); its API is re-exported here. The EMF is written from the same list by
+//! [`crate::render::emf`].
 
 use super::Molecule;
+#[cfg(test)]
+use super::svg::build_scene;
+pub use super::svg::{SvgFont, SvgOptions, molecule_to_svg_with};
+use super::svg::{layout_scene, molecule_to_svg_styled};
 use crate::config::StyleConfig;
-use crate::widget::scene::{MoleculeScene, RenderTransform};
+#[cfg(test)]
+use crate::render::emf::{EMF_UNITS, OutlineSegment, glyph_outlines};
+use crate::render::svg::egui_font;
+#[cfg(test)]
+use crate::render::svg::{MARGIN_PX, push_glyphs_svg};
+use crate::render::{DisplayList, RenderOpts};
 use crate::widget::SCALE_FACTOR;
-use egui::Vec2;
-use resvg::usvg::fontdb;
-use std::sync::{Arc, OnceLock};
-
-/// Extra pixels of empty space around the drawn structure.
-const MARGIN_PX: f32 = 12.0;
-
-/// System fonts plus egui's own bundled proportional font, loaded once. The returned family name
-/// is egui's font (so SVG labels rasterize with the same glyphs the widget shows); it falls back
-/// to `"sans-serif"` if the bundled font can't be extracted.
-fn egui_font() -> (Arc<fontdb::Database>, String) {
-    static DB: OnceLock<(Arc<fontdb::Database>, String)> = OnceLock::new();
-    DB.get_or_init(|| {
-        // The system fonts (named fonts in text are drawn with them), read once for everything.
-        let mut db = crate::widget::fonts::system_database().clone();
-        let mut family = String::from("sans-serif");
-        let defs = egui::FontDefinitions::default();
-        if let Some(first) = defs
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .and_then(|names| names.first())
-        {
-            if let Some(data) = defs.font_data.get(first) {
-                let before: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
-                db.load_font_data((*data.font).as_ref().to_vec());
-                if let Some(face) = db.faces().find(|f| !before.contains(&f.id)) {
-                    if let Some((fam, _)) = face.families.first() {
-                        family = fam.clone();
-                    }
-                }
-            }
-        }
-        (Arc::new(db), family)
-    })
-    .clone()
-}
 
 /// Render the molecule in `style` to an RGBA pixmap. `background` paints an opaque fill (e.g.
 /// white); None leaves the background transparent.
@@ -164,51 +141,6 @@ pub fn molecule_to_dib_styled(mol: &Molecule, style: &StyleConfig) -> Option<Vec
     Some(dib)
 }
 
-// ─── Shared scene bounds ───────────────────────────────────────────────────────
-
-/// Build the shared scene at `SCALE_FACTOR` px/unit (offset 0), plus the pixel bounding rect of
-/// everything in it ([`MoleculeScene::bounds`]). Returned so both the SVG and EMF paths lay the
-/// structure out identically. `layout` is the galley source. `None` when nothing is drawn.
-fn build_scene(
-    mol: &Molecule,
-    style: &StyleConfig,
-    layout: impl FnMut(egui::text::LayoutJob) -> Arc<egui::Galley>,
-) -> Option<(MoleculeScene, egui::Rect)> {
-    let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
-    let scene = MoleculeScene::build(mol, style, xf, layout);
-    let bounds = scene.bounds(mol, xf)?;
-    Some((scene, bounds))
-}
-
-// ─── SVG (raster) path ─────────────────────────────────────────────────────────
-
-fn xml_escape(c: char) -> String {
-    match c {
-        '&' => "&amp;".into(),
-        '<' => "&lt;".into(),
-        '>' => "&gt;".into(),
-        '"' => "&quot;".into(),
-        '\'' => "&apos;".into(),
-        other => other.to_string(),
-    }
-}
-
-/// An SVG paint attribute (`fill` or `stroke`) for straight RGBA, `None` being black: `black`
-/// for opaque black (what everything was before colours), otherwise `rgb(…)` with an opacity
-/// attribute when it is translucent.
-fn svg_paint(attr: &str, rgba: Option<[u8; 4]>) -> String {
-    match rgba {
-        None | Some([0, 0, 0, 255]) => format!(r#"{attr}="black""#),
-        Some([r, g, b, 255]) => format!(r#"{attr}="rgb({r},{g},{b})""#),
-        Some([r, g, b, a]) => format!(r#"{attr}="rgb({r},{g},{b})" {attr}-opacity="{:.3}""#, a as f32 / 255.0),
-    }
-}
-
-/// [`svg_paint`] for a glyph's (premultiplied) egui colour.
-fn svg_glyph_fill(color: egui::Color32) -> String {
-    svg_paint("fill", Some(color.to_srgba_unmultiplied()))
-}
-
 /// Render the molecule to an SVG string from the shared scene: ring-fill polygons, then bond
 /// strokes / wedge fills (with a hole cut under each label), then each label glyph placed at
 /// egui's exact layout position. The background stays transparent. `x`/`y` translate the scene so its bounding box sits at `MARGIN_PX`.
@@ -218,482 +150,7 @@ fn molecule_to_svg(mol: &Molecule) -> Option<String> {
     molecule_to_svg_styled(mol, &StyleConfig::default())
 }
 
-/// The shared scene of `mol` in `style`, laid out with a standalone egui font stack: the same
-/// layout egui does on-screen, so label geometry matches (named fonts included: they are laid
-/// out with the system font the SVG names). With its bounds, as [`build_scene`].
-fn layout_scene(mol: &Molecule, style: &StyleConfig) -> Option<(MoleculeScene, egui::Rect)> {
-    let mut fonts = crate::widget::fonts::standalone_fonts();
-    let mut view = fonts.with_pixels_per_point(1.0);
-    build_scene(mol, style, |job| view.layout_job(job))
-}
-
-/// A glyph's SVG font family: its span's named font first, then egui's.
-fn glyph_family(font: Option<crate::widget::fonts::FontName>) -> String {
-    let family = egui_font().1;
-    match font {
-        Some(f) => format!("{}, {family}", svg_family(f.as_str())),
-        None => family,
-    }
-}
-
-/// The opening of the picture's SVG: its size (`bounds` and a margin of `MARGIN_PX` all round)
-/// and the group that moves the scene into it. Closed with `</g></svg>`.
-fn svg_open(bounds: egui::Rect) -> String {
-    let w = bounds.width() + 2.0 * MARGIN_PX;
-    let h = bounds.height() + 2.0 * MARGIN_PX;
-    let dx = MARGIN_PX - bounds.min.x;
-    let dy = MARGIN_PX - bounds.min.y;
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><g transform="translate({dx:.3},{dy:.3})">"#
-    )
-}
-
-/// The mask that cuts a hole through the ring fills and bonds under each label (rather than
-/// covering them with white), so the background stays transparent around the labels. Whether
-/// there is one (there is none without labels).
-fn push_label_mask_svg(s: &mut String, scene: &MoleculeScene, bounds: egui::Rect) -> bool {
-    let masked = !scene.labels.is_empty();
-    if masked {
-        let w = bounds.width() + 2.0 * MARGIN_PX;
-        let h = bounds.height() + 2.0 * MARGIN_PX;
-        let (x, y) = (bounds.min.x - MARGIN_PX, bounds.min.y - MARGIN_PX);
-        s.push_str(&format!(
-            r#"<defs><mask id="labels" maskUnits="userSpaceOnUse" x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}"><rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="white"/>"#
-        ));
-        for label in scene.labels.values() {
-            let r = label.mask.expand(scene.label_bg_pad);
-            s.push_str(&format!(
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="black"/>"#,
-                r.min.x, r.min.y, r.width(), r.height()
-            ));
-        }
-        s.push_str(r#"</mask></defs>"#);
-    }
-    masked
-}
-
-/// The structures' drop shadows: each a copy of what casts it, drawn through a filter that
-/// keeps only the copy's alpha (so what is transparent casts nothing), blurred, moved and
-/// flooded with the shadow's colour. Page objects cast none.
-fn push_shadows_svg(s: &mut String, scene: &MoleculeScene, bounds: egui::Rect, masked: bool) {
-    let w = bounds.width() + 2.0 * MARGIN_PX;
-    let h = bounds.height() + 2.0 * MARGIN_PX;
-    for (k, shadow) in scene.shadows.iter().enumerate() {
-        let (x, y) = (bounds.min.x - MARGIN_PX, bounds.min.y - MARGIN_PX);
-        let [r, g, b, a] = shadow.rgba;
-        s.push_str(&format!(
-            r#"<defs><filter id="shadow{k}" filterUnits="userSpaceOnUse" x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}"><feGaussianBlur in="SourceAlpha" stdDeviation="{:.3}"/><feOffset dx="{:.3}" dy="{:.3}" result="cast"/><feFlood flood-color="rgb({r},{g},{b})" flood-opacity="{:.3}"/><feComposite in2="cast" operator="in"/></filter></defs><g filter="url(#shadow{k})">"#,
-            shadow.blur * 0.5,
-            shadow.offset.x,
-            shadow.offset.y,
-            a as f32 / 255.0
-        ));
-        let labels: Vec<&crate::widget::scene::SceneLabel> = shadow.labels.iter().filter_map(|a| scene.labels.get(a)).collect();
-        push_structure_svg(s, scene, Some(shadow), masked, &labels);
-        s.push_str("</g>");
-    }
-}
-
-/// The glyphs of `galley`, laid out from `base`, each a `<text>` at egui's own position.
-fn push_glyphs_svg(s: &mut String, base: egui::Pos2, galley: &crate::widget::rich_text::RichGalley) {
-    for g in galley.glyph_placements() {
-        let ch = xml_escape(g.chr);
-        let style_attr = if g.italic { r#" font-style="italic""# } else { "" };
-        let y = base.y + g.baseline_y;
-        let family = glyph_family(g.font);
-        let fill = svg_glyph_fill(g.color);
-        let mut emit = |gx: f32| {
-            s.push_str(&format!(
-                r#"<text x="{gx:.3}" y="{y:.3}" font-size="{:.3}" font-family="{family}"{style_attr} {fill} xml:space="preserve">{ch}</text>"#,
-                g.size
-            ));
-        };
-        emit(base.x + g.x);
-        if let Some(dxb) = g.bold_offset {
-            emit(base.x + g.x + dxb); // faux-bold double strike, as egui does on-screen
-        }
-    }
-}
-
-/// [`molecule_to_svg`] in `style`.
-fn molecule_to_svg_styled(mol: &Molecule, style: &StyleConfig) -> Option<String> {
-    let (scene, bounds) = layout_scene(mol, style)?;
-    let mut s = svg_open(bounds);
-    let masked = push_label_mask_svg(&mut s, &scene, bounds);
-
-    // The shadows, under all of the structures' ring fills, bonds and labels.
-    push_shadows_svg(&mut s, &scene, bounds, masked);
-
-    let labels: Vec<&crate::widget::scene::SceneLabel> = scene.labels.values().collect();
-    push_structure_svg(&mut s, &scene, None, masked, &labels);
-
-    // Page objects (arrows, texts) over everything else.
-    for obj in &scene.objects {
-        for st in &obj.strokes {
-            s.push_str(&format!(
-                r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="black" stroke-width="{:.3}" stroke-linecap="butt"/>"#,
-                st.a.x, st.a.y, st.b.x, st.b.y, st.width
-            ));
-        }
-        for fill in &obj.fills {
-            let pts = fill.iter().map(|p| format!("{:.2},{:.2}", p.x, p.y)).collect::<Vec<_>>().join(" ");
-            s.push_str(&format!(r#"<polygon points="{pts}" fill="black"/>"#));
-        }
-        for line in &obj.texts {
-            push_glyphs_svg(&mut s, line.rect.min, &line.galley);
-        }
-    }
-
-    s.push_str("</g></svg>");
-    Some(s)
-}
-
-/// The ring fills and bonds of `scene` (through the labels' mask when `masked`), then the glyphs
-/// of `labels`: everything, or only what casts `shadow`.
-fn push_structure_svg(
-    s: &mut String,
-    scene: &MoleculeScene,
-    shadow: Option<&crate::widget::scene::SceneShadow>,
-    masked: bool,
-    labels: &[&crate::widget::scene::SceneLabel],
-) {
-    if masked {
-        s.push_str(r#"<g mask="url(#labels)">"#);
-    }
-
-    // Ring fills (backmost). Translucent RGBA → fill + fill-opacity.
-    for (i, poly) in scene.ring_fills.iter().enumerate() {
-        if shadow.is_some_and(|sh| !sh.ring_fills.contains(&i)) {
-            continue;
-        }
-        let pts = poly
-            .points
-            .iter()
-            .map(|p| format!("{:.2},{:.2}", p.x, p.y))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let [r, g, b, a] = poly.rgba;
-        s.push_str(&format!(
-            r#"<polygon points="{pts}" fill="rgb({r},{g},{b})" fill-opacity="{:.3}"/>"#,
-            a as f32 / 255.0
-        ));
-    }
-
-    // Bonds: stroked lines + filled stereo wedges, in the bond's colour (black by default). The
-    // lines end square at their end points, as the canvas's (and the EMF's) do: the scene adds
-    // the round ends a wide line has at its atoms itself.
-    for (i, bond) in scene.bonds.iter().enumerate() {
-        if shadow.is_some_and(|sh| !sh.bonds.contains(&i)) {
-            continue;
-        }
-        let stroke = svg_paint("stroke", bond.color);
-        for st in &bond.strokes {
-            s.push_str(&format!(
-                r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" {stroke} stroke-width="{:.3}" stroke-linecap="butt"/>"#,
-                st.a.x, st.a.y, st.b.x, st.b.y, st.width
-            ));
-        }
-        let fill_attr = svg_paint("fill", bond.color);
-        for fill in &bond.fills {
-            let pts = fill
-                .iter()
-                .map(|p| format!("{:.2},{:.2}", p.x, p.y))
-                .collect::<Vec<_>>()
-                .join(" ");
-            s.push_str(&format!(r#"<polygon points="{pts}" {fill_attr}/>"#));
-        }
-    }
-
-    if masked {
-        s.push_str("</g>");
-    }
-    for label in labels {
-        push_glyphs_svg(s, label.rect.min, &label.galley);
-    }
-}
-
-/// A font family name for an SVG `font-family` attribute: quoted, with what XML reserves escaped.
-fn svg_family(name: &str) -> String {
-    let escaped: String = name.chars().filter(|c| *c != '\'').map(xml_escape).collect();
-    format!("'{escaped}'")
-}
-
 // ─── EMF (GDI vector) path ─────────────────────────────────────────────────────
-
-/// Metafile units per scene pixel: GDI coordinates are whole numbers, so the metafile is drawn
-/// in sixteenths of a pixel (mapped back onto pixels), which keeps bond ends, line widths and
-/// glyph outlines where the scene puts them instead of on the nearest pixel.
-const EMF_UNITS: f32 = 16.0;
-
-/// One piece of a glyph outline, in picture pixels (the scene moved as [`svg_open`] moves it).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum OutlineSegment {
-    Move([f32; 2]),
-    Line([f32; 2]),
-    Cubic([[f32; 2]; 3]),
-    Close,
-}
-
-/// A filled glyph outline and its colour (straight RGBA).
-struct Outline {
-    segments: Vec<OutlineSegment>,
-    rgba: [u8; 4],
-}
-
-/// The outlines of the glyphs `push` writes (as [`push_glyphs_svg`] does): the very shapes the
-/// raster path fills, since the same SVG text is laid out by the same code with the same fonts.
-fn glyph_outlines(bounds: egui::Rect, push: impl FnOnce(&mut String)) -> Vec<Outline> {
-    use resvg::usvg;
-    fn collect(group: &usvg::Group, text: Option<usvg::Transform>, out: &mut Vec<Outline>) {
-        for node in group.children() {
-            match node {
-                usvg::Node::Group(g) => collect(g, text, out),
-                // A text's outlines are in the text's own coordinates.
-                usvg::Node::Text(t) => collect(t.flattened(), Some(t.abs_transform()), out),
-                usvg::Node::Path(p) => {
-                    let Some(fill) = p.fill() else { continue };
-                    let usvg::Paint::Color(c) = fill.paint() else { continue };
-                    let ts = text.unwrap_or_else(|| p.abs_transform());
-                    let at = |mut q: resvg::tiny_skia::Point| {
-                        ts.map_point(&mut q);
-                        [q.x, q.y]
-                    };
-                    let mut segments = Vec::new();
-                    let mut last = [0.0f32; 2];
-                    for seg in p.data().segments() {
-                        use resvg::tiny_skia::PathSegment as S;
-                        match seg {
-                            S::MoveTo(q) => {
-                                last = at(q);
-                                segments.push(OutlineSegment::Move(last));
-                            }
-                            S::LineTo(q) => {
-                                last = at(q);
-                                segments.push(OutlineSegment::Line(last));
-                            }
-                            // GDI has cubic curves only: the same curve, its degree raised.
-                            S::QuadTo(c1, q) => {
-                                let (c1, end) = (at(c1), at(q));
-                                let toward = |from: [f32; 2]| [from[0] + (c1[0] - from[0]) * 2.0 / 3.0, from[1] + (c1[1] - from[1]) * 2.0 / 3.0];
-                                segments.push(OutlineSegment::Cubic([toward(last), toward(end), end]));
-                                last = end;
-                            }
-                            S::CubicTo(c1, c2, q) => {
-                                last = at(q);
-                                segments.push(OutlineSegment::Cubic([at(c1), at(c2), last]));
-                            }
-                            S::Close => segments.push(OutlineSegment::Close),
-                        }
-                    }
-                    let alpha = (fill.opacity().get() * 255.0).round() as u8;
-                    out.push(Outline { segments, rgba: [c.red, c.green, c.blue, alpha] });
-                }
-                usvg::Node::Image(_) => {}
-            }
-        }
-    }
-
-    let mut svg = svg_open(bounds);
-    let empty = svg.len();
-    push(&mut svg);
-    if svg.len() == empty {
-        return Vec::new();
-    }
-    svg.push_str("</g></svg>");
-    let opt = usvg::Options { fontdb: egui_font().0, ..Default::default() };
-    let mut out = Vec::new();
-    if let Ok(tree) = usvg::Tree::from_str(&svg, &opt) {
-        collect(tree.root(), None, &mut out);
-    }
-    out
-}
-
-/// The structures' blurred shadows alone, as the raster path draws them: the part of the
-/// picture they cover (its left, top, width and height in picture pixels) and its pixels,
-/// premultiplied BGRA, top row first. `None` when nothing casts a visible shadow.
-fn shadow_bitmap(scene: &MoleculeScene, bounds: egui::Rect) -> Option<([u32; 4], Vec<u8>)> {
-    if scene.shadows.iter().all(|s| s.rgba[3] == 0) {
-        return None;
-    }
-    let mut svg = svg_open(bounds);
-    let masked = push_label_mask_svg(&mut svg, scene, bounds);
-    push_shadows_svg(&mut svg, scene, bounds, masked);
-    svg.push_str("</g></svg>");
-    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
-    let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
-    let (w, h) = (tree.size().width().ceil() as u32, tree.size().height().ceil() as u32);
-    if w == 0 || h == 0 || w > 4000 || h > 4000 {
-        return None;
-    }
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-
-    // Only the rows and columns with something in them.
-    let data = pixmap.data();
-    let alpha = |x: u32, y: u32| data[(y * w + x) as usize * 4 + 3];
-    let rows: Vec<u32> = (0..h).filter(|&y| (0..w).any(|x| alpha(x, y) != 0)).collect();
-    let cols: Vec<u32> = (0..w).filter(|&x| (0..h).any(|y| alpha(x, y) != 0)).collect();
-    let (top, bottom) = (*rows.first()?, *rows.last()?);
-    let (left, right) = (*cols.first()?, *cols.last()?);
-    let (cw, ch) = (right - left + 1, bottom - top + 1);
-    let mut bgra = Vec::with_capacity((cw * ch) as usize * 4);
-    for y in top..=bottom {
-        let row = &data[((y * w + left) as usize * 4)..((y * w + right + 1) as usize * 4)];
-        for px in row.as_chunks::<4>().0 {
-            bgra.extend_from_slice(&[px[2], px[1], px[0], px[3]]);
-        }
-    }
-    Some(([left, top, cw, ch], bgra))
-}
-
-/// Premultiplied BGRA pixels (`w` × `h`, top row first) laid over white, as a 24-bit DIB's
-/// rows: bottom row first, each padded to four bytes.
-fn over_white_bgr_bottom_up(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let stride = (w * 3).div_ceil(4) * 4;
-    let mut out = vec![0u8; stride * h];
-    for (y, row) in bgra.chunks_exact(w * 4).enumerate() {
-        let dest = &mut out[(h - 1 - y) * stride..][..w * 3];
-        for (px, to) in row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(dest.as_chunks_mut::<3>().0)
-        {
-            // Premultiplied: over white is the colour plus white where the pixel lets it through.
-            *to = [0, 1, 2].map(|i| px[i].saturating_add(255 - px[3]));
-        }
-    }
-    out
-}
-
-/// The few EMF+ records ([MS-EMFPLUS]) the metafile carries its shadows in, each list item the
-/// payload of one GDI comment ("EMF+" and its records). Coordinates are the reference device's
-/// pixels, which are the picture's.
-mod emf_plus {
-    const SIGNATURE: &[u8] = b"EMF+";
-    const VERSION: u32 = 0xDBC0_1002;
-    /// The most object data one record carries; a larger object continues in the next.
-    const CHUNK: usize = 32 * 1024;
-
-    fn record(kind: u16, flags: u16, data: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(12 + data.len());
-        out.extend_from_slice(&kind.to_le_bytes());
-        out.extend_from_slice(&flags.to_le_bytes());
-        out.extend_from_slice(&(12 + data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(data);
-        out
-    }
-
-    fn payload(records: &[Vec<u8>]) -> Vec<u8> {
-        [SIGNATURE.to_vec()]
-            .into_iter()
-            .chain(records.iter().cloned())
-            .flatten()
-            .collect()
-    }
-
-    fn words(values: &[u32]) -> Vec<u8> {
-        values.iter().flat_map(|v| v.to_le_bytes()).collect()
-    }
-
-    /// The header (the metafile's first record): a dual metafile recorded against a display of
-    /// `dpi_x` × `dpi_y`, drawing in its pixels.
-    pub fn header(dpi_x: i32, dpi_y: i32) -> Vec<u8> {
-        let header = record(
-            0x4001,
-            0x0001,
-            &words(&[VERSION, 1, dpi_x as u32, dpi_y as u32]),
-        );
-        // EmfPlusSetPageTransform: UnitPixel, a scale of 1.
-        let page = record(0x4030, 2, &1.0f32.to_le_bytes());
-        payload(&[header, page])
-    }
-
-    /// The bitmap `bgra` (premultiplied, top row first) drawn at `[left, top, w, h]`, then
-    /// GetDC: the GDI records that follow are drawn too. `None` if it cannot be encoded.
-    pub fn shadow([left, top, w, h]: [u32; 4], bgra: &[u8]) -> Option<Vec<Vec<u8>>> {
-        // EmfPlusImage of an EmfPlusBitmap: compressed, a PNG (a blurred shadow packs small).
-        let rgba: Vec<u8> = bgra
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], p[3]])
-            .collect();
-        let png = resvg::tiny_skia::IntSize::from_wh(w, h)
-            .and_then(|size| resvg::tiny_skia::Pixmap::from_vec(rgba, size))
-            .and_then(|pixmap| pixmap.encode_png().ok())?;
-        let mut image = words(&[VERSION, 1, w, h, 0, 0, 1]);
-        image.extend_from_slice(&png);
-        // The record data is padded to whole words.
-        image.resize(image.len().div_ceil(4) * 4, 0);
-        // EmfPlusObject records (object type 5, image; slot 1), continued while more follows.
-        let chunks: Vec<&[u8]> = image.chunks(CHUNK).collect();
-        let mut out: Vec<Vec<u8>> = chunks
-            .iter()
-            .enumerate()
-            .map(|(i, chunk)| {
-                let last = i + 1 == chunks.len();
-                let data = if last {
-                    chunk.to_vec()
-                } else {
-                    [words(&[image.len() as u32]), chunk.to_vec()].concat()
-                };
-                payload(&[record(
-                    0x4008,
-                    if last { 0 } else { 0x8000 } | (5 << 8) | 1,
-                    &data,
-                )])
-            })
-            .collect();
-        // EmfPlusDrawImage of slot 1 (no image attributes, which would be slot 0): the source
-        // in pixels, the destination rect.
-        let rect = |r: [f32; 4]| -> Vec<u8> { r.iter().flat_map(|v| v.to_le_bytes()).collect() };
-        let mut draw = words(&[0, 2]);
-        draw.extend(rect([0.0, 0.0, w as f32, h as f32]));
-        draw.extend(rect([left as f32, top as f32, w as f32, h as f32]));
-        // EmfPlusGetDC.
-        out.push(payload(&[record(0x401A, 1, &draw), record(0x4004, 0, &[])]));
-        Some(out)
-    }
-
-    /// EmfPlusEndOfFile.
-    pub fn end_of_file() -> Vec<u8> {
-        payload(&[record(0x4002, 0, &[])])
-    }
-}
-
-/// The part of the polygon `points` inside `rect` (Sutherland–Hodgman, one side of the rect at
-/// a time); fewer than three points when there is none.
-fn polygon_in_rect(points: &[egui::Pos2], rect: egui::Rect) -> Vec<egui::Pos2> {
-    // Each side: which coordinate, its limit, and whether inside is below it.
-    let sides = [(0, rect.min.x, false), (0, rect.max.x, true), (1, rect.min.y, false), (1, rect.max.y, true)];
-    let mut out = points.to_vec();
-    for (axis, limit, below) in sides {
-        let at = |p: egui::Pos2| if axis == 0 { p.x } else { p.y };
-        let inside = |p: egui::Pos2| if below { at(p) <= limit } else { at(p) >= limit };
-        let input = std::mem::take(&mut out);
-        for (i, &p) in input.iter().enumerate() {
-            let q = input[(i + 1) % input.len()];
-            if inside(p) {
-                out.push(p);
-            }
-            if inside(p) != inside(q) {
-                out.push(p + (q - p) * ((limit - at(p)) / (at(q) - at(p))));
-            }
-        }
-        if out.len() < 3 {
-            return Vec::new();
-        }
-    }
-    out
-}
-
-/// Twice the area of the polygon `points` (unsigned).
-fn polygon_area2(points: &[egui::Pos2]) -> f32 {
-    let n = points.len();
-    (0..n).map(|i| points[i].x * points[(i + 1) % n].y - points[(i + 1) % n].x * points[i].y).sum::<f32>().abs()
-}
 
 /// Render the molecule to an Enhanced Metafile (GDI) and return the HENHMETAFILE handle, for the
 /// CF_ENHMETAFILE clipboard format (what PowerPoint/Word paste as a picture, and what an embedded
@@ -703,300 +160,20 @@ pub fn molecule_to_emf(mol: &Molecule) -> Option<isize> {
     molecule_to_emf_styled(mol, &StyleConfig::default())
 }
 
-/// [`molecule_to_emf`] in `style`. Everything comes from the shared scene, drawn as the canvas
-/// draws it: bond strokes at their own widths with flat ends, ring fills and stereo wedges, all
-/// cut away under each label's rect (grown by the label background's padding; the cut is in the
-/// shapes themselves, as Word misplaces a GDI clip region in this metafile's units), and every glyph
-/// at egui's layout position as the filled outline of the font the raster path uses (so sub- and
-/// superscripts, named fonts and faux bold come out as on-screen, whatever fonts the reader
-/// has). GDI has neither blur nor alpha, so the blurred shadows are one bitmap under the
-/// structures: laid over white and ANDed onto the page for GDI (and the Windows metafile it
-/// converts to), and with its alpha in EMF+ records for EMF+ players such as Office's, the
-/// picture then being an EMF+ dual metafile. Translucent colours are blended over white.
+/// [`molecule_to_emf`] in `style`: the display list of the shared scene, with its shadows, drawn
+/// by [`crate::render::emf::to_emf`]. Everything is drawn as the canvas draws it: bond strokes
+/// at their own widths with flat ends, ring fills and stereo wedges, all cut away under each
+/// label (in the shapes themselves), every glyph at egui's layout position as the filled outline
+/// of the font the raster path uses, and the blurred shadows as one bitmap under the structures.
+/// The picture is an EMF+ dual metafile: EMF+ players (Office's) draw it with true alpha, GDI's
+/// (and the Windows metafile it converts to) with translucent colours blended over white.
 pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isize> {
-    #[repr(C)]
-    struct Point_ { x: i32, y: i32 }
-    #[repr(C)]
-    struct LogBrush { style: u32, color: u32, hatch: usize }
-    #[repr(C)]
-    struct BitmapInfoHeader {
-        size: u32, width: i32, height: i32, planes: u16, bit_count: u16, compression: u32,
-        size_image: u32, x_ppm: i32, y_ppm: i32, clr_used: u32, clr_important: u32,
-    }
-    #[link(name = "gdi32")]
-    unsafe extern "system" {
-        fn CreateEnhMetaFileW(h: isize, f: *const u16, r: *const i32, d: *const u16) -> isize;
-        fn CloseEnhMetaFile(h: isize) -> isize;
-        fn SetMapMode(h: isize, mode: i32) -> i32;
-        fn SetWindowExtEx(h: isize, x: i32, y: i32, old: *mut core::ffi::c_void) -> i32;
-        fn SetViewportExtEx(h: isize, x: i32, y: i32, old: *mut core::ffi::c_void) -> i32;
-        fn MoveToEx(h: isize, x: i32, y: i32, p: *mut core::ffi::c_void) -> i32;
-        fn LineTo(h: isize, x: i32, y: i32) -> i32;
-        fn Polygon(h: isize, pts: *const Point_, n: i32) -> i32;
-        fn PolyPolygon(h: isize, pts: *const Point_, counts: *const i32, n: i32) -> i32;
-        fn PolyBezierTo(h: isize, pts: *const Point_, n: u32) -> i32;
-        fn BeginPath(h: isize) -> i32;
-        fn CloseFigure(h: isize) -> i32;
-        fn EndPath(h: isize) -> i32;
-        fn FillPath(h: isize) -> i32;
-        fn SetPolyFillMode(h: isize, mode: i32) -> i32;
-        fn CreatePen(style: i32, width: i32, color: u32) -> isize;
-        fn ExtCreatePen(style: u32, width: u32, brush: *const LogBrush, n: u32, dashes: *const u32) -> isize;
-        fn CreateSolidBrush(color: u32) -> isize;
-        fn SelectObject(h: isize, o: isize) -> isize;
-        fn DeleteObject(o: isize) -> i32;
-        fn SetBkMode(h: isize, m: i32) -> i32;
-        fn SetStretchBltMode(h: isize, mode: i32) -> i32;
-        fn GdiComment(h: isize, size: u32, data: *const u8) -> i32;
-        fn SaveDC(h: isize) -> i32;
-        fn RestoreDC(h: isize, n: i32) -> i32;
-        fn GetDeviceCaps(h: isize, index: i32) -> i32;
-        fn StretchDIBits(
-            h: isize,
-            x: i32,
-            y: i32,
-            w: i32,
-            hh: i32,
-            sx: i32,
-            sy: i32,
-            sw: i32,
-            sh: i32,
-            bits: *const u8,
-            info: *const BitmapInfoHeader,
-            usage: u32,
-            rop: u32,
-        ) -> i32;
-    }
     if mol.is_blank() {
         return None;
     }
-    const BLACK: u32 = 0x0000_0000;
-    const WHITE: u32 = 0x00FF_FFFF;
-    const SRCAND: u32 = 0x0088_00C6;
-
     let (scene, bounds) = layout_scene(mol, style)?;
-
-    // Scene pixels → picture pixels (as the SVG's) → metafile units.
-    let dx = MARGIN_PX - bounds.min.x;
-    let dy = MARGIN_PX - bounds.min.y;
-    let unit = |v: f32| (v * EMF_UNITS).round() as i32;
-    let tx = |x: f32| unit(x + dx);
-    let ty = |y: f32| unit(y + dy);
-
-    // GDI solid colours have no alpha; a translucent one is approximated over a white page
-    // (the one part of the EMF picture that assumes a white background).
-    let over_white = |rgba: [u8; 4]| -> u32 {
-        let a = rgba[3] as f32 / 255.0;
-        let blend = |v: u8| (v as f32 * a + 255.0 * (1.0 - a)).round() as u32;
-        (blend(rgba[2]) << 16) | (blend(rgba[1]) << 8) | blend(rgba[0])
-    };
-
-    // What is not GDI's to draw: the glyph outlines and the shadows' pixels.
-    let label_outlines = glyph_outlines(bounds, |s| {
-        for label in scene.labels.values() {
-            push_glyphs_svg(s, label.rect.min, &label.galley);
-        }
-    });
-    let text_outlines = glyph_outlines(bounds, |s| {
-        for line in scene.objects.iter().flat_map(|o| &o.texts) {
-            push_glyphs_svg(s, line.rect.min, &line.galley);
-        }
-    });
-    let shadows = shadow_bitmap(&scene, bounds);
-
-    unsafe {
-        let hdc = CreateEnhMetaFileW(0, std::ptr::null(), std::ptr::null(), std::ptr::null());
-        if hdc == 0 {
-            return None;
-        }
-        let comment = |payload: &[u8]| GdiComment(hdc, payload.len() as u32, payload.as_ptr());
-        // Sixteen units to the pixel, both ways (MM_ANISOTROPIC).
-        let set_up = || {
-            SetMapMode(hdc, 8);
-            SetWindowExtEx(
-                hdc,
-                EMF_UNITS as i32,
-                EMF_UNITS as i32,
-                std::ptr::null_mut(),
-            );
-            SetViewportExtEx(hdc, 1, 1, std::ptr::null_mut());
-            SetBkMode(hdc, 1); // TRANSPARENT
-        };
-
-        // The shadows, under every structure's ring fills, bonds and labels. GDI has no blur
-        // and its one way to blend by alpha (an AlphaBlend) is dropped by the conversion to a
-        // Windows metafile and drawn hard-edged (or not at all) by players other than GDI's, so
-        // the picture carries them twice, as an EMF+ dual metafile does: for GDI's players, their
-        // pixels laid over white and ANDed onto the page (SRCAND: the page stays as it is where
-        // they are white); for EMF+ players (Office's and GDI+, which skip GDI records outside a
-        // GetDC section), the bitmap with its alpha (a PNG), after which GetDC hands the rest of
-        // the picture to the GDI records.
-        let shadows = shadows.map(|(at, bgra)| {
-            let plus = emf_plus::shadow(at, &bgra);
-            (at, bgra, plus)
-        });
-        if let Some(([left, top, w, h], bgra, plus)) = &shadows {
-            if plus.is_some() {
-                comment(&emf_plus::header(
-                    GetDeviceCaps(hdc, 88),
-                    GetDeviceCaps(hdc, 90),
-                ));
-            }
-            // In a state of its own: EMF+ players skip it, so what it sets is set again after.
-            SaveDC(hdc);
-            set_up();
-            let info = BitmapInfoHeader {
-                size: 40,
-                width: *w as i32,
-                height: *h as i32,
-                planes: 1,
-                bit_count: 24,
-                compression: 0,
-                size_image: 0,
-                x_ppm: 0,
-                y_ppm: 0,
-                clr_used: 0,
-                clr_important: 0,
-            };
-            let bits = over_white_bgr_bottom_up(bgra, *w as usize, *h as usize);
-            SetStretchBltMode(hdc, 4); // HALFTONE, should a player scale it
-            StretchDIBits(
-                hdc,
-                unit(*left as f32),
-                unit(*top as f32),
-                unit(*w as f32),
-                unit(*h as f32),
-                0,
-                0,
-                *w as i32,
-                *h as i32,
-                bits.as_ptr(),
-                &info,
-                0,
-                SRCAND,
-            );
-            RestoreDC(hdc, -1);
-            for payload in plus.iter().flatten() {
-                comment(payload);
-            }
-        }
-        set_up();
-        let no_pen = CreatePen(5, 0, WHITE); // PS_NULL
-        let old_pen = SelectObject(hdc, no_pen);
-
-        // A filled polygon in `color`, without an outline and without what of it is in `cuts`:
-        // those parts are second outlines, which the alternate fill mode leaves empty.
-        let polygon = |points: &[egui::Pos2], color: u32, cuts: &[egui::Rect]| {
-            let holes: Vec<Vec<egui::Pos2>> = cuts
-                .iter()
-                .map(|&cut| polygon_in_rect(points, cut))
-                .filter(|hole| polygon_area2(hole) > 1e-3)
-                .collect();
-            let brush = CreateSolidBrush(color);
-            let old = SelectObject(hdc, brush);
-            let pts: Vec<Point_> = std::iter::once(points).chain(holes.iter().map(Vec::as_slice)).flatten().map(|p| Point_ { x: tx(p.x), y: ty(p.y) }).collect();
-            if holes.is_empty() {
-                Polygon(hdc, pts.as_ptr(), pts.len() as i32);
-            } else {
-                let counts: Vec<i32> = std::iter::once(points.len()).chain(holes.iter().map(Vec::len)).map(|n| n as i32).collect();
-                SetPolyFillMode(hdc, 1); // ALTERNATE
-                PolyPolygon(hdc, pts.as_ptr(), counts.as_ptr(), counts.len() as i32);
-            }
-            SelectObject(hdc, old);
-            DeleteObject(brush);
-        };
-        // A line of `width` pixels in `color`, its ends cut square at its end points (as the
-        // canvas's line segments are): PS_GEOMETRIC | PS_ENDCAP_FLAT | PS_JOIN_MITER. One that
-        // runs into any of `cuts` is the polygon it covers instead, with that cut out of it.
-        let stroke = |a: egui::Pos2, b: egui::Pos2, width: f32, color: u32, cuts: &[egui::Rect]| {
-            let along = (b - a).normalized();
-            let side = egui::vec2(-along.y, along.x) * (width * 0.5);
-            let covered = [a + side, b + side, b - side, a - side];
-            if cuts.iter().any(|&cut| polygon_area2(&polygon_in_rect(&covered, cut)) > 1e-3) {
-                return polygon(&covered, color, cuts);
-            }
-            let brush = LogBrush { style: 0, color, hatch: 0 };
-            let pen = ExtCreatePen(0x0001_0000 | 0x0000_0200 | 0x0000_2000, unit(width).max(1) as u32, &brush, 0, std::ptr::null());
-            SelectObject(hdc, pen);
-            MoveToEx(hdc, tx(a.x), ty(a.y), std::ptr::null_mut());
-            LineTo(hdc, tx(b.x), ty(b.y));
-            SelectObject(hdc, no_pen);
-            DeleteObject(pen);
-        };
-        // Filled glyph outlines (already in picture pixels).
-        let fill_outlines = |outlines: &[Outline]| {
-            let pt = |p: [f32; 2]| Point_ { x: unit(p[0]), y: unit(p[1]) };
-            SetPolyFillMode(hdc, 2); // WINDING, how font outlines are filled
-            for outline in outlines.iter().filter(|o| o.rgba[3] > 0) {
-                let brush = CreateSolidBrush(over_white(outline.rgba));
-                let old = SelectObject(hdc, brush);
-                BeginPath(hdc);
-                for seg in &outline.segments {
-                    match *seg {
-                        OutlineSegment::Move(p) => {
-                            let p = pt(p);
-                            MoveToEx(hdc, p.x, p.y, std::ptr::null_mut());
-                        }
-                        OutlineSegment::Line(p) => {
-                            let p = pt(p);
-                            LineTo(hdc, p.x, p.y);
-                        }
-                        OutlineSegment::Cubic(c) => {
-                            let pts = c.map(pt);
-                            PolyBezierTo(hdc, pts.as_ptr(), 3);
-                        }
-                        OutlineSegment::Close => {
-                            CloseFigure(hdc);
-                        }
-                    }
-                }
-                EndPath(hdc);
-                FillPath(hdc);
-                SelectObject(hdc, old);
-                DeleteObject(brush);
-            }
-        };
-
-        // Ring fills and bonds are cut away under each label (rather than covered with white),
-        // so the background stays transparent there: the rects the canvas paints white.
-        let cuts: Vec<egui::Rect> = scene.labels.values().map(|l| l.mask.expand(scene.label_bg_pad)).collect();
-        // Ring fills (backmost): filled polygons, no outline.
-        for poly in scene.ring_fills.iter().filter(|p| p.rgba[3] > 0) {
-            polygon(&poly.points, over_white(poly.rgba), &cuts);
-        }
-        // Bonds: stroked lines + filled stereo wedges, black unless coloured.
-        for bond in scene.bonds.iter().filter(|b| b.color.is_none_or(|c| c[3] > 0)) {
-            let color = bond.color.map_or(BLACK, over_white);
-            for st in &bond.strokes {
-                stroke(st.a, st.b, st.width, color, &cuts);
-            }
-            for fill in &bond.fills {
-                polygon(fill, color, &cuts);
-            }
-        }
-
-        // Labels.
-        fill_outlines(&label_outlines);
-
-        // Page objects: arrow shafts and heads, then their text.
-        for obj in &scene.objects {
-            for st in &obj.strokes {
-                stroke(st.a, st.b, st.width, BLACK, &[]);
-            }
-            for fill in &obj.fills {
-                polygon(fill, BLACK, &[]);
-            }
-        }
-        fill_outlines(&text_outlines);
-
-        SelectObject(hdc, old_pen);
-        DeleteObject(no_pen);
-        if shadows.as_ref().is_some_and(|(_, _, plus)| plus.is_some()) {
-            comment(&emf_plus::end_of_file());
-        }
-        let hemf = CloseEnhMetaFile(hdc);
-        (hemf != 0).then_some(hemf)
-    }
+    let list = DisplayList::from_scene(&scene, &RenderOpts::default());
+    crate::render::emf::to_emf(&list, bounds)
 }
 
 #[cfg(test)]
@@ -1704,37 +881,51 @@ mod tests {
         m
     }
 
-    /// A blurred shadow is one bitmap under the structure (GDI cannot blur), and there is none
-    /// without a shadow: for GDI, opaque and ANDed onto the page (no AlphaBlend, which the
-    /// conversion to a Windows metafile drops), and for EMF+ players a PNG drawn before the GetDC
-    /// that hands them the GDI records (the whole picture is then an EMF+ dual metafile, its
-    /// EMF+ header the first record).
+    /// The EMF+ records in the metafile's comments, in order: their types and flags.
+    fn emf_plus_records(records: &[(u32, Vec<u8>)]) -> Vec<(u16, u16)> {
+        let mut kinds = Vec::new();
+        for data in records
+            .iter()
+            .filter(|r| r.0 == EMR_GDICOMMENT && r.1.get(4..8) == Some(b"EMF+"))
+            .map(|r| &r.1[8..])
+        {
+            let mut at = 0;
+            while at + 12 <= data.len() {
+                let word = |i: usize| u16::from_le_bytes([data[at + i], data[at + i + 1]]);
+                kinds.push((word(0), word(2)));
+                at += u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
+            }
+        }
+        kinds
+    }
+
+    /// Every picture is an EMF+ dual metafile, its EMF+ header the first record and EndOfFile
+    /// the last, and without GetDC (EMF+ players draw none of its GDI records). A blurred shadow
+    /// is one bitmap under the structure (GDI cannot blur), and there is none without a shadow:
+    /// for GDI, opaque and ANDed onto the page (no AlphaBlend, which the conversion to a Windows
+    /// metafile drops), and for EMF+ players a PNG image object, drawn before everything else.
     #[test]
     fn emf_shadow_is_one_blurred_bitmap() {
         const SRCAND: i32 = 0x0088_00C6;
-        // The EMF+ record types in the metafile's comments, in order.
-        let emf_plus = |records: &[(u32, Vec<u8>)]| -> Vec<u16> {
-            let mut kinds = Vec::new();
-            for data in records
-                .iter()
-                .filter(|r| r.0 == EMR_GDICOMMENT && r.1.get(4..8) == Some(b"EMF+"))
-                .map(|r| &r.1[8..])
-            {
-                let mut at = 0;
-                while at + 12 <= data.len() {
-                    kinds.push(u16::from_le_bytes([data[at], data[at + 1]]));
-                    at += u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap()) as usize;
-                }
-            }
-            kinds
-        };
+        const SETTINGS: [u16; 4] = [0x4001, 0x401E, 0x4022, 0x4030];
+        let image = |&(kind, flags): &(u16, u16)| kind == 0x4008 && (flags >> 8) & 0x7F == 5;
         let mut mol = benzylidene_barbiturate();
         let (records, _) = emf_records(molecule_to_emf(&mol).unwrap());
         assert!(
             !records
                 .iter()
-                .any(|r| [EMR_ALPHABLEND, EMR_STRETCHDIBITS, EMR_GDICOMMENT].contains(&r.0))
+                .any(|r| [EMR_ALPHABLEND, EMR_STRETCHDIBITS].contains(&r.0))
         );
+        assert_eq!(records[1].0, EMR_GDICOMMENT);
+        let plain = emf_plus_records(&records);
+        let kinds: Vec<u16> = plain.iter().map(|r| r.0).collect();
+        assert_eq!(kinds[..4], SETTINGS);
+        assert_eq!(kinds.last(), Some(&0x4002));
+        assert!(
+            !kinds.contains(&0x4004) && !kinds.contains(&0x401A),
+            "{kinds:x?}"
+        );
+        assert!(!plain.iter().any(image));
         let lines = records.iter().filter(|r| r.0 == EMR_LINETO).count();
 
         shadow_all(&mut mol, crate::molecule::Shadow::default());
@@ -1748,16 +939,15 @@ mod tests {
         // After the bounds (4), the place in both (6), where the bitmap is (4) and its usage:
         // dwRop.
         assert_eq!(ints(&bitmaps[0].1)[15], SRCAND);
-        // EmfPlusHeader and SetPageTransform first, then the image object (in parts), its
-        // DrawImage and GetDC, and EndOfFile last.
+        // The settings, then the image object (in parts) and its DrawImage, then the
+        // structure's records as without the shadow, and EndOfFile.
         assert_eq!(records[1].0, EMR_GDICOMMENT);
-        let kinds = emf_plus(&records);
-        assert_eq!(kinds[..2], [0x4001, 0x4030]);
-        assert!(
-            kinds[2..kinds.len() - 3].iter().all(|&k| k == 0x4008) && kinds.len() > 5,
-            "{kinds:x?}"
-        );
-        assert_eq!(kinds[kinds.len() - 3..], [0x401A, 0x4004, 0x4002]);
+        let shadowed = emf_plus_records(&records);
+        let parts = shadowed[4..].iter().take_while(|r| image(r)).count();
+        assert!(parts >= 1, "{shadowed:x?}");
+        assert_eq!(shadowed[4 + parts].0, 0x401A);
+        assert_eq!(shadowed[..4], plain[..4]);
+        assert_eq!(shadowed[5 + parts..], plain[4..]);
         // No hard-edged copies of the bonds.
         assert_eq!(records.iter().filter(|r| r.0 == EMR_LINETO).count(), lines);
     }
@@ -2116,5 +1306,330 @@ mod tests {
                 assert!(e > 2000.0 && (e / r - 1.0).abs() < 0.15, "{e} grey pixels in the metafile, {r} in the raster");
             }
         }
+    }
+
+    /// The bounds sample (its ring fill translucent green) casting the default shadow, which
+    /// shows through the ring fill.
+    fn translucent_ring_over_its_shadow() -> Molecule {
+        let mut mol = bounds_sample();
+        shadow_all(&mut mol, crate::molecule::Shadow::default());
+        mol
+    }
+
+    /// Page objects drawn over one another, in this order: a large red text, an arrow across
+    /// it, and a large translucent blue text over the arrow's head.
+    fn overlapping_objects() -> Molecule {
+        use crate::molecule::{ArrowKind, PageObject};
+        let mut mol = Molecule::default();
+        let colour = |mol: &mut Molecule, id: u32, rgba: [u8; 4]| {
+            if let Some(PageObject::Text(t)) = mol.object_by_id_mut(id) {
+                t.color = Some(rgba);
+            }
+        };
+        let red = mol.add_text([0.0, 0.0], "{@,30:WWW}");
+        colour(&mut mol, red, [220, 0, 0, 255]);
+        mol.add_arrow([-0.3, -0.35], [5.2, -0.35], ArrowKind::Reaction);
+        let blue = mol.add_text([4.4, 0.0], "{@,30:MM}");
+        colour(&mut mol, blue, [0, 0, 255, 110]);
+        mol
+    }
+
+    /// `mol` with `recolour` applied to every translucent colour (ring fills, bonds, labels,
+    /// texts).
+    fn with_translucent(mol: &Molecule, recolour: impl Fn(&mut [u8; 4])) -> Molecule {
+        let each = |c: &mut [u8; 4]| {
+            if c[3] < 255 {
+                recolour(c)
+            }
+        };
+        let mut mol = mol.clone();
+        mol.ring_fills.iter_mut().for_each(|f| each(&mut f.color));
+        mol.bonds
+            .iter_mut()
+            .filter_map(|b| b.color.as_mut())
+            .for_each(each);
+        mol.atoms
+            .iter_mut()
+            .filter_map(|a| a.color.as_mut())
+            .for_each(each);
+        for object in &mut mol.objects {
+            if let crate::molecule::PageObject::Text(t) = object
+                && let Some(c) = t.color.as_mut()
+            {
+                each(c)
+            }
+        }
+        mol
+    }
+
+    /// GDI+ (as Office's player does) draws the metafile's EMF+ records, every item with its
+    /// colour's own alpha and in the list's order: what is under a translucent colour shows
+    /// through it (a shadow under a ring fill, an arrow under a text) and a later page object
+    /// covers an earlier one (an arrow a text), as in the raster picture. GDI draws its GDI
+    /// records: the same, but for the translucent colours, which are laid over white and cover
+    /// what is under them. Writes the playbacks to `target/emf_compare` for a look.
+    #[test]
+    fn emf_plus_plays_back_translucency_and_stacking_as_the_raster_picture() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("emf_compare");
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, mol) in [
+            ("ring_over_shadow", translucent_ring_over_its_shadow()),
+            ("overlapping_objects", overlapping_objects()),
+        ] {
+            let white = Some(resvg::tiny_skia::Color::WHITE);
+            let render =
+                |mol: &Molecule| render_pixmap(mol, &StyleConfig::default(), white).unwrap();
+            let raster = render(&mol);
+            // Translucent colours laid over white (and so the shadows they cast deeper, which
+            // the metafile's are not: this picture is GDI's only where they are).
+            let over_white = |c: &mut [u8; 4]| {
+                let a = c[3] as f32 / 255.0;
+                for v in &mut c[..3] {
+                    *v = (*v as f32 * a + 255.0 * (1.0 - a)).round() as u8;
+                }
+                c[3] = 255;
+            };
+            let flat = render(&with_translucent(&mol, over_white));
+            // Where they are: the pictures without shadows with them over white and without them.
+            let mut bare = mol.clone();
+            bare.atoms.iter_mut().for_each(|a| a.shadow = None);
+            let (with, without) = (
+                render(&with_translucent(&bare, over_white)),
+                render(&with_translucent(&bare, |c| c[3] = 0)),
+            );
+
+            let ([left, top], [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
+            let plus = play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w as i32, h as i32);
+            for (player, pixels) in [("gdi", &gdi), ("gdiplus", &plus)] {
+                let mut p = resvg::tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
+                for (px, src) in p
+                    .data_mut()
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(pixels.as_chunks::<4>().0)
+                {
+                    px.copy_from_slice(&[src[2], src[1], src[0], 255]);
+                }
+                p.save_png(dir.join(format!("{name}_{player}.png")))
+                    .unwrap();
+            }
+
+            // RGB of a player's pixel and of a raster picture's at the same place (white off it).
+            let played = |pixels: &[u8], x: usize, y: usize| -> [i32; 3] {
+                let p = &pixels[(y * w + x) * 4..];
+                [p[2] as i32, p[1] as i32, p[0] as i32]
+            };
+            let drawn = |raster: &resvg::tiny_skia::Pixmap, x: usize, y: usize| -> [i32; 3] {
+                let (rx, ry) = (x as i32 + left, y as i32 + top);
+                raster
+                    .pixel(rx as u32, ry as u32)
+                    .filter(|_| rx >= 0 && ry >= 0)
+                    .map_or([255; 3], |p| {
+                        [p.red() as i32, p.green() as i32, p.blue() as i32]
+                    })
+            };
+            let differ =
+                |a: [i32; 3], b: [i32; 3], by: i32| (0..3).any(|i| (a[i] - b[i]).abs() > by);
+            let gdis = |x: usize, y: usize| {
+                if differ(drawn(&with, x, y), drawn(&without, x, y), 6) {
+                    drawn(&flat, x, y)
+                } else {
+                    drawn(&raster, x, y)
+                }
+            };
+            let pluses = |x: usize, y: usize| drawn(&raster, x, y);
+            // The pixels inside a patch of one colour (not white) of both pictures: away from
+            // edges, which anti-aliasing (the raster's, GDI+'s; GDI has none) draws apart.
+            let inside: Vec<(usize, usize)> = (1..h - 1)
+                .flat_map(|y| (1..w - 1).map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    pluses(x, y) != [255; 3]
+                        && (-1..=1).all(|j: i32| {
+                            (-1..=1).all(|i: i32| {
+                                let (xx, yy) = ((x as i32 + i) as usize, (y as i32 + j) as usize);
+                                !differ(pluses(xx, yy), pluses(x, y), 6)
+                                    && !differ(gdis(xx, yy), gdis(x, y), 6)
+                            })
+                        })
+                })
+                .collect();
+            // Where translucency shows: the two pictures differ.
+            let see_through: Vec<(usize, usize)> = inside
+                .iter()
+                .copied()
+                .filter(|&(x, y)| differ(pluses(x, y), gdis(x, y), 30))
+                .collect();
+            assert!(
+                inside.len() > 2000 && see_through.len() > 150,
+                "{name}: {} pixels inside, {} see-through",
+                inside.len(),
+                see_through.len()
+            );
+            // The share of `at` where the player draws the expected colour.
+            let agree = |pixels: &[u8],
+                         expected: &dyn Fn(usize, usize) -> [i32; 3],
+                         at: &[(usize, usize)]| {
+                at.iter()
+                    .filter(|&&(x, y)| !differ(played(pixels, x, y), expected(x, y), 12))
+                    .count() as f32
+                    / at.len() as f32
+            };
+            let numbers = [
+                agree(&plus, &pluses, &inside),
+                agree(&plus, &pluses, &see_through),
+                agree(&gdi, &gdis, &inside),
+                agree(&gdi, &gdis, &see_through),
+            ];
+            eprintln!(
+                "{name}: {} inside, {} see-through; GDI+ and GDI agree: {numbers:?}",
+                inside.len(),
+                see_through.len()
+            );
+            let [plus_all, plus_through, gdi_all, gdi_through] = numbers;
+            assert!(
+                plus_all > 0.97 && plus_through > 0.95,
+                "{name}: GDI+ agrees with the raster picture at {plus_all} inside, {plus_through} see-through"
+            );
+            assert!(
+                gdi_all > 0.97 && gdi_through > 0.95,
+                "{name}: GDI agrees with the picture over white at {gdi_all} inside, {gdi_through} see-through"
+            );
+
+            // What is black (the arrow, the bonds, the black labels) is black in the same places:
+            // nothing drawn before it covers it.
+            let black = |c: [i32; 3]| c.iter().all(|&v| v < 128);
+            for (player, pixels, expected) in [
+                ("GDI+", &plus, &pluses as &dyn Fn(usize, usize) -> [i32; 3]),
+                ("GDI", &gdi, &gdis),
+            ] {
+                let from_player = dark_grid(w, h, |x, y| black(played(pixels, x, y)));
+                let from_raster = dark_grid(w, h, |x, y| black(expected(x, y)));
+                let (a, b) = (
+                    covered(&from_player, &from_raster, 1),
+                    covered(&from_raster, &from_player, 1),
+                );
+                eprintln!("{name}: {player}'s black {a} in the raster's, {b} the other way");
+                assert!(
+                    a > 0.97 && b > 0.97,
+                    "{name}: {a} of {player}'s black is the raster's, {b} the other way"
+                );
+            }
+        }
+    }
+
+    // ─── The metafile's records, pinned ───
+
+    const EMR_HEADER: u32 = 1;
+
+    /// FNV-1a of `bytes`, carried on from `hash`.
+    fn fnv(hash: u64, bytes: &[u8]) -> u64 {
+        bytes
+            .iter()
+            .fold(hash, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+    }
+
+    const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+    /// What pins a metafile, record by record (frees it): how many records of each type, a hash
+    /// of every record's type, coordinates and parameters, in order, and a hash of its bitmaps'
+    /// pixels.
+    ///
+    /// Left out, as they belong to the machine rather than to the picture: the header beyond its
+    /// bounds (its frame and device size are the reference display's) and the display's DPI in
+    /// the EMF+ header. The pixels are the GDI bitmap's bits and the EMF+ image objects' data
+    /// (the shadow's PNG); everything else of those records (where the bitmap goes, its size,
+    /// the raster operation, the image object's slot) is in the first hash.
+    fn emf_fingerprint(hemf: isize) -> (Vec<(u32, usize)>, u64, u64) {
+        let (records, bounds) = emf_records(hemf);
+        let mut histogram = std::collections::BTreeMap::<u32, usize>::new();
+        let mut shapes = fnv(FNV_START, &bounds.map(i32::to_le_bytes).concat());
+        let mut pixels = FNV_START;
+        for (kind, data) in &records {
+            *histogram.entry(*kind).or_default() += 1;
+            let mut shape: Vec<u8> = data.clone();
+            match *kind {
+                EMR_HEADER => shape.clear(),
+                EMR_STRETCHDIBITS => {
+                    // offBitsSrc and cbBitsSrc, counted from the record's start (8 bytes before
+                    // `data`).
+                    let d = ints(data);
+                    let (at, n) = (d[12] as usize - 8, d[13] as usize);
+                    pixels = fnv(pixels, &data[at..at + n]);
+                    shape.truncate(at);
+                }
+                EMR_GDICOMMENT if data.get(4..8) == Some(b"EMF+") => {
+                    shape.truncate(8);
+                    let mut at = 8;
+                    while at + 12 <= data.len() {
+                        let size = u32::from_le_bytes(data[at + 4..at + 8].try_into().unwrap());
+                        let record = &data[at..at + size as usize];
+                        match u16::from_le_bytes([record[0], record[1]]) {
+                            // EmfPlusObject of an image: its header here, its data the pixels.
+                            0x4008 if record[3] & 0x7F == 5 => {
+                                shape.extend(&record[..12]);
+                                pixels = fnv(pixels, &record[12..]);
+                            }
+                            // EmfPlusHeader: but the reference display's DPI.
+                            0x4001 => shape.extend(&record[..20]),
+                            _ => shape.extend(record),
+                        }
+                        at += size as usize;
+                    }
+                }
+                _ => {}
+            }
+            shapes = fnv(fnv(shapes, &kind.to_le_bytes()), &shape);
+        }
+        (histogram.into_iter().collect(), shapes, pixels)
+    }
+
+    /// Pins the metafile of the bounds sample (labels O and NH, a double bond, a wedge and a
+    /// translucent ring fill) record by record, so that drawing it from another description of
+    /// the picture cannot change a single record.
+    #[test]
+    fn emf_records_are_pinned() {
+        let print = emf_fingerprint(
+            molecule_to_emf_styled(&bounds_sample(), &StyleConfig::default()).unwrap(),
+        );
+        #[rustfmt::skip]
+        let histogram = vec![
+            (1, 1), (9, 1), (11, 1), (14, 1), (17, 1), (18, 1), (19, 2), (27, 11), (37, 26), (39, 7),
+            (40, 12), (54, 42), (59, 5), (60, 5), (61, 6), (62, 5), (70, 14), (86, 1), (88, 72), (91, 1),
+            (95, 5),
+        ];
+        // No bitmap: nothing casts a shadow.
+        assert_eq!(
+            print,
+            (histogram, 821419162998035662, FNV_START),
+            "{print:?}"
+        );
+    }
+
+    /// Pins the metafile of a shadowed structure record by record, the shadow's pixels (the GDI
+    /// bitmap and the EMF+ PNG, which resvg draws the same way every time) included.
+    #[test]
+    fn emf_records_of_a_shadow_are_pinned() {
+        let mut mol = benzylidene_barbiturate();
+        shadow_all(&mut mol, crate::molecule::Shadow::default());
+        let print = emf_fingerprint(molecule_to_emf_styled(&mol, &StyleConfig::default()).unwrap());
+        assert_eq!(
+            print,
+            emf_fingerprint(molecule_to_emf_styled(&mol, &StyleConfig::default()).unwrap()),
+            "the same metafile twice"
+        );
+        #[rustfmt::skip]
+        let histogram = vec![
+            (1, 1), (9, 2), (11, 2), (14, 1), (17, 2), (18, 2), (19, 2), (21, 1), (27, 32), (33, 1),
+            (34, 1), (37, 64), (39, 9), (40, 31), (54, 62), (59, 7), (60, 7), (61, 10), (62, 7),
+            (70, 34), (81, 1), (88, 116), (91, 2), (95, 22),
+        ];
+        assert_eq!(
+            print,
+            (histogram, 887131657029856375, 1588071681222363733),
+            "{print:?}"
+        );
     }
 }

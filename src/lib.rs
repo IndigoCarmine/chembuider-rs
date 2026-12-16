@@ -27,6 +27,7 @@ pub mod label_chain;
 pub mod molecule;
 pub mod naming;
 pub mod reaction;
+pub mod render;
 pub mod widget;
 
 /// Windows clipboard plumbing (CDX / image / OLE), used internally by the widget.

@@ -321,16 +321,16 @@ mod tests {
     // the view paints — paint order, coordinates, colours and label text — so restructuring
     // how structures are drawn (scratch editor → scene → renderer) can be shown not to change
     // the picture. The expected values record current behaviour, not a spec. In particular
-    // the reaction figure deliberately paints *no* ring fills, but does paint the over-valence
-    // warning ring.
+    // the reaction figure paints ring fills and the over-valence warning ring, as the canvas
+    // does, and its arrow is the canvas's notched one.
 
     use crate::molecule::BondOrder;
     use crate::reaction::{Analysis, Arrow, ReactionScheme};
     use crate::reaction::scheme::{PlacedArrowLabel, PlacedKind};
     use crate::testkit::shape_fingerprint;
 
-    /// Fill colour given to the benzene's ring fill in [`decorated_reaction`]; it must never
-    /// appear in the painted shapes.
+    /// Fill colour given to the benzene's ring fill in [`decorated_reaction`]; the figure paints
+    /// it, as the canvas does.
     const RING_FILL: [u8; 4] = [0, 200, 0, 128];
 
     fn fp_num(v: f32) -> String {
@@ -614,18 +614,26 @@ mod tests {
         assert_pinned("decorated shapes", &decorated_fingerprints().1, DECORATED_SHAPES);
     }
 
-    /// The reaction figure paints no ring fills (the benzene's fill colour appears nowhere),
-    /// yet it does paint the over-valence warning ring (red dashes) — independently of the
-    /// pinned text, so this property survives a deliberate re-pin.
+    /// The reaction figure paints the benzene's ring fill, as the canvas does, and the
+    /// over-valence warning ring (red dashes) — independently of the pinned text, so this
+    /// property survives a deliberate re-pin.
     #[test]
-    fn figure_skips_ring_fills_but_warns_on_valence() {
+    fn figure_paints_ring_fills_and_warns_on_valence() {
         let (_, shapes) = decorated_fingerprints();
-        let [r, g, b, a] = RING_FILL;
+        // The fingerprint gives egui's (premultiplied) colour.
+        let [r, g, b, a] = crate::render::egui::color32(RING_FILL).to_array();
         let fill = format!("fill=#{r:02x}{g:02x}{b:02x}{a:02x}");
-        assert!(!shapes.contains(&fill), "a ring fill was painted:\n{shapes}");
-        // The only filled path is the arrow head.
+        let fills = shapes
+            .lines()
+            .filter(|l| l.starts_with("path ") && l.contains(&fill))
+            .count();
+        assert_eq!(fills, 1, "the ring fill is painted once:\n{shapes}");
+        // The other filled paths are the two halves of the arrow's notched head.
         let filled_paths = shapes.lines().filter(|l| l.starts_with("path ")).count();
-        assert_eq!(filled_paths, 1, "only the arrow head is a path:\n{shapes}");
+        assert_eq!(
+            filled_paths, 3,
+            "the ring fill and the arrow head are the paths:\n{shapes}"
+        );
         assert!(
             shapes.lines().any(|l| l.starts_with("line ") && l.ends_with("/#dc1e1eff")),
             "the over-valence ring must be painted:\n{shapes}"
@@ -651,81 +659,82 @@ mod tests {
     }
 
     const STYLED_LAYOUT: &str = r#"
-figure size=(423.651,176.000)
+figure size=(423.651,180.445)
 scheme offset=(8.000,8.000)
-scheme size=(407.651,160.000) center_line=111.000
-  item (0.000,62.000)-(136.084,160.000) structure origin=(66.579,98.000)
-  item (150.084,0.000)-(314.167,139.000) arrow length=164.084 above=[structure origin=(230.663,36.000)] below=[text size=(26.156,15.000)]
-  item (328.167,66.466)-(407.651,155.534) structure origin=(344.292,154.409)
-table offset=(211.825,168.000)
+scheme size=(407.651,164.445) center_line=115.445
+  item (0.000,66.445)-(136.084,164.445) structure origin=(66.579,102.445)
+  item (150.084,0.000)-(314.167,147.890) arrow length=164.084 above=[structure origin=(230.663,36.000)] below=[text size=(26.156,15.000)]
+  item (328.167,70.911)-(407.651,159.979) structure origin=(344.292,158.854)
+table offset=(211.825,172.445)
 table size=(0.000,0.000)
 "#;
 
     const STYLED_SHAPES: &str = r#"
 clip (0.000,0.000)-(1400.000,900.000)
-rect (30.000,40.000)-(453.651,216.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(104.579,146.000) (134.579,153.500) (134.579,138.500)] kind=Middle
-line (100.996,149.709) (103.162,150.958) stroke=2.250/#000000ff
-line (97.414,153.417) (101.744,155.916) stroke=2.250/#000000ff
-line (93.831,157.126) (100.327,160.874) stroke=2.250/#000000ff
-line (90.248,160.835) (98.910,165.832) stroke=2.250/#000000ff
-line (86.665,164.543) (97.493,170.790) stroke=2.250/#000000ff
-line (83.083,168.252) (96.075,175.748) stroke=2.250/#000000ff
-line (104.579,146.000) (95.060,129.500) stroke=6.000/#000000ff
-line (134.579,146.000) (136.078,148.599) stroke=2.250/#000000ff
-line (137.327,150.764) (138.827,153.363) stroke=2.250/#000000ff
-line (140.076,155.528) (141.575,158.127) stroke=2.250/#000000ff
-line (142.824,160.292) (144.098,162.500) stroke=2.250/#000000ff
-line (134.579,146.000) (138.273,145.965) stroke=2.250/#000000ff
-line (138.273,145.965) (140.352,144.999) stroke=2.250/#000000ff
-line (140.352,144.999) (140.148,142.715) stroke=2.250/#000000ff
-line (140.148,142.715) (138.329,139.500) stroke=2.250/#000000ff
-line (138.329,139.500) (136.510,136.285) stroke=2.250/#000000ff
-line (136.510,136.285) (136.306,134.001) stroke=2.250/#000000ff
-line (136.306,134.001) (138.385,133.035) stroke=2.250/#000000ff
-line (138.385,133.035) (142.079,133.000) stroke=2.250/#000000ff
-line (142.079,133.000) (145.773,132.965) stroke=2.250/#000000ff
-line (145.773,132.965) (147.852,131.999) stroke=2.250/#000000ff
-line (147.852,131.999) (147.648,129.715) stroke=2.250/#000000ff
-line (147.648,129.715) (145.829,126.500) stroke=2.250/#000000ff
-line (145.829,126.500) (144.010,123.285) stroke=2.250/#000000ff
-line (144.010,123.285) (143.806,121.001) stroke=2.250/#000000ff
-line (143.806,121.001) (145.885,120.035) stroke=2.250/#000000ff
-line (145.885,120.035) (149.579,120.000) stroke=2.250/#000000ff
-line (89.579,169.500) (59.579,169.500) stroke=2.250/#000000ff
-line (89.579,174.500) (59.579,174.500) stroke=2.250/#000000ff
-line (59.579,172.000) (50.060,188.500) stroke=2.250/#000000ff
-line (55.248,169.501) (45.729,186.001) stroke=2.250/#000000ff
-line (63.910,174.499) (54.391,190.999) stroke=2.250/#000000ff
-rect (142.553,164.000)-(175.365,182.720) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-rect (37.000,190.000)-(53.000,206.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-rect (71.000,112.000)-(98.000,128.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-text "HO" at=(72.000,110.000) sections=["HO":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "NH" at=(143.553,162.000) sections=["NH":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "2" at=(167.365,169.720) sections=["2":#000000ff@11.900] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (78.579,172.000) (77.649,177.871) stroke=1.500/#dc1e1eff
-line (74.950,183.168) (70.747,187.371) stroke=1.500/#dc1e1eff
-line (65.450,190.070) (59.579,191.000) stroke=1.500/#dc1e1eff
-line (53.708,190.070) (48.411,187.371) stroke=1.500/#dc1e1eff
-line (44.208,183.168) (41.509,177.871) stroke=1.500/#dc1e1eff
-line (40.579,172.000) (41.509,166.129) stroke=1.500/#dc1e1eff
-line (44.208,160.832) (48.411,156.629) stroke=1.500/#dc1e1eff
-line (53.708,153.930) (59.579,153.000) stroke=1.500/#dc1e1eff
-line (65.450,153.930) (70.747,156.629) stroke=1.500/#dc1e1eff
-line (74.950,160.832) (77.649,166.129) stroke=1.500/#dc1e1eff
-line (63.579,198.000) (62.649,203.871) stroke=1.500/#dc1e1eff
-line (59.950,209.168) (55.747,213.371) stroke=1.500/#dc1e1eff
-line (50.450,216.070) (44.579,217.000) stroke=1.500/#dc1e1eff
-line (38.708,216.070) (33.411,213.371) stroke=1.500/#dc1e1eff
-line (29.208,209.168) (26.509,203.871) stroke=1.500/#dc1e1eff
-line (25.579,198.000) (26.509,192.129) stroke=1.500/#dc1e1eff
-line (29.208,186.832) (33.411,182.629) stroke=1.500/#dc1e1eff
-line (38.708,179.930) (44.579,179.000) stroke=1.500/#dc1e1eff
-line (50.450,179.930) (55.747,182.629) stroke=1.500/#dc1e1eff
-line (59.950,186.832) (62.649,192.129) stroke=1.500/#dc1e1eff
-text "O" at=(38.000,188.000) sections=["O":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (188.084,159.000) (347.167,159.000) stroke=1.500/#000000ff
-path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(352.167,159.000) (342.167,155.000) (342.167,163.000)] kind=Middle
+rect (30.000,40.000)-(453.651,220.445) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(104.579,150.445) (134.579,157.945) (134.579,142.945)] kind=Middle
+line (100.996,154.154) (103.162,155.403) stroke=2.250/#000000ff
+line (97.414,157.862) (101.744,160.361) stroke=2.250/#000000ff
+line (93.831,161.571) (100.327,165.319) stroke=2.250/#000000ff
+line (90.248,165.280) (98.910,170.277) stroke=2.250/#000000ff
+line (86.665,168.988) (97.493,175.235) stroke=2.250/#000000ff
+line (83.083,172.697) (96.075,180.193) stroke=2.250/#000000ff
+line (104.579,150.445) (95.060,133.945) stroke=6.000/#000000ff
+line (134.579,150.445) (136.078,153.044) stroke=2.250/#000000ff
+line (137.327,155.209) (138.827,157.808) stroke=2.250/#000000ff
+line (140.076,159.973) (141.575,162.572) stroke=2.250/#000000ff
+line (142.824,164.737) (144.098,166.945) stroke=2.250/#000000ff
+line (134.579,150.445) (138.273,150.410) stroke=2.250/#000000ff
+line (138.273,150.410) (140.352,149.444) stroke=2.250/#000000ff
+line (140.352,149.444) (140.148,147.160) stroke=2.250/#000000ff
+line (140.148,147.160) (138.329,143.945) stroke=2.250/#000000ff
+line (138.329,143.945) (136.510,140.730) stroke=2.250/#000000ff
+line (136.510,140.730) (136.306,138.446) stroke=2.250/#000000ff
+line (136.306,138.446) (138.385,137.480) stroke=2.250/#000000ff
+line (138.385,137.480) (142.079,137.445) stroke=2.250/#000000ff
+line (142.079,137.445) (145.773,137.410) stroke=2.250/#000000ff
+line (145.773,137.410) (147.852,136.444) stroke=2.250/#000000ff
+line (147.852,136.444) (147.648,134.160) stroke=2.250/#000000ff
+line (147.648,134.160) (145.829,130.945) stroke=2.250/#000000ff
+line (145.829,130.945) (144.010,127.730) stroke=2.250/#000000ff
+line (144.010,127.730) (143.806,125.446) stroke=2.250/#000000ff
+line (143.806,125.446) (145.885,124.480) stroke=2.250/#000000ff
+line (145.885,124.480) (149.579,124.445) stroke=2.250/#000000ff
+line (89.579,173.945) (59.579,173.945) stroke=2.250/#000000ff
+line (89.579,178.945) (59.579,178.945) stroke=2.250/#000000ff
+line (59.579,176.445) (50.060,192.945) stroke=2.250/#000000ff
+line (55.248,173.946) (45.729,190.446) stroke=2.250/#000000ff
+line (63.910,178.944) (54.391,195.444) stroke=2.250/#000000ff
+rect (142.553,168.445)-(175.365,187.165) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+rect (37.000,194.445)-(53.000,210.445) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+rect (71.000,116.445)-(98.000,132.445) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+text "HO" at=(72.000,114.445) sections=["HO":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "NH" at=(143.553,166.445) sections=["NH":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "2" at=(167.365,174.165) sections=["2":#000000ff@11.900] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (78.579,176.445) (77.649,182.316) stroke=1.500/#dc1e1eff
+line (74.950,187.613) (70.747,191.816) stroke=1.500/#dc1e1eff
+line (65.450,194.515) (59.579,195.445) stroke=1.500/#dc1e1eff
+line (53.708,194.515) (48.411,191.816) stroke=1.500/#dc1e1eff
+line (44.208,187.613) (41.509,182.316) stroke=1.500/#dc1e1eff
+line (40.579,176.445) (41.509,170.574) stroke=1.500/#dc1e1eff
+line (44.208,165.277) (48.411,161.074) stroke=1.500/#dc1e1eff
+line (53.708,158.375) (59.579,157.445) stroke=1.500/#dc1e1eff
+line (65.450,158.375) (70.747,161.074) stroke=1.500/#dc1e1eff
+line (74.950,165.277) (77.649,170.574) stroke=1.500/#dc1e1eff
+line (63.579,202.445) (62.649,208.316) stroke=1.500/#dc1e1eff
+line (59.950,213.613) (55.747,217.816) stroke=1.500/#dc1e1eff
+line (50.450,220.515) (44.579,221.445) stroke=1.500/#dc1e1eff
+line (38.708,220.515) (33.411,217.816) stroke=1.500/#dc1e1eff
+line (29.208,213.613) (26.509,208.316) stroke=1.500/#dc1e1eff
+line (25.579,202.445) (26.509,196.574) stroke=1.500/#dc1e1eff
+line (29.208,191.277) (33.411,187.074) stroke=1.500/#dc1e1eff
+line (38.708,184.375) (44.579,183.445) stroke=1.500/#dc1e1eff
+line (50.450,184.375) (55.747,187.074) stroke=1.500/#dc1e1eff
+line (59.950,191.277) (62.649,196.574) stroke=1.500/#dc1e1eff
+text "O" at=(38.000,192.445) sections=["O":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (188.084,163.445) (322.632,163.445) stroke=1.500/#000000ff
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(352.167,163.445) (318.417,155.000) (322.632,163.445)] kind=Middle
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(352.167,163.445) (322.632,163.445) (318.417,171.890)] kind=Middle
 path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(268.663,84.000) (298.663,91.500) (298.663,76.500)] kind=Middle
 line (265.080,87.709) (267.245,88.958) stroke=2.250/#000000ff
 line (261.497,91.417) (265.828,93.916) stroke=2.250/#000000ff
@@ -786,19 +795,19 @@ line (202.791,117.930) (208.663,117.000) stroke=1.500/#dc1e1eff
 line (214.534,117.930) (219.831,120.629) stroke=1.500/#dc1e1eff
 line (224.034,124.832) (226.733,130.129) stroke=1.500/#dc1e1eff
 text "O" at=(202.084,126.000) sections=["O":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "heat" at=(257.047,172.000) sections=["heat":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (382.292,202.409) (412.292,202.409) stroke=2.250/#000000ff
-line (412.292,202.409) (427.292,176.428) stroke=2.250/#000000ff
-line (410.212,196.012) (420.712,177.825) stroke=2.250/#000000ff
-line (427.292,176.428) (412.292,150.447) stroke=2.250/#000000ff
-line (412.292,150.447) (382.292,150.447) stroke=2.250/#000000ff
-line (407.792,155.447) (386.792,155.447) stroke=2.250/#000000ff
-line (382.292,150.447) (367.292,176.428) stroke=2.250/#000000ff
-line (367.292,176.428) (382.292,202.409) stroke=2.250/#000000ff
-line (373.873,177.825) (384.373,196.012) stroke=2.250/#000000ff
-line (412.292,150.447) (421.808,133.966) stroke=2.250/#000000ff
-rect (419.713,116.466)-(446.713,132.466) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-text "OH" at=(420.713,114.466) sections=["OH":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "heat" at=(257.047,180.890) sections=["heat":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (382.292,206.854) (412.292,206.854) stroke=2.250/#000000ff
+line (412.292,206.854) (427.292,180.873) stroke=2.250/#000000ff
+line (410.212,200.457) (420.712,182.270) stroke=2.250/#000000ff
+line (427.292,180.873) (412.292,154.892) stroke=2.250/#000000ff
+line (412.292,154.892) (382.292,154.892) stroke=2.250/#000000ff
+line (407.792,159.892) (386.792,159.892) stroke=2.250/#000000ff
+line (382.292,154.892) (367.292,180.873) stroke=2.250/#000000ff
+line (367.292,180.873) (382.292,206.854) stroke=2.250/#000000ff
+line (373.873,182.270) (384.373,200.457) stroke=2.250/#000000ff
+line (412.292,154.892) (421.808,138.411) stroke=2.250/#000000ff
+rect (419.713,120.911)-(446.713,136.911) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+text "OH" at=(420.713,118.911) sections=["OH":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
 "#;
 
     const WILLIAMSON_LAYOUT: &str = r#"
@@ -806,7 +815,7 @@ figure size=(494.031,403.293)
 scheme offset=(76.875,8.000)
 scheme size=(340.282,112.173) center_line=56.087
   item (0.000,0.000)-(94.782,112.173) structure origin=(20.750,111.423)
-  item (108.782,32.087)-(204.782,81.167) arrow length=96.000 above=[text size=(21.594,15.000)] below=[text size=(35.906,16.080)]
+  item (108.782,27.642)-(204.782,85.612) arrow length=96.000 above=[text size=(21.594,15.000)] below=[text size=(35.906,16.080)]
   item (218.782,0.000)-(340.282,112.173) structure origin=(239.532,111.423)
 table offset=(8.000,146.173)
 table size=(478.031,249.120)
@@ -829,13 +838,14 @@ line (113.656,128.228) (127.656,152.477) stroke=1.500/#000000ff
 line (167.625,90.141) (183.872,62.000) stroke=1.500/#000000ff
 rect (181.594,50.000)-(201.594,61.000) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 text "OH" at=(182.594,48.000) sections=["OH":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (215.656,104.087) (306.656,104.087) stroke=1.500/#000000ff
-path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(311.656,104.087) (301.656,100.087) (301.656,108.087)] kind=Middle
-text "MeI" at=(252.860,80.087) sections=["MeI":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "K" at=(245.703,113.087) sections=["K":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "2" at=(253.485,119.167) sections=["2":#000000ff@9.100] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "CO" at=(258.610,113.087) sections=["CO":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "3" at=(276.485,119.167) sections=["3":#000000ff@9.100] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (215.656,104.087) (282.121,104.087) stroke=1.500/#000000ff
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(311.656,104.087) (277.906,95.642) (282.121,104.087)] kind=Middle
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(311.656,104.087) (282.121,104.087) (277.906,112.532)] kind=Middle
+text "MeI" at=(252.860,75.642) sections=["MeI":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "K" at=(245.703,117.532) sections=["K":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "2" at=(253.485,123.612) sections=["2":#000000ff@9.100] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "CO" at=(258.610,117.532) sections=["CO":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "3" at=(276.485,123.612) sections=["3":#000000ff@9.100] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
 line (346.406,159.423) (386.406,159.423) stroke=1.500/#000000ff
 line (386.406,159.423) (406.406,124.782) stroke=1.500/#000000ff
 line (386.375,152.477) (400.375,128.228) stroke=1.500/#000000ff
@@ -979,49 +989,51 @@ text "%" at=(486.969,420.373) sections=["%":#000000ff@9.000] families=[Proportio
 "#;
 
     const DECORATED_LAYOUT: &str = r#"
-figure size=(543.730,151.869)
+figure size=(543.730,156.314)
 scheme offset=(8.000,8.000)
-scheme size=(527.730,135.869) center_line=79.782
-  item (0.000,44.391)-(81.500,115.173) structure origin=(20.750,114.423)
-  item (95.500,69.782)-(105.094,89.782) text size=(9.594,20.000)
-  item (119.094,72.282)-(151.542,87.282) structure origin=(119.844,79.782)
-  item (165.542,0.000)-(395.042,103.782) arrow length=229.500 above=[structure origin=(200.292,70.032)] below=[structure origin=(259.864,96.282)]
-  item (409.042,23.696)-(503.823,135.869) structure origin=(429.792,135.119)
-  item (517.823,72.282)-(527.730,87.282) text size=(9.906,15.000)
-table offset=(271.865,143.869)
+scheme size=(527.730,140.314) center_line=84.227
+  item (0.000,48.836)-(81.500,119.618) structure origin=(20.750,118.868)
+  item (95.500,74.227)-(105.094,94.227) text size=(9.594,20.000)
+  item (119.094,76.727)-(151.542,91.727) structure origin=(119.844,84.227)
+  item (165.542,0.000)-(395.042,112.672) arrow length=229.500 above=[structure origin=(200.292,70.032)] below=[structure origin=(259.864,105.172)]
+  item (409.042,28.141)-(503.823,140.314) structure origin=(429.792,139.564)
+  item (517.823,76.727)-(527.730,91.727) text size=(9.906,15.000)
+table offset=(271.865,148.314)
 table size=(0.000,0.000)
 "#;
 
     const DECORATED_SHAPES: &str = r#"
 clip (0.000,0.000)-(1400.000,900.000)
-rect (30.000,40.000)-(573.730,191.869) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-line (58.750,162.423) (98.750,162.423) stroke=1.500/#000000ff
-line (98.750,162.423) (118.750,127.782) stroke=1.500/#000000ff
-line (98.719,155.477) (112.719,131.228) stroke=1.500/#000000ff
-line (118.750,127.782) (98.750,93.141) stroke=1.500/#000000ff
-line (98.750,93.141) (58.750,93.141) stroke=1.500/#000000ff
-line (92.750,96.641) (64.750,96.641) stroke=1.500/#000000ff
-line (58.750,93.141) (38.750,127.782) stroke=1.500/#000000ff
-line (38.750,127.782) (58.750,162.423) stroke=1.500/#000000ff
-line (44.781,131.228) (58.781,155.477) stroke=1.500/#000000ff
-text "+" at=(133.500,117.782) sections=["+":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (157.844,127.782) (177.479,127.782) stroke=1.500/#000000ff
-line (157.844,131.282) (177.479,131.282) stroke=1.500/#000000ff
-line (157.844,124.282) (177.479,124.282) stroke=1.500/#000000ff
-rect (178.479,122.282)-(190.479,133.282) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-line (200.510,127.782) (199.727,132.726) stroke=1.500/#dc1e1eff
-line (197.455,137.187) (193.915,140.726) stroke=1.500/#dc1e1eff
-line (189.455,142.999) (184.510,143.782) stroke=1.500/#dc1e1eff
-line (179.566,142.999) (175.106,140.726) stroke=1.500/#dc1e1eff
-line (171.566,137.187) (169.294,132.726) stroke=1.500/#dc1e1eff
-line (168.510,127.782) (169.294,122.838) stroke=1.500/#dc1e1eff
-line (171.566,118.377) (175.106,114.838) stroke=1.500/#dc1e1eff
-line (179.566,112.565) (184.510,111.782) stroke=1.500/#dc1e1eff
-line (189.455,112.565) (193.915,114.838) stroke=1.500/#dc1e1eff
-line (197.455,118.377) (199.727,122.838) stroke=1.500/#dc1e1eff
-text "O" at=(179.479,120.282) sections=["O":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (203.542,127.782) (428.042,127.782) stroke=1.500/#000000ff
-path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(433.042,127.782) (423.042,123.782) (423.042,131.782)] kind=Middle
+rect (30.000,40.000)-(573.730,196.314) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+path closed=true fill=#00640080 stroke=0.000/#00000000 pts=[(58.750,166.868) (98.750,166.868) (118.750,132.227) (98.750,97.586) (58.750,97.586) (38.750,132.227)] kind=Middle
+line (58.750,166.868) (98.750,166.868) stroke=1.500/#000000ff
+line (98.750,166.868) (118.750,132.227) stroke=1.500/#000000ff
+line (98.719,159.922) (112.719,135.673) stroke=1.500/#000000ff
+line (118.750,132.227) (98.750,97.586) stroke=1.500/#000000ff
+line (98.750,97.586) (58.750,97.586) stroke=1.500/#000000ff
+line (92.750,101.086) (64.750,101.086) stroke=1.500/#000000ff
+line (58.750,97.586) (38.750,132.227) stroke=1.500/#000000ff
+line (38.750,132.227) (58.750,166.868) stroke=1.500/#000000ff
+line (44.781,135.673) (58.781,159.922) stroke=1.500/#000000ff
+text "+" at=(133.500,122.227) sections=["+":#000000ff@17.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (157.844,132.227) (177.479,132.227) stroke=1.500/#000000ff
+line (157.844,135.727) (177.479,135.727) stroke=1.500/#000000ff
+line (157.844,128.727) (177.479,128.727) stroke=1.500/#000000ff
+rect (178.479,126.727)-(190.479,137.727) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+line (200.510,132.227) (199.727,137.171) stroke=1.500/#dc1e1eff
+line (197.455,141.632) (193.915,145.171) stroke=1.500/#dc1e1eff
+line (189.455,147.444) (184.510,148.227) stroke=1.500/#dc1e1eff
+line (179.566,147.444) (175.106,145.171) stroke=1.500/#dc1e1eff
+line (171.566,141.632) (169.294,137.171) stroke=1.500/#dc1e1eff
+line (168.510,132.227) (169.294,127.283) stroke=1.500/#dc1e1eff
+line (171.566,122.822) (175.106,119.283) stroke=1.500/#dc1e1eff
+line (179.566,117.010) (184.510,116.227) stroke=1.500/#dc1e1eff
+line (189.455,117.010) (193.915,119.283) stroke=1.500/#dc1e1eff
+line (197.455,122.822) (199.727,127.283) stroke=1.500/#dc1e1eff
+text "O" at=(179.479,124.727) sections=["O":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (203.542,132.227) (403.507,132.227) stroke=1.500/#000000ff
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(433.042,132.227) (399.292,123.782) (403.507,132.227)] kind=Middle
+path closed=true fill=#000000ff stroke=0.000/#00000000 pts=[(433.042,132.227) (403.507,132.227) (399.292,140.672)] kind=Middle
 line (238.292,118.032) (278.292,118.032) stroke=1.500/#000000ff
 line (278.292,118.032) (298.292,83.391) stroke=1.500/#000000ff
 line (278.261,111.086) (292.261,86.837) stroke=1.500/#000000ff
@@ -1041,21 +1053,21 @@ line (358.292,48.750) (338.292,83.391) stroke=1.500/#000000ff
 line (338.292,83.391) (358.292,118.032) stroke=1.500/#000000ff
 line (344.323,86.837) (358.323,111.086) stroke=1.500/#000000ff
 line (298.292,83.391) (338.292,83.391) stroke=1.500/#000000ff
-line (297.864,144.282) (335.252,144.282) stroke=1.500/#000000ff
-rect (336.252,138.782)-(340.252,149.782) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-text "I" at=(336.252,136.782) sections=["I":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (467.792,183.119) (507.792,183.119) stroke=1.500/#000000ff
-line (507.792,183.119) (527.792,148.478) stroke=1.500/#000000ff
-line (507.761,176.172) (521.761,151.924) stroke=1.500/#000000ff
-line (527.792,148.478) (507.792,113.837) stroke=1.500/#000000ff
-line (507.792,113.837) (467.792,113.837) stroke=1.500/#000000ff
-line (501.792,117.337) (473.792,117.337) stroke=1.500/#000000ff
-line (467.792,113.837) (447.792,148.478) stroke=1.500/#000000ff
-line (447.792,148.478) (467.792,183.119) stroke=1.500/#000000ff
-line (453.823,151.924) (467.823,176.172) stroke=1.500/#000000ff
-line (507.792,113.837) (524.039,85.696) stroke=1.500/#000000ff
-rect (521.761,73.696)-(541.761,84.696) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
-text "OH" at=(522.761,71.696) sections=["OH":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-text "rt" at=(555.823,120.282) sections=["rt":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (297.864,153.172) (335.252,153.172) stroke=1.500/#000000ff
+rect (336.252,147.672)-(340.252,158.672) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+text "I" at=(336.252,145.672) sections=["I":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (467.792,187.564) (507.792,187.564) stroke=1.500/#000000ff
+line (507.792,187.564) (527.792,152.923) stroke=1.500/#000000ff
+line (507.761,180.617) (521.761,156.369) stroke=1.500/#000000ff
+line (527.792,152.923) (507.792,118.282) stroke=1.500/#000000ff
+line (507.792,118.282) (467.792,118.282) stroke=1.500/#000000ff
+line (501.792,121.782) (473.792,121.782) stroke=1.500/#000000ff
+line (467.792,118.282) (447.792,152.923) stroke=1.500/#000000ff
+line (447.792,152.923) (467.792,187.564) stroke=1.500/#000000ff
+line (453.823,156.369) (467.823,180.617) stroke=1.500/#000000ff
+line (507.792,118.282) (524.039,90.140) stroke=1.500/#000000ff
+rect (521.761,78.140)-(541.761,89.140) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+text "OH" at=(522.761,76.140) sections=["OH":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+text "rt" at=(555.823,124.727) sections=["rt":#000000ff@13.000] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
 "#;
 }

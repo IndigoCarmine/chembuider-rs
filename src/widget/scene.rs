@@ -246,12 +246,28 @@ impl MoleculeScene {
         layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
     ) -> Self {
         let mut layout = layout;
-        let labels = build_labels(mol, style, xf, &mut layout);
+        let mut scene = Self::build_structures(mol, style, xf, &mut layout, true);
+        scene.objects = build_objects(mol, style, xf, &mut layout);
+        scene
+    }
+
+    /// [`build`](Self::build) without the page objects: the structures' labels, bonds, ring
+    /// fills and shadows, for a drawing that paints the page objects its own way (the editor
+    /// canvas) or not at all. Without `ring_fills` the scene has none, and so its shadows cast
+    /// none of theirs.
+    pub fn build_structures(
+        mol: &Molecule,
+        style: &StyleConfig,
+        xf: RenderTransform,
+        layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+        ring_fills: bool,
+    ) -> Self {
+        let labels = build_labels(mol, style, xf, layout);
         let bonds = build_bonds(mol, style, xf, &labels);
-        let ring_fills = build_ring_fills(mol, xf);
-        let objects = build_objects(mol, style, xf, &mut layout);
+        let ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
         let shadows = build_shadows(mol, xf, &bonds, &labels);
-        MoleculeScene { ring_fills, bonds, labels, label_bg_pad: style.label_bg_pad * xf.visual_scale, objects, shadows }
+        let label_bg_pad = style.label_bg_pad * xf.visual_scale;
+        MoleculeScene { ring_fills, bonds, labels, label_bg_pad, objects: Vec::new(), shadows }
     }
 
     /// The pixel rect covering everything drawn: every atom position of `mol` (under `xf`, the
