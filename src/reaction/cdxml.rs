@@ -84,8 +84,6 @@ impl ReactionStyle {
             item_gap: 10.0,
             arrow_length: 72.0,
             arrow_width: 0.6,
-            arrow_head_length: 6.0,
-            arrow_head_half_width: 2.5,
             arrow_text_gap: 4.0,
             arrow_font_size: 10.0,
             plus_font_size: 10.0,
@@ -204,7 +202,7 @@ impl<'a> Writer<'a> {
                     g.set(PROP_ARROWHEAD_SIZE, ARROWHEAD_SIZE.to_le_bytes().to_vec());
                     self.page.children.push(g);
                     w.arrow = Some(id);
-                    let half_shaft = (self.style.arrow_width * 0.5).max(self.style.arrow_head_half_width);
+                    let half_shaft = super::scheme::arrow_half_height(*length, self.style);
                     let centre_x = placed.rect.min.x + length * 0.5;
                     for (label, placed_label, is_above) in [(&arrow.above, above, true), (&arrow.below, below, false)] {
                         let ids = match (label, placed_label) {
