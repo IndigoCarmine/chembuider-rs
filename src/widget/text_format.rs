@@ -5,15 +5,21 @@
 //! - the text box, when it is open: the characters selected in it, or the whole text when
 //!   nothing is selected. With nothing selected, toggling Symbol instead switches *Symbol
 //!   typing*: what is typed from then on is set in Symbol (typing `p` gives π);
-//! - otherwise every selected page text, as a whole, in one undo step. Bold and italic go, in
-//!   that same step, to the labels of the selected atoms too, whole ("OH", "NH₂", "Ph" with
-//!   their hydrogens, counts and charge: [`Atom::label_style`](crate::molecule::Atom::label_style)).
-//!   The other changes leave labels alone: their font and size are the document's, and their
-//!   scripts are their formula's.
+//! - otherwise every selected page text, as a whole, in one undo step. Bold, italic, the font
+//!   and the size go, in that same step, to the labels of the selected atoms too, whole ("OH",
+//!   "NH₂", "Ph" with their hydrogens, counts and charge:
+//!   [`Atom::label_style`](crate::molecule::Atom::label_style)); a label with no font or size of
+//!   its own is in the document's ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)),
+//!   and the default font or size from the bar (`None`) puts it back there. Symbol is no label
+//!   font (a label's letters would show as Greek): choosing it, or Symbol on, leaves labels
+//!   alone, and a font change keeps the Greek a label's markup sets in Symbol. Sub- and
+//!   superscript leave labels alone too: their scripts are their formula's.
 //!
 //! Every font, size, bold and italic change also becomes the style new texts are given
 //! ([`ChemStructEditor::new_text_style`]), as a word processor's current format does; except
-//! bold and italic on a selection of atoms' labels alone, which are theirs only.
+//! on a selection of atoms' labels alone (no text box, no selected text), where the change is
+//! the labels' only: making an OH 14 pt does not make the next caption 14 pt. With only labels
+//! selected, the format shown ([`ChemStructEditor::text_format`]) is theirs.
 //!
 //! The text box holds markup, so formatting rewrites it (see [`RichText::to_compact_markup`]),
 //! line by line so no group spans a line break, and puts the selection back over the same
@@ -37,15 +43,16 @@ pub struct TextFormat {
     pub symbol_typing: bool,
     /// What a change would apply to.
     pub target: FormatTarget,
-    /// How many selected atoms' labels bold and italic would go to as well (none while the text
-    /// box is open); see [`ChemStructEditor::selected_label_styles`].
+    /// How many selected atoms' labels bold, italic, the font and the size would go to as well
+    /// (none while the text box is open); see [`ChemStructEditor::selected_label_styles`].
     pub labels: usize,
 }
 
 /// What [`ChemStructEditor::apply_text_format`] would change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FormatTarget {
-    /// Only the style of new texts.
+    /// Only the style of new texts; or, when [`TextFormat::labels`] is not 0 (atoms' labels
+    /// selected and no text), only those labels.
     #[default]
     NewText,
     /// The text box's selection (or its whole text when nothing is selected).
@@ -185,11 +192,15 @@ impl ChemStructEditor {
             let style = first.lines().iter().find_map(|l| l.spans.first().map(|s| s.style)).unwrap_or_default();
             return TextFormat { style, symbol_typing: false, target: FormatTarget::Selected(selected.len()), labels };
         }
+        // Labels alone: a change is theirs only, so the format is the first one's.
+        if let Some(&style) = self.selected_label_styles().first() {
+            return TextFormat { style, labels, ..Default::default() };
+        }
         TextFormat { style: self.new_text_style, labels, ..Default::default() }
     }
 
-    /// The selected atoms that have a label drawn, by id, in molecule order: those bold and
-    /// italic go to, with the selected texts. None while the text box is open.
+    /// The selected atoms that have a label drawn, by id, in molecule order: those bold, italic,
+    /// the font and the size go to, with the selected texts. None while the text box is open.
     fn selected_labels(&self) -> Vec<&crate::molecule::Atom> {
         if self.text_edit.is_some() || self.selected_atoms.is_empty() {
             return Vec::new();
@@ -203,9 +214,10 @@ impl ChemStructEditor {
     }
 
     /// The style of every run of the selected atoms' labels as they are drawn (an "OH" made bold
-    /// is two bold runs; an `//t//Bu` an italic one and an upright one): with the runs of the
-    /// selected texts, what a format bar shows bold and italic of. Empty while the text box is
-    /// open.
+    /// is two bold runs; an `//t//Bu` an italic one and an upright one), the atom's font and size
+    /// on each run that sets none itself (`None`: the document's): with the runs of the selected
+    /// texts, what a format bar shows bold, italic, the font and the size of. Empty while the
+    /// text box is open.
     pub fn selected_label_styles(&self) -> Vec<SpanStyle> {
         let index = MolIndex::new(&self.molecule);
         self.selected_labels()
@@ -216,8 +228,8 @@ impl ChemStructEditor {
             .collect()
     }
 
-    /// The label style `atom` takes for `change` (bold or italic on or off), and its markup when
-    /// that changes too. `None` when nothing changes.
+    /// The label style `atom` takes for `change` (bold or italic on or off, a font, a size), and
+    /// its markup when that changes too. `None` when nothing changes.
     ///
     /// Off clears the atom-wide style only: an abbreviation's own markup keeps a style it gives
     /// part of its text (the italic *t* of `//t//Bu`), so a tBu shown all italic goes back to its
@@ -225,6 +237,10 @@ impl ChemStructEditor {
     /// markup gives the whole text (a typed `**Bn**`) is the atom-wide style written as markup:
     /// off takes it out of the markup as well, or the label would stay all bold and the press do
     /// nothing.
+    ///
+    /// A font or a size is the whole label's, as it is a whole selected text's
+    /// ([`apply_to`]): one the markup gives part of the label goes (but Symbol's Greek, which
+    /// a font change keeps), or that part would not follow. Symbol itself is no label font.
     fn restyled_label(atom: &crate::molecule::Atom, change: FormatChange) -> Option<(LabelStyle, Option<String>)> {
         let mut style = atom.label_style;
         let (on, has): (bool, fn(&SpanStyle) -> bool) = match change {
@@ -236,6 +252,23 @@ impl ChemStructEditor {
                 style.italic = on;
                 (on, |s| s.italic)
             }
+            FormatChange::Font(font) => {
+                if font.is_some_and(|f| f.is_symbol()) {
+                    return None;
+                }
+                style.font = font;
+                let element = Self::label_markup_without(&atom.element, |s| {
+                    if !s.is_symbol() {
+                        s.font = None;
+                    }
+                });
+                return (style != atom.label_style || element.is_some()).then_some((style, element));
+            }
+            FormatChange::Size(size) => {
+                style.size = size;
+                let element = Self::label_markup_without(&atom.element, |s| s.size = None);
+                return (style != atom.label_style || element.is_some()).then_some((style, element));
+            }
             _ => return None,
         };
         let element = (!on)
@@ -246,6 +279,19 @@ impl ChemStructEditor {
             })
             .map(|rich| markup_of(&apply_to(&rich, 0..rich.char_count(), change)));
         (style != atom.label_style || element.is_some()).then_some((style, element))
+    }
+
+    /// The markup `element` (an atom's label) becomes with `clear` applied to the style of each
+    /// of its runs; `None` when that changes none of them.
+    fn label_markup_without(element: &str, clear: impl Fn(&mut SpanStyle)) -> Option<String> {
+        let mut rich = RichText::parse(element);
+        let mut changed = false;
+        for span in rich.spans.iter_mut().filter(|s| !s.text.is_empty()) {
+            let before = span.style;
+            clear(&mut span.style);
+            changed |= span.style != before;
+        }
+        changed.then(|| markup_of(&rich))
     }
 
     /// The selected page texts, by id, in page order.
@@ -261,15 +307,17 @@ impl ChemStructEditor {
     /// Apply `change` to what the user is working on (see the [module docs](self)). Returns
     /// whether the molecule changed (the text box's text is not the molecule until committed).
     pub fn apply_text_format(&mut self, change: FormatChange) -> bool {
-        // Bold or italic for a selection of atoms' labels alone is theirs: new texts keep their
-        // style. With a text box or a selected text it is also new texts' style, as before.
+        // Bold, italic, a font or a size for a selection of atoms' labels alone is theirs: new
+        // texts keep their style. With a text box or a selected text it is also new texts'
+        // style, as before.
         let labels_only = self.text_edit.is_none()
             && self.selected_texts().is_empty()
             && !self.selected_labels().is_empty();
         match change {
+            FormatChange::Font(_) | FormatChange::Size(_) | FormatChange::Bold(_) | FormatChange::Italic(_)
+                if labels_only => {}
             FormatChange::Font(f) => self.new_text_style.font = f.filter(|f| !f.is_symbol()),
             FormatChange::Size(s) => self.new_text_style.size = s,
-            FormatChange::Bold(_) | FormatChange::Italic(_) if labels_only => {}
             FormatChange::Bold(b) => self.new_text_style.bold = b,
             FormatChange::Italic(i) => self.new_text_style.italic = i,
             FormatChange::Script(_) | FormatChange::Symbol(_) => {}
@@ -528,7 +576,7 @@ mod tests {
         assert!(e.apply_text_format(FormatChange::Bold(true)));
         assert_eq!(e.undo_stack.len(), 1);
         for id in [o, n, ph] {
-            assert_eq!(e.molecule.atom_by_id(id).unwrap().label_style, LabelStyle { bold: true, italic: false });
+            assert_eq!(e.molecule.atom_by_id(id).unwrap().label_style, LabelStyle { bold: true, ..Default::default() });
         }
         let carbon = e.molecule.atoms.iter().find(|a| a.element == "C").unwrap();
         assert!(carbon.label_style.is_plain(), "a carbon drawn without a label is left alone");
@@ -583,36 +631,131 @@ mod tests {
         assert!(e.selected_label_styles().iter().all(|s| !s.bold));
     }
 
-    /// Bold or italic for atoms' labels alone leaves the style of new texts; with a selected
-    /// text, or in the text box, it is new texts' style too, as before.
+    /// Bold, italic, a font or a size for atoms' labels alone leaves the style of new texts;
+    /// with a selected text, or in the text box, it is new texts' style too, as before.
     #[test]
     fn labels_alone_leave_the_style_of_new_texts() {
         let (mut e, [o, ..], text) = labelled();
         e.selected_atoms = [o].into();
         assert!(e.apply_text_format(FormatChange::Bold(true)));
         assert!(e.apply_text_format(FormatChange::Italic(true)));
-        assert_eq!(e.molecule.atom_by_id(o).unwrap().label_style, LabelStyle { bold: true, italic: true });
+        assert!(e.apply_text_format(FormatChange::Size(Some(12.0))));
+        assert!(e.apply_text_format(FormatChange::Font(Some(FontName::new("Georgia")))));
+        let want = LabelStyle { bold: true, italic: true, font: Some(FontName::new("Georgia")), size: Some(12.0) };
+        assert_eq!(e.molecule.atom_by_id(o).unwrap().label_style, want);
         assert_eq!(e.new_text_style, SpanStyle::default(), "new texts keep their style");
-        // Font and size, which labels do not take, are still new texts' with labels selected.
-        e.apply_text_format(FormatChange::Size(Some(12.0)));
-        assert_eq!(e.new_text_style.size, Some(12.0));
-        // With a text in the selection, bold is new texts' too.
+        // With a text in the selection, the change is new texts' too.
         e.selected_objects = [text].into();
         assert!(e.apply_text_format(FormatChange::Bold(false)));
         assert!(e.apply_text_format(FormatChange::Bold(true)));
         assert!(e.new_text_style.bold);
+        assert!(e.apply_text_format(FormatChange::Size(Some(14.0))));
+        assert_eq!(e.new_text_style.size, Some(14.0));
+        // Atoms with no label (a carbon) leave the change to new texts, as before.
+        e.selected_objects.clear();
+        e.selected_atoms = e.molecule.atoms.iter().filter(|a| a.element == "C").map(|a| a.id).collect();
+        assert!(!e.apply_text_format(FormatChange::Size(Some(9.0))));
+        assert_eq!(e.new_text_style.size, Some(9.0));
+    }
+
+    /// The font and the size go to the selected labels whole, with the selected texts, in one
+    /// undo step; the label is drawn in them, and the format shown is theirs, mixed where the
+    /// labels differ.
+    #[test]
+    fn font_and_size_go_to_the_selected_labels_in_one_undo_step() {
+        let (mut e, [o, n, ph], text) = labelled();
+        let before = chemistry(&e.molecule);
+        let georgia = FontName::new("Georgia");
+        e.selected_atoms = [o, n].into();
+        e.selected_objects = [text].into();
+        assert!(e.apply_text_format(FormatChange::Size(Some(14.0))));
+        assert!(e.apply_text_format(FormatChange::Font(Some(georgia))));
+        assert_eq!(e.undo_stack.len(), 2, "one step a change, texts and labels together");
+        for id in [o, n] {
+            let style = e.molecule.atom_by_id(id).unwrap().label_style;
+            assert_eq!((style.font, style.size), (Some(georgia), Some(14.0)));
+        }
+        assert!(e.molecule.atom_by_id(ph).unwrap().label_style.is_plain(), "not selected");
+        assert_eq!(e.molecule.object_by_id(text).unwrap().as_text().unwrap().text, "{@Georgia,14:THF}");
+        assert_eq!(chemistry(&e.molecule), before, "the labels mean what they meant");
+        // Every run as drawn is in them: hydrogens, counts and charge too.
+        let styles = e.selected_label_styles();
+        assert!(styles.len() >= 4 && styles.iter().all(|s| s.font == Some(georgia) && s.size == Some(14.0)), "{styles:?}");
+        assert!(!e.apply_text_format(FormatChange::Size(Some(14.0))), "nothing more to change");
+
+        // Labels alone: what the bar shows is theirs, not new texts'.
+        e.selected_objects.clear();
+        let format = e.text_format();
+        assert_eq!((format.target, format.labels), (FormatTarget::NewText, 2));
+        assert_eq!((format.style.font, format.style.size), (Some(georgia), Some(14.0)));
+        // With Ph (in the document's font and size) as well, they are mixed.
+        e.selected_atoms.insert(ph);
+        let styles = e.selected_label_styles();
+        assert!(styles.iter().any(|s| s.size == Some(14.0)) && styles.iter().any(|s| s.size.is_none()));
+        assert!(styles.iter().any(|s| s.font == Some(georgia)) && styles.iter().any(|s| s.font.is_none()));
+        // The default from the bar puts them all back in the document's.
+        assert!(e.apply_text_format(FormatChange::Size(None)));
+        assert!(e.apply_text_format(FormatChange::Font(None)));
+        assert!(e.molecule.atoms.iter().all(|a| a.label_style.is_plain()));
+        e.undo();
+        e.undo();
+        for id in [o, n] {
+            assert_eq!(e.molecule.atom_by_id(id).unwrap().label_style.size, Some(14.0), "undone");
+        }
+        e.undo();
+        e.undo();
+        assert!(e.molecule.atoms.iter().all(|a| a.label_style.is_plain()), "all the way back");
+        assert_eq!(e.molecule.object_by_id(text).unwrap().as_text().unwrap().text, "THF");
+    }
+
+    /// The label is laid out at its size: larger, its box with it, so bonds stop short of it and
+    /// a click finds it.
+    #[test]
+    fn a_label_is_laid_out_at_its_size() {
+        use crate::widget::scene::{build_labels, RenderTransform};
+        let (mut e, [o, ..], _) = labelled();
+        let style = crate::config::StyleConfig::chemdraw();
+        let xf = RenderTransform { coord_scale: crate::widget::SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
+        let mut fonts = crate::widget::fonts::standalone_fonts();
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let rect = |m: &crate::Molecule, view: &mut egui::epaint::text::FontsView<'_>| {
+            build_labels(m, &style, xf, |job| view.layout_job(job))[&o].rect
+        };
+        let plain = rect(&e.molecule, &mut view);
+        e.molecule.atom_by_id_mut(o).unwrap().label_style.size = Some(20.0);
+        let large = rect(&e.molecule, &mut view);
+        let (w, h) = (large.width() / plain.width(), large.height() / plain.height());
+        assert!((w - 2.0).abs() < 0.15 && (h - 2.0).abs() < 0.15, "{plain:?} → {large:?}");
+        // The O is still the part centred on the atom.
+        let at = xf.apply(e.molecule.atom_by_id(o).unwrap().pos);
+        assert!(large.contains(at));
+    }
+
+    /// A label's markup keeps Symbol's Greek through a font change, loses any other font and
+    /// any size it gives part of the label (the whole label is in the new ones), and Symbol is
+    /// no font a label takes.
+    #[test]
+    fn a_font_or_size_is_the_whole_labels() {
+        let (mut e, [_, _, ph], _) = labelled();
+        e.molecule.atom_by_id_mut(ph).unwrap().element = "{@Symbol:a}{@Times,12:Bu}".into();
+        e.selected_atoms = [ph].into();
+        assert!(e.apply_text_format(FormatChange::Font(Some(FontName::new("Georgia")))));
+        assert_eq!(e.molecule.atom_by_id(ph).unwrap().element, "{@Symbol:a}{@,12:Bu}");
+        assert!(e.apply_text_format(FormatChange::Size(Some(9.0))));
+        assert_eq!(e.molecule.atom_by_id(ph).unwrap().element, "{@Symbol:a}Bu");
+        let style = e.molecule.atom_by_id(ph).unwrap().label_style;
+        assert_eq!((style.font, style.size), (Some(FontName::new("Georgia")), Some(9.0)));
+        let runs = e.selected_label_styles();
+        assert!(runs[0].is_symbol() && runs[1].font == Some(FontName::new("Georgia")), "{runs:?}");
+        assert!(!e.apply_text_format(FormatChange::Font(Some(FontName::symbol()))), "no Symbol labels");
+        assert!(!e.apply_text_format(FormatChange::Symbol(true)));
     }
 
     #[test]
     fn other_changes_leave_labels_alone_and_the_text_box_takes_none() {
         let (mut e, [o, ..], _) = labelled();
         e.selected_atoms = [o].into();
-        for change in [
-            FormatChange::Size(Some(14.0)),
-            FormatChange::Font(Some(FontName::new("Georgia"))),
-            FormatChange::Script(Script::Sub),
-            FormatChange::Symbol(true),
-        ] {
+        for change in [FormatChange::Script(Script::Sub), FormatChange::Symbol(true)] {
             assert!(!e.apply_text_format(change), "{change:?}");
         }
         assert_eq!(e.molecule.atom_by_id(o).unwrap().element, "O");
@@ -621,8 +764,10 @@ mod tests {
         assert_eq!(e.text_format().labels, 0);
         assert!(e.selected_label_styles().is_empty());
         assert!(!e.apply_text_format(FormatChange::Bold(true)));
+        assert!(!e.apply_text_format(FormatChange::Size(Some(14.0))));
         assert!(e.molecule.atom_by_id(o).unwrap().label_style.is_plain());
-        assert_eq!(e.text_edit.as_ref().unwrap().text, "**x**");
+        let boxed = RichText::parse(&e.text_edit.as_ref().unwrap().text);
+        assert_eq!(boxed.spans.iter().map(|s| (s.text.as_str(), s.style.bold, s.style.size)).collect::<Vec<_>>(), [("x", true, Some(14.0))]);
     }
 
     /// Styled labels come back from CDXML and CDX as they went (ChemDraw's face bits: bold 1,
@@ -640,9 +785,9 @@ mod tests {
             m.atoms.iter().map(|a| (a.element.clone(), a.label_style)).collect()
         };
         let want = styles(&e.molecule);
-        assert!(want.contains(&("O".into(), LabelStyle { bold: true, italic: false })));
-        assert!(want.contains(&("N".into(), LabelStyle { bold: false, italic: true })));
-        assert!(want.contains(&("Ph".into(), LabelStyle { bold: true, italic: true })));
+        assert!(want.contains(&("O".into(), LabelStyle { bold: true, ..Default::default() })));
+        assert!(want.contains(&("N".into(), LabelStyle { italic: true, ..Default::default() })));
+        assert!(want.contains(&("Ph".into(), LabelStyle { bold: true, italic: true, ..Default::default() })));
 
         let xml = cdx::molecule_to_cdxml(&e.molecule);
         // OH in bold formula face (0x61), H₃N⁺ in italic (0x62), Ph bold and italic (3).
@@ -663,6 +808,102 @@ mod tests {
         assert_eq!(styles(&pasted.molecule), want);
     }
 
+    /// Labels in a font and a size of their own come back from CDXML and CDX (the font named in
+    /// the document's font table, the size on each run, the label's box as large), from a
+    /// ChemDraw document they were merged into, from the clipboard and from the editor's own
+    /// JSON; JSON written before labels had them still reads.
+    #[test]
+    fn label_fonts_and_sizes_round_trip_through_every_format() {
+        use crate::molecule::cdx;
+        let (mut e, [o, n, ph], _) = labelled();
+        let georgia = FontName::new("Georgia");
+        e.selected_atoms = [o, ph].into();
+        e.apply_text_format(FormatChange::Font(Some(georgia)));
+        e.apply_text_format(FormatChange::Bold(true));
+        e.selected_atoms = [n, ph].into();
+        e.apply_text_format(FormatChange::Size(Some(14.0)));
+        let styles = |m: &crate::Molecule| -> Vec<(String, LabelStyle)> {
+            m.atoms.iter().map(|a| (a.element.clone(), a.label_style)).collect()
+        };
+        let want = styles(&e.molecule);
+        assert!(want.contains(&("O".into(), LabelStyle { bold: true, font: Some(georgia), ..Default::default() })));
+        assert!(want.contains(&("N".into(), LabelStyle { size: Some(14.0), ..Default::default() })));
+        assert!(want.contains(&("Ph".into(), LabelStyle { bold: true, font: Some(georgia), size: Some(14.0), ..Default::default() })));
+
+        let xml = cdx::molecule_to_cdxml(&e.molecule);
+        assert!(xml.contains("name=\"Georgia\""), "Georgia in the font table: {xml}");
+        assert!(xml.contains("size=\"14\""), "{xml}");
+        let back = cdx::read_cdxml(&xml).unwrap().molecule;
+        assert_eq!(styles(&back), want);
+        assert_eq!(chemistry(&back), chemistry(&e.molecule), "the labels mean the same");
+        let bytes = cdx::molecule_to_cdx_document(&e.molecule);
+        assert_eq!(styles(&cdx::read_cdx(&bytes).unwrap().molecule), want);
+        // Written into a ChemDraw document again, as a document opened from ChemDraw is saved.
+        let merged = cdx::merge_into_cdx(&cdx::molecule_to_cdx_document(&crate::Molecule::default()), &e.molecule);
+        assert_eq!(styles(&cdx::read_cdx(&merged).unwrap().molecule), want);
+
+        // The 14 pt label's box is 1.4 times as tall as a 10 pt one's.
+        let doc = cdx::cdxml_document(&xml).unwrap();
+        let mut heights = Vec::new();
+        fn boxes(o: &crate::molecule::cdx_codec::CdxObject, out: &mut Vec<f64>) {
+            if let Some(b) = cdx::bounding_box(o).filter(|_| o.tag == cdx::OBJ_TEXT) {
+                out.push(b[3] - b[1]);
+            }
+            o.children.iter().for_each(|c| boxes(c, out));
+        }
+        boxes(&doc, &mut heights);
+        let (lo, hi) = heights.iter().fold((f64::MAX, 0.0_f64), |(l, h), &v| (l.min(v), h.max(v)));
+        assert!((hi / lo - 1.4).abs() < 0.01, "{heights:?}");
+
+        let all: Vec<u32> = e.molecule.atoms.iter().map(|a| a.id).collect();
+        e.selected_atoms = all.into_iter().collect();
+        let clip = e.copy_to_string().unwrap();
+        let mut pasted = ChemStructEditor::default();
+        assert!(pasted.paste_from_string(&clip));
+        assert_eq!(styles(&pasted.molecule), want);
+
+        let json = serde_json::to_string(&e.molecule).unwrap();
+        assert!(json.contains("\"font\":\"Georgia\"") && json.contains("\"size\":14.0"), "{json}");
+        let back: crate::Molecule = serde_json::from_str(&json).unwrap();
+        assert_eq!(styles(&back), want);
+        // A plain label writes no style at all, so files stay as they were.
+        let carbon = e.molecule.atoms.iter().find(|a| a.element == "C").unwrap();
+        assert!(!serde_json::to_string(carbon).unwrap().contains("label_style"));
+        // An atom saved before labels had a font or a size.
+        let mut old = serde_json::to_value(e.molecule.atom_by_id(o).unwrap()).unwrap();
+        old["label_style"] = serde_json::json!({ "bold": true });
+        let old: crate::molecule::Atom = serde_json::from_value(old).unwrap();
+        assert_eq!(old.label_style, LabelStyle { bold: true, ..Default::default() });
+    }
+
+    /// A ChemDraw label in one font and size all over is in them (ChemDraw's 10 pt Arial is the
+    /// document's, none); a size or font on part of it is not kept, but Symbol's Greek is.
+    #[test]
+    fn a_chemdraw_labels_font_and_size_are_read_as_the_atoms() {
+        use crate::molecule::cdx;
+        let doc = |runs: &str| {
+            format!(
+                r#"<?xml version="1.0"?><CDXML><fonttable><font id="3" charset="iso-8859-1" name="Arial"/><font id="5" charset="iso-8859-1" name="Times New Roman"/><font id="6" charset="Symbol" name="Symbol"/></fonttable><page id="1"><fragment id="2"><n id="3" p="100 100" NodeType="Unspecified"><t p="96 104">{runs}</t></n></fragment></page></CDXML>"#
+            )
+        };
+        let atom = |runs: &str| cdx::read_cdxml(&doc(runs)).unwrap().molecule.atoms[0].clone();
+        let times = atom(r#"<s font="5" size="14" face="0">Bn</s>"#);
+        assert_eq!(times.element, "Bn");
+        assert_eq!(times.label_style, LabelStyle { font: Some(FontName::new("Times New Roman")), size: Some(14.0), ..Default::default() });
+        let arial = atom(r#"<s font="3" size="10" face="0">Bn</s>"#);
+        assert!(arial.label_style.is_plain());
+        let part = atom(r#"<s font="5" size="12" face="0">B</s><s font="3" size="10" face="0">n</s>"#);
+        assert_eq!((part.element.as_str(), part.label_style), ("Bn", LabelStyle::default()));
+        let greek = atom(r#"<s font="6" size="10" face="0">a</s><s font="5" size="10" face="0">Bu</s>"#);
+        assert_eq!(greek.element, "{@Symbol:a}Bu");
+        assert!(greek.label_style.is_plain());
+        // An element's label in Times at 8 pt.
+        let xml = doc(r#"<s font="5" size="8" face="96">OH</s>"#).replace("NodeType=\"Unspecified\"", "Element=\"8\"");
+        let oxygen = cdx::read_cdxml(&xml).unwrap().molecule.atoms[0].clone();
+        assert_eq!(oxygen.element, "O");
+        assert_eq!((oxygen.label_style.font, oxygen.label_style.size), (Some(FontName::new("Times New Roman")), Some(8.0)));
+    }
+
     /// A ChemDraw label made bold whole is the atom's style, not markup; one bold in part keeps
     /// its markup.
     #[test]
@@ -675,7 +916,7 @@ mod tests {
         let atom = |xml: &str| cdx::read_cdxml(xml).unwrap().molecule.atoms[0].clone();
         use crate::molecule::cdx;
         let whole = atom(&doc("1\">Bn"));
-        assert_eq!((whole.element.as_str(), whole.label_style), ("Bn", LabelStyle { bold: true, italic: false }));
+        assert_eq!((whole.element.as_str(), whole.label_style), ("Bn", LabelStyle { bold: true, ..Default::default() }));
         let part = cdx::read_cdxml(&doc("2\">t</s><s font=\"3\" size=\"10\" face=\"0\">Bu")).unwrap().molecule;
         assert_eq!(part.atoms[0].element, "//t//Bu");
         assert!(part.atoms[0].label_style.is_plain());

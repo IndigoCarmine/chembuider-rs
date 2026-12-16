@@ -64,7 +64,7 @@ struct ClipAtom {
     /// `color`: a pasted structure keeps it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     shadow: Option<crate::molecule::Shadow>,
-    /// The label's bold and italic ([`Atom::label_style`](crate::molecule::Atom::label_style)),
+    /// The label's bold, italic, font and size ([`Atom::label_style`](crate::molecule::Atom::label_style)),
     /// as for `color`.
     #[serde(default, skip_serializing_if = "crate::molecule::LabelStyle::is_plain")]
     label_style: crate::molecule::LabelStyle,
@@ -2675,8 +2675,14 @@ impl ChemStructEditor {
         let mut label_confirmed = false;
         let mut label_focus_lost = false;
         // Extract what we need before the mutable borrow of label_edit
-        // Font size scales with zoom so it tracks the panzoom transform (zoom == 1.0 = baseline).
-        let label_size = self.config.style.label_size * self.zoom;
+        // Font size scales with zoom so it tracks the panzoom transform (zoom == 1.0 = baseline),
+        // and with the label's own size, so the box shows the label as large as it is drawn.
+        let label_scale = self
+            .label_edit
+            .as_ref()
+            .and_then(|(atom_id, _)| self.molecule.atom_by_id(*atom_id))
+            .map_or(1.0, |a| a.label_style.scale());
+        let label_size = self.config.style.label_size * self.zoom * label_scale;
         let label_state: Option<(u32, egui::Pos2)> = self.label_edit.as_ref().and_then(|(atom_id, _)| {
             let pos = self.molecule.atom_by_id(*atom_id)?.pos;
             Some((*atom_id, self.mol_to_screen(pos, center)))

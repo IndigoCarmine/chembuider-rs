@@ -195,12 +195,17 @@ pub(crate) fn atom_label(
         c => rich = rich.superscript(format!("{}-", -c)),
     }
 
-    // The atom's own style covers the whole label, hydrogens, counts and charge included.
+    // The atom's own style covers the whole label, hydrogens, counts and charge included. Its
+    // font and size go where the label's markup sets none (a Greek letter stays in Symbol), so
+    // whatever lays the label out (the canvas, bond trimming, hit testing, images) or reads its
+    // runs (a format bar, ChemDraw's files) sees them.
     let style = atom.label_style;
     if !style.is_plain() {
         for span in &mut rich.spans {
             span.style.bold |= style.bold;
             span.style.italic |= style.italic;
+            span.style.font = span.style.font.or(style.font);
+            span.style.size = span.style.size.or(style.size);
         }
     }
 
