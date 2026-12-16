@@ -8,47 +8,21 @@
 //! labels (H counts, charges) / ring fills, all from one source. The SVG path additionally
 //! positions each label glyph at egui's own layout coordinates and (when available) rasterizes it
 //! with egui's own bundled font, so the label placement is pixel-faithful to the widget.
+//!
+//! The SVG itself is written by [`super::svg`] (on every desktop platform); its API is
+//! re-exported here.
 
 use super::Molecule;
+#[cfg(test)]
+use super::svg::build_scene;
+use super::svg::{
+    MARGIN_PX, egui_font, layout_scene, molecule_to_svg_styled, push_glyphs_svg,
+    push_label_mask_svg, push_shadows_svg, svg_open,
+};
+pub use super::svg::{SvgFont, SvgOptions, molecule_to_svg_with};
 use crate::config::StyleConfig;
-use crate::widget::scene::{MoleculeScene, RenderTransform};
 use crate::widget::SCALE_FACTOR;
-use egui::Vec2;
-use resvg::usvg::fontdb;
-use std::sync::{Arc, OnceLock};
-
-/// Extra pixels of empty space around the drawn structure.
-const MARGIN_PX: f32 = 12.0;
-
-/// System fonts plus egui's own bundled proportional font, loaded once. The returned family name
-/// is egui's font (so SVG labels rasterize with the same glyphs the widget shows); it falls back
-/// to `"sans-serif"` if the bundled font can't be extracted.
-fn egui_font() -> (Arc<fontdb::Database>, String) {
-    static DB: OnceLock<(Arc<fontdb::Database>, String)> = OnceLock::new();
-    DB.get_or_init(|| {
-        // The system fonts (named fonts in text are drawn with them), read once for everything.
-        let mut db = crate::widget::fonts::system_database().clone();
-        let mut family = String::from("sans-serif");
-        let defs = egui::FontDefinitions::default();
-        if let Some(first) = defs
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .and_then(|names| names.first())
-        {
-            if let Some(data) = defs.font_data.get(first) {
-                let before: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
-                db.load_font_data((*data.font).as_ref().to_vec());
-                if let Some(face) = db.faces().find(|f| !before.contains(&f.id)) {
-                    if let Some((fam, _)) = face.families.first() {
-                        family = fam.clone();
-                    }
-                }
-            }
-        }
-        (Arc::new(db), family)
-    })
-    .clone()
-}
+use crate::widget::scene::MoleculeScene;
 
 /// Render the molecule in `style` to an RGBA pixmap. `background` paints an opaque fill (e.g.
 /// white); None leaves the background transparent.
@@ -164,51 +138,6 @@ pub fn molecule_to_dib_styled(mol: &Molecule, style: &StyleConfig) -> Option<Vec
     Some(dib)
 }
 
-// ─── Shared scene bounds ───────────────────────────────────────────────────────
-
-/// Build the shared scene at `SCALE_FACTOR` px/unit (offset 0), plus the pixel bounding rect of
-/// everything in it ([`MoleculeScene::bounds`]). Returned so both the SVG and EMF paths lay the
-/// structure out identically. `layout` is the galley source. `None` when nothing is drawn.
-fn build_scene(
-    mol: &Molecule,
-    style: &StyleConfig,
-    layout: impl FnMut(egui::text::LayoutJob) -> Arc<egui::Galley>,
-) -> Option<(MoleculeScene, egui::Rect)> {
-    let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
-    let scene = MoleculeScene::build(mol, style, xf, layout);
-    let bounds = scene.bounds(mol, xf)?;
-    Some((scene, bounds))
-}
-
-// ─── SVG (raster) path ─────────────────────────────────────────────────────────
-
-fn xml_escape(c: char) -> String {
-    match c {
-        '&' => "&amp;".into(),
-        '<' => "&lt;".into(),
-        '>' => "&gt;".into(),
-        '"' => "&quot;".into(),
-        '\'' => "&apos;".into(),
-        other => other.to_string(),
-    }
-}
-
-/// An SVG paint attribute (`fill` or `stroke`) for straight RGBA, `None` being black: `black`
-/// for opaque black (what everything was before colours), otherwise `rgb(…)` with an opacity
-/// attribute when it is translucent.
-fn svg_paint(attr: &str, rgba: Option<[u8; 4]>) -> String {
-    match rgba {
-        None | Some([0, 0, 0, 255]) => format!(r#"{attr}="black""#),
-        Some([r, g, b, 255]) => format!(r#"{attr}="rgb({r},{g},{b})""#),
-        Some([r, g, b, a]) => format!(r#"{attr}="rgb({r},{g},{b})" {attr}-opacity="{:.3}""#, a as f32 / 255.0),
-    }
-}
-
-/// [`svg_paint`] for a glyph's (premultiplied) egui colour.
-fn svg_glyph_fill(color: egui::Color32) -> String {
-    svg_paint("fill", Some(color.to_srgba_unmultiplied()))
-}
-
 /// Render the molecule to an SVG string from the shared scene: ring-fill polygons, then bond
 /// strokes / wedge fills (with a hole cut under each label), then each label glyph placed at
 /// egui's exact layout position. The background stays transparent. `x`/`y` translate the scene so its bounding box sits at `MARGIN_PX`.
@@ -216,206 +145,6 @@ fn svg_glyph_fill(color: egui::Color32) -> String {
 #[cfg(test)]
 fn molecule_to_svg(mol: &Molecule) -> Option<String> {
     molecule_to_svg_styled(mol, &StyleConfig::default())
-}
-
-/// The shared scene of `mol` in `style`, laid out with a standalone egui font stack: the same
-/// layout egui does on-screen, so label geometry matches (named fonts included: they are laid
-/// out with the system font the SVG names). With its bounds, as [`build_scene`].
-fn layout_scene(mol: &Molecule, style: &StyleConfig) -> Option<(MoleculeScene, egui::Rect)> {
-    let mut fonts = crate::widget::fonts::standalone_fonts();
-    let mut view = fonts.with_pixels_per_point(1.0);
-    build_scene(mol, style, |job| view.layout_job(job))
-}
-
-/// A glyph's SVG font family: its span's named font first, then egui's.
-fn glyph_family(font: Option<crate::widget::fonts::FontName>) -> String {
-    let family = egui_font().1;
-    match font {
-        Some(f) => format!("{}, {family}", svg_family(f.as_str())),
-        None => family,
-    }
-}
-
-/// The opening of the picture's SVG: its size (`bounds` and a margin of `MARGIN_PX` all round)
-/// and the group that moves the scene into it. Closed with `</g></svg>`.
-fn svg_open(bounds: egui::Rect) -> String {
-    let w = bounds.width() + 2.0 * MARGIN_PX;
-    let h = bounds.height() + 2.0 * MARGIN_PX;
-    let dx = MARGIN_PX - bounds.min.x;
-    let dy = MARGIN_PX - bounds.min.y;
-    format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.0}" height="{h:.0}" viewBox="0 0 {w:.0} {h:.0}"><g transform="translate({dx:.3},{dy:.3})">"#
-    )
-}
-
-/// The mask that cuts a hole through the ring fills and bonds under each label (rather than
-/// covering them with white), so the background stays transparent around the labels. Whether
-/// there is one (there is none without labels).
-fn push_label_mask_svg(s: &mut String, scene: &MoleculeScene, bounds: egui::Rect) -> bool {
-    let masked = !scene.labels.is_empty();
-    if masked {
-        let w = bounds.width() + 2.0 * MARGIN_PX;
-        let h = bounds.height() + 2.0 * MARGIN_PX;
-        let (x, y) = (bounds.min.x - MARGIN_PX, bounds.min.y - MARGIN_PX);
-        s.push_str(&format!(
-            r#"<defs><mask id="labels" maskUnits="userSpaceOnUse" x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}"><rect x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}" fill="white"/>"#
-        ));
-        for label in scene.labels.values() {
-            let r = label.mask.expand(scene.label_bg_pad);
-            s.push_str(&format!(
-                r#"<rect x="{:.2}" y="{:.2}" width="{:.2}" height="{:.2}" fill="black"/>"#,
-                r.min.x, r.min.y, r.width(), r.height()
-            ));
-        }
-        s.push_str(r#"</mask></defs>"#);
-    }
-    masked
-}
-
-/// The structures' drop shadows: each a copy of what casts it, drawn through a filter that
-/// keeps only the copy's alpha (so what is transparent casts nothing), blurred, moved and
-/// flooded with the shadow's colour. Page objects cast none.
-fn push_shadows_svg(s: &mut String, scene: &MoleculeScene, bounds: egui::Rect, masked: bool) {
-    let w = bounds.width() + 2.0 * MARGIN_PX;
-    let h = bounds.height() + 2.0 * MARGIN_PX;
-    for (k, shadow) in scene.shadows.iter().enumerate() {
-        let (x, y) = (bounds.min.x - MARGIN_PX, bounds.min.y - MARGIN_PX);
-        let [r, g, b, a] = shadow.rgba;
-        s.push_str(&format!(
-            r#"<defs><filter id="shadow{k}" filterUnits="userSpaceOnUse" x="{x:.2}" y="{y:.2}" width="{w:.2}" height="{h:.2}"><feGaussianBlur in="SourceAlpha" stdDeviation="{:.3}"/><feOffset dx="{:.3}" dy="{:.3}" result="cast"/><feFlood flood-color="rgb({r},{g},{b})" flood-opacity="{:.3}"/><feComposite in2="cast" operator="in"/></filter></defs><g filter="url(#shadow{k})">"#,
-            shadow.blur * 0.5,
-            shadow.offset.x,
-            shadow.offset.y,
-            a as f32 / 255.0
-        ));
-        let labels: Vec<&crate::widget::scene::SceneLabel> = shadow.labels.iter().filter_map(|a| scene.labels.get(a)).collect();
-        push_structure_svg(s, scene, Some(shadow), masked, &labels);
-        s.push_str("</g>");
-    }
-}
-
-/// The glyphs of `galley`, laid out from `base`, each a `<text>` at egui's own position.
-fn push_glyphs_svg(s: &mut String, base: egui::Pos2, galley: &crate::widget::rich_text::RichGalley) {
-    for g in galley.glyph_placements() {
-        let ch = xml_escape(g.chr);
-        let style_attr = if g.italic { r#" font-style="italic""# } else { "" };
-        let y = base.y + g.baseline_y;
-        let family = glyph_family(g.font);
-        let fill = svg_glyph_fill(g.color);
-        let mut emit = |gx: f32| {
-            s.push_str(&format!(
-                r#"<text x="{gx:.3}" y="{y:.3}" font-size="{:.3}" font-family="{family}"{style_attr} {fill} xml:space="preserve">{ch}</text>"#,
-                g.size
-            ));
-        };
-        emit(base.x + g.x);
-        if let Some(dxb) = g.bold_offset {
-            emit(base.x + g.x + dxb); // faux-bold double strike, as egui does on-screen
-        }
-    }
-}
-
-/// [`molecule_to_svg`] in `style`.
-fn molecule_to_svg_styled(mol: &Molecule, style: &StyleConfig) -> Option<String> {
-    let (scene, bounds) = layout_scene(mol, style)?;
-    let mut s = svg_open(bounds);
-    let masked = push_label_mask_svg(&mut s, &scene, bounds);
-
-    // The shadows, under all of the structures' ring fills, bonds and labels.
-    push_shadows_svg(&mut s, &scene, bounds, masked);
-
-    let labels: Vec<&crate::widget::scene::SceneLabel> = scene.labels.values().collect();
-    push_structure_svg(&mut s, &scene, None, masked, &labels);
-
-    // Page objects (arrows, texts) over everything else.
-    for obj in &scene.objects {
-        for st in &obj.strokes {
-            s.push_str(&format!(
-                r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" stroke="black" stroke-width="{:.3}" stroke-linecap="butt"/>"#,
-                st.a.x, st.a.y, st.b.x, st.b.y, st.width
-            ));
-        }
-        for fill in &obj.fills {
-            let pts = fill.iter().map(|p| format!("{:.2},{:.2}", p.x, p.y)).collect::<Vec<_>>().join(" ");
-            s.push_str(&format!(r#"<polygon points="{pts}" fill="black"/>"#));
-        }
-        for line in &obj.texts {
-            push_glyphs_svg(&mut s, line.rect.min, &line.galley);
-        }
-    }
-
-    s.push_str("</g></svg>");
-    Some(s)
-}
-
-/// The ring fills and bonds of `scene` (through the labels' mask when `masked`), then the glyphs
-/// of `labels`: everything, or only what casts `shadow`.
-fn push_structure_svg(
-    s: &mut String,
-    scene: &MoleculeScene,
-    shadow: Option<&crate::widget::scene::SceneShadow>,
-    masked: bool,
-    labels: &[&crate::widget::scene::SceneLabel],
-) {
-    if masked {
-        s.push_str(r#"<g mask="url(#labels)">"#);
-    }
-
-    // Ring fills (backmost). Translucent RGBA → fill + fill-opacity.
-    for (i, poly) in scene.ring_fills.iter().enumerate() {
-        if shadow.is_some_and(|sh| !sh.ring_fills.contains(&i)) {
-            continue;
-        }
-        let pts = poly
-            .points
-            .iter()
-            .map(|p| format!("{:.2},{:.2}", p.x, p.y))
-            .collect::<Vec<_>>()
-            .join(" ");
-        let [r, g, b, a] = poly.rgba;
-        s.push_str(&format!(
-            r#"<polygon points="{pts}" fill="rgb({r},{g},{b})" fill-opacity="{:.3}"/>"#,
-            a as f32 / 255.0
-        ));
-    }
-
-    // Bonds: stroked lines + filled stereo wedges, in the bond's colour (black by default). The
-    // lines end square at their end points, as the canvas's (and the EMF's) do: the scene adds
-    // the round ends a wide line has at its atoms itself.
-    for (i, bond) in scene.bonds.iter().enumerate() {
-        if shadow.is_some_and(|sh| !sh.bonds.contains(&i)) {
-            continue;
-        }
-        let stroke = svg_paint("stroke", bond.color);
-        for st in &bond.strokes {
-            s.push_str(&format!(
-                r#"<line x1="{:.2}" y1="{:.2}" x2="{:.2}" y2="{:.2}" {stroke} stroke-width="{:.3}" stroke-linecap="butt"/>"#,
-                st.a.x, st.a.y, st.b.x, st.b.y, st.width
-            ));
-        }
-        let fill_attr = svg_paint("fill", bond.color);
-        for fill in &bond.fills {
-            let pts = fill
-                .iter()
-                .map(|p| format!("{:.2},{:.2}", p.x, p.y))
-                .collect::<Vec<_>>()
-                .join(" ");
-            s.push_str(&format!(r#"<polygon points="{pts}" {fill_attr}/>"#));
-        }
-    }
-
-    if masked {
-        s.push_str("</g>");
-    }
-    for label in labels {
-        push_glyphs_svg(s, label.rect.min, &label.galley);
-    }
-}
-
-/// A font family name for an SVG `font-family` attribute: quoted, with what XML reserves escaped.
-fn svg_family(name: &str) -> String {
-    let escaped: String = name.chars().filter(|c| *c != '\'').map(xml_escape).collect();
-    format!("'{escaped}'")
 }
 
 // ─── EMF (GDI vector) path ─────────────────────────────────────────────────────
@@ -517,7 +246,7 @@ fn shadow_bitmap(scene: &MoleculeScene, bounds: egui::Rect) -> Option<([u32; 4],
     }
     let mut svg = svg_open(bounds);
     let masked = push_label_mask_svg(&mut svg, scene, bounds);
-    push_shadows_svg(&mut svg, scene, bounds, masked);
+    push_shadows_svg(&mut svg, scene, bounds, masked, SvgFont::EguiBundled);
     svg.push_str("</g></svg>");
     let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;

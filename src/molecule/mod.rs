@@ -25,6 +25,8 @@ pub(crate) mod lookup;
 mod chemdraw_look_tests;
 #[cfg(windows)]
 pub mod image;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod svg;
 #[cfg(windows)]
 pub mod ole;
 
