@@ -967,13 +967,14 @@ mod tests {
             assert!((layout.size.x - prev_right).abs() < 0.01);
             assert!(layout.size.y > 0.0 && layout.center_line > 0.0);
 
-            // The arrow's text stack makes it taller above the line than a bare shaft.
+            // The arrow's text stack makes it taller above the line than a bare arrow.
             let arrow = &layout.items[1];
+            let head = arrow_half_height(style.arrow_length, &style);
             assert!(
-                layout.center_line - arrow.rect.min.y > style.arrow_head_half_width,
+                layout.center_line - arrow.rect.min.y > head,
                 "the MeI label must sit above the shaft"
             );
-            assert!(arrow.rect.max.y - layout.center_line > style.arrow_head_half_width);
+            assert!(arrow.rect.max.y - layout.center_line > head);
             match &arrow.kind {
                 PlacedKind::Arrow { above, below, length } => {
                     match above {
@@ -1052,7 +1053,8 @@ mod tests {
         });
     }
 
-    /// Painting draws the arrow (shaft + filled head), its labels, and the `+` separators.
+    /// Painting draws the arrow (shaft + notched head, filled as its two halves), its labels,
+    /// and the `+` separators.
     #[test]
     fn painting_emits_arrow_and_text() {
         let scheme = ReactionScheme::new()
@@ -1101,7 +1103,7 @@ mod tests {
             walk(&clipped.shape, &mut texts, &mut polygons);
         }
 
-        assert_eq!(polygons, 1, "exactly one filled arrow head");
+        assert_eq!(polygons, 2, "one filled arrow head, in two halves");
         for expected in ["+", "MeI", "K", "2", "CO", "3", "OH"] {
             assert!(
                 texts.iter().any(|t| t == expected),
