@@ -1,5 +1,7 @@
 use super::ChemStructEditor;
 use super::scene::{self, MoleculeScene, RenderTransform};
+use crate::render::egui as render;
+use crate::render::{DisplayList, Item, Layer, Tag};
 use std::collections::HashMap;
 
 // Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`;
@@ -57,8 +59,9 @@ pub fn compute_label_layouts(
 
 /// Build the structures' parts once per frame, via the shared
 /// [`MoleculeScene::build_structures`]: the labels (laid out once), the bonds trimmed at them,
-/// the ring fills (when the drawing paints them, `ring_fills`) and the drop shadows. Every pass
-/// below paints from this one scene; the page objects are built by [`draw_page_objects`].
+/// the ring fills (when the drawing paints them, `ring_fills`) and the drop shadows: the scene
+/// [`draw_structures`] paints (as a display list); the page objects are built by
+/// [`draw_page_objects`].
 pub fn structure_scene(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
@@ -74,216 +77,59 @@ pub fn structure_scene(
     )
 }
 
-// ─── Layer -2: the drop shadow ────────────────────────────────────────────────
+// ─── The structures, from the display list ───────────────────────────────────
 
-/// How many layers past the sharp one a blurred shadow is painted in on screen (egui has no
-/// blur): each a little wider and as faint, so the stack fades out over the blur radius. A blur
-/// under a pixel is painted as one sharp layer.
-const SHADOW_LAYERS: usize = 4;
-
-/// The layers of `shadow` to paint: how far each spreads past the shape (pixels) and its colour.
-fn shadow_layers(shadow: &scene::SceneShadow) -> Vec<(f32, egui::Color32)> {
-    if shadow.blur < 1.0 {
-        return vec![(0.0, shadow.color)];
-    }
-    let n = SHADOW_LAYERS + 1;
-    (0..n)
-        .map(|k| (shadow.blur * k as f32 / SHADOW_LAYERS as f32, shadow.color.gamma_multiply(1.0 / n as f32)))
-        .collect()
-}
-
-/// The drop shadows the shadowed structures cast ([`Molecule::structure_shadows`]), painted
-/// first, under every structure's ring fills, bonds and labels: each structure's primitives
-/// (the same the picture draws) moved by its offset, in its colour, blurred by layering. What
-/// is transparent casts none, and a translucent thing a fainter one. Ring fills cast theirs
-/// when `scene` has them ([`structure_scene`]'s `ring_fills`).
-///
-/// The label backgrounds painted later hide what is under a label, shadows too; paint the
-/// shadows again inside them with [`draw_shadows_under_labels`], so a label shows over a shadow
-/// as in the exported picture (where a label cuts a hole in the bonds, not a white box).
-///
-/// [`Molecule::structure_shadows`]: crate::molecule::Molecule::structure_shadows
-pub fn draw_shadows(editor: &ChemStructEditor, painter: &egui::Painter, scene: &MoleculeScene) {
-    paint_shadows(editor, painter, scene, &[]);
-}
-
-/// [`draw_shadows`] again, inside each label's background only: painted between the label
-/// backgrounds and the labels.
-pub fn draw_shadows_under_labels(
+/// Paint the structures of `list` (made from [`structure_scene`]) through the egui backend
+/// ([`crate::render::egui`]), back to front: their drop shadows, ring fills and bonds (a hovered
+/// or selected bond tinted), the label cuts (white, with the shadows painted again inside them),
+/// then each atom's rings and label ([`draw_atom_labels`]). The page objects are not in it
+/// ([`draw_page_objects`]).
+pub fn draw_structures(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
-    scene: &MoleculeScene,
+    center: egui::Pos2,
+    list: &DisplayList,
 ) {
-    if scene.shadows.is_empty() {
-        return;
-    }
-    let backgrounds: Vec<egui::Rect> = scene
-        .labels
-        .values()
-        .map(|l| l.mask.expand(scene.label_bg_pad))
-        .collect();
-    if !backgrounds.is_empty() {
-        paint_shadows(editor, painter, scene, &backgrounds);
-    }
+    let tint = |tag| bond_tint(editor, tag);
+    render::paint_shadows(painter, list);
+    render::paint_layer(painter, list, Layer::RingFill, tint);
+    render::paint_layer(painter, list, Layer::Bond, tint);
+    render::paint_cuts(painter, list);
+    draw_atom_labels(editor, painter, center, list);
 }
 
-/// The screen rect the structures' shadows cover (see [`draw_shadows`]), `None` when they cast
-/// none.
-pub fn shadow_bounds(scene: &MoleculeScene) -> Option<egui::Rect> {
-    scene
-        .shadows
-        .iter()
-        .map(|s| scene::shadow_extent(s, &scene.ring_fills, &scene.bonds, &scene.labels))
-        .filter(|r| r.min.x <= r.max.x)
-        .reduce(|a, b| a.union(b))
-}
-
-/// Paint the structures' shadows, once, or once inside each of `clips` when there are any.
-fn paint_shadows(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    scene: &MoleculeScene,
-    clips: &[egui::Rect],
-) {
-    let MoleculeScene {
-        ring_fills: fills,
-        bonds,
-        labels,
-        shadows,
-        ..
-    } = scene;
-    if shadows.is_empty() {
-        return;
-    }
-    let mol = &editor.molecule;
-    // The alpha of what casts a shadow, which scales the shadow's.
-    let opacity = |rgba: Option<[u8; 4]>| rgba.map_or(1.0, |c| c[3] as f32 / 255.0);
-    let extents: Vec<egui::Rect> = shadows
-        .iter()
-        .map(|s| scene::shadow_extent(s, fills, bonds, labels))
-        .collect();
-    let paint = |painter: &egui::Painter| {
-        for (shadow, extent) in shadows.iter().zip(&extents) {
-            if !extent.intersects(painter.clip_rect()) {
-                continue;
-            }
-            let d = shadow.offset;
-            let polygon = |points: &[egui::Pos2], spread: f32, color: egui::Color32| {
-                let stroke = if spread > 0.0 { egui::epaint::PathStroke::new(2.0 * spread, color) } else { egui::epaint::PathStroke::NONE };
-                painter.add(egui::Shape::Path(egui::epaint::PathShape {
-                    points: points.iter().map(|p| *p + d).collect(),
-                    closed: true,
-                    fill: color,
-                    stroke,
-                }));
-            };
-            for (spread, color) in shadow_layers(shadow) {
-                for poly in shadow.ring_fills.iter().filter_map(|&i| fills.get(i)) {
-                    polygon(&poly.points, spread, color.gamma_multiply(opacity(Some(poly.rgba))));
-                }
-                for bond in shadow.bonds.iter().filter_map(|&i| bonds.get(i)) {
-                    let color = color.gamma_multiply(opacity(bond.color));
-                    if color.a() == 0 {
-                        continue;
-                    }
-                    for s in &bond.strokes {
-                        painter.line_segment([s.a + d, s.b + d], egui::Stroke::new(s.width + 2.0 * spread, color));
-                    }
-                    for fill in &bond.fills {
-                        polygon(fill, spread, color);
-                    }
-                }
-                // A layer of a blurred glyph: copies spread around the offset point.
-                let around: Vec<egui::Vec2> = if spread > 0.0 {
-                    [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)]
-                        .iter()
-                        .map(|&(x, y)| egui::vec2(x, y) * spread * 0.5)
-                        .collect()
-                } else {
-                    vec![egui::Vec2::ZERO]
-                };
-                for &atom in &shadow.labels {
-                    let Some(layout) = labels.get(&atom) else { continue };
-                    let alpha = opacity(mol.atom_by_id(atom).and_then(|a| a.color));
-                    let color = color.gamma_multiply(alpha / around.len() as f32);
-                    if color.a() == 0 {
-                        continue;
-                    }
-                    for v in &around {
-                        layout.galley.paint_in(painter, layout.rect.min + d + *v, color);
-                    }
-                }
-            }
-        }
-    };
-    if clips.is_empty() {
-        paint(painter);
-    }
-    for clip in clips {
-        paint(&painter.with_clip_rect(*clip));
-    }
-}
-
-// ─── Layer -1: ring fills ─────────────────────────────────────────────────────
-
-/// Colored ring interiors, drawn behind the bonds (ChemDraw-style ring shading). Same shared
-/// fill polygons the image exporter draws, so the canvas and the copied picture match.
-pub fn draw_ring_fills(painter: &egui::Painter, scene: &MoleculeScene) {
-    for poly in &scene.ring_fills {
-        painter.add(egui::Shape::Path(egui::epaint::PathShape {
-            points: poly.points.clone(),
-            closed: true,
-            fill: poly.color,
-            stroke: egui::epaint::PathStroke::NONE,
-        }));
-    }
-}
-
-// ─── Layer 0: bonds ──────────────────────────────────────────────────────────
-
-pub fn draw_bonds(editor: &ChemStructEditor, painter: &egui::Painter, scene: &MoleculeScene) {
-    for bond in &scene.bonds {
-        // A hovered bond is tinted green, and so is the bond a context menu is open on; a bond
-        // selected on its own is blue, like a selected atom's ring. The geometry is identical
-        // to the exported picture.
-        let color = if editor.hovered_bond == Some(bond.bond_id) || editor.context_bond == Some(bond.bond_id) {
-            egui::Color32::from_rgb(50, 180, 50)
-        } else if editor.selected_bonds.contains(&bond.bond_id) {
-            egui::Color32::from_rgb(80, 130, 255)
-        } else {
-            bond.color.map_or(egui::Color32::BLACK, scene::color32)
-        };
-        for s in &bond.strokes {
-            painter.line_segment([s.a, s.b], egui::Stroke::new(s.width, color));
-        }
-        for fill in &bond.fills {
-            painter.add(egui::Shape::convex_polygon(fill.clone(), color, egui::Stroke::NONE));
-        }
-    }
-}
-
-// ─── Layer 1: atom label backgrounds ─────────────────────────────────────────
-
-/// White rectangles behind labels: incident bonds are already trimmed at the label's mask,
-/// so this only masks NON-incident bonds that happen to cross behind the text.
-pub fn draw_atom_backgrounds(painter: &egui::Painter, scene: &MoleculeScene) {
-    for layout in scene.labels.values() {
-        painter.rect_filled(
-            layout.mask.expand(scene.label_bg_pad),
-            0.0,
-            egui::Color32::WHITE,
-        );
+/// A hovered bond is tinted green, and so is the bond a context menu is open on; a bond
+/// selected on its own is blue, like a selected atom's ring. Everything else keeps its colour.
+fn bond_tint(editor: &ChemStructEditor, tag: Tag) -> Option<egui::Color32> {
+    let Tag::Bond(id) = tag else { return None };
+    if editor.hovered_bond == Some(id) || editor.context_bond == Some(id) {
+        Some(egui::Color32::from_rgb(50, 180, 50))
+    } else if editor.selected_bonds.contains(&id) {
+        Some(egui::Color32::from_rgb(80, 130, 255))
+    } else {
+        None
     }
 }
 
 // ─── Layer 2: atom labels + selection/hover/hotspot rings ────────────────────
 
-pub fn draw_atom_labels(
+/// Each drawn atom's rings (hotspot, selection, hover, over-valence), then its label from
+/// `list`, atom by atom.
+fn draw_atom_labels(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
     center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
+    list: &DisplayList,
 ) {
+    let labels: HashMap<u32, &Item> = list
+        .items
+        .iter()
+        .filter(|i| i.z == Layer::Label)
+        .filter_map(|i| match i.tag {
+            Tag::Atom(atom) => Some((atom, i)),
+            _ => None,
+        })
+        .collect();
     // Visual sizes scale with zoom so they track the panzoom transform (z == 1.0 = baseline).
     let z = editor.zoom;
     let bg = editor.config.style.atom_bg_radius * z;
@@ -327,9 +173,9 @@ pub fn draw_atom_labels(
             draw_dashed_circle(painter, sp, bg + 7.0 * z, egui::Color32::from_rgb(220, 30, 30), 1.5 * z);
         }
 
-        if let Some(layout) = labels.get(&atom.id) {
+        if let Some(label) = labels.get(&atom.id) {
             // Pre-laid-out with the element symbol anchored on the atom position.
-            layout.galley.paint(painter, layout.rect.min);
+            render::paint_item(painter, label, |_| None);
         }
     }
 }
@@ -515,7 +361,7 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         let path = editor.lasso_path();
         // A hand-drawn lasso is rarely convex and often crosses itself, which epaint's path
         // fill (a fan from the first point) cannot take: the fill is meshed here instead.
-        painter.add(lasso_fill_mesh(
+        painter.add(render::fill_mesh(
             path,
             egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30),
         ));
@@ -524,85 +370,6 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
             egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
         ));
     }
-}
-
-/// The inside of the closed polygon `points` by the even-odd rule, the rule the lasso selects
-/// by ([`super::interact::is_point_in_polygon`]), as a mesh of trapezoids. Any polygon is
-/// taken, concave or crossing itself; one with no area (a straight drag) gives none.
-///
-/// The plane is cut into horizontal slabs at every vertex and every crossing of two edges, so
-/// that within a slab no edges cross; the edges spanning a slab, taken left to right in pairs,
-/// then bound the inside.
-pub(crate) fn lasso_fill_mesh(points: &[egui::Pos2], color: egui::Color32) -> egui::Mesh {
-    let mut mesh = egui::Mesh::default();
-    let n = points.len();
-    if n < 3 {
-        return mesh;
-    }
-    // Each edge from its upper end to its lower; horizontal edges bound no slab.
-    let mut edges: Vec<(egui::Pos2, egui::Pos2)> = (0..n)
-        .map(|i| (points[i], points[(i + 1) % n]))
-        .filter(|(a, b)| a.y != b.y && a.is_finite() && b.is_finite())
-        .map(|(a, b)| if a.y < b.y { (a, b) } else { (b, a) })
-        .collect();
-    edges.sort_by(|e, f| e.0.y.total_cmp(&f.0.y));
-    let x_at =
-        |(a, b): (egui::Pos2, egui::Pos2), y: f32| a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y);
-
-    let mut cuts: Vec<f32> = edges.iter().flat_map(|e| [e.0.y, e.1.y]).collect();
-    for (i, &e) in edges.iter().enumerate() {
-        // Sorted by top, so the edges that can meet this one are the next few.
-        for &f in edges[i + 1..].iter().take_while(|f| f.0.y < e.1.y) {
-            if let Some(y) = crossing_y(e, f) {
-                cuts.push(y);
-            }
-        }
-    }
-    cuts.sort_by(f32::total_cmp);
-    cuts.dedup();
-
-    let mut active: Vec<(egui::Pos2, egui::Pos2)> = Vec::new();
-    let mut next = 0;
-    for slab in cuts.windows(2) {
-        let (y0, y1) = (slab[0], slab[1]);
-        active.retain(|e| e.1.y > y0);
-        while next < edges.len() && edges[next].0.y <= y0 {
-            if edges[next].1.y > y0 {
-                active.push(edges[next]);
-            }
-            next += 1;
-        }
-        let ym = 0.5 * (y0 + y1);
-        active.sort_by(|&e, &f| x_at(e, ym).total_cmp(&x_at(f, ym)));
-        for &[l, r] in active.as_chunks::<2>().0 {
-            let i = mesh.vertices.len() as u32;
-            for (x, y) in [
-                (x_at(l, y0), y0),
-                (x_at(r, y0), y0),
-                (x_at(r, y1), y1),
-                (x_at(l, y1), y1),
-            ] {
-                mesh.colored_vertex(egui::pos2(x, y), color);
-            }
-            mesh.add_triangle(i, i + 1, i + 2);
-            mesh.add_triangle(i, i + 2, i + 3);
-        }
-    }
-    mesh
-}
-
-/// The height at which edges `e` and `f` (each top end first) cross, strictly between their
-/// ends, if they do.
-fn crossing_y(e: (egui::Pos2, egui::Pos2), f: (egui::Pos2, egui::Pos2)) -> Option<f32> {
-    let (r, s) = (e.1 - e.0, f.1 - f.0);
-    let denom = r.x * s.y - r.y * s.x;
-    if denom == 0.0 {
-        return None;
-    }
-    let d = f.0 - e.0;
-    let t = (d.x * s.y - d.y * s.x) / denom;
-    let u = (d.x * r.y - d.y * r.x) / denom;
-    (0.0 < t && t < 1.0 && 0.0 < u && u < 1.0).then_some(e.0.y + t * r.y)
 }
 
 /// The outline of the closed lasso `points`.
