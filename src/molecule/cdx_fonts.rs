@@ -7,7 +7,9 @@
 //!
 //! Reading turns a run's font and size into the span's [`font`](SpanStyle::font) and
 //! [`size`](SpanStyle::size); the document default, 10 pt Arial, is left as `None` so text in
-//! ChemDraw's own style reads as plain markup. Writing does the reverse, adding to the font table
+//! ChemDraw's own style reads as plain markup. An atom's label is read the same way, and a font
+//! or size over all of it becomes the atom's
+//! ([`LabelStyle`](crate::molecule::LabelStyle)); a label is written in the atom's. Writing does the reverse, adding to the font table
 //! the fonts it does not list yet (and only then rewriting it, so a document whose texts are not
 //! touched keeps its table byte for byte). A Symbol run is written as it is held, ASCII in the
 //! Symbol font (character set Symbol, 42), which is what ChemDraw shows as Greek.
@@ -97,6 +99,11 @@ impl FontTable {
     }
 }
 
+/// A size in points (`None`: ChemDraw's 10 pt) as a style run gives it, in 1/20 pt.
+pub(crate) fn twentieths(size: Option<f32>) -> u16 {
+    size.map_or(DEFAULT_SIZE, |pt| (pt * 20.0).round().clamp(1.0, u16::MAX as f32) as u16)
+}
+
 /// One style run of a CDXString: from character `start` on, this font, face, size (1/20 pt)
 /// and colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +179,7 @@ pub(crate) fn runs_of(rich: &RichText, table: &mut FontTable) -> (Vec<StyleRun>,
     for span in rich.spans.iter().filter(|s| !s.text.is_empty()) {
         let n = span.text.chars().count() as u16;
         let font = table.id_for(span.style.font.map_or(DEFAULT_FONT, |f| f.as_str()));
-        let size = span.style.size.map_or(DEFAULT_SIZE, |pt| (pt * 20.0).round().clamp(1.0, u16::MAX as f32) as u16);
+        let size = twentieths(span.style.size);
         for k in at..at + n {
             while let Some(&(start, f)) = faces.peek() {
                 if start > k {

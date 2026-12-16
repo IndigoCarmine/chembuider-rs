@@ -6,7 +6,9 @@
 //! - one fragment per connected structure, on one page, with ChemDraw's own document style
 //!   (bond length 14.4 pt, Arial 10 pt labels, line widths);
 //! - an atom with a label carries its hydrogen count and a text object ("NH2", "O-") in
-//!   ChemDraw's formula face; carbons without a charge carry neither;
+//!   ChemDraw's formula face; carbons without a charge carry neither. The label's runs are in
+//!   the atom's bold, italic, font and size ([`Atom::label_style`](super::Atom::label_style);
+//!   10 pt Arial when it has none), and a label read whole in one of them gives it the atom;
 //! - hydrogens folded into a label ("NH2") are not nodes of their own, only the count;
 //! - a label that is no element ("Ph", "CO_2Et") is a node of no element with its text;
 //! - wedges, hashes, bold, dashed and wavy bonds are the bond's display.
@@ -22,6 +24,7 @@ use super::cdx_colors::ColorTable;
 use super::lookup::{AtomLookup, MolIndex};
 use super::{elements, BondOrder, BondStereo, DoublePosition, Molecule, PageObject};
 use super::depict;
+use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
 use std::collections::{HashMap, HashSet};
 
@@ -104,9 +107,9 @@ const DOCUMENT_STYLE: [(u16, &str); 14] = [
     (0x0100, "000001000300e4040500417269616c"),
 ];
 
-/// Font id of Arial in [`DOCUMENT_STYLE`]'s font table.
+/// Font id of Arial in [`DOCUMENT_STYLE`]'s font table: the font of a label with none of its own.
 pub(crate) const LABEL_FONT: u16 = 3;
-/// Label size in 1/20 pt (10 pt).
+/// Label size in 1/20 pt (10 pt): the size of a label with none of its own.
 pub(super) const LABEL_SIZE: u16 = 200;
 /// Formula face: digits become subscripts and a trailing charge a superscript.
 const FACE_FORMULA: u16 = 0x60;
@@ -222,27 +225,41 @@ pub(crate) fn arial_width(c: char) -> f64 {
 
 /// Where the label `text` of an atom at `at` (CDX units) goes, aligned on its first character or,
 /// with `right`, its last: the text's origin on the baseline and its bounding box (left, top,
-/// right, bottom), in CDX units.
-pub(super) fn label_geometry(at: (f64, f64), text: &str, right: bool) -> ((f64, f64), [f64; 4]) {
+/// right, bottom), in CDX units. `scale` is the label's size over 10 pt.
+pub(super) fn label_geometry(at: (f64, f64), text: &str, right: bool, scale: f64) -> ((f64, f64), [f64; 4]) {
     let (x, y) = at;
-    let first = text.chars().next().map_or(0.0, arial_width);
-    let last = text.chars().last().map_or(0.0, arial_width);
-    let width: f64 = text.chars().map(arial_width).sum();
+    let width_of = |c: char| arial_width(c) * scale;
+    let first = text.chars().next().map_or(0.0, width_of);
+    let last = text.chars().last().map_or(0.0, width_of);
+    let width: f64 = text.chars().map(width_of).sum();
     let (origin_x, left) = if right { (x + last / 2.0, x + last / 2.0 - width) } else { (x - first / 2.0, x - first / 2.0) };
-    let baseline = y + LABEL_BASELINE;
-    ((origin_x, baseline), [left, baseline - 7.2 * PT, left + width, baseline + 2.1 * PT])
+    let baseline = y + LABEL_BASELINE * scale;
+    ((origin_x, baseline), [left, baseline - 7.2 * PT * scale, left + width, baseline + 2.1 * PT * scale])
 }
 
 /// The text object labelling an atom at `at` (CDX units): `label` with its style runs, aligned on
-/// the first character or the last, its runs in colour index `color`.
-fn label_object(id: u32, at: (f64, f64), label: &NodeLabel, color: u16) -> CdxObject {
-    let (origin, bbox) = label_geometry(at, &label.text, label.right);
+/// the first character or the last, its runs in colour index `color` and in their fonts, named
+/// in `fonts` (the document's font table; a run in the label font is in [`LABEL_FONT`]).
+fn label_object(id: u32, at: (f64, f64), label: &NodeLabel, color: u16, fonts: &mut cdx_fonts::FontTable) -> CdxObject {
+    let (origin, bbox) = label_geometry(at, &label.text, label.right, label.size as f64 / LABEL_SIZE as f64);
+    let runs: Vec<cdx_fonts::StyleRun> = label
+        .runs
+        .iter()
+        .map(|r| cdx_fonts::StyleRun {
+            start: r.start,
+            font: r.font.map_or(LABEL_FONT, |f| fonts.id_for(f.as_str())),
+            face: r.face,
+            size: r.size,
+            color,
+        })
+        .collect();
+    let text = cdx_fonts::string_of(&runs, &label.text, false);
     let mut t = CdxObject::new(OBJ_TEXT, id);
     t.set(PROP_2D_POSITION, point(origin.0, origin.1));
     t.set(PROP_BOUNDING_BOX, rect(bbox));
     t.set(PROP_LABEL_ALIGNMENT, vec![if label.right { ALIGN_RIGHT } else { ALIGN_LEFT }]);
-    t.set(PROP_TEXT, colored_cdx_string(&label.runs, &label.text, color));
-    t.set(PROP_UTF8_TEXT, colored_cdx_string(&label.runs, &label.text, color));
+    t.set(PROP_TEXT, text.clone());
+    t.set(PROP_UTF8_TEXT, text);
     t
 }
 
@@ -258,13 +275,54 @@ pub(super) enum NodeKind {
     Unspecified,
 }
 
-/// The label a node carries: its text with its style runs (start char, face), aligned on its
-/// first character or, with `right`, its last (the hydrogens of "H2N" before the atom).
+/// The label a node carries: its text with its style runs, aligned on its first character or,
+/// with `right`, its last (the hydrogens of "H2N" before the atom), and the size of the whole
+/// label (1/20 pt: the atom's, [`LABEL_SIZE`] for one with none of its own), which its box is
+/// measured at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NodeLabel {
-    pub runs: Vec<(u16, u16)>,
+    pub runs: Vec<LabelRun>,
     pub text: String,
     pub right: bool,
+    pub size: u16,
+}
+
+/// One style run of a node's label: from character `start` on, this face, font (`None`: the
+/// label font, Arial) and size (1/20 pt).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LabelRun {
+    pub start: u16,
+    pub face: u16,
+    pub font: Option<FontName>,
+    pub size: u16,
+}
+
+/// The runs of a label laid out as `rich`: a run starts where the face, the font or the size
+/// changes (each span's own, the atom's filled in by [`depict::atom_label`]).
+fn label_runs(rich: &RichText) -> (Vec<LabelRun>, String) {
+    let (faces, text) = runs_of(rich);
+    let mut runs: Vec<LabelRun> = Vec::new();
+    let mut at = 0u16;
+    let mut faces = faces.into_iter().peekable();
+    let mut face = 0;
+    for span in rich.spans.iter().filter(|s| !s.text.is_empty()) {
+        let (font, size) = (span.style.font, cdx_fonts::twentieths(span.style.size));
+        let n = span.text.chars().count() as u16;
+        for k in at..at + n {
+            while let Some(&(start, f)) = faces.peek() {
+                if start > k {
+                    break;
+                }
+                face = f;
+                faces.next();
+            }
+            if runs.last().is_none_or(|r| (r.face, r.font, r.size) != (face, font, size)) {
+                runs.push(LabelRun { start: k, face, font, size });
+            }
+        }
+        at += n;
+    }
+    (runs, text)
 }
 
 /// How an atom is written as a node of a ChemDraw document. One set of rules for both of
@@ -296,15 +354,17 @@ pub(super) fn node_rules(mol: &impl AtomLookup, atom: &super::Atom) -> NodeRules
     };
     let shown = depict::should_show_label(mol, atom.id);
     let num_hydrogens = (z.is_some() && shown).then(|| depict::displayed_h_count(mol, atom.id) as i16);
+    let size = cdx_fonts::twentieths(atom.label_style.size);
     let label = shown.then(|| {
         let shown = depict::atom_label(mol, atom);
-        let (mut runs, text) = runs_of(&shown.rich);
+        let (mut runs, text) = label_runs(&shown.rich);
         // An element's label is a formula, written the way ChemDraw writes its own, in the
-        // atom's bold and italic (an abbreviation's runs carry them already).
+        // atom's bold, italic, font and size (an abbreviation's runs carry them already).
         if z.is_some() {
-            runs = vec![(0, FACE_FORMULA | label_face(atom.label_style))];
+            let face = FACE_FORMULA | label_face(atom.label_style);
+            runs = vec![LabelRun { start: 0, face, font: atom.label_style.font, size }];
         }
-        NodeLabel { runs, text, right: shown.mirrored }
+        NodeLabel { runs, text, right: shown.mirrored, size }
     });
     NodeRules { kind, num_hydrogens, charge: atom.charge, label }
 }
@@ -322,14 +382,18 @@ fn label_face(style: super::LabelStyle) -> u16 {
 }
 
 /// The style a node's label `rich` has all over ([`Atom::label_style`](super::Atom::label_style)):
-/// bold where every character is bold, italic where every one is italic. Plain for no text.
+/// bold where every character is bold, italic where every one is italic, the font and the size
+/// every character is in (none for the document's, 10 pt Arial, as [`cdx_fonts::rich_of`]
+/// reads them; and never Symbol, whose letters are the label's Greek). Plain for no text.
 fn whole_label_style(rich: &RichText) -> super::LabelStyle {
-    let mut spans = rich.spans.iter().filter(|s| !s.text.is_empty()).peekable();
-    if spans.peek().is_none() {
+    let spans: Vec<&SpanStyle> = rich.spans.iter().filter(|s| !s.text.is_empty()).map(|s| &s.style).collect();
+    let Some(first) = spans.first() else {
         return super::LabelStyle::default();
-    }
-    let (bold, italic) = spans.fold((true, true), |(b, i), s| (b && s.style.bold, i && s.style.italic));
-    super::LabelStyle { bold, italic }
+    };
+    let (bold, italic) = spans.iter().fold((true, true), |(b, i), s| (b && s.bold, i && s.italic));
+    let font = first.font.filter(|f| !f.is_symbol() && spans.iter().all(|s| s.font == Some(*f)));
+    let size = first.size.filter(|z| spans.iter().all(|s| s.size == Some(*z)));
+    super::LabelStyle { bold, italic, font, size }
 }
 
 /// Style runs (start char, face) for rich text, and its characters.
@@ -415,8 +479,14 @@ pub(crate) fn compact_markup(rich: &RichText) -> String {
 
 /// The structures of `mol` as fragments (one per connected structure), with ids from `next`.
 /// Positions are moved by `shift` (CDX units).
-pub(crate) fn fragments(mol: &Molecule, shift: (f64, f64), next: &mut u32, colors: &mut ColorTable) -> Vec<CdxObject> {
-    fragments_mapped(mol, shift, next, &mut WrittenIds::default(), colors)
+pub(crate) fn fragments(
+    mol: &Molecule,
+    shift: (f64, f64),
+    next: &mut u32,
+    colors: &mut ColorTable,
+    fonts: &mut cdx_fonts::FontTable,
+) -> Vec<CdxObject> {
+    fragments_mapped(mol, shift, next, &mut WrittenIds::default(), colors, fonts)
 }
 
 /// What the atoms and bonds of a molecule were written as: the fragment and the node of each
@@ -429,13 +499,15 @@ pub(crate) struct WrittenIds {
 }
 
 /// [`fragments`], recording in `ids` what each atom and bond went into. A coloured atom (its
-/// node and label) or bond names its colour in `colors`, the document's colour table.
+/// node and label) or bond names its colour in `colors`, the document's colour table; a label
+/// in a font of its own names it in `fonts`, the document's font table.
 pub(crate) fn fragments_mapped(
     mol: &Molecule,
     shift: (f64, f64),
     next: &mut u32,
     ids: &mut WrittenIds,
     colors: &mut ColorTable,
+    fonts: &mut cdx_fonts::FontTable,
 ) -> Vec<CdxObject> {
     let mut id = || {
         *next += 1;
@@ -518,7 +590,7 @@ pub(crate) fn fragments_mapped(
             }
             cdx_colors::set_foreground(&mut node, atom.color, colors);
             if let Some(label) = &rules.label {
-                node.children.push(label_object(id(), at, label, colors.index_of(atom.color)));
+                node.children.push(label_object(id(), at, label, colors.index_of(atom.color), fonts));
             }
             frag.children.push(node);
         }
@@ -645,9 +717,9 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     let shift = page_shift(mol);
     let mut ids = WrittenIds::default();
     let mut colors = ColorTable::of(&doc);
-    page.children = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors);
-    let mut owned = cdx_page::Owned::new();
     let mut fonts = cdx_fonts::FontTable::of(&doc);
+    page.children = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
+    let mut owned = cdx_page::Owned::new();
     let objects = cdx_page::write_objects(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut colors);
     fonts.store(&mut doc);
     page.children.extend(objects);
@@ -713,7 +785,7 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     // dragged off the page's top or left edge is moved back onto it.
     let shift = shift_onto_page(mol, 0.0);
     let mut ids = WrittenIds::default();
-    let mut new = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors);
+    let mut new = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
     new.extend(cdx_page::write_objects(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut colors));
     fonts.store(&mut doc);
     let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut new);
@@ -740,9 +812,10 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
 /// Read one fragment's own nodes and bonds into `mol` (not the hidden insides of an
 /// abbreviation, which ChemDraw keeps as a fragment inside its node). The colours they name are
 /// those of `colors`, the document's colour table (what names none is in the colour of the
-/// fragment's container, [`ColorTable::inside`]).
-pub(crate) fn read_fragment(frag: &CdxObject, mol: &mut Molecule, colors: &ColorTable) {
-    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors);
+/// fragment's container, [`ColorTable::inside`]); the fonts its labels name, those of `fonts`,
+/// the document's font table.
+pub(crate) fn read_fragment(frag: &CdxObject, mol: &mut Molecule, colors: &ColorTable, fonts: &cdx_fonts::FontTable) {
+    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts);
 }
 
 /// [`read_fragment`], recording in `atoms_of` the atom each node became (and, under the
@@ -752,6 +825,7 @@ fn read_fragment_mapped(
     mol: &mut Molecule,
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
+    fonts: &cdx_fonts::FontTable,
 ) {
     // The colour of the fragment's nodes and bonds that name none of their own.
     let colors = &colors.inside(frag);
@@ -783,7 +857,8 @@ fn read_fragment_mapped(
             .map(|p| (i32::from_le_bytes([p[8], p[9], p[10], p[11]]) as f64 / SCALE) as f32);
         let charge = node.prop_int(PROP_ATOM_CHARGE).unwrap_or(0).clamp(-128, 127) as i8;
         let label_text = node.children.iter().find(|c| c.tag == OBJ_TEXT).and_then(|t| t.prop(PROP_TEXT));
-        let label = label_text.and_then(parse_cdx_string).map(|(runs, text)| rich_of(&runs, &text));
+        // In the fonts and sizes of its runs (none for ChemDraw's 10 pt Arial).
+        let label = label_text.and_then(cdx_fonts::parse_string).map(|(runs, text)| cdx_fonts::rich_of(&runs, &text, fonts));
         // The label's colour: the node's own, else its text's first coloured run (0, black, is
         // what ChemDraw writes for a plain run), else what the node inherits.
         let run_color = || {
@@ -794,8 +869,9 @@ fn read_fragment_mapped(
             Some(own) => colors.rgba(own),
             None => colors.rgba(run_color().unwrap_or(colors.inherited())),
         };
-        // Bold or italic over the whole label is the atom's (the face ChemDraw gives a label
-        // made bold); a style on part of it stays in an abbreviation's markup.
+        // Bold, italic, a font or a size over the whole label is the atom's (the face ChemDraw
+        // gives a label made bold); bold or italic on part of it stays in an abbreviation's
+        // markup, and so does Symbol (its Greek), but no other font or size of a part.
         let label_style = label.as_ref().map(whole_label_style).unwrap_or_default();
         let element = match node.prop_i16(PROP_NODE_ELEMENT) {
             Some(z) if node_type == NODE_ELEMENT => elements::symbol(z as u16).unwrap_or("C").to_string(),
@@ -813,6 +889,10 @@ fn read_fragment_mapped(
                     for span in &mut rich.spans {
                         span.style.bold &= !label_style.bold;
                         span.style.italic &= !label_style.italic;
+                        if !span.style.is_symbol() {
+                            span.style.font = None;
+                        }
+                        span.style.size = None;
                     }
                     let markup = compact_markup(&rich);
                     if markup.is_empty() { "C".to_string() } else { markup }
@@ -938,6 +1018,7 @@ pub(crate) fn count_structures(obj: &CdxObject, atoms: &mut usize, bonds: &mut u
 /// structure nor one of `taken` (the arrows and texts read as page objects).
 /// `first_atom` records the first atom each fragment was read into, `atoms_of` the atoms each
 /// node and fragment became.
+#[allow(clippy::too_many_arguments)]
 fn read_container(
     obj: &CdxObject,
     mol: &mut Molecule,
@@ -946,6 +1027,7 @@ fn read_container(
     first_atom: &mut HashMap<u32, u32>,
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
+    fonts: &cdx_fonts::FontTable,
 ) {
     // The colour what `obj` holds is in when it names none.
     let colors = &colors.inside(obj);
@@ -953,12 +1035,12 @@ fn read_container(
         match child.tag {
             OBJ_FRAGMENT => {
                 let before = mol.atoms.len();
-                read_fragment_mapped(child, mol, atoms_of, colors);
+                read_fragment_mapped(child, mol, atoms_of, colors, fonts);
                 if let Some(a) = mol.atoms.get(before) {
                     first_atom.insert(child.id, a.id);
                 }
             }
-            OBJ_GROUP => read_container(child, mol, others, taken, first_atom, atoms_of, colors),
+            OBJ_GROUP => read_container(child, mol, others, taken, first_atom, atoms_of, colors, fonts),
             _ if taken.contains(&child.id) => {}
             _ => *others += 1,
         }
@@ -1056,7 +1138,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
         let before = fills.len();
         cdx_appearance::read_ring_fills(page, &colors, &mut fills);
         taken.extend(fills[before..].iter().map(|(id, _)| *id));
-        read_container(page, &mut molecule, &mut other_objects, &taken, &mut first_atom, &mut atoms_of, &colors);
+        read_container(page, &mut molecule, &mut other_objects, &taken, &mut first_atom, &mut atoms_of, &colors, &fonts);
         let mut bonds = HashMap::new();
         cdx_curly::bond_nodes(page, &mut bonds);
         for mut c in converted {
