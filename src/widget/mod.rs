@@ -2849,21 +2849,26 @@ impl ChemStructEditor {
         }
         let modified = cleanup_toggle | label_confirmed | text_committed | rotate_committed | flipped | tool_modified | cleaning | did_undo | did_redo;
 
-        // Lay all labels out first: bonds trim at the label rects, backgrounds mask
-        // crossing bonds, and labels paint the cached galleys. Keep the rects for next
-        // frame's hit testing.
-        let label_layouts = draw::compute_label_layouts(self, &painter, center);
-        self.last_label_rects = label_layouts.iter().map(|(id, l)| (*id, l.rect)).collect();
+        // Build the structures' parts once: labels first (bonds trim at the label rects,
+        // backgrounds mask crossing bonds, and labels paint the cached galleys), then the
+        // bonds, ring fills and shadows every pass below paints from. Keep the label rects for
+        // next frame's hit testing.
+        let structures = draw::structure_scene(self, &painter, center, true);
+        self.last_label_rects = structures
+            .labels
+            .iter()
+            .map(|(id, l)| (*id, l.rect))
+            .collect();
         // Ring fills sit behind the bonds (ChemDraw-style shading). Same shared fill polygons the
         // image exporter draws, so the canvas and the copied picture look identical.
         // The structures' drop shadows go under all of them: before every ring fill, bond and
         // label, and again inside the label backgrounds (which would hide them).
-        draw::draw_shadows(self, &painter, center, &label_layouts, true);
-        draw::draw_ring_fills(self, &painter, center);
-        draw::draw_bonds(self, &painter, center, &label_layouts);
-        draw::draw_atom_backgrounds(self, &painter, center, &label_layouts);
-        draw::draw_shadows_under_labels(self, &painter, center, &label_layouts, true);
-        draw::draw_atom_labels(self, &painter, center, &label_layouts);
+        draw::draw_shadows(self, &painter, &structures);
+        draw::draw_ring_fills(&painter, &structures);
+        draw::draw_bonds(self, &painter, &structures);
+        draw::draw_atom_backgrounds(&painter, &structures);
+        draw::draw_shadows_under_labels(self, &painter, &structures);
+        draw::draw_atom_labels(self, &painter, center, &structures.labels);
         let painted = draw::draw_page_objects(self, &painter, center);
         self.last_object_rects = painted.rects;
         self.last_table_cells = painted.cells;
