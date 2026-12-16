@@ -133,7 +133,8 @@ impl FragmentDef {
 /// config may set only the parameters they care about (or omit the whole `style` block).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StyleConfig {
-    /// Atom label font size.
+    /// Atom label font size: the document's, which a label with a size of its own
+    /// ([`LabelStyle::size`](crate::molecule::LabelStyle::size)) scales.
     #[serde(default = "def_label_size")]
     pub label_size: f32,
     /// Bond line thickness.

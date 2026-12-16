@@ -256,31 +256,51 @@ pub struct Atom {
     /// (`cdx_appearance`), and every atom of it reads back with the shadow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
-    /// Bold and italic over the atom's whole label as drawn: the element or abbreviation, its
-    /// hydrogens and counts, and its charge ("**OH**", "//NH₂//"). Only the look: the label's
-    /// chemistry ([`element`](Self::element), hydrogen counts, charge) is the same either way.
-    /// Plain (the default) for an atom drawn without it. Independent of a style the label's
-    /// own markup gives part of it (the italic *t* of an abbreviation such as `//t//Bu`).
-    /// Written to CDX and CDXML as the face of the label's text (bold 1, italic 2, ChemDraw's
-    /// bits, on top of the formula face of an element's label) and read back from a face
-    /// that covers the whole label.
+    /// Bold, italic, font and size over the atom's whole label as drawn: the element or
+    /// abbreviation, its hydrogens and counts, and its charge ("**OH**", "//NH₂//", an NH₂ at
+    /// 14 pt). Only the look: the label's chemistry ([`element`](Self::element), hydrogen
+    /// counts, charge) is the same either way. Plain (the default) for an atom drawn without
+    /// it: the document's label font and size ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)).
+    /// Independent of a style the label's own markup gives part of it (the italic *t* of an
+    /// abbreviation such as `//t//Bu`, a Greek letter in Symbol).
+    /// Written to CDX and CDXML as the label text's style runs: the face (bold 1, italic 2,
+    /// ChemDraw's bits, on top of the formula face of an element's label), the font (named in
+    /// the document's font table) and the size; read back from a face, font or size that
+    /// covers the whole label.
     #[serde(default, skip_serializing_if = "LabelStyle::is_plain")]
     pub label_style: LabelStyle,
 }
 
-/// The style of an atom's whole label ([`Atom::label_style`]).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// The style of an atom's whole label ([`Atom::label_style`]). Saved only for what is set, so
+/// a file written before labels had a font or a size reads as it was (each field defaults).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct LabelStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub bold: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub italic: bool,
+    /// The font the label is set in; `None` is the document's label font. A part of the label
+    /// whose markup names a font of its own (Symbol's Greek) keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<crate::widget::fonts::FontName>,
+    /// The size of the label in points, as a text's
+    /// [`SpanStyle::size`](crate::widget::rich_text::SpanStyle::size): the document's label
+    /// size counts as [`BASE_POINTS`](crate::widget::rich_text::BASE_POINTS) (10 pt), so 14 is
+    /// 1.4 times as large. `None` is the document's label size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
 }
 
 impl LabelStyle {
-    /// Neither bold nor italic.
+    /// Neither bold nor italic, in the document's label font and size.
     pub fn is_plain(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// How many times the document's label size the label is drawn at (1 with no size of its
+    /// own): what anything that measures a label without laying it out scales by.
+    pub fn scale(&self) -> f32 {
+        self.size.map_or(1.0, |pt| pt / crate::widget::rich_text::BASE_POINTS)
     }
 }
 

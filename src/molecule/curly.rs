@@ -267,7 +267,8 @@ const FLAT_BEND: f32 = 90.0;
 const CURVE_STEPS: usize = 48;
 const PIECE_STEPS: usize = 32;
 /// The size of a label's letters, in molecule units: a 10 pt font beside a 14.4 pt bond is
-/// 1.04 units, its capitals about 0.75 high; a point is 1/9.6 of a unit.
+/// 1.04 units, its capitals about 0.75 high; a point is 1/9.6 of a unit. A label with a size of
+/// its own ([`LabelStyle::size`](super::LabelStyle::size)) scales it ([`label_half_height`]).
 const LABEL_HALF_HEIGHT: f32 = 0.38;
 const UNITS_PER_POINT: f32 = 1.5 / 14.4;
 /// The spacing of a multiple bond's lines, as the style has it by default (2.6 pt).
@@ -455,11 +456,18 @@ fn labelled(mol: &Molecule, id: u32) -> bool {
 pub fn label_reach(mol: &Molecule, id: u32, dir: [f32; 2]) -> Option<f32> {
     let (left, right) = label_extent(mol, id)?;
     let reach_x = if dir[0] > 1e-6 { right / dir[0] } else if dir[0] < -1e-6 { left / -dir[0] } else { f32::INFINITY };
-    let reach_y = if dir[1].abs() > 1e-6 { LABEL_HALF_HEIGHT / dir[1].abs() } else { f32::INFINITY };
+    let reach_y = if dir[1].abs() > 1e-6 { label_half_height(mol, id) / dir[1].abs() } else { f32::INFINITY };
     Some(reach_x.min(reach_y))
 }
 
-/// How far atom `id`'s label reaches to its left and to its right, from the atom's centre.
+/// Half the height of atom `id`'s label's capitals, in molecule units: [`LABEL_HALF_HEIGHT`] at
+/// the label's own size.
+fn label_half_height(mol: &Molecule, id: u32) -> f32 {
+    LABEL_HALF_HEIGHT * mol.atom_by_id(id).map_or(1.0, |a| a.label_style.scale())
+}
+
+/// How far atom `id`'s label reaches to its left and to its right, from the atom's centre (its
+/// letters at their sizes: the atom's own, filled in by `atom_label`, or the markup's).
 fn label_extent(mol: &Molecule, id: u32) -> Option<(f32, f32)> {
     if !labelled(mol, id) {
         return None;
@@ -606,7 +614,7 @@ impl Obstacles {
             .iter()
             .filter(|a| near(a.pos) && !super::depict::folded_h(mol, a.id))
             .map(|a| {
-                let r = label_extent(mol, a.id).map_or(0.22, |(l, r)| l.max(r).max(LABEL_HALF_HEIGHT) + 0.08);
+                let r = label_extent(mol, a.id).map_or(0.22, |(l, r)| l.max(r).max(label_half_height(mol, a.id)) + 0.08);
                 (a.id, a.pos, r)
             })
             .collect();
