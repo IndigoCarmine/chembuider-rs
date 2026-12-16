@@ -18,13 +18,17 @@ pub struct ReactionStyle {
     /// Shaft length of a reaction arrow, before it is widened to fit its labels.
     #[serde(default = "def_arrow_length")]
     pub arrow_length: f32,
-    /// Thickness of the arrow shaft.
+    /// Thickness of the arrow's lines. The head is sized from it: ChemDraw's notched head, as
+    /// the editor draws a reaction arrow
+    /// ([`arrow_primitives`](crate::widget::scene::arrow_primitives)).
     #[serde(default = "def_arrow_width")]
     pub arrow_width: f32,
-    /// Length of the (filled) arrow head.
+    /// No longer read: the arrow head is sized from [`arrow_width`](Self::arrow_width). Kept so
+    /// that a config which sets it still loads.
     #[serde(default = "def_arrow_head_length")]
     pub arrow_head_length: f32,
-    /// Half-height of the arrow head.
+    /// No longer read: the arrow head is sized from [`arrow_width`](Self::arrow_width). Kept so
+    /// that a config which sets it still loads.
     #[serde(default = "def_arrow_head_half_width")]
     pub arrow_head_half_width: f32,
     /// Gap between the shaft and the text above / below it.
