@@ -516,15 +516,141 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
 
     // Lasso
     if editor.lasso_path().len() > 1 {
-        let pts: Vec<egui::Pos2> = editor.lasso_path().to_vec();
-        painter.add(egui::Shape::Path(egui::epaint::PathShape {
-            points: pts,
-            // Must be closed: epaint panics when filling an open path.
-            closed: true,
-            fill: egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30),
-            stroke: egui::epaint::PathStroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
-        }));
+        let path = editor.lasso_path();
+        // A hand-drawn lasso is rarely convex and often crosses itself, which epaint's path
+        // fill (a fan from the first point) cannot take: the fill is meshed here instead.
+        painter.add(lasso_fill_mesh(
+            path,
+            egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30),
+        ));
+        painter.extend(lasso_outline(
+            path,
+            egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
+        ));
     }
+}
+
+/// The inside of the closed polygon `points` by the even-odd rule, the rule the lasso selects
+/// by ([`super::interact::is_point_in_polygon`]), as a mesh of trapezoids. Any polygon is
+/// taken, concave or crossing itself; one with no area (a straight drag) gives none.
+///
+/// The plane is cut into horizontal slabs at every vertex and every crossing of two edges, so
+/// that within a slab no edges cross; the edges spanning a slab, taken left to right in pairs,
+/// then bound the inside.
+pub(crate) fn lasso_fill_mesh(points: &[egui::Pos2], color: egui::Color32) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    let n = points.len();
+    if n < 3 {
+        return mesh;
+    }
+    // Each edge from its upper end to its lower; horizontal edges bound no slab.
+    let mut edges: Vec<(egui::Pos2, egui::Pos2)> = (0..n)
+        .map(|i| (points[i], points[(i + 1) % n]))
+        .filter(|(a, b)| a.y != b.y && a.is_finite() && b.is_finite())
+        .map(|(a, b)| if a.y < b.y { (a, b) } else { (b, a) })
+        .collect();
+    edges.sort_by(|e, f| e.0.y.total_cmp(&f.0.y));
+    let x_at =
+        |(a, b): (egui::Pos2, egui::Pos2), y: f32| a.x + (y - a.y) * (b.x - a.x) / (b.y - a.y);
+
+    let mut cuts: Vec<f32> = edges.iter().flat_map(|e| [e.0.y, e.1.y]).collect();
+    for (i, &e) in edges.iter().enumerate() {
+        // Sorted by top, so the edges that can meet this one are the next few.
+        for &f in edges[i + 1..].iter().take_while(|f| f.0.y < e.1.y) {
+            if let Some(y) = crossing_y(e, f) {
+                cuts.push(y);
+            }
+        }
+    }
+    cuts.sort_by(f32::total_cmp);
+    cuts.dedup();
+
+    let mut active: Vec<(egui::Pos2, egui::Pos2)> = Vec::new();
+    let mut next = 0;
+    for slab in cuts.windows(2) {
+        let (y0, y1) = (slab[0], slab[1]);
+        active.retain(|e| e.1.y > y0);
+        while next < edges.len() && edges[next].0.y <= y0 {
+            if edges[next].1.y > y0 {
+                active.push(edges[next]);
+            }
+            next += 1;
+        }
+        let ym = 0.5 * (y0 + y1);
+        active.sort_by(|&e, &f| x_at(e, ym).total_cmp(&x_at(f, ym)));
+        for &[l, r] in active.as_chunks::<2>().0 {
+            let i = mesh.vertices.len() as u32;
+            for (x, y) in [
+                (x_at(l, y0), y0),
+                (x_at(r, y0), y0),
+                (x_at(r, y1), y1),
+                (x_at(l, y1), y1),
+            ] {
+                mesh.colored_vertex(egui::pos2(x, y), color);
+            }
+            mesh.add_triangle(i, i + 1, i + 2);
+            mesh.add_triangle(i, i + 2, i + 3);
+        }
+    }
+    mesh
+}
+
+/// The height at which edges `e` and `f` (each top end first) cross, strictly between their
+/// ends, if they do.
+fn crossing_y(e: (egui::Pos2, egui::Pos2), f: (egui::Pos2, egui::Pos2)) -> Option<f32> {
+    let (r, s) = (e.1 - e.0, f.1 - f.0);
+    let denom = r.x * s.y - r.y * s.x;
+    if denom == 0.0 {
+        return None;
+    }
+    let d = f.0 - e.0;
+    let t = (d.x * s.y - d.y * s.x) / denom;
+    let u = (d.x * r.y - d.y * r.x) / denom;
+    (0.0 < t && t < 1.0 && 0.0 < u && u < 1.0).then_some(e.0.y + t * r.y)
+}
+
+/// The outline of the closed lasso `points`.
+///
+/// epaint joins a path's segments with miters, which grow without bound as a corner closes:
+/// where a drag doubles back on itself (the far end of a straight drag, a hairpin) the miter
+/// shoots off across the canvas. So the outline is broken, into open lines that meet there end
+/// to end, at the corners whose miter would reach out more than four times the half-width
+/// (turns of more than about 150°); every other corner is mitered as before.
+pub(crate) fn lasso_outline(points: &[egui::Pos2], stroke: egui::Stroke) -> Vec<egui::Shape> {
+    let mut pts: Vec<egui::Pos2> = points.to_vec();
+    pts.dedup();
+    while pts.len() > 1 && pts.first() == pts.last() {
+        pts.pop();
+    }
+    let n = pts.len();
+    if n < 2 {
+        return Vec::new();
+    }
+    // A miter reaches out 1 / cos(turn / 2) half-widths; cos(turn / 2) is the length of the
+    // mean of the two edges' unit directions.
+    const MITER_LIMIT: f32 = 4.0;
+    let sharp = |i: usize| {
+        let (prev, here, next) = (pts[(i + n - 1) % n], pts[i], pts[(i + 1) % n]);
+        let mean = 0.5 * ((here - prev).normalized() + (next - here).normalized());
+        mean.length_sq() * MITER_LIMIT * MITER_LIMIT < 1.0
+    };
+    let Some(first) = (0..n).find(|&i| sharp(i)) else {
+        return vec![egui::Shape::closed_line(pts, stroke)];
+    };
+    // Walk once round the loop from the first sharp corner, ending a line at each.
+    let mut shapes = Vec::new();
+    let mut run = vec![pts[first]];
+    for k in 1..=n {
+        let i = (first + k) % n;
+        run.push(pts[i]);
+        if k == n || sharp(i) {
+            shapes.push(egui::Shape::line(
+                std::mem::replace(&mut run, vec![pts[i]]),
+                stroke,
+            ));
+        }
+    }
+    shapes
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────

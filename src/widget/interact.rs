@@ -3645,7 +3645,9 @@ fn find_or_create_atom(
     editor.molecule.add_atom(editor.current_element.clone(), mol_pos, 0)
 }
 
-fn is_point_in_polygon(point: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
+/// Whether `point` lies inside the closed `polygon` by the even-odd rule: what a lasso selects,
+/// and what its fill ([`super::draw::lasso_fill_mesh`]) covers.
+pub(crate) fn is_point_in_polygon(point: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
     if polygon.len() < 3 { return false; }
     let mut inside = false;
     let mut j = polygon.len() - 1;
