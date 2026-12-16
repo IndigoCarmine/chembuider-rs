@@ -988,6 +988,99 @@ pub fn cdxml_of_document(doc: &CdxObject) -> String {
     cdx_table::widths_to_cdxml(cdx_file_rs::cdxml::write_cdxml(&doc.clone().into()))
 }
 
+// ─── Document tags ───────────────────────────────────────────────────────────
+//
+// A program's own data for a whole document: a persistent object tag (kCDXObj_ObjectTag,
+// CDXML `<objecttag>`) directly inside the document object, beside its pages. ChemDraw keeps
+// it when it saves the document again and shows nothing of it, and it is the one thing of
+// one's own CDXML can carry: the codec leaves out elements and attributes it does not know.
+// Reading a document ([`read_cdx`]) looks only at its pages, so a tag changes nothing read.
+//
+// The value is a CDXString, whose text is Latin-1, and CDXML turns a line break in it into a
+// carriage return. So that any text comes back as it was, through CDX and CDXML alike, it is
+// stored as printable ASCII: each byte of its UTF-8 that is a control character, not ASCII, or
+// `%` is written `%XX` (upper-case hex). JSON keeps its look: `{"v":1}` is stored as it is.
+//
+// Taking out a tag [`set_document_tag`] added gives back the bytes the document wrote before
+// ([`cdx_codec::write`]), through CDX as it is. CDXML gives back the same drawing but not quite
+// the same tree the first time (property order, a text's UTF-8 copy, ids of objects written
+// without one); a document that has been through CDXML once comes back the same.
+
+/// The text of the document's object tag named `name` (directly inside the document, not on a
+/// page), as [`set_document_tag`] stored it. `None` when the document has no such tag or the
+/// tag holds no text. A `%XX` that is no byte of UTF-8 text reads as U+FFFD.
+pub fn document_tag(doc: &CdxObject, name: &str) -> Option<String> {
+    cdx_appearance::tag_text(cdx_appearance::tag_named(doc, name)?).map(|stored| decode_tag_text(&stored))
+}
+
+/// Give the document an object tag named `name` holding `value`: the one it has under that
+/// name gets the new value, keeping its id and place; otherwise a new tag goes after
+/// everything else in the document, with the next id after the largest the document uses.
+/// Either way the document then has exactly one tag of that name.
+pub fn set_document_tag(doc: &mut CdxObject, name: &str, value: &str) {
+    let stored = encode_tag_text(value);
+    match doc.children.iter().position(|c| cdx_appearance::is_tag_named(c, name)) {
+        Some(at) => {
+            let id = doc.children[at].id;
+            doc.children[at] = cdx_appearance::object_tag(id, name, Some(&stored));
+            let mut seen = 0;
+            doc.children.retain(|c| {
+                let named = cdx_appearance::is_tag_named(c, name);
+                seen += usize::from(named);
+                !named || seen == 1
+            });
+        }
+        None => {
+            let id = cdx_table::document_max_id(doc) + 1;
+            doc.children.push(cdx_appearance::object_tag(id, name, Some(&stored)));
+        }
+    }
+}
+
+/// Take the document's object tags named `name` out of it, giving the text of the first (as
+/// [`document_tag`] reads it). Taking out a tag [`set_document_tag`] added gives back the
+/// document as it was before, so it writes the same bytes.
+pub fn remove_document_tag(doc: &mut CdxObject, name: &str) -> Option<String> {
+    let value = document_tag(doc, name);
+    doc.children.retain(|c| !cdx_appearance::is_tag_named(c, name));
+    value
+}
+
+/// `text` as a document tag stores it: printable ASCII other than `%` as it is, every other
+/// byte of its UTF-8 as `%XX`.
+fn encode_tag_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for &b in text.as_bytes() {
+        if (0x20..0x7F).contains(&b) && b != b'%' {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// The text [`encode_tag_text`] stored as `stored`. A character that is not part of a `%XX`
+/// stands for itself, so a tag ChemDraw wrote (Latin-1 text) reads as its text.
+fn decode_tag_text(stored: &str) -> String {
+    let mut bytes = Vec::with_capacity(stored.len());
+    let mut chars = stored.chars();
+    while let Some(c) = chars.next() {
+        if c == '%' {
+            let rest = chars.as_str();
+            let hex = rest.get(..2).filter(|h| h.bytes().all(|d| d.is_ascii_hexdigit()));
+            if let Some(b) = hex.and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                bytes.push(b);
+                chars = rest[2..].chars();
+                continue;
+            }
+        }
+        let mut buf = [0; 4];
+        bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
 /// The structures of a document object tree; see [`read_cdx`].
 /// A width in points as a CDX coordinate (1/65536 pt).
 fn coordinate(points: f32) -> i32 {
@@ -1091,6 +1184,9 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
 pub fn cdx_bytes_to_molecule(bytes: &[u8]) -> Option<Molecule> {
     read_cdx(bytes).map(|i| i.molecule).filter(|m| !m.atoms.is_empty())
 }
+
+#[cfg(test)]
+mod document_tag_tests;
 
 #[cfg(test)]
 mod tests {
