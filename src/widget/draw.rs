@@ -1,5 +1,5 @@
 use super::ChemStructEditor;
-use super::scene::{self, RenderTransform};
+use super::scene::{self, MoleculeScene, RenderTransform};
 use std::collections::HashMap;
 
 // Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`;
@@ -38,11 +38,10 @@ pub(super) fn editor_transform_for_tests(
     editor_transform(editor, center)
 }
 
-// ─── Per-frame label layout pass ─────────────────────────────────────────────
+// ─── Per-frame structure scene ───────────────────────────────────────────────
 
-/// Lay out every visible atom label once per frame, via the shared [`scene::build_labels`]. The
-/// map is shared by the bond pass (endpoint trimming), the background pass (white mask rects) and
-/// the label pass (painting), so the baseline math runs once.
+/// Lay out every visible atom label, via the shared [`scene::build_labels`]: the labels of
+/// [`structure_scene`] alone.
 pub fn compute_label_layouts(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
@@ -53,6 +52,25 @@ pub fn compute_label_layouts(
         &editor.config.style,
         editor_transform(editor, center),
         |job| painter.layout_job(job),
+    )
+}
+
+/// Build the structures' parts once per frame, via the shared
+/// [`MoleculeScene::build_structures`]: the labels (laid out once), the bonds trimmed at them,
+/// the ring fills (when the drawing paints them, `ring_fills`) and the drop shadows. Every pass
+/// below paints from this one scene; the page objects are built by [`draw_page_objects`].
+pub fn structure_scene(
+    editor: &ChemStructEditor,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    ring_fills: bool,
+) -> MoleculeScene {
+    MoleculeScene::build_structures(
+        &editor.molecule,
+        &editor.config.style,
+        editor_transform(editor, center),
+        |job| painter.layout_job(job),
+        ring_fills,
     )
 }
 
@@ -77,22 +95,16 @@ fn shadow_layers(shadow: &scene::SceneShadow) -> Vec<(f32, egui::Color32)> {
 /// The drop shadows the shadowed structures cast ([`Molecule::structure_shadows`]), painted
 /// first, under every structure's ring fills, bonds and labels: each structure's primitives
 /// (the same the picture draws) moved by its offset, in its colour, blurred by layering. What
-/// is transparent casts none, and a translucent thing a fainter one. `ring_fills` is whether
-/// the drawing paints ring fills (and so their shadows).
+/// is transparent casts none, and a translucent thing a fainter one. Ring fills cast theirs
+/// when `scene` has them ([`structure_scene`]'s `ring_fills`).
 ///
 /// The label backgrounds painted later hide what is under a label, shadows too; paint the
 /// shadows again inside them with [`draw_shadows_under_labels`], so a label shows over a shadow
 /// as in the exported picture (where a label cuts a hole in the bonds, not a white box).
 ///
 /// [`Molecule::structure_shadows`]: crate::molecule::Molecule::structure_shadows
-pub fn draw_shadows(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-    ring_fills: bool,
-) {
-    paint_shadows(editor, painter, center, labels, ring_fills, &[]);
+pub fn draw_shadows(editor: &ChemStructEditor, painter: &egui::Painter, scene: &MoleculeScene) {
+    paint_shadows(editor, painter, scene, &[]);
 }
 
 /// [`draw_shadows`] again, inside each label's background only: painted between the label
@@ -100,35 +112,28 @@ pub fn draw_shadows(
 pub fn draw_shadows_under_labels(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
-    center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-    ring_fills: bool,
+    scene: &MoleculeScene,
 ) {
-    let pad = editor.config.style.label_bg_pad * editor.zoom;
-    let backgrounds: Vec<egui::Rect> = labels.values().map(|l| l.mask.expand(pad)).collect();
+    if scene.shadows.is_empty() {
+        return;
+    }
+    let backgrounds: Vec<egui::Rect> = scene
+        .labels
+        .values()
+        .map(|l| l.mask.expand(scene.label_bg_pad))
+        .collect();
     if !backgrounds.is_empty() {
-        paint_shadows(editor, painter, center, labels, ring_fills, &backgrounds);
+        paint_shadows(editor, painter, scene, &backgrounds);
     }
 }
 
 /// The screen rect the structures' shadows cover (see [`draw_shadows`]), `None` when they cast
 /// none.
-pub fn shadow_bounds(
-    editor: &ChemStructEditor,
-    center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-    ring_fills: bool,
-) -> Option<egui::Rect> {
-    let mol = &editor.molecule;
-    if mol.atoms.iter().all(|a| a.shadow.is_none()) {
-        return None;
-    }
-    let xf = editor_transform(editor, center);
-    let fills = if ring_fills { scene::build_ring_fills(mol, xf) } else { Vec::new() };
-    let bonds = scene::build_bonds(mol, &editor.config.style, xf, labels);
-    scene::build_shadows(mol, xf, &bonds, labels)
+pub fn shadow_bounds(scene: &MoleculeScene) -> Option<egui::Rect> {
+    scene
+        .shadows
         .iter()
-        .map(|s| scene::shadow_extent(s, &fills, &bonds, labels))
+        .map(|s| scene::shadow_extent(s, &scene.ring_fills, &scene.bonds, &scene.labels))
         .filter(|r| r.min.x <= r.max.x)
         .reduce(|a, b| a.union(b))
 }
@@ -137,22 +142,26 @@ pub fn shadow_bounds(
 fn paint_shadows(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
-    center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-    ring_fills: bool,
+    scene: &MoleculeScene,
     clips: &[egui::Rect],
 ) {
-    let mol = &editor.molecule;
-    if mol.atoms.iter().all(|a| a.shadow.is_none()) {
+    let MoleculeScene {
+        ring_fills: fills,
+        bonds,
+        labels,
+        shadows,
+        ..
+    } = scene;
+    if shadows.is_empty() {
         return;
     }
-    let xf = editor_transform(editor, center);
-    let fills = if ring_fills { scene::build_ring_fills(mol, xf) } else { Vec::new() };
-    let bonds = scene::build_bonds(mol, &editor.config.style, xf, labels);
-    let shadows = scene::build_shadows(mol, xf, &bonds, labels);
+    let mol = &editor.molecule;
     // The alpha of what casts a shadow, which scales the shadow's.
     let opacity = |rgba: Option<[u8; 4]>| rgba.map_or(1.0, |c| c[3] as f32 / 255.0);
-    let extents: Vec<egui::Rect> = shadows.iter().map(|s| scene::shadow_extent(s, &fills, &bonds, labels)).collect();
+    let extents: Vec<egui::Rect> = shadows
+        .iter()
+        .map(|s| scene::shadow_extent(s, fills, bonds, labels))
+        .collect();
     let paint = |painter: &egui::Painter| {
         for (shadow, extent) in shadows.iter().zip(&extents) {
             if !extent.intersects(painter.clip_rect()) {
@@ -219,10 +228,10 @@ fn paint_shadows(
 
 /// Colored ring interiors, drawn behind the bonds (ChemDraw-style ring shading). Same shared
 /// fill polygons the image exporter draws, so the canvas and the copied picture match.
-pub fn draw_ring_fills(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2) {
-    for poly in scene::build_ring_fills(&editor.molecule, editor_transform(editor, center)) {
+pub fn draw_ring_fills(painter: &egui::Painter, scene: &MoleculeScene) {
+    for poly in &scene.ring_fills {
         painter.add(egui::Shape::Path(egui::epaint::PathShape {
-            points: poly.points,
+            points: poly.points.clone(),
             closed: true,
             fill: poly.color,
             stroke: egui::epaint::PathStroke::NONE,
@@ -232,19 +241,8 @@ pub fn draw_ring_fills(editor: &ChemStructEditor, painter: &egui::Painter, cente
 
 // ─── Layer 0: bonds ──────────────────────────────────────────────────────────
 
-pub fn draw_bonds(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-) {
-    let bonds = scene::build_bonds(
-        &editor.molecule,
-        &editor.config.style,
-        editor_transform(editor, center),
-        labels,
-    );
-    for bond in bonds {
+pub fn draw_bonds(editor: &ChemStructEditor, painter: &egui::Painter, scene: &MoleculeScene) {
+    for bond in &scene.bonds {
         // A hovered bond is tinted green, and so is the bond a context menu is open on; a bond
         // selected on its own is blue, like a selected atom's ring. The geometry is identical
         // to the exported picture.
@@ -258,8 +256,8 @@ pub fn draw_bonds(
         for s in &bond.strokes {
             painter.line_segment([s.a, s.b], egui::Stroke::new(s.width, color));
         }
-        for fill in bond.fills {
-            painter.add(egui::Shape::convex_polygon(fill, color, egui::Stroke::NONE));
+        for fill in &bond.fills {
+            painter.add(egui::Shape::convex_polygon(fill.clone(), color, egui::Stroke::NONE));
         }
     }
 }
@@ -268,15 +266,13 @@ pub fn draw_bonds(
 
 /// White rectangles behind labels: incident bonds are already trimmed at the label's mask,
 /// so this only masks NON-incident bonds that happen to cross behind the text.
-pub fn draw_atom_backgrounds(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    _center: egui::Pos2,
-    labels: &HashMap<u32, AtomLabelLayout>,
-) {
-    let pad = editor.config.style.label_bg_pad * editor.zoom;
-    for layout in labels.values() {
-        painter.rect_filled(layout.mask.expand(pad), 0.0, egui::Color32::WHITE);
+pub fn draw_atom_backgrounds(painter: &egui::Painter, scene: &MoleculeScene) {
+    for layout in scene.labels.values() {
+        painter.rect_filled(
+            layout.mask.expand(scene.label_bg_pad),
+            0.0,
+            egui::Color32::WHITE,
+        );
     }
 }
 

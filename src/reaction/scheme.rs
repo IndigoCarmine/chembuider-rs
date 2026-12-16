@@ -793,7 +793,7 @@ pub fn structure_bounds(
     scratch: &mut ChemStructEditor,
 ) -> Rect {
     load(mol, style, structure_style, scratch);
-    let labels = structure_draw::compute_label_layouts(scratch, painter, Pos2::ZERO);
+    let scene = structure_draw::structure_scene(scratch, painter, Pos2::ZERO, false);
     let mut bounds: Option<Rect> = None;
     let mut grow = |r: Rect| {
         bounds = Some(bounds.map_or(r, |b: Rect| b.union(r)));
@@ -805,10 +805,10 @@ pub fn structure_bounds(
         let p = scratch.mol_to_screen(atom.pos, Pos2::ZERO);
         grow(Rect::from_center_size(p, Vec2::splat(structure_style.bond_width.max(1.0))));
     }
-    for label in labels.values() {
+    for label in scene.labels.values() {
         grow(label.rect);
     }
-    if let Some(shadow) = structure_draw::shadow_bounds(scratch, Pos2::ZERO, &labels, false) {
+    if let Some(shadow) = structure_draw::shadow_bounds(&scene) {
         grow(shadow);
     }
     bounds.unwrap_or(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO))
@@ -825,12 +825,12 @@ pub fn draw_structure(
     scratch: &mut ChemStructEditor,
 ) {
     load(mol, style, structure_style, scratch);
-    let labels = structure_draw::compute_label_layouts(scratch, painter, origin);
-    structure_draw::draw_shadows(scratch, painter, origin, &labels, false);
-    structure_draw::draw_bonds(scratch, painter, origin, &labels);
-    structure_draw::draw_atom_backgrounds(scratch, painter, origin, &labels);
-    structure_draw::draw_shadows_under_labels(scratch, painter, origin, &labels, false);
-    structure_draw::draw_atom_labels(scratch, painter, origin, &labels);
+    let scene = structure_draw::structure_scene(scratch, painter, origin, false);
+    structure_draw::draw_shadows(scratch, painter, &scene);
+    structure_draw::draw_bonds(scratch, painter, &scene);
+    structure_draw::draw_atom_backgrounds(painter, &scene);
+    structure_draw::draw_shadows_under_labels(scratch, painter, &scene);
+    structure_draw::draw_atom_labels(scratch, painter, origin, &scene.labels);
 }
 
 /// Measure one arrow label: nothing, laid-out text, or a structure (whose screen bounds are
