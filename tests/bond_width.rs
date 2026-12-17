@@ -2,8 +2,8 @@
 //! paste, and written to and read from ChemDraw's CDX and CDXML as `LineWidth`, the bonds that
 //! name none reading the width of their fragment or document.
 
-use chembuider_rs::molecule::cdx::{molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
 use chembuider_rs::molecule::Bond;
+use chembuider_rs::molecule::cdx::{molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
 use chembuider_rs::{BondOrder, ChemStructEditor, Molecule};
 
 /// Propane (C–C–C): the editor and the ids of its two bonds.
@@ -88,8 +88,10 @@ fn widths_go_through_cdx_and_cdxml_as_line_width() {
     assert!(widths.len() == 1 && (widths[0] - 1.2).abs() < 1e-3, "{xml}");
     assert_eq!(bonds.iter().filter(|b| b.contains("LineWidth")).count(), 1, "a default bond names none: {xml}");
 
-    for read in [read_cdxml(&xml).unwrap().molecule, read_cdx(&molecule_to_cdx_document(&e.molecule)).unwrap().molecule] {
-        let mut widths: Vec<Option<f32>> = read.bonds.iter().map(|b| b.width.map(|w| (w * 100.0).round() / 100.0)).collect();
+    for read in [read_cdxml(&xml).unwrap().molecule, read_cdx(&molecule_to_cdx_document(&e.molecule)).unwrap().molecule]
+    {
+        let mut widths: Vec<Option<f32>> =
+            read.bonds.iter().map(|b| b.width.map(|w| (w * 100.0).round() / 100.0)).collect();
         widths.sort_by(|x, y| x.partial_cmp(y).unwrap());
         assert_eq!(widths, [None, Some(1.2)]);
     }
@@ -119,8 +121,13 @@ fn bonds_read_the_line_width_of_their_fragment_and_document() {
     let (e, ..) = propane();
     let xml = molecule_to_cdxml(&e.molecule);
     let widths = |xml: &str| -> Vec<Option<f32>> {
-        let mut w: Vec<Option<f32>> =
-            read_cdxml(xml).unwrap().molecule.bonds.iter().map(|b| b.width.map(|w| (w * 100.0).round() / 100.0)).collect();
+        let mut w: Vec<Option<f32>> = read_cdxml(xml)
+            .unwrap()
+            .molecule
+            .bonds
+            .iter()
+            .map(|b| b.width.map(|w| (w * 100.0).round() / 100.0))
+            .collect();
         w.sort_by(|x, y| x.partial_cmp(y).unwrap());
         w
     };

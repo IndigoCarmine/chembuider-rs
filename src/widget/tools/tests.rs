@@ -4,17 +4,11 @@
 
 use super::Gesture;
 use crate::molecule::{ArrowKind, BondOrder};
-use crate::testkit::{chord, run_frame, run_frame_with_modifiers, run_ui, CANVAS};
+use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers, run_ui};
 use crate::widget::{ChemStructEditor, Tool};
 
-const ALL_TOOLS: [Tool; 6] = [
-    Tool::Select,
-    Tool::Bond,
-    Tool::Eraser,
-    Tool::Arrow(ArrowKind::Reaction),
-    Tool::Text,
-    Tool::Rotate3D,
-];
+const ALL_TOOLS: [Tool; 6] =
+    [Tool::Select, Tool::Bond, Tool::Eraser, Tool::Arrow(ArrowKind::Reaction), Tool::Text, Tool::Rotate3D];
 
 fn mid() -> egui::Pos2 {
     CANVAS.center()
@@ -285,7 +279,13 @@ fn a_host_text_field_keeps_the_keys_but_not_the_pointer() {
     };
     frame(&mut editor, Vec::new(), true);
     let typed = vec![
-        egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() },
+        egui::Event::Key {
+            key: egui::Key::C,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        },
         egui::Event::Text("c".to_string()),
     ];
     frame(&mut editor, typed, false);
@@ -330,7 +330,12 @@ fn substituent_angle(editor: &ChemStructEditor, from: u32, ring: &[u32]) -> f32 
 fn a_bond_out_of_a_ring_nh_takes_the_place_of_the_h() {
     for how in ["key 1", "click"] {
         let (ctx, mut editor, n) = ring_with_nh();
-        let h = editor.molecule.neighbor_atom_ids(n).into_iter().find(|&id| editor.molecule.atom_by_id(id).unwrap().element == "H").expect("the group H");
+        let h = editor
+            .molecule
+            .neighbor_atom_ids(n)
+            .into_iter()
+            .find(|&id| editor.molecule.atom_by_id(id).unwrap().element == "H")
+            .expect("the group H");
         let ring: Vec<u32> = editor.molecule.atoms.iter().map(|a| a.id).filter(|&id| id != h).collect();
         let outward = substituent_angle(&editor, n, &ring);
         if how == "click" {

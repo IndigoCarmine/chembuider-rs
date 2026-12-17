@@ -39,13 +39,13 @@
 //! See [`chembuider_rs::reaction::edit`] for the editing API this app is a host for.
 
 use chembuider_rs::egui;
+use chembuider_rs::reaction::cdxml::{scheme_from_cdx, scheme_from_cdxml};
 use chembuider_rs::reaction::edit::{
     EditTarget, Hit, SchemePart, StructureRef, cleanup_scheme_structure, scheme_arrow_structure,
 };
-use chembuider_rs::reaction::cdxml::{scheme_from_cdx, scheme_from_cdxml};
 use chembuider_rs::reaction::{
-    Analysis, Arrow, Mass, MolecularFormula, Product, Reactant, Reaction, ReactionEditor,
-    ReactionScheme, SchemeItem, demo,
+    Analysis, Arrow, Mass, MolecularFormula, Product, Reactant, Reaction, ReactionEditor, ReactionScheme, SchemeItem,
+    demo,
 };
 use chembuider_rs::{ChemStructEditor, Molecule, Tool};
 
@@ -65,23 +65,11 @@ fn reference_reaction() -> Reaction {
     // flows into its column, formula/MW and all.
     let analysis = Analysis::new()
         .reactant(
-            Reactant::new(demo::phenol())
-                .name("phenol")
-                .limiting()
-                .equivalents(1.00)
-                .sample_mass(Mass::grams(1.00)),
+            Reactant::new(demo::phenol()).name("phenol").limiting().equivalents(1.00).sample_mass(Mass::grams(1.00)),
         )
         .reactant(Reactant::new(demo::methyl_iodide()).name("MeI").equivalents(1.10))
-        .reactant(
-            Reactant::new(demo::potassium_carbonate())
-                .name("K2CO3")
-                .equivalents(3.00),
-        )
-        .product(
-            Product::new(demo::anisole())
-                .name("anisole")
-                .measured_mass(Mass::milligrams(700.00)),
-        );
+        .reactant(Reactant::new(demo::potassium_carbonate()).name("K2CO3").equivalents(3.00))
+        .product(Product::new(demo::anisole()).name("anisole").measured_mass(Mass::milligrams(700.00)));
 
     Reaction::new(scheme, analysis)
 }
@@ -141,9 +129,7 @@ fn open_scheme(path: &std::path::Path) -> Result<Reaction, String> {
     } else {
         scheme_from_cdxml(&String::from_utf8_lossy(&bytes))
     };
-    scheme
-        .map(Reaction::from_scheme)
-        .ok_or_else(|| format!("{}: no reaction scheme could be read", path.display()))
+    scheme.map(Reaction::from_scheme).ok_or_else(|| format!("{}: no reaction scheme could be read", path.display()))
 }
 
 struct ReactionApp {
@@ -213,12 +199,10 @@ impl eframe::App for ReactionApp {
             });
         });
 
-        egui::Panel::left("canvas")
-            .default_size(420.0)
-            .show(ui, |ui| {
-                ui.label("Structure canvas — draw here, then add it to the figure above.");
-                self.canvas.ui(ui);
-            });
+        egui::Panel::left("canvas").default_size(420.0).show(ui, |ui| {
+            ui.label("Structure canvas — draw here, then add it to the figure above.");
+            self.canvas.ui(ui);
+        });
 
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::both().show(ui, |ui| {
@@ -237,8 +221,7 @@ impl eframe::App for ReactionApp {
                 // before the next frame's sync writes the canvas over that one (as `apply` does
                 // for the context menu's reorders).
                 if self.editor.take_scheme_rearranged() && self.linked_structure.take().is_some() {
-                    self.status =
-                        "The figure was rearranged — the canvas is no longer linked.".to_string();
+                    self.status = "The figure was rearranged — the canvas is no longer linked.".to_string();
                 }
                 // Right-click a scheme item for its actions, so the figure is fully operable on
                 // its own (課題D).
@@ -291,10 +274,8 @@ impl ReactionApp {
             (self.editor.view.scheme_cdxml(painter, &self.reaction.scheme).into_bytes(), "cdxml")
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("ChemDraw", &[ext])
-            .set_file_name(format!("scheme.{ext}"))
-            .save_file()
+        if let Some(path) =
+            rfd::FileDialog::new().add_filter("ChemDraw", &[ext]).set_file_name(format!("scheme.{ext}")).save_file()
         {
             self.status = match std::fs::write(&path, bytes) {
                 Ok(()) => format!("Saved {}.", path.display()),
@@ -334,9 +315,8 @@ impl ReactionApp {
     fn open_reaction(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let Some(path) = rfd::FileDialog::new()
-                .add_filter("ChemBuilder reaction", &["rxn.json", "json"])
-                .pick_file()
+            let Some(path) =
+                rfd::FileDialog::new().add_filter("ChemBuilder reaction", &["rxn.json", "json"]).pick_file()
             else {
                 return;
             };
@@ -382,9 +362,7 @@ impl ReactionApp {
                 Some(SchemeItem::Structure(m)) => Some(m.molecule()),
                 _ => None,
             },
-            StructureRef::ArrowLabel { index, part } => {
-                scheme_arrow_structure(&self.reaction.scheme, index, part)
-            }
+            StructureRef::ArrowLabel { index, part } => scheme_arrow_structure(&self.reaction.scheme, index, part),
         };
         let Some(current) = current else {
             // The linked slot was deleted or is no longer a structure: forget the link.
@@ -401,11 +379,7 @@ impl ReactionApp {
                 // An arrow-label structure feeds a reactant column too, so the syncing setter
                 // carries the edit into it — the table follows the reagent live (課題C).
                 StructureRef::ArrowLabel { index, part } => {
-                    self.reaction.set_scheme_arrow_structure(
-                        index,
-                        part,
-                        self.canvas.molecule.clone(),
-                    );
+                    self.reaction.set_scheme_arrow_structure(index, part, self.canvas.molecule.clone());
                 }
             }
         }
@@ -423,15 +397,9 @@ impl ReactionApp {
             ui.separator();
 
             ui.label("Canvas:");
-            for (tool, label) in [
-                (Tool::Select, "⬚ Select"),
-                (Tool::Bond, "✏ Bond"),
-                (Tool::Eraser, "✖ Eraser"),
-            ] {
-                if ui
-                    .selectable_label(self.canvas.tool == tool, label)
-                    .clicked()
-                {
+            for (tool, label) in [(Tool::Select, "⬚ Select"), (Tool::Bond, "✏ Bond"), (Tool::Eraser, "✖ Eraser")]
+            {
+                if ui.selectable_label(self.canvas.tool == tool, label).clicked() {
                     self.canvas.set_tool(tool);
                 }
             }
@@ -499,16 +467,13 @@ impl ReactionApp {
                 let i = self.reaction.scheme.add(SchemeItem::Arrow(Arrow::new()));
                 // Structures past the new arrow become products.
                 self.reaction.sync_structures_from_scheme();
-                self.editor.begin_edit(
-                    EditTarget::SchemeText { index: i, part: SchemePart::ArrowAbove },
-                    &self.reaction,
-                );
+                self.editor
+                    .begin_edit(EditTarget::SchemeText { index: i, part: SchemePart::ArrowAbove }, &self.reaction);
                 self.status = "Added an arrow — type its reagents, e.g. K_2CO_3.".to_string();
             }
             if ui.button("➕ text").clicked() {
                 let i = self.reaction.scheme.add(SchemeItem::Text("text".into()));
-                self.editor
-                    .begin_edit(EditTarget::SchemeText { index: i, part: SchemePart::Text }, &self.reaction);
+                self.editor.begin_edit(EditTarget::SchemeText { index: i, part: SchemePart::Text }, &self.reaction);
             }
             if ui.button("➕ line break").clicked() {
                 self.reaction.scheme.add(SchemeItem::LineBreak);
@@ -518,22 +483,19 @@ impl ReactionApp {
             ui.separator();
 
             let selected = self.editor.selection();
-            let structure_selected =
-                matches!(selected, Some(Hit::Scheme { part: SchemePart::Structure, .. }));
+            let structure_selected = matches!(selected, Some(Hit::Scheme { part: SchemePart::Structure, .. }));
             if ui
                 .add_enabled(structure_selected, egui::Button::new("⟳ Replace selected structure"))
                 .on_disabled_hover_text("Select a structure in the scheme first")
                 .clicked()
-                && let (Some(Hit::Scheme { index, .. }), Some(mol)) =
-                    (selected, self.canvas_structure())
+                && let (Some(Hit::Scheme { index, .. }), Some(mol)) = (selected, self.canvas_structure())
             {
                 // The syncing setter carries the new structure into its analysis column, so
                 // the table's formula, MW and stoichiometry redraw with the scheme.
                 self.status = if self.reaction.set_scheme_structure(index, mol) {
                     "Replaced the selected structure — the table below followed it.".to_string()
                 } else {
-                    "The selection is not a structure on the reaction line — nothing replaced."
-                        .to_string()
+                    "The selection is not a structure on the reaction line — nothing replaced.".to_string()
                 };
             }
             if ui
@@ -549,10 +511,8 @@ impl ReactionApp {
 
             // Put the canvas structure over (or under) the selected arrow, so the drawn figure
             // can show a reagent as its structure rather than a name.
-            let arrow_selected = matches!(
-                selected,
-                Some(Hit::Scheme { part: SchemePart::ArrowAbove | SchemePart::ArrowBelow, .. })
-            );
+            let arrow_selected =
+                matches!(selected, Some(Hit::Scheme { part: SchemePart::ArrowAbove | SchemePart::ArrowBelow, .. }));
             ui.label("On selected arrow:");
             if ui
                 .add_enabled(arrow_selected, egui::Button::new("▲ structure above"))
@@ -583,8 +543,7 @@ impl ReactionApp {
                 ui.label("Right-click a scheme item for actions");
                 return;
             };
-            let is_structure =
-                matches!(self.reaction.scheme.items.get(index), Some(SchemeItem::Structure(_)));
+            let is_structure = matches!(self.reaction.scheme.items.get(index), Some(SchemeItem::Structure(_)));
             if is_structure {
                 if ui.button("✎ Edit in canvas").clicked() {
                     action = Some(Action::EditSchemeStructureInCanvas(StructureRef::Item(index)));
@@ -609,13 +568,11 @@ impl ReactionApp {
                 // or is a text label (edit its markup); either way, the canvas structure can be
                 // dropped onto it.
                 SchemePart::ArrowAbove | SchemePart::ArrowBelow => {
-                    let has_structure =
-                        scheme_arrow_structure(&self.reaction.scheme, index, part).is_some();
+                    let has_structure = scheme_arrow_structure(&self.reaction.scheme, index, part).is_some();
                     if has_structure {
                         if ui.button("✎ Edit structure in canvas").clicked() {
-                            action = Some(Action::EditSchemeStructureInCanvas(
-                                StructureRef::ArrowLabel { index, part },
-                            ));
+                            action =
+                                Some(Action::EditSchemeStructureInCanvas(StructureRef::ArrowLabel { index, part }));
                             ui.close();
                         }
                     } else if ui.button("✎ Edit text").clicked() {
@@ -682,8 +639,7 @@ impl ReactionApp {
                     self.status = if self.reaction.set_scheme_structure(i, mol) {
                         "Replaced a scheme structure — the table column followed it.".to_string()
                     } else {
-                        "That item is not a structure on the reaction line — nothing replaced."
-                            .to_string()
+                        "That item is not a structure on the reaction line — nothing replaced.".to_string()
                     };
                 }
             }
@@ -697,10 +653,9 @@ impl ReactionApp {
                 // Read the molecule from whichever kind of slot the request names.
                 let (mol, sel) = match target {
                     StructureRef::Item(i) => match self.reaction.scheme.items.get(i) {
-                        Some(SchemeItem::Structure(m)) => (
-                            Some(m.molecule().clone()),
-                            Hit::Scheme { index: i, part: SchemePart::Structure },
-                        ),
+                        Some(SchemeItem::Structure(m)) => {
+                            (Some(m.molecule().clone()), Hit::Scheme { index: i, part: SchemePart::Structure })
+                        }
                         _ => (None, Hit::Scheme { index: i, part: SchemePart::Structure }),
                     },
                     StructureRef::ArrowLabel { index, part } => (
@@ -720,8 +675,7 @@ impl ReactionApp {
                     self.linked_structure = Some(target);
                     self.editor.select(Some(sel));
                     self.status =
-                        "Editing this structure on the canvas — your changes update the figure live."
-                            .to_string();
+                        "Editing this structure on the canvas — your changes update the figure live.".to_string();
                 }
             }
             Action::PlaceArrowStructure(index, part) => {
@@ -730,16 +684,14 @@ impl ReactionApp {
                     if self.reaction.set_scheme_arrow_structure(index, part, mol) {
                         self.editor.select(Some(Hit::Scheme { index, part }));
                         let where_ = if part == SchemePart::ArrowAbove { "above" } else { "below" };
-                        self.status =
-                            format!("Placed the canvas structure {where_} the arrow.");
+                        self.status = format!("Placed the canvas structure {where_} the arrow.");
                     } else {
                         self.status = "That scheme item is not an arrow.".to_string();
                     }
                 }
             }
             Action::EditSchemeText(index, part) => {
-                self.editor
-                    .begin_edit(EditTarget::SchemeText { index, part }, &self.reaction);
+                self.editor.begin_edit(EditTarget::SchemeText { index, part }, &self.reaction);
                 self.editor.select(Some(Hit::Scheme { index, part }));
             }
         }
@@ -761,12 +713,7 @@ fn describe(hit: Hit, reaction: &Reaction) -> String {
             format!("{block} column {} — {row}{editable}", cell.column + 1)
         }
         Hit::Scheme { index, part } => {
-            let what = reaction
-                .scheme
-                .items
-                .get(index)
-                .map(item_label)
-                .unwrap_or_default();
+            let what = reaction.scheme.items.get(index).map(item_label).unwrap_or_default();
             match part {
                 SchemePart::ArrowAbove => format!("scheme item {index} — arrow, above"),
                 SchemePart::ArrowBelow => format!("scheme item {index} — arrow, below"),
@@ -888,12 +835,7 @@ mod headless {
     }
 
     /// CPU-rasterize tessellated meshes onto a white page; returns an RGB buffer.
-    fn rasterize(
-        primitives: &[egui::epaint::ClippedPrimitive],
-        atlas: &Atlas,
-        w: usize,
-        h: usize,
-    ) -> Vec<u8> {
+    fn rasterize(primitives: &[egui::epaint::ClippedPrimitive], atlas: &Atlas, w: usize, h: usize) -> Vec<u8> {
         let mut canvas = vec![[255.0_f32; 4]; w * h];
         for prim in primitives {
             let egui::epaint::Primitive::Mesh(mesh) = &prim.primitive else { continue };
@@ -901,20 +843,15 @@ mod headless {
                 egui::TextureId::Managed(mid) => atlas.get(&mid),
                 _ => None,
             };
-            for tri in mesh.indices.chunks_exact(3) {
-                let v = [
-                    &mesh.vertices[tri[0] as usize],
-                    &mesh.vertices[tri[1] as usize],
-                    &mesh.vertices[tri[2] as usize],
-                ];
+            for tri in mesh.indices.as_chunks::<3>().0 {
+                let v =
+                    [&mesh.vertices[tri[0] as usize], &mesh.vertices[tri[1] as usize], &mesh.vertices[tri[2] as usize]];
                 let xs = [v[0].pos.x, v[1].pos.x, v[2].pos.x];
                 let ys = [v[0].pos.y, v[1].pos.y, v[2].pos.y];
                 let min_x = xs.iter().cloned().fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-                let max_x = (xs.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize)
-                    .min(w - 1);
+                let max_x = (xs.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(w - 1);
                 let min_y = ys.iter().cloned().fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-                let max_y = (ys.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize)
-                    .min(h - 1);
+                let max_y = (ys.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(h - 1);
                 let denom = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2]);
                 if denom.abs() < 1e-9 {
                     continue;
@@ -927,10 +864,8 @@ mod headless {
                         for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
                             let x = px as f32 + ox;
                             let y = py as f32 + oy;
-                            let l0 = ((ys[1] - ys[2]) * (x - xs[2]) + (xs[2] - xs[1]) * (y - ys[2]))
-                                / denom;
-                            let l1 = ((ys[2] - ys[0]) * (x - xs[2]) + (xs[0] - xs[2]) * (y - ys[2]))
-                                / denom;
+                            let l0 = ((ys[1] - ys[2]) * (x - xs[2]) + (xs[2] - xs[1]) * (y - ys[2])) / denom;
+                            let l1 = ((ys[2] - ys[0]) * (x - xs[2]) + (xs[0] - xs[2]) * (y - ys[2])) / denom;
                             let l2 = 1.0 - l0 - l1;
                             if l0 < -0.001 || l1 < -0.001 || l2 < -0.001 {
                                 continue;
@@ -973,10 +908,7 @@ mod headless {
                 }
             }
         }
-        canvas
-            .iter()
-            .flat_map(|p| [p[0], p[1], p[2]].map(|c| c.clamp(0.0, 255.0) as u8))
-            .collect()
+        canvas.iter().flat_map(|p| [p[0], p[1], p[2]].map(|c| c.clamp(0.0, 255.0) as u8)).collect()
     }
 
     // ── Minimal dependency-free PNG writer (8-bit RGB, uncompressed deflate) ──
@@ -1011,11 +943,7 @@ mod headless {
     /// A zlib stream of *stored* (uncompressed) deflate blocks — no compressor needed.
     fn zlib_stored(data: &[u8]) -> Vec<u8> {
         let mut out = vec![0x78, 0x01]; // deflate, 32k window, no preset dictionary
-        let blocks: Vec<&[u8]> = if data.is_empty() {
-            vec![&[]]
-        } else {
-            data.chunks(65_535).collect()
-        };
+        let blocks: Vec<&[u8]> = if data.is_empty() { vec![&[]] } else { data.chunks(65_535).collect() };
         let last = blocks.len() - 1;
         for (i, block) in blocks.iter().enumerate() {
             out.push(if i == last { 1 } else { 0 }); // BFINAL, BTYPE = 00 (stored)

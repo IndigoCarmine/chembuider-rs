@@ -201,11 +201,7 @@ impl ArrowLabel {
 /// `.above("…")` / `.below("…")` builders keep taking plain markup.
 impl From<RichText> for ArrowLabel {
     fn from(text: RichText) -> Self {
-        if text.is_empty() {
-            Self::Empty
-        } else {
-            Self::Text(text)
-        }
+        if text.is_empty() { Self::Empty } else { Self::Text(text) }
     }
 }
 
@@ -360,10 +356,7 @@ pub struct SchemeLayout {
 impl SchemeLayout {
     /// The reaction line of the row item `index` sits on, from the scheme's top.
     pub fn line_of(&self, index: usize) -> f32 {
-        self.items
-            .get(index)
-            .and_then(|item| self.rows.get(item.row))
-            .map_or(self.center_line, |row| row.center_line)
+        self.items.get(index).and_then(|item| self.rows.get(item.row)).map_or(self.center_line, |row| row.center_line)
     }
 
     /// The row whose band (from its top to its bottom, gaps split between neighbours) holds `y`,
@@ -412,11 +405,7 @@ pub enum PlacedKind {
     /// Pre-laid-out text (`+`, a free text item).
     Text(RunLayout),
     /// Arrow shaft length plus the pre-laid-out label above and below it.
-    Arrow {
-        length: f32,
-        above: PlacedArrowLabel,
-        below: PlacedArrowLabel,
-    },
+    Arrow { length: f32, above: PlacedArrowLabel, below: PlacedArrowLabel },
     /// The end of a row: nothing to draw.
     LineBreak,
 }
@@ -501,11 +490,8 @@ pub fn measure_scheme(
     structure_style: &StyleConfig,
     scratch: &mut ChemStructEditor,
 ) -> SchemeLayout {
-    let measured: Vec<Extent> = scheme
-        .items
-        .iter()
-        .map(|item| measure_item(item, painter, style, structure_style, scratch))
-        .collect();
+    let measured: Vec<Extent> =
+        scheme.items.iter().map(|item| measure_item(item, painter, style, structure_style, scratch)).collect();
     if measured.is_empty() {
         return SchemeLayout { items: Vec::new(), rows: Vec::new(), size: Vec2::ZERO, center_line: 0.0 };
     }
@@ -555,10 +541,8 @@ pub fn measure_scheme(
                 }
                 placed_any = true;
             }
-            let rect = Rect::from_min_size(
-                Pos2::new(pen_x, center_line - m.above),
-                Vec2::new(m.width, m.above + m.below),
-            );
+            let rect =
+                Rect::from_min_size(Pos2::new(pen_x, center_line - m.above), Vec2::new(m.width, m.above + m.below));
             let kind = place(m.measured, rect, center_line, style);
             items.push(PlacedItem { rect, row, kind });
             pen_x += m.width;
@@ -595,22 +579,27 @@ fn measure_item(
                 let width = bounds.width().max(label_size.x);
                 (Some((lines, label_size)), width, half + style.compound_label_gap + label_size.y)
             };
-            Extent {
-                width,
-                above: half,
-                below,
-                measured: Measured::Structure { origin, size: bounds.size(), label },
-            }
+            Extent { width, above: half, below, measured: Measured::Structure { origin, size: bounds.size(), label } }
         }
         SchemeItem::Plus => {
             let layout = text_layout(&RichText::plain("+"), style.plus_font_size, painter);
             let half = layout.size.y * 0.5;
-            Extent { width: layout.size.x, above: half, below: half, measured: Measured::Ready(PlacedKind::Text(layout)) }
+            Extent {
+                width: layout.size.x,
+                above: half,
+                below: half,
+                measured: Measured::Ready(PlacedKind::Text(layout)),
+            }
         }
         SchemeItem::Text(text) => {
             let layout = text_layout(text, style.scheme_font_size, painter);
             let half = layout.size.y * 0.5;
-            Extent { width: layout.size.x, above: half, below: half, measured: Measured::Ready(PlacedKind::Text(layout)) }
+            Extent {
+                width: layout.size.x,
+                above: half,
+                below: half,
+                measured: Measured::Ready(PlacedKind::Text(layout)),
+            }
         }
         SchemeItem::LineBreak => {
             Extent { width: 0.0, above: 0.0, below: 0.0, measured: Measured::Ready(PlacedKind::LineBreak) }
@@ -624,8 +613,7 @@ fn measure_item(
                 ArrowLabelMeasure::Structure { bounds } => bounds.width(),
             };
             let label_width = width(&above).max(width(&below));
-            let length =
-                arrow.length.unwrap_or_else(|| style.arrow_length.max(label_width + 2.0 * style.item_gap));
+            let length = arrow.length.unwrap_or_else(|| style.arrow_length.max(label_width + 2.0 * style.item_gap));
             // The arrow's own reach off the line; a label stacks on top of that.
             let half_shaft = arrow_half_height(length, style);
             let extent = |m: &ArrowLabelMeasure| match m {
@@ -651,7 +639,8 @@ fn place(measured: Measured, rect: Rect, center_line: f32, style: &ReactionStyle
         Measured::Structure { origin, size, label } => {
             let left = rect.center().x - size.x * 0.5;
             let label = label.map(|(lines, label_size)| {
-                let min = Pos2::new(rect.center().x - label_size.x * 0.5, rect.min.y + size.y + style.compound_label_gap);
+                let min =
+                    Pos2::new(rect.center().x - label_size.x * 0.5, rect.min.y + size.y + style.compound_label_gap);
                 PlacedLabel { rect: Rect::from_min_size(min, label_size), lines }
             });
             PlacedKind::Structure { origin: origin + Vec2::new(left, rect.min.y), label }
@@ -749,24 +738,10 @@ pub fn paint_scheme(
 pub fn draw_arrow(painter: &Painter, tail: Pos2, length: f32, style: &ReactionStyle) {
     let (strokes, fills) = arrow_geometry(tail, length, style);
     let rgba = [0, 0, 0, 255];
-    let lines = strokes.iter().map(|st| Prim::Line {
-        a: st.a,
-        b: st.b,
-        width: st.width,
-        cap: Cap::Butt,
-        rgba,
-    });
+    let lines = strokes.iter().map(|st| Prim::Line { a: st.a, b: st.b, width: st.width, cap: Cap::Butt, rgba });
     let polygons = fills.iter().map(|points| Prim::Polygon { points, rgba });
     for prim in lines.chain(polygons) {
-        crate::render::egui::paint_item(
-            painter,
-            &Item {
-                z: Layer::Object,
-                tag: Tag::None,
-                prim,
-            },
-            |_| None,
-        );
+        crate::render::egui::paint_item(painter, &Item { z: Layer::Object, tag: Tag::None, prim }, |_| None);
     }
 }
 
@@ -774,28 +749,15 @@ pub fn draw_arrow(painter: &Painter, tail: Pos2, length: f32, style: &ReactionSt
 /// shared reaction arrow ([`arrow_primitives`]) with lines [`ReactionStyle::arrow_width`] wide,
 /// its head ChemDraw's notched one sized in line widths, as on the canvas, in the SVG and in the
 /// EMF.
-pub fn arrow_geometry(
-    tail: Pos2,
-    length: f32,
-    style: &ReactionStyle,
-) -> (Vec<SceneStroke>, Vec<Vec<Pos2>>) {
-    arrow_primitives(
-        tail,
-        Pos2::new(tail.x + length, tail.y),
-        ArrowKind::Reaction,
-        style.arrow_width,
-    )
+pub fn arrow_geometry(tail: Pos2, length: f32, style: &ReactionStyle) -> (Vec<SceneStroke>, Vec<Vec<Pos2>>) {
+    arrow_primitives(tail, Pos2::new(tail.x + length, tail.y), ArrowKind::Reaction, style.arrow_width)
 }
 
 /// How far a scheme arrow `length` long reaches above (and below) its line: half its head's
 /// width, or half its shaft's where that is wider. Labels over and under it stack on this.
 pub fn arrow_half_height(length: f32, style: &ReactionStyle) -> f32 {
     let (_, fills) = arrow_geometry(Pos2::ZERO, length, style);
-    fills
-        .iter()
-        .flatten()
-        .map(|p| p.y.abs())
-        .fold(style.arrow_width * 0.5, f32::max)
+    fills.iter().flatten().map(|p| p.y.abs()).fold(style.arrow_width * 0.5, f32::max)
 }
 
 // ─── Structures ──────────────────────────────────────────────────────────────
@@ -881,11 +843,7 @@ fn measure_arrow_label(
         ArrowLabel::Empty => ArrowLabelMeasure::Empty,
         ArrowLabel::Text(t) => {
             let layout = text_layout(t, style.arrow_font_size, painter);
-            if layout.is_empty() {
-                ArrowLabelMeasure::Empty
-            } else {
-                ArrowLabelMeasure::Text(layout)
-            }
+            if layout.is_empty() { ArrowLabelMeasure::Empty } else { ArrowLabelMeasure::Text(layout) }
         }
         ArrowLabel::Structure(mol) => {
             let bounds = structure_bounds(mol, painter, style, structure_style, scratch);
@@ -970,10 +928,7 @@ mod tests {
             // The arrow's text stack makes it taller above the line than a bare arrow.
             let arrow = &layout.items[1];
             let head = arrow_half_height(style.arrow_length, &style);
-            assert!(
-                layout.center_line - arrow.rect.min.y > head,
-                "the MeI label must sit above the shaft"
-            );
+            assert!(layout.center_line - arrow.rect.min.y > head, "the MeI label must sit above the shaft");
             assert!(arrow.rect.max.y - layout.center_line > head);
             match &arrow.kind {
                 PlacedKind::Arrow { above, below, length } => {
@@ -1013,12 +968,8 @@ mod tests {
                 assert!(bounds.contains(p), "atom {p:?} outside {bounds:?}");
             }
             // The hydroxyl label extends the box to the left of the ring's leftmost atom.
-            let min_atom_x = ed
-                .molecule
-                .atoms
-                .iter()
-                .map(|a| ed.mol_to_screen(a.pos, Pos2::ZERO).x)
-                .fold(f32::MAX, f32::min);
+            let min_atom_x =
+                ed.molecule.atoms.iter().map(|a| ed.mol_to_screen(a.pos, Pos2::ZERO).x).fold(f32::MAX, f32::min);
             assert!(bounds.min.x < min_atom_x, "the HO label widens the box");
         });
     }
@@ -1034,13 +985,7 @@ mod tests {
             .structure(demo::anisole());
         with_painter(|painter| {
             let mut ed = scratch();
-            let layout = measure_scheme(
-                &scheme,
-                painter,
-                &ReactionStyle::default(),
-                &StyleConfig::default(),
-                &mut ed,
-            );
+            let layout = measure_scheme(&scheme, painter, &ReactionStyle::default(), &StyleConfig::default(), &mut ed);
             assert_eq!(layout.items.len(), 5);
             match &layout.items[1].kind {
                 PlacedKind::Text(t) => assert_eq!(t.text(), "+"),
@@ -1074,15 +1019,7 @@ mod tests {
         let mut ed = scratch();
         let output = crate::testkit::run_ui(&ctx, raw, |ui| {
             let layout = measure_scheme(&scheme, ui.painter(), &style, &sstyle, &mut ed);
-            paint_scheme(
-                &scheme,
-                &layout,
-                ui.painter(),
-                Pos2::new(20.0, 20.0),
-                &style,
-                &sstyle,
-                &mut ed,
-            );
+            paint_scheme(&scheme, &layout, ui.painter(), Pos2::new(20.0, 20.0), &style, &sstyle, &mut ed);
         });
 
         let mut texts = Vec::new();
@@ -1105,10 +1042,7 @@ mod tests {
 
         assert_eq!(polygons, 2, "one filled arrow head, in two halves");
         for expected in ["+", "MeI", "K", "2", "CO", "3", "OH"] {
-            assert!(
-                texts.iter().any(|t| t == expected),
-                "expected a '{expected}' galley among {texts:?}"
-            );
+            assert!(texts.iter().any(|t| t == expected), "expected a '{expected}' galley among {texts:?}");
         }
     }
 
@@ -1228,28 +1162,18 @@ mod tests {
             }
             _ => None,
         };
-        let first_shadow = shapes
-            .iter()
-            .position(|s| image(s).is_some_and(|(c, _)| c == tint))
-            .expect("the shadow");
-        let first_bond = shapes
-            .iter()
-            .position(|s| line(s) == Some(egui::Color32::BLACK))
-            .unwrap();
+        let first_shadow = shapes.iter().position(|s| image(s).is_some_and(|(c, _)| c == tint)).expect("the shadow");
+        let first_bond = shapes.iter().position(|s| line(s) == Some(egui::Color32::BLACK)).unwrap();
         assert!(first_shadow < first_bond, "the shadow goes under the bonds");
         // Anisole casts none: every shadow painted is phenol's (the first, then again inside
         // its label's background).
         let shadows: Vec<egui::Rect> = shapes.iter().filter_map(image).map(|(_, r)| r).collect();
-        assert!(
-            shadows.iter().all(|r| *r == shadows[0]),
-            "one shadow: {shadows:?}"
-        );
+        assert!(shadows.iter().all(|r| *r == shadows[0]), "one shadow: {shadows:?}");
         // Where phenol's is when it is drawn alone, first in the figure as here.
         let alone = painted(&ReactionScheme::new().structure(phenol.clone()));
         let alone = alone.iter().find_map(image).expect("phenol's shadow").1;
         assert!(
-            (shadows[0].min.x - alone.min.x).abs() < 1.0
-                && (shadows[0].max.x - alone.max.x).abs() < 1.0,
+            (shadows[0].min.x - alone.min.x).abs() < 1.0 && (shadows[0].max.x - alone.max.x).abs() < 1.0,
             "{:?} is phenol's {alone:?}",
             shadows[0]
         );
@@ -1257,7 +1181,8 @@ mod tests {
         let width = |mol: &crate::molecule::Molecule| {
             let mut w = 0.0;
             with_painter(|painter| {
-                w = structure_bounds(mol, painter, &ReactionStyle::default(), &StyleConfig::default(), &mut scratch()).width();
+                w = structure_bounds(mol, painter, &ReactionStyle::default(), &StyleConfig::default(), &mut scratch())
+                    .width();
             });
             w
         };
@@ -1277,15 +1202,9 @@ mod tests {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 200.0))),
             ..Default::default()
         };
-        let output = crate::testkit::run_ui(&ctx, raw, |ui| {
-            draw_arrow(ui.painter(), tail, length, &style)
-        });
+        let output = crate::testkit::run_ui(&ctx, raw, |ui| draw_arrow(ui.painter(), tail, length, &style));
         let (mut lines, mut paths) = (Vec::new(), Vec::new());
-        fn walk(
-            shape: &egui::Shape,
-            lines: &mut Vec<([Pos2; 2], f32)>,
-            paths: &mut Vec<Vec<Pos2>>,
-        ) {
+        fn walk(shape: &egui::Shape, lines: &mut Vec<([Pos2; 2], f32)>, paths: &mut Vec<Vec<Pos2>>) {
             match shape {
                 egui::Shape::LineSegment { points, stroke } => {
                     assert_eq!(stroke.color, Color32::BLACK);
@@ -1299,24 +1218,12 @@ mod tests {
                 other => panic!("unexpected {other:?}"),
             }
         }
-        output
-            .shapes
-            .iter()
-            .for_each(|c| walk(&c.shape, &mut lines, &mut paths));
+        output.shapes.iter().for_each(|c| walk(&c.shape, &mut lines, &mut paths));
 
         let tip = Pos2::new(tail.x + length, tail.y);
         let (strokes, fills) = arrow_primitives(tail, tip, ArrowKind::Reaction, style.arrow_width);
-        assert_eq!(
-            lines,
-            strokes
-                .iter()
-                .map(|st| ([st.a, st.b], st.width))
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            paths, fills,
-            "the head is the shared one, filled as its two halves"
-        );
+        assert_eq!(lines, strokes.iter().map(|st| ([st.a, st.b], st.width)).collect::<Vec<_>>());
+        assert_eq!(paths, fills, "the head is the shared one, filled as its two halves");
 
         // ChemDraw's head, sized in line widths: the shaft stops at the notch, which is cut in
         // ahead of the barbs.
@@ -1335,26 +1242,13 @@ mod tests {
     fn a_scheme_arrow_is_laid_out_by_the_head_it_paints() {
         let style = ReactionStyle::default();
         for arrow in [Arrow::new(), Arrow::new().length(30.0)] {
-            let scheme = ReactionScheme::new()
-                .structure(demo::phenol())
-                .arrow(arrow)
-                .structure(demo::anisole());
+            let scheme = ReactionScheme::new().structure(demo::phenol()).arrow(arrow).structure(demo::anisole());
             let layout = measure(&scheme, &style);
             let item = &layout.items[1];
-            let PlacedKind::Arrow { length, .. } = item.kind else {
-                panic!("item 1 is the arrow")
-            };
+            let PlacedKind::Arrow { length, .. } = item.kind else { panic!("item 1 is the arrow") };
             let half = arrow_half_height(length, &style);
-            assert!(
-                (layout.center_line - item.rect.min.y - half).abs() < 1e-3,
-                "{:?}",
-                item.rect
-            );
-            assert!(
-                (item.rect.max.y - layout.center_line - half).abs() < 1e-3,
-                "{:?}",
-                item.rect
-            );
+            assert!((layout.center_line - item.rect.min.y - half).abs() < 1e-3, "{:?}", item.rect);
+            assert!((item.rect.max.y - layout.center_line - half).abs() < 1e-3, "{:?}", item.rect);
 
             let top_left = Pos2::new(20.0, 20.0);
             let tail = Pos2::new(item.rect.min.x, layout.center_line) + top_left.to_vec2();
@@ -1369,10 +1263,7 @@ mod tests {
             assert_eq!(heads, fills);
         }
         let reach = |length| arrow_half_height(length, &style);
-        assert!(
-            reach(30.0) < reach(style.arrow_length) - 1.0,
-            "a short arrow's head shrinks"
-        );
+        assert!(reach(30.0) < reach(style.arrow_length) - 1.0, "a short arrow's head shrinks");
     }
 
     /// A ring fill is part of a structure's look in the figure, as on the canvas: painted under
@@ -1380,22 +1271,12 @@ mod tests {
     #[test]
     fn a_structures_ring_fill_and_its_shadow_are_painted_and_measured() {
         let fill_rgba = [0, 160, 230, 110];
-        let shadow = crate::molecule::Shadow {
-            color: [40, 50, 60, 200],
-            offset: [0.4, 0.4],
-            blur: 0.0,
-        };
+        let shadow = crate::molecule::Shadow { color: [40, 50, 60, 200], offset: [0.4, 0.4], blur: 0.0 };
         let mut benzene = demo::benzene();
         let ring: Vec<u32> = benzene.atoms.iter().map(|a| a.id).collect();
         benzene.set_ring_fill(ring, fill_rgba);
-        benzene
-            .atoms
-            .iter_mut()
-            .for_each(|a| a.shadow = Some(shadow));
-        let scheme = ReactionScheme::new()
-            .structure(benzene.clone())
-            .arrow(Arrow::new())
-            .structure(demo::phenol());
+        benzene.atoms.iter_mut().for_each(|a| a.shadow = Some(shadow));
+        let scheme = ReactionScheme::new().structure(benzene.clone()).arrow(Arrow::new()).structure(demo::phenol());
         let shapes = painted(&scheme);
 
         let fill = crate::render::egui::color32(fill_rgba);
@@ -1403,10 +1284,7 @@ mod tests {
             egui::Shape::Path(p) => Some(p.clone()),
             _ => None,
         };
-        let at = shapes
-            .iter()
-            .position(|s| path(s).is_some_and(|p| p.fill == fill))
-            .expect("the ring fill is painted");
+        let at = shapes.iter().position(|s| path(s).is_some_and(|p| p.fill == fill)).expect("the ring fill is painted");
         let filled = path(&shapes[at]).unwrap();
         assert_eq!(filled.points.len(), 6);
         let first_bond = shapes
@@ -1421,18 +1299,13 @@ mod tests {
         let cast = shapes[..at]
             .iter()
             .find_map(|s| match s {
-                egui::Shape::Mesh(m)
-                    if m.texture_id != egui::TextureId::default()
-                        && m.vertices[0].color == tint =>
-                {
+                egui::Shape::Mesh(m) if m.texture_id != egui::TextureId::default() && m.vertices[0].color == tint => {
                     Some(m.calc_bounds())
                 }
                 _ => None,
             })
             .expect("the ring fill casts a shadow");
-        let centroid = |points: &[Pos2]| {
-            points.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / points.len() as f32
-        };
+        let centroid = |points: &[Pos2]| points.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2()) / points.len() as f32;
         let d = cast.center().to_vec2() - centroid(&filled.points);
         assert!(d.x > 1.0 && d.y > 1.0, "moved by the offset: {d:?}");
         assert!(
@@ -1456,7 +1329,9 @@ mod tests {
         let red = egui::Color32::from_rgb(220, 20, 30);
         let mut arrow = Arrow::new();
         arrow.above = ArrowLabel::Text(
-            RichText::new().span("Pd", SpanStyle { color: Some(red), ..Default::default() }).span(" THF", SpanStyle::default()),
+            RichText::new()
+                .span("Pd", SpanStyle { color: Some(red), ..Default::default() })
+                .span(" THF", SpanStyle::default()),
         );
         let shapes = painted(&ReactionScheme::new().structure(demo::phenol()).arrow(arrow).structure(demo::anisole()));
         let colour_of = |text: &str| {
@@ -1513,11 +1388,7 @@ mod tests {
             .structure(demo::phenol())
             .plus()
             .structure(demo::phenol())
-            .arrow(
-                Arrow::new()
-                    .above_structure(demo::phenol())
-                    .below_structure(demo::anisole()),
-            )
+            .arrow(Arrow::new().above_structure(demo::phenol()).below_structure(demo::anisole()))
             .structure(demo::anisole());
         let ids = structure_ids(&scheme);
         assert_eq!(ids.len(), 5);
@@ -1610,7 +1481,8 @@ mod tests {
         let labeled = ReactionScheme::new().labeled_structure(demo::phenol(), "(I)");
         let two_lines = ReactionScheme::new().labeled_structure(demo::phenol(), "**4**\n(V)");
         let style = ReactionStyle::default();
-        let (plain, labeled, two_lines) = (measure(&plain, &style), measure(&labeled, &style), measure(&two_lines, &style));
+        let (plain, labeled, two_lines) =
+            (measure(&plain, &style), measure(&labeled, &style), measure(&two_lines, &style));
 
         let PlacedKind::Structure { origin, label: None } = &plain.items[0].kind else { panic!("no label") };
         let PlacedKind::Structure { origin: o1, label: Some(l1) } = &labeled.items[0].kind else { panic!("a label") };

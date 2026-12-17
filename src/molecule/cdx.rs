@@ -19,11 +19,11 @@
 //! onto ChemDraw's 14.4 pt one.
 
 use super::cdx_codec::{self, CdxObject};
-use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_page, cdx_table};
 use super::cdx_colors::ColorTable;
-use super::lookup::{AtomLookup, MolIndex};
-use super::{elements, BondOrder, BondStereo, DoublePosition, Molecule, PageObject};
 use super::depict;
+use super::lookup::{AtomLookup, MolIndex};
+use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
+use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_page, cdx_table};
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
 use std::collections::{HashMap, HashSet};
@@ -232,7 +232,8 @@ pub(super) fn label_geometry(at: (f64, f64), text: &str, right: bool, scale: f64
     let first = text.chars().next().map_or(0.0, width_of);
     let last = text.chars().last().map_or(0.0, width_of);
     let width: f64 = text.chars().map(width_of).sum();
-    let (origin_x, left) = if right { (x + last / 2.0, x + last / 2.0 - width) } else { (x - first / 2.0, x - first / 2.0) };
+    let (origin_x, left) =
+        if right { (x + last / 2.0, x + last / 2.0 - width) } else { (x - first / 2.0, x - first / 2.0) };
     let baseline = y + LABEL_BASELINE * scale;
     ((origin_x, baseline), [left, baseline - 7.2 * PT * scale, left + width, baseline + 2.1 * PT * scale])
 }
@@ -434,7 +435,8 @@ pub(crate) fn colored_runs_of(
 /// Rich text from a CDXString's runs: formula face turns digits into subscripts and the
 /// trailing charge into a superscript, as ChemDraw draws it.
 pub(crate) fn rich_of(runs: &[(usize, u16)], text: &str) -> RichText {
-    let runs: Vec<(usize, u16, Option<egui::Color32>)> = runs.iter().map(|&(start, face)| (start, face, None)).collect();
+    let runs: Vec<(usize, u16, Option<egui::Color32>)> =
+        runs.iter().map(|&(start, face)| (start, face, None)).collect();
     colored_rich_of(&runs, text)
 }
 
@@ -446,7 +448,8 @@ pub(crate) fn colored_rich_of(runs: &[(usize, u16, Option<egui::Color32>)], text
     for (i, &(start, face, color)) in runs.iter().enumerate() {
         let end = runs.get(i + 1).map_or(chars.len(), |r| r.0).min(chars.len());
         let Some(part) = chars.get(start.min(end)..end) else { continue };
-        let base = SpanStyle { bold: face & FACE_BOLD != 0, italic: face & FACE_ITALIC != 0, color, ..Default::default() };
+        let base =
+            SpanStyle { bold: face & FACE_BOLD != 0, italic: face & FACE_ITALIC != 0, color, ..Default::default() };
         if face & FACE_FORMULA == FACE_FORMULA {
             let charge_from = part.iter().rposition(|c| !matches!(c, '+' | '-')).map_or(0, |p| p + 1);
             for (k, &c) in part.iter().enumerate() {
@@ -858,7 +861,8 @@ fn read_fragment_mapped(
         let charge = node.prop_int(PROP_ATOM_CHARGE).unwrap_or(0).clamp(-128, 127) as i8;
         let label_text = node.children.iter().find(|c| c.tag == OBJ_TEXT).and_then(|t| t.prop(PROP_TEXT));
         // In the fonts and sizes of its runs (none for ChemDraw's 10 pt Arial).
-        let label = label_text.and_then(cdx_fonts::parse_string).map(|(runs, text)| cdx_fonts::rich_of(&runs, &text, fonts));
+        let label =
+            label_text.and_then(cdx_fonts::parse_string).map(|(runs, text)| cdx_fonts::rich_of(&runs, &text, fonts));
         // The label's colour: the node's own, else its text's first coloured run (0, black, is
         // what ChemDraw writes for a plain run), else what the node inherits.
         let run_color = || {
@@ -1231,7 +1235,16 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
         let before = fills.len();
         cdx_appearance::read_ring_fills(page, &colors, &mut fills);
         taken.extend(fills[before..].iter().map(|(id, _)| *id));
-        read_container(page, &mut molecule, &mut other_objects, &taken, &mut first_atom, &mut atoms_of, &colors, &fonts);
+        read_container(
+            page,
+            &mut molecule,
+            &mut other_objects,
+            &taken,
+            &mut first_atom,
+            &mut atoms_of,
+            &colors,
+            &fonts,
+        );
         let mut bonds = HashMap::new();
         cdx_curly::bond_nodes(page, &mut bonds);
         for mut c in converted {
@@ -1309,8 +1322,10 @@ mod tests {
         assert_eq!(mol.bonds.len(), 13);
         assert!(mol.atoms.iter().any(|a| a.element == "O"), "finds the oxygen");
         assert!(mol.atoms.iter().any(|a| a.element == "Br"), "finds the bromine");
-        assert!(mol.bonds.iter().filter(|b| b.order == BondOrder::Double).count() >= 4,
-            "finds the aromatic double bonds");
+        assert!(
+            mol.bonds.iter().filter(|b| b.order == BondOrder::Double).count() >= 4,
+            "finds the aromatic double bonds"
+        );
     }
 
     /// ChemDraw 26's own file (saved from SMILES `C[C@H](N)C(=O)[O-].[NH4+]`): charges, the
@@ -1332,7 +1347,8 @@ mod tests {
         assert_eq!(nodes.len(), 7);
         let n = nodes.iter().find(|n| n.prop_int(PROP_ATOM_CHARGE) == Some(1)).unwrap();
         assert_eq!(n.prop_i16(PROP_ATOM_NUM_HYDROGENS), Some(4));
-        let charges: Vec<(String, i8)> = mol.atoms.iter().filter(|a| a.charge != 0).map(|a| (a.element.clone(), a.charge)).collect();
+        let charges: Vec<(String, i8)> =
+            mol.atoms.iter().filter(|a| a.charge != 0).map(|a| (a.element.clone(), a.charge)).collect();
         assert_eq!(charges.len(), 2);
         assert!(charges.contains(&("O".to_string(), -1)) && charges.contains(&("N".to_string(), 1)));
         let wedge = mol.bonds.iter().find(|b| b.stereo == BondStereo::WedgeUp).expect("the wedge");
@@ -1429,7 +1445,8 @@ mod tests {
         find(&doc, OBJ_BOND, &mut bonds);
         assert_eq!(bonds.len(), 4, "no bond to the folded hydrogen");
         let ids: std::collections::HashSet<u32> = nodes.iter().map(|n| n.id).collect();
-        assert!(bonds.iter().all(|b| ids.contains(&b.prop_u32(PROP_BOND_BEGIN).unwrap()) && ids.contains(&b.prop_u32(PROP_BOND_END).unwrap())));
+        assert!(bonds.iter().all(|b| ids.contains(&b.prop_u32(PROP_BOND_BEGIN).unwrap())
+            && ids.contains(&b.prop_u32(PROP_BOND_END).unwrap())));
     }
 
     /// "Ac" and "Ts" on an atom are the acetyl and tosyl labels (`assets/fragments/Ac.json`,
@@ -1450,7 +1467,13 @@ mod tests {
         for text in ["Ac", "Ts"] {
             let node = nodes
                 .iter()
-                .find(|n| n.children.first().and_then(|t| t.prop(PROP_TEXT)).and_then(parse_cdx_string).is_some_and(|(_, l)| l == text))
+                .find(|n| {
+                    n.children
+                        .first()
+                        .and_then(|t| t.prop(PROP_TEXT))
+                        .and_then(parse_cdx_string)
+                        .is_some_and(|(_, l)| l == text)
+                })
                 .unwrap_or_else(|| panic!("{text} has its label"));
             assert_eq!(node.prop_i16(PROP_NODE_TYPE), Some(NODE_UNSPECIFIED), "{text}");
             assert_eq!(node.prop_i16(PROP_NODE_ELEMENT), None, "{text} is no element");
@@ -1482,9 +1505,8 @@ mod tests {
     /// A chain of carbons `C0–C1–…`, bond k from Ck to Ck+1 with the given order and stereo.
     fn chain_of(bonds: &[(BondOrder, BondStereo, DoublePosition)]) -> Molecule {
         let mut mol = Molecule::default();
-        let atoms: Vec<u32> = (0..=bonds.len())
-            .map(|k| mol.add_atom("C".to_string(), [k as f32 * 1.5, (k % 2) as f32], 0))
-            .collect();
+        let atoms: Vec<u32> =
+            (0..=bonds.len()).map(|k| mol.add_atom("C".to_string(), [k as f32 * 1.5, (k % 2) as f32], 0)).collect();
         for (k, (order, stereo, position)) in bonds.iter().enumerate() {
             let id = mol.add_bond(atoms[k], atoms[k + 1], order.clone());
             let bond = mol.bond_by_id_mut(id).unwrap();
@@ -1515,7 +1537,11 @@ mod tests {
         assert_eq!(back.bonds.len(), bonds.len());
         for (k, (bond, (order, stereo, position))) in back.bonds.iter().zip(&bonds).enumerate() {
             assert_eq!((&bond.order, &bond.stereo, bond.double_position), (order, stereo, *position), "bond {k}");
-            assert_eq!((bond.begin, bond.end), (back.atoms[k].id, back.atoms[k + 1].id), "bond {k} keeps its direction");
+            assert_eq!(
+                (bond.begin, bond.end),
+                (back.atoms[k].id, back.atoms[k + 1].id),
+                "bond {k} keeps its direction"
+            );
         }
     }
 
@@ -1597,7 +1623,10 @@ mod tests {
         assert!(once.atoms.iter().all(|a| a.pos[0] > 0.0 && a.pos[1] > 0.0));
         let twice = cdx_bytes_to_molecule(&molecule_to_cdx_document(&once)).unwrap();
         for (a, b) in once.atoms.iter().zip(&twice.atoms) {
-            assert!((a.pos[0] - b.pos[0]).abs() < 1e-4 && (a.pos[1] - b.pos[1]).abs() < 1e-4, "stable once on the page");
+            assert!(
+                (a.pos[0] - b.pos[0]).abs() < 1e-4 && (a.pos[1] - b.pos[1]).abs() < 1e-4,
+                "stable once on the page"
+            );
         }
     }
 
@@ -1676,7 +1705,8 @@ mod tests {
         let import = read_cdx(&chain_document(&[MAX_READ_ATOMS / 2], 2, 0)).expect("within the limits");
         assert_eq!(import.molecule.atoms.len(), MAX_READ_ATOMS / 2);
         assert_eq!(import.molecule.bonds.len(), MAX_READ_ATOMS / 2 - 1, "a bond given twice is one bond");
-        let import = read_cdx(&chain_document(&[MAX_READ_ATOMS / 2, MAX_READ_ATOMS / 2], 1, 0)).expect("within the limits");
+        let import =
+            read_cdx(&chain_document(&[MAX_READ_ATOMS / 2, MAX_READ_ATOMS / 2], 1, 0)).expect("within the limits");
         assert_eq!(import.molecule.atoms.len(), MAX_READ_ATOMS);
         assert_eq!(import.molecule.bonds.len(), MAX_READ_ATOMS - 2);
     }
@@ -1813,7 +1843,8 @@ mod tests {
 
         let mut doc = cdx_codec::parse(&filled).unwrap();
         let page = &mut doc.children[0];
-        let curves: Vec<CdxObject> = page.children.iter().filter(|c| cdx_appearance::is_ring_fill(c)).cloned().collect();
+        let curves: Vec<CdxObject> =
+            page.children.iter().filter(|c| cdx_appearance::is_ring_fill(c)).cloned().collect();
         assert_eq!(curves.len(), 1);
         page.children.retain(|c| !cdx_appearance::is_ring_fill(c));
         // The fill's colour is the one the golden table gets next.

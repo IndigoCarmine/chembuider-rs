@@ -3,8 +3,8 @@
 //! length there, pointing right. Everything else is the default.
 
 use super::{Cx, Gesture, Hit, ToolBehavior};
-use crate::molecule::page::DEFAULT_ARROW_LENGTH;
 use crate::molecule::ArrowKind;
+use crate::molecule::page::DEFAULT_ARROW_LENGTH;
 use crate::widget::interact::ObjectDrag;
 use crate::widget::{ChemStructEditor, Tool};
 

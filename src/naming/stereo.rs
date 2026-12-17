@@ -105,9 +105,7 @@ pub(crate) fn units(g: &Graph) -> Vec<Unit> {
     // configurations differ: decided with the descriptors just found.
     let first = out.clone();
     out.retain(|u| match (u.site, &u.descriptor) {
-        (Site::Centre(c), Err(why)) if why == PSEUDOASYMMETRIC => {
-            centre(g, &atoms, c, Some(&first)).is_some()
-        }
+        (Site::Centre(c), Err(why)) if why == PSEUDOASYMMETRIC => centre(g, &atoms, c, Some(&first)).is_some(),
         _ => true,
     });
     out
@@ -120,11 +118,7 @@ const PSEUDOASYMMETRIC: &str = "two ligands differ only in their own configurati
 
 /// The ligands of `x` other than `except`: its neighbours, then its hydrogens.
 fn ligands(g: &Graph, x: usize, except: Option<usize>) -> Vec<Ligand> {
-    let mut l: Vec<Ligand> = g
-        .nbrs(x)
-        .filter(|&m| Some(m) != except)
-        .map(Ligand::Atom)
-        .collect();
+    let mut l: Vec<Ligand> = g.nbrs(x).filter(|&m| Some(m) != except).map(Ligand::Atom).collect();
     l.extend((0..g.h[x]).map(|_| Ligand::H));
     l
 }
@@ -166,18 +160,12 @@ fn centre(g: &Graph, atoms: &cip::Atoms, c: usize, known: Option<&[Unit]>) -> Op
             Err("the structure is too large to rank the ligands by the CIP rules".into())
         }
     };
-    Some(Unit {
-        site: Site::Centre(c),
-        descriptor,
-    })
+    Some(Unit { site: Site::Centre(c), descriptor })
 }
 
 /// Whether a wedge or hash starts at `c`.
 fn wedged_at(g: &Graph, c: usize) -> bool {
-    g.drawn
-        .marks
-        .iter()
-        .any(|m| m.narrow == End::Atom(c) && matches!(m.wedge, Wedge::Up | Wedge::Down))
+    g.drawn.marks.iter().any(|m| m.narrow == End::Atom(c) && matches!(m.wedge, Wedge::Up | Wedge::Down))
 }
 
 /// Whether the branch through `a` away from the atoms `from` has stereo bonds of its own, a
@@ -191,9 +179,7 @@ fn branch_marked(g: &Graph, atoms: &cip::Atoms, from: &[usize], a: usize) -> boo
     let mut stack = vec![a];
     while let Some(x) = stack.pop() {
         if wedged_at(g, x)
-            || g.adj[x]
-                .iter()
-                .any(|&(y, o)| o == 2 && stereogenic_double(g, atoms, x, y))
+            || g.adj[x].iter().any(|&(y, o)| o == 2 && stereogenic_double(g, atoms, x, y))
             || allene(g, atoms, x).is_some()
         {
             return true;
@@ -240,21 +226,14 @@ fn alike_configurations(g: &Graph, known: &[Unit], c: usize, a: usize, b: usize)
                 Site::Centre(x) => vec![x],
                 Site::Double(x, y) | Site::Axis(x, y) => vec![x, y],
             };
-            let inside = at
-                .iter()
-                .filter(|&&x| x != c && dist[x] != usize::MAX)
-                .count();
+            let inside = at.iter().filter(|&&x| x != c && dist[x] != usize::MAX).count();
             if inside == 0 {
                 continue;
             }
             if inside < at.len() {
                 return None;
             }
-            let d = at
-                .iter()
-                .map(|&x| dist[x])
-                .min()
-                .expect("a unit has an atom");
+            let d = at.iter().map(|&x| dist[x]).min().expect("a unit has an atom");
             found.push((d, *u.descriptor.as_ref().ok()?));
         }
         found.sort_by_key(|u| u.0);
@@ -274,40 +253,23 @@ fn unit2(v: [f32; 2]) -> Option<[f32; 2]> {
 }
 
 fn wavy_at(g: &Graph, x: usize) -> bool {
-    g.drawn
-        .marks
-        .iter()
-        .any(|m| m.wedge == Wedge::Wavy && (m.narrow == End::Atom(x) || m.wide == End::Atom(x)))
+    g.drawn.marks.iter().any(|m| m.wedge == Wedge::Wavy && (m.narrow == End::Atom(x) || m.wide == End::Atom(x)))
 }
 
 /// R or S for the centre `c` with `ligs` ranked `order` (highest first), from the wedges
 /// drawn at it.
-fn centre_descriptor(
-    g: &Graph,
-    c: usize,
-    ligs: &[Ligand],
-    order: &[usize],
-) -> Result<Descriptor, String> {
+fn centre_descriptor(g: &Graph, c: usize, ligs: &[Ligand], order: &[usize]) -> Result<Descriptor, String> {
     let d = &g.drawn;
     if wavy_at(g, c) {
         return Err("drawn with a wavy bond: the configuration is not specified".into());
     }
-    let at_c: Vec<_> = d
-        .marks
-        .iter()
-        .filter(|m| m.narrow == End::Atom(c))
-        .collect();
+    let at_c: Vec<_> = d.marks.iter().filter(|m| m.narrow == End::Atom(c)).collect();
     if at_c.iter().any(|m| m.wedge == Wedge::Unclear) {
-        return Err(
-            "drawn with a bold, hollow, dashed or plain hashed bond, which does not fix \
+        return Err("drawn with a bold, hollow, dashed or plain hashed bond, which does not fix \
                     the configuration"
-                .into(),
-        );
+            .into());
     }
-    if !at_c
-        .iter()
-        .any(|m| matches!(m.wedge, Wedge::Up | Wedge::Down))
-    {
+    if !at_c.iter().any(|m| matches!(m.wedge, Wedge::Up | Wedge::Down)) {
         return Err("stereocentre drawn without a wedge or hash bond starting at it".into());
     }
     let inside = || "inside an abbreviation, which is not drawn".to_string();
@@ -327,25 +289,16 @@ fn centre_descriptor(
             continue;
         };
         let [x, y] = unit2(rel(pos, p0)).ok_or_else(inside)?;
-        let depth = at_c
-            .iter()
-            .find(|m| m.wide == end)
-            .map_or(0.0, |m| if m.wedge == Wedge::Up { 1.0 } else { -1.0 });
+        let depth = at_c.iter().find(|m| m.wide == end).map_or(0.0, |m| if m.wedge == Wedge::Up { 1.0 } else { -1.0 });
         v.push(Some([x, y, depth]));
     }
     // An implicit hydrogen points away from the other three.
-    let sum = v
-        .iter()
-        .flatten()
-        .fold([0.0; 3], |s, a| [s[0] + a[0], s[1] + a[1], s[2] + a[2]]);
-    let v: Vec<[f32; 3]> = v
-        .into_iter()
-        .map(|a| a.unwrap_or([-sum[0], -sum[1], -sum[2]]))
-        .collect();
+    let sum = v.iter().flatten().fold([0.0; 3], |s, a| [s[0] + a[0], s[1] + a[1], s[2] + a[2]]);
+    let v: Vec<[f32; 3]> = v.into_iter().map(|a| a.unwrap_or([-sum[0], -sum[1], -sum[2]])).collect();
     let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let (a, b, e) = (sub(v[0], v[3]), sub(v[1], v[3]), sub(v[2], v[3]));
-    let det = a[0] * (b[1] * e[2] - b[2] * e[1]) - a[1] * (b[0] * e[2] - b[2] * e[0])
-        + a[2] * (b[0] * e[1] - b[1] * e[0]);
+    let det =
+        a[0] * (b[1] * e[2] - b[2] * e[1]) - a[1] * (b[0] * e[2] - b[2] * e[0]) + a[2] * (b[0] * e[1] - b[1] * e[0]);
     // Positive: 1 → 2 → 3 counterclockwise seen with 4 away from the viewer.
     if det.abs() < 0.1 {
         Err("the wedges drawn leave the configuration undecided".into())
@@ -460,15 +413,10 @@ fn double_bond(g: &Graph, atoms: &cip::Atoms, a: usize, b: usize) -> Option<Unit
     };
     // The Z double bonds of an eight-membered ring need no descriptor when the ring has more
     // than one (P-91.2.2).
-    if descriptor == Ok(Descriptor::Z)
-        && ring.is_some_and(|r| r.len() == 8 && ring_doubles(g, &r) > 1)
-    {
+    if descriptor == Ok(Descriptor::Z) && ring.is_some_and(|r| r.len() == 8 && ring_doubles(g, &r) > 1) {
         return None;
     }
-    Some(Unit {
-        site: Site::Double(a, b),
-        descriptor,
-    })
+    Some(Unit { site: Site::Double(a, b), descriptor })
 }
 
 /// E or Z for a double bond, its ends each with their two ligands, higher-ranked first.
@@ -489,11 +437,7 @@ fn double_descriptor(g: &Graph, ends: &[(usize, [Ligand; 2])]) -> Result<Descrip
         let side = |l: Ligand| -> Result<Option<f32>, String> {
             let p = match l {
                 Ligand::Atom(m) => d.pos[m],
-                Ligand::H => {
-                    d.h.iter()
-                        .find(|&&(on, p)| on == x && p.is_some())
-                        .and_then(|h| h.1)
-                }
+                Ligand::H => d.h.iter().find(|&&(on, p)| on == x && p.is_some()).and_then(|h| h.1),
             };
             let Some(p) = p else { return Ok(None) };
             let v = unit2(rel(p, px)).ok_or_else(inside)?;
@@ -514,11 +458,7 @@ fn double_descriptor(g: &Graph, ends: &[(usize, [Ligand; 2])]) -> Result<Descrip
         };
         sides.push(s);
     }
-    Ok(if sides[0] == sides[1] {
-        Descriptor::Z
-    } else {
-        Descriptor::E
-    })
+    Ok(if sides[0] == sides[1] { Descriptor::Z } else { Descriptor::E })
 }
 
 /// An allene C=C=C centred on `m` whose terminal carbons each bear two different ligands: axial

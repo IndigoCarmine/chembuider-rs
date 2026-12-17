@@ -53,28 +53,17 @@ pub fn parse(s: &str) -> (Molecule, Vec<u32>) {
 
         // ── an atom ────────────────────────────────────────────────────────────
         let atom = if c == '[' {
-            let close = (i..src.len())
-                .find(|&k| src[k] == ']')
-                .unwrap_or_else(|| panic!("unterminated bracket atom in {s:?}"));
+            let close =
+                (i..src.len()).find(|&k| src[k] == ']').unwrap_or_else(|| panic!("unterminated bracket atom in {s:?}"));
             let a = bracket_atom(&src[i + 1..close], s);
             i = close + 1;
             Some(a)
         } else if let Some(sym) = organic_symbol(&src[i..]) {
             i += sym.len();
-            Some(ReadAtom {
-                element: sym.to_string(),
-                charge: 0,
-                stated_h: None,
-                symbol: sym.to_string(),
-            })
+            Some(ReadAtom { element: sym.to_string(), charge: 0, stated_h: None, symbol: sym.to_string() })
         } else if c == '*' {
             i += 1;
-            Some(ReadAtom {
-                element: "*".to_string(),
-                charge: 0,
-                stated_h: Some(0),
-                symbol: "*".to_string(),
-            })
+            Some(ReadAtom { element: "*".to_string(), charge: 0, stated_h: Some(0), symbol: "*".to_string() })
         } else {
             None
         };
@@ -137,11 +126,8 @@ pub fn parse(s: &str) -> (Molecule, Vec<u32>) {
 
     // ── assemble ───────────────────────────────────────────────────────────────
     let mut mol = Molecule::default();
-    let ids: Vec<u32> = atoms
-        .iter()
-        .enumerate()
-        .map(|(k, a)| mol.add_atom(a.element.clone(), [k as f32, 0.0], a.charge))
-        .collect();
+    let ids: Vec<u32> =
+        atoms.iter().enumerate().map(|(k, a)| mol.add_atom(a.element.clone(), [k as f32, 0.0], a.charge)).collect();
     let mut bond_sum = vec![0i16; atoms.len()];
     for (a, b, order) in &bonds {
         let v = match order {
@@ -217,9 +203,7 @@ fn bracket_atom(body: &[char], whole: &str) -> ReadAtom {
         i += 1;
         "*".to_string()
     } else {
-        let first = *body
-            .get(i)
-            .unwrap_or_else(|| panic!("bracket atom with no element in {whole:?}"));
+        let first = *body.get(i).unwrap_or_else(|| panic!("bracket atom with no element in {whole:?}"));
         assert!(first.is_ascii_uppercase(), "bad element {first:?} in {whole:?}");
         i += 1;
         // A two-letter symbol has a lowercase second letter, which is exactly what tells `Si`
@@ -279,10 +263,5 @@ fn bracket_atom(body: &[char], whole: &str) -> ReadAtom {
         _ => symbol.clone(),
     };
 
-    ReadAtom {
-        element,
-        charge: charge as i8,
-        stated_h: Some(stated_h),
-        symbol,
-    }
+    ReadAtom { element, charge: charge as i8, stated_h: Some(stated_h), symbol }
 }

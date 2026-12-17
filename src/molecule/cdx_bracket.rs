@@ -132,13 +132,19 @@ pub(crate) fn read_group(group: &CdxObject, graphics: &HashMap<u32, &CdxObject>)
         .filter_map(|g| graphics.get(&g).copied())
         .collect();
     // ChemDraw 7 reads the usage from the graphics; it writes it to both.
-    let usage = match group.prop_int(PROP_BRACKET_USAGE).or_else(|| drawn.iter().find_map(|g| g.prop_int(PROP_BRACKET_USAGE))) {
+    let usage = match group
+        .prop_int(PROP_BRACKET_USAGE)
+        .or_else(|| drawn.iter().find_map(|g| g.prop_int(PROP_BRACKET_USAGE)))
+    {
         Some(v) => BracketUsage::from_cdx(v)?,
         None => BracketUsage::Unspecified,
     };
     let shape = BracketShape::from_cdx(drawn.first().and_then(|g| g.prop_int(PROP_BRACKET_TYPE)));
     let repeat_pattern = RepeatPattern::from_cdx(
-        group.prop_int(PROP_REPEAT_PATTERN).or_else(|| drawn.iter().find_map(|g| g.prop_int(PROP_REPEAT_PATTERN))).unwrap_or(0),
+        group
+            .prop_int(PROP_REPEAT_PATTERN)
+            .or_else(|| drawn.iter().find_map(|g| g.prop_int(PROP_REPEAT_PATTERN)))
+            .unwrap_or(0),
     );
     let shown = drawn.iter().find_map(|g| tag_label(g));
     let label = match usage {
@@ -153,8 +159,15 @@ pub(crate) fn read_group(group: &CdxObject, graphics: &HashMap<u32, &CdxObject>)
         _ => shown,
     }
     .unwrap_or_else(|| usage.default_label().to_string());
-    let bracket =
-        Bracket { id: 0, atoms: objects, usage, label: label.trim().to_string(), repeat_pattern, shape, source: Some(group.id) };
+    let bracket = Bracket {
+        id: 0,
+        atoms: objects,
+        usage,
+        label: label.trim().to_string(),
+        repeat_pattern,
+        shape,
+        source: Some(group.id),
+    };
     Some((bracket, drawn.iter().map(|g| g.id).collect()))
 }
 
@@ -199,7 +212,10 @@ fn label_tag(id: u32, label: &str, at: (f64, f64)) -> CdxObject {
     let width: f64 = label.chars().map(cdx::arial_width).sum::<f64>() * LABEL_SIZE as f64 / 200.0;
     let mut t = CdxObject::new(OBJ_TEXT, 0);
     t.set(PROP_2D_POSITION, cdx::point(at.0, at.1));
-    t.set(PROP_BOUNDING_BOX, cdx::rect([at.0, at.1 - LABEL_ASCENT_PT * PT, at.0 + width, at.1 + LABEL_DESCENT_PT * PT]));
+    t.set(
+        PROP_BOUNDING_BOX,
+        cdx::rect([at.0, at.1 - LABEL_ASCENT_PT * PT, at.0 + width, at.1 + LABEL_DESCENT_PT * PT]),
+    );
     // "variable": ChemDraw's line height that follows the text's size.
     t.set(PROP_CAPTION_LINE_HEIGHT, 0u16.to_le_bytes().to_vec());
     t.set(PROP_TEXT, label_string(label));
@@ -225,14 +241,15 @@ pub(crate) fn write_brackets(
     owned: &mut Owned,
     shift: (f64, f64),
     next: &mut u32,
-    fragments: &mut Vec<CdxObject>,
+    fragments: &mut [CdxObject],
 ) -> Vec<CdxObject> {
     let mut groups = Vec::new();
     for object in &mol.objects {
         let PageObject::Bracket(b) = object else { continue };
-        let original = b.source.and_then(|s| owned.remove(&s)).and_then(|(_, objects)| {
-            objects.into_iter().find(|o| o.tag == OBJ_BRACKETED_GROUP)
-        });
+        let original = b
+            .source
+            .and_then(|s| owned.remove(&s))
+            .and_then(|(_, objects)| objects.into_iter().find(|o| o.tag == OBJ_BRACKETED_GROUP));
         let nodes: Vec<u32> = b.atoms.iter().filter_map(|a| ids.node_of.get(a).copied()).collect();
         let Some(geometry) = bracket::geometry(mol, b).filter(|_| !nodes.is_empty()) else { continue };
         // The group: the document's own (its other properties kept), or a new one.
@@ -240,7 +257,14 @@ pub(crate) fn write_brackets(
             Some(mut g) => {
                 g.children.clear();
                 g.props.retain(|(t, _)| {
-                    !matches!(*t, PROP_BRACKETED_OBJECTS | PROP_BRACKET_USAGE | PROP_REPEAT_PATTERN | PROP_REPEAT_COUNT | PROP_SRU_LABEL)
+                    !matches!(
+                        *t,
+                        PROP_BRACKETED_OBJECTS
+                            | PROP_BRACKET_USAGE
+                            | PROP_REPEAT_PATTERN
+                            | PROP_REPEAT_COUNT
+                            | PROP_SRU_LABEL
+                    )
                 });
                 g
             }
@@ -306,7 +330,7 @@ pub(crate) fn write_brackets(
 mod tests {
     use super::*;
     use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
-    use crate::molecule::{cdx_codec, BondOrder};
+    use crate::molecule::{BondOrder, cdx_codec};
 
     /// `sgroups_and_remove_atoms_4.cdxml` of RDKit's test data (ChemDraw 21): an N with a
     /// multiple group ×2 around three atoms, written by ChemDraw, trimmed to the structure.
@@ -362,8 +386,9 @@ mod tests {
 
     fn polyethylene() -> Molecule {
         let mut m = Molecule::default();
-        let ids: Vec<u32> =
-            (0..4).map(|k| m.add_atom("C".into(), [5.0 + k as f32 * 1.3, if k % 2 == 0 { 5.0 } else { 4.25 }], 0)).collect();
+        let ids: Vec<u32> = (0..4)
+            .map(|k| m.add_atom("C".into(), [5.0 + k as f32 * 1.3, if k % 2 == 0 { 5.0 } else { 4.25 }], 0))
+            .collect();
         for w in ids.windows(2) {
             m.add_bond(w[0], w[1], BondOrder::Single);
         }

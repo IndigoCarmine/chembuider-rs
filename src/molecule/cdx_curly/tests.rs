@@ -1,7 +1,7 @@
 use super::*;
+use crate::molecule::BondOrder;
 use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
 use crate::molecule::cdx_codec;
-use crate::molecule::BondOrder;
 
 /// The user's sketch, away from the page's edge: acetone's C=O (O above C), an H up and to the
 /// right, a methoxide down and to the right, a C–Br bond off to the side; with the four kinds
@@ -47,7 +47,9 @@ fn curlies(m: &Molecule) -> Vec<CurlyArrow> {
 /// and hand-set shape.
 fn same_arrows(a: &Molecule, xs: &[CurlyArrow], b: &Molecule, ys: &[CurlyArrow]) {
     assert_eq!(xs.len(), ys.len());
-    let pos = |m: &Molecule, id: u32| m.atom_by_id(id).map(|a| [(a.pos[0] * 100.0).round() as i32, (a.pos[1] * 100.0).round() as i32]);
+    let pos = |m: &Molecule, id: u32| {
+        m.atom_by_id(id).map(|a| [(a.pos[0] * 100.0).round() as i32, (a.pos[1] * 100.0).round() as i32])
+    };
     let end = |m: &Molecule, e: &CurlyEnd, source: bool| match *e {
         CurlyEnd::Atom(x) => format!("atom {:?}", pos(m, x)),
         CurlyEnd::Bond { bond, onto } => {
@@ -60,7 +62,11 @@ fn same_arrows(a: &Molecule, xs: &[CurlyArrow], b: &Molecule, ys: &[CurlyArrow])
         CurlyEnd::Point(p) => format!("point {:.2} {:.2}", p[0], p[1]),
     };
     for (x, y) in xs.iter().zip(ys) {
-        assert_eq!((end(a, &x.from, true), end(a, &x.to, false)), (end(b, &y.from, true), end(b, &y.to, false)), "{x:?} vs {y:?}");
+        assert_eq!(
+            (end(a, &x.from, true), end(a, &x.to, false)),
+            (end(b, &y.from, true), end(b, &y.to, false)),
+            "{x:?} vs {y:?}"
+        );
         assert_eq!((x.kind, x.dots, x.flip, x.is_shaped()), (y.kind, y.dots, y.flip, y.is_shaped()), "{x:?} vs {y:?}");
         for (p, q) in x.path.iter().zip(&y.path) {
             assert!((p[0] - q[0]).abs() < 1e-3 && (p[1] - q[1]).abs() < 1e-3, "{x:?} vs {y:?}");
@@ -150,7 +156,8 @@ fn without_the_tag_the_file_shapes_are_kept_and_tied_where_clear() {
     let shift = curly::sub(back.points[0], written.points[0]);
     for p in [0.25f32, 0.5, 0.75] {
         let q = written.points[(p * (written.points.len() - 1) as f32) as usize];
-        let nearest = back.points.iter().map(|b| curly::len(curly::sub(curly::sub(*b, shift), q))).fold(f32::INFINITY, f32::min);
+        let nearest =
+            back.points.iter().map(|b| curly::len(curly::sub(curly::sub(*b, shift), q))).fold(f32::INFINITY, f32::min);
         assert!(nearest < 0.25, "{p}: {nearest}");
     }
 }
@@ -214,7 +221,11 @@ fn version_1_and_2_tags_read_into_the_roles() {
         // The roles as they were; no flip in those versions, and only version 2 had a path.
         let expect: Vec<CurlyArrow> = arrows
             .iter()
-            .map(|x| CurlyArrow { flip: false, path: if version == 2 { x.path.clone() } else { Vec::new() }, ..x.clone() })
+            .map(|x| CurlyArrow {
+                flip: false,
+                path: if version == 2 { x.path.clone() } else { Vec::new() },
+                ..x.clone()
+            })
             .collect();
         same_arrows(&m, &expect, &read, &a);
     }

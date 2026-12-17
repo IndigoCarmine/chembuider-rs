@@ -2,9 +2,7 @@
 //! and CDXML, and what they change of a document read or merged (nothing).
 
 use super::*;
-use crate::molecule::{
-    ArrowKind, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageText, Shadow, TextAlign,
-};
+use crate::molecule::{ArrowKind, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageText, Shadow, TextAlign};
 
 const NAME: &str = "ODC/Molecule";
 
@@ -20,11 +18,7 @@ fn drawing() -> Molecule {
         })
         .collect();
     for i in 0..6 {
-        let order = if i % 2 == 0 {
-            BondOrder::Double
-        } else {
-            BondOrder::Single
-        };
+        let order = if i % 2 == 0 { BondOrder::Double } else { BondOrder::Single };
         m.add_bond(ring[i], ring[(i + 1) % 6], order);
     }
     m.set_ring_fill(ring.clone(), [255, 200, 0, 128]);
@@ -47,20 +41,11 @@ fn drawing() -> Molecule {
     }));
     m.push_object(PageObject::Curly(CurlyArrow::new(
         CurlyEnd::Atom(o),
-        CurlyEnd::Bond {
-            bond: co,
-            onto: ring[0],
-        },
+        CurlyEnd::Bond { bond: co, onto: ring[0] },
         CurlyKind::Pair,
     )));
     let chain: Vec<u32> = (0..4)
-        .map(|k| {
-            m.add_atom(
-                "C".into(),
-                [5.0 + k as f32 * 1.3, if k % 2 == 0 { 12.0 } else { 11.25 }],
-                0,
-            )
-        })
+        .map(|k| m.add_atom("C".into(), [5.0 + k as f32 * 1.3, if k % 2 == 0 { 12.0 } else { 11.25 }], 0))
         .collect();
     for w in chain.windows(2) {
         m.add_bond(w[0], w[1], BondOrder::Single);
@@ -83,11 +68,7 @@ const AWKWARD: &str = "{\"name\":\"a&b <c> 'd'\",\"note\":\"line 1\nline 2\r\nli
 fn large_value() -> String {
     let mut s = String::from("{\"atoms\":[");
     for i in 0..12_000 {
-        s.push_str(&format!(
-            "{{\"id\":{i},\"el\":\"C\",\"pos\":[{}.25,{}.5]}},",
-            i % 97,
-            i % 89
-        ));
+        s.push_str(&format!("{{\"id\":{i},\"el\":\"C\",\"pos\":[{}.25,{}.5]}},", i % 97, i % 89));
     }
     s.push_str("\"末尾\"]}");
     assert!(s.len() > 200_000);
@@ -95,10 +76,7 @@ fn large_value() -> String {
 }
 
 fn tags(doc: &CdxObject) -> Vec<&CdxObject> {
-    doc.children
-        .iter()
-        .filter(|c| cdx_appearance::is_tag_named(c, NAME))
-        .collect()
+    doc.children.iter().filter(|c| cdx_appearance::is_tag_named(c, NAME)).collect()
 }
 
 fn via_cdx(doc: &CdxObject) -> CdxObject {
@@ -107,8 +85,7 @@ fn via_cdx(doc: &CdxObject) -> CdxObject {
 
 fn via_cdxml(doc: &CdxObject) -> CdxObject {
     let xml = cdxml_of_document(doc);
-    let read =
-        cdx_file_rs::cdxml::parse_cdxml_with_warnings(&cdx_table::widths_from_cdxml(&xml)).unwrap();
+    let read = cdx_file_rs::cdxml::parse_cdxml_with_warnings(&cdx_table::widths_from_cdxml(&xml)).unwrap();
     assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     cdxml_document(&xml).unwrap()
 }
@@ -117,27 +94,13 @@ fn via_cdxml(doc: &CdxObject) -> CdxObject {
 fn stored_text_is_printable_ascii_and_decodes_to_what_was_stored() {
     for value in [AWKWARD, "", "plain {\"v\":1}", "%", "%4", "%%41"] {
         let stored = encode_tag_text(value);
-        assert!(
-            stored.bytes().all(|b| (0x20..0x7F).contains(&b)),
-            "{stored}"
-        );
+        assert!(stored.bytes().all(|b| (0x20..0x7F).contains(&b)), "{stored}");
         assert_eq!(decode_tag_text(&stored), value);
     }
-    assert_eq!(
-        encode_tag_text("{\"v\":1}"),
-        "{\"v\":1}",
-        "JSON keeps its look"
-    );
+    assert_eq!(encode_tag_text("{\"v\":1}"), "{\"v\":1}", "JSON keeps its look");
     // Not written here: what is no `%XX` stands for itself, Latin-1 included.
-    assert_eq!(
-        decode_tag_text("50% off, 25 °C, %4g"),
-        "50% off, 25 °C, %4g"
-    );
-    assert_eq!(
-        decode_tag_text("%+1"),
-        "%+1",
-        "only two hex digits make a byte"
-    );
+    assert_eq!(decode_tag_text("50% off, 25 °C, %4g"), "50% off, 25 °C, %4g");
+    assert_eq!(decode_tag_text("%+1"), "%+1", "only two hex digits make a byte");
 }
 
 #[test]
@@ -147,16 +110,10 @@ fn a_tag_survives_cdx_and_cdxml_exactly() {
         let mut doc = drawing_document();
         set_document_tag(&mut doc, NAME, value);
         assert_eq!(document_tag(&doc, NAME).as_deref(), Some(value));
-        for (route, back) in [
-            ("CDX", via_cdx(&doc)),
-            ("CDXML", via_cdxml(&doc)),
-            ("CDXML twice", via_cdxml(&via_cdxml(&doc))),
-        ] {
-            assert_eq!(
-                document_tag(&back, NAME).as_deref(),
-                Some(value),
-                "through {route}"
-            );
+        for (route, back) in
+            [("CDX", via_cdx(&doc)), ("CDXML", via_cdxml(&doc)), ("CDXML twice", via_cdxml(&via_cdxml(&doc)))]
+        {
+            assert_eq!(document_tag(&back, NAME).as_deref(), Some(value), "through {route}");
             assert_eq!(tags(&back).len(), 1, "through {route}");
         }
     }
@@ -183,29 +140,14 @@ fn the_tag_is_a_persistent_string_tag_of_the_document_not_of_a_page() {
     let mut doc = drawing_document();
     set_document_tag(&mut doc, NAME, "{\"v\":1}");
     let xml = cdxml_of_document(&doc);
-    let tag_line = xml
-        .lines()
-        .find(|l| l.contains("<objecttag") && l.contains(NAME))
-        .expect(&xml);
-    assert!(
-        tag_line.starts_with(" <objecttag "),
-        "a child of <CDXML>: {tag_line}"
-    );
-    for attr in [
-        "TagType=\"String\"",
-        "Persistent=\"yes\"",
-        "Name=\"ODC/Molecule\"",
-        "Value=\"{&quot;v&quot;:1}\"",
-    ] {
+    let tag_line = xml.lines().find(|l| l.contains("<objecttag") && l.contains(NAME)).expect(&xml);
+    assert!(tag_line.starts_with(" <objecttag "), "a child of <CDXML>: {tag_line}");
+    for attr in ["TagType=\"String\"", "Persistent=\"yes\"", "Name=\"ODC/Molecule\"", "Value=\"{&quot;v&quot;:1}\""] {
         assert!(tag_line.contains(attr), "{attr} in {tag_line}");
     }
     let page = doc.children.iter().find(|c| c.tag == OBJ_PAGE).unwrap();
     assert!(cdx_appearance::tag_named(page, NAME).is_none());
-    assert_eq!(
-        doc.children.last().unwrap().id,
-        cdx_table::document_max_id(&doc),
-        "the next id, last"
-    );
+    assert_eq!(doc.children.last().unwrap().id, cdx_table::document_max_id(&doc), "the next id, last");
 }
 
 #[test]
@@ -221,38 +163,25 @@ fn setting_again_replaces_and_leaves_one_tag() {
     assert_eq!(document_tag(&doc, "Other/Tag").as_deref(), Some("other"));
 
     // Two of the same name (not written here): one is left, with the new value.
-    doc.children
-        .push(cdx_appearance::object_tag(9000, NAME, Some("stray")));
+    doc.children.push(cdx_appearance::object_tag(9000, NAME, Some("stray")));
     set_document_tag(&mut doc, NAME, "third");
     assert_eq!(tags(&doc).len(), 1);
     assert_eq!(document_tag(&doc, NAME).as_deref(), Some("third"));
 
-    assert_eq!(
-        remove_document_tag(&mut doc, NAME).as_deref(),
-        Some("third")
-    );
+    assert_eq!(remove_document_tag(&mut doc, NAME).as_deref(), Some("third"));
     assert_eq!(document_tag(&doc, NAME), None);
     assert_eq!(remove_document_tag(&mut doc, NAME), None);
-    assert_eq!(
-        document_tag(&doc, "Other/Tag").as_deref(),
-        Some("other"),
-        "other tags stay"
-    );
+    assert_eq!(document_tag(&doc, "Other/Tag").as_deref(), Some("other"), "other tags stay");
 }
 
 /// A tag on a page or an object (a shadow's, a ring fill's) is not the document's.
 #[test]
 fn only_the_documents_own_tags_are_read() {
     let mut doc = drawing_document();
-    doc.children[0]
-        .children
-        .push(cdx_appearance::object_tag(9000, NAME, Some("on the page")));
+    doc.children[0].children.push(cdx_appearance::object_tag(9000, NAME, Some("on the page")));
     assert_eq!(document_tag(&doc, NAME), None);
     assert_eq!(remove_document_tag(&mut doc, NAME), None);
-    assert!(
-        cdx_appearance::tag_named(&doc.children[0], NAME).is_some(),
-        "left where it is"
-    );
+    assert!(cdx_appearance::tag_named(&doc.children[0], NAME).is_some(), "left where it is");
 }
 
 #[test]
@@ -262,19 +191,13 @@ fn reading_a_tagged_document_reads_what_the_untagged_one_does() {
     set_document_tag(&mut tagged, NAME, AWKWARD);
     let plain = read_cdx(&cdx_codec::write(&doc)).unwrap();
     assert_eq!(plain.other_objects, 0, "everything in the drawing is read");
-    for import in [
-        read_cdx(&cdx_codec::write(&tagged)).unwrap(),
-        read_cdxml(&cdxml_of_document(&tagged)).unwrap(),
-    ] {
+    for import in [read_cdx(&cdx_codec::write(&tagged)).unwrap(), read_cdxml(&cdxml_of_document(&tagged)).unwrap()] {
         assert_eq!(import.other_objects, plain.other_objects);
         assert_eq!(import.molecule, plain.molecule);
     }
 
     // A ChemDraw document with a shape of its own: still one other object, tag or not.
-    let mut chemdraw = cdx_codec::parse(include_bytes!(
-        "../../../tests/fixtures/chemdraw26_benzene.cdx"
-    ))
-    .unwrap();
+    let mut chemdraw = cdx_codec::parse(include_bytes!("../../../tests/fixtures/chemdraw26_benzene.cdx")).unwrap();
     let mut caption = CdxObject::new(OBJ_TEXT, 500);
     caption.set(PROP_TEXT, cdx_string(&[(0, 0)], "compound 1"));
     chemdraw.children[0].children.push(caption);
@@ -288,10 +211,7 @@ fn reading_a_tagged_document_reads_what_the_untagged_one_does() {
 #[test]
 fn merging_keeps_the_document_tag() {
     for original in [
-        cdx_codec::parse(include_bytes!(
-            "../../../tests/fixtures/chemdraw26_benzene.cdx"
-        ))
-        .unwrap(),
+        cdx_codec::parse(include_bytes!("../../../tests/fixtures/chemdraw26_benzene.cdx")).unwrap(),
         drawing_document(),
     ] {
         let mut tagged = original.clone();
@@ -311,9 +231,7 @@ fn merging_keeps_the_document_tag() {
         assert_eq!(import.molecule.atoms.len(), mol.atoms.len());
         assert_eq!(
             import.other_objects,
-            read_cdx(&merge_into_cdx(&cdx_codec::write(&original), &mol))
-                .unwrap()
-                .other_objects
+            read_cdx(&merge_into_cdx(&cdx_codec::write(&original), &mol)).unwrap().other_objects
         );
     }
 }
@@ -362,9 +280,7 @@ fn removing_the_tag_gives_the_untagged_bytes_back() {
 #[test]
 fn cdxml_settles_a_document_in_one_pass() {
     let chemdraw = |name: &str| {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures")
-            .join(name);
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         cdx_codec::parse(&std::fs::read(path).unwrap()).unwrap()
     };
     for doc in [
@@ -375,12 +291,7 @@ fn cdxml_settles_a_document_in_one_pass() {
     ] {
         let once = cdxml_document(&cdxml_of_document(&doc)).unwrap();
         let twice = cdxml_document(&cdxml_of_document(&once)).unwrap();
-        assert_eq!(
-            cdx_codec::write(&twice),
-            cdx_codec::write(&once),
-            "{:#?}",
-            differences(&once, &twice)
-        );
+        assert_eq!(cdx_codec::write(&twice), cdx_codec::write(&once), "{:#?}", differences(&once, &twice));
     }
 }
 
@@ -397,13 +308,7 @@ fn differences(a: &CdxObject, b: &CdxObject) -> Vec<String> {
             return;
         }
         if a.props != b.props {
-            let tags = |o: &CdxObject| {
-                o.props
-                    .iter()
-                    .map(|(t, _)| format!("{t:04X}"))
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            };
+            let tags = |o: &CdxObject| o.props.iter().map(|(t, _)| format!("{t:04X}")).collect::<Vec<_>>().join(" ");
             let values: Vec<String> = a
                 .props
                 .iter()
@@ -416,18 +321,10 @@ fn differences(a: &CdxObject, b: &CdxObject) -> Vec<String> {
                         .map(|(t, v)| format!("0x{t:04X}: None vs {v:02X?}")),
                 )
                 .collect();
-            out.push(format!(
-                "{here}: props [{}] vs [{}]; values {values:?}",
-                tags(a),
-                tags(b)
-            ));
+            out.push(format!("{here}: props [{}] vs [{}]; values {values:?}", tags(a), tags(b)));
         }
         if a.children.len() != b.children.len() {
-            out.push(format!(
-                "{here}: {} vs {} children",
-                a.children.len(),
-                b.children.len()
-            ));
+            out.push(format!("{here}: {} vs {} children", a.children.len(), b.children.len()));
         }
         for (x, y) in a.children.iter().zip(&b.children) {
             walk(x, y, &here, out);

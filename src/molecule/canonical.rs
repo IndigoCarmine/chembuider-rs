@@ -73,8 +73,7 @@ fn stereo_code(s: &BondStereo) -> u8 {
 
 impl<'a> Graph<'a> {
     fn new(mol: &'a Molecule) -> Self {
-        let index_of: HashMap<u32, usize> =
-            mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+        let index_of: HashMap<u32, usize> = mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
 
         let mut adj = vec![Vec::new(); mol.atoms.len()];
         for b in &mol.bonds {
@@ -169,8 +168,7 @@ impl<'a> Graph<'a> {
     ///
     /// Returns one colour per atom index in `subset` order.
     fn wl_colors(&self, subset: &[usize]) -> Vec<u64> {
-        let in_subset: HashMap<usize, usize> =
-            subset.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+        let in_subset: HashMap<usize, usize> = subset.iter().enumerate().map(|(k, &i)| (i, k)).collect();
         let girth = self.girths();
 
         // Initial colour: everything about the atom that needs no neighbourhood context.
@@ -178,8 +176,7 @@ impl<'a> Graph<'a> {
             .iter()
             .map(|&i| {
                 let (elem, charge) = self.atom_label(i);
-                let mut incident: Vec<BondLabel> =
-                    self.adj[i].iter().map(|&(_, l)| l).collect();
+                let mut incident: Vec<BondLabel> = self.adj[i].iter().map(|&(_, l)| l).collect();
                 incident.sort_unstable();
                 hash_of(&(elem, charge, incident, girth[i]))
             })
@@ -190,10 +187,8 @@ impl<'a> Graph<'a> {
         for _ in 0..subset.len() {
             let mut next = Vec::with_capacity(subset.len());
             for (k, &i) in subset.iter().enumerate() {
-                let mut nbr: Vec<(BondLabel, u64)> = self.adj[i]
-                    .iter()
-                    .filter_map(|&(j, l)| in_subset.get(&j).map(|&kj| (l, colors[kj])))
-                    .collect();
+                let mut nbr: Vec<(BondLabel, u64)> =
+                    self.adj[i].iter().filter_map(|&(j, l)| in_subset.get(&j).map(|&kj| (l, colors[kj]))).collect();
                 nbr.sort_unstable();
                 next.push(hash_of(&(colors[k], nbr)));
             }
@@ -227,8 +222,7 @@ pub fn canonical_key(mol: &Molecule) -> String {
         .into_iter()
         .map(|comp| {
             let colors = g.wl_colors(&comp);
-            let index_in_comp: HashMap<usize, usize> =
-                comp.iter().enumerate().map(|(k, &i)| (i, k)).collect();
+            let index_in_comp: HashMap<usize, usize> = comp.iter().enumerate().map(|(k, &i)| (i, k)).collect();
 
             let mut atoms: Vec<String> = comp
                 .iter()
@@ -247,16 +241,9 @@ pub fn canonical_key(mol: &Molecule) -> String {
                     let i = mol.atoms.iter().position(|a| a.id == b.begin)?;
                     let j = mol.atoms.iter().position(|a| a.id == b.end)?;
                     let (&ki, &kj) = (index_in_comp.get(&i)?, index_in_comp.get(&j)?);
-                    let (lo, hi) = if colors[ki] <= colors[kj] {
-                        (colors[ki], colors[kj])
-                    } else {
-                        (colors[kj], colors[ki])
-                    };
-                    Some(format!(
-                        "{lo:016x}-{hi:016x}/{}{}",
-                        order_code(&b.order),
-                        stereo_code(&b.stereo)
-                    ))
+                    let (lo, hi) =
+                        if colors[ki] <= colors[kj] { (colors[ki], colors[kj]) } else { (colors[kj], colors[ki]) };
+                    Some(format!("{lo:016x}-{hi:016x}/{}{}", order_code(&b.order), stereo_code(&b.stereo)))
                 })
                 .collect();
             bonds.sort_unstable();
@@ -319,9 +306,8 @@ fn connectivity_order(g: &Graph, seed_order: Vec<usize>) -> Vec<usize> {
         out.push(seed);
         // Grow the component from this seed, preferring the seed_order ranking.
         loop {
-            let next = seed_order.iter().copied().find(|&cand| {
-                !placed[cand] && g.adj[cand].iter().any(|&(j, _)| placed[j])
-            });
+            let next =
+                seed_order.iter().copied().find(|&cand| !placed[cand] && g.adj[cand].iter().any(|&(j, _)| placed[j]));
             match next {
                 Some(c) => {
                     placed[c] = true;
@@ -334,6 +320,8 @@ fn connectivity_order(g: &Graph, seed_order: Vec<usize>) -> Vec<usize> {
     out
 }
 
+// The recursion's state: two graphs, their colourings, the order and the partial map.
+#[allow(clippy::too_many_arguments)]
 fn backtrack(
     ga: &Graph,
     gb: &Graph,
@@ -388,10 +376,7 @@ fn edges_consistent(ga: &Graph, gb: &Graph, map: &[usize], i: usize, j: usize) -
         }
     }
     // Count edges from j back into the mapped image; a mismatch means j is over-connected.
-    let got = gb.adj[j]
-        .iter()
-        .filter(|&&(nj, _)| map.iter().any(|&m| m == nj))
-        .count();
+    let got = gb.adj[j].iter().filter(|&&(nj, _)| map.contains(&nj)).count();
     got == want
 }
 
@@ -402,11 +387,8 @@ mod tests {
 
     fn chain(elements: &[&str]) -> Molecule {
         let mut m = Molecule::default();
-        let ids: Vec<u32> = elements
-            .iter()
-            .enumerate()
-            .map(|(k, e)| m.add_atom((*e).to_string(), [k as f32, 0.0], 0))
-            .collect();
+        let ids: Vec<u32> =
+            elements.iter().enumerate().map(|(k, e)| m.add_atom((*e).to_string(), [k as f32, 0.0], 0)).collect();
         for w in ids.windows(2) {
             m.add_bond(w[0], w[1], BondOrder::Single);
         }
@@ -415,9 +397,7 @@ mod tests {
 
     fn ring(n: usize) -> Molecule {
         let mut m = Molecule::default();
-        let ids: Vec<u32> = (0..n)
-            .map(|k| m.add_atom("C".to_string(), [k as f32, 0.0], 0))
-            .collect();
+        let ids: Vec<u32> = (0..n).map(|k| m.add_atom("C".to_string(), [k as f32, 0.0], 0)).collect();
         for k in 0..n {
             m.add_bond(ids[k], ids[(k + 1) % n], BondOrder::Single);
         }
@@ -474,11 +454,7 @@ mod tests {
     fn two_cyclopropanes_are_not_one_cyclohexane() {
         let mut two = ring(3);
         let second = ring(3);
-        let base: Vec<u32> = second
-            .atoms
-            .iter()
-            .map(|a| two.add_atom(a.element.clone(), a.pos, a.charge))
-            .collect();
+        let base: Vec<u32> = second.atoms.iter().map(|a| two.add_atom(a.element.clone(), a.pos, a.charge)).collect();
         for b in &second.bonds {
             let i = second.atoms.iter().position(|a| a.id == b.begin).unwrap();
             let j = second.atoms.iter().position(|a| a.id == b.end).unwrap();

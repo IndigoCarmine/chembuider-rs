@@ -37,10 +37,7 @@ pub struct SvgOptions {
 impl Default for SvgOptions {
     /// As the exported pictures are drawn: in egui's font, with the shadows.
     fn default() -> Self {
-        Self {
-            font: SvgFont::EguiBundled,
-            shadows: true,
-        }
+        Self { font: SvgFont::EguiBundled, shadows: true }
     }
 }
 
@@ -54,10 +51,7 @@ pub(crate) fn egui_font() -> (Arc<fontdb::Database>, String) {
         let mut db = crate::widget::fonts::system_database().clone();
         let mut family = String::from("sans-serif");
         let defs = egui::FontDefinitions::default();
-        if let Some(first) = defs
-            .families
-            .get(&egui::FontFamily::Proportional)
-            .and_then(|names| names.first())
+        if let Some(first) = defs.families.get(&egui::FontFamily::Proportional).and_then(|names| names.first())
             && let Some(data) = defs.font_data.get(first)
         {
             let before: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
@@ -91,10 +85,7 @@ fn svg_paint(attr: &str, rgba: [u8; 4]) -> String {
     match rgba {
         [0, 0, 0, 255] => format!(r#"{attr}="black""#),
         [r, g, b, 255] => format!(r#"{attr}="rgb({r},{g},{b})""#),
-        [r, g, b, a] => format!(
-            r#"{attr}="rgb({r},{g},{b})" {attr}-opacity="{:.3}""#,
-            a as f32 / 255.0
-        ),
+        [r, g, b, a] => format!(r#"{attr}="rgb({r},{g},{b})" {attr}-opacity="{:.3}""#, a as f32 / 255.0),
     }
 }
 
@@ -112,11 +103,7 @@ fn glyph_family(named: Option<FontName>, font: SvgFont) -> String {
 
 /// A font family name for an SVG `font-family` attribute: quoted, with what XML reserves escaped.
 fn svg_family(name: &str) -> String {
-    let escaped: String = name
-        .chars()
-        .filter(|c| *c != '\'')
-        .map(xml_escape)
-        .collect();
+    let escaped: String = name.chars().filter(|c| *c != '\'').map(xml_escape).collect();
     format!("'{escaped}'")
 }
 
@@ -177,13 +164,7 @@ pub(crate) fn push_label_mask_svg(s: &mut String, list: &DisplayList, bounds: eg
 /// The list's drop shadows: each a copy of what casts it (its text in `font`), drawn through a
 /// filter that keeps only the copy's alpha (so what is transparent casts nothing), blurred, moved
 /// and flooded with the shadow's colour.
-pub(crate) fn push_shadows_svg(
-    s: &mut String,
-    list: &DisplayList,
-    bounds: egui::Rect,
-    masked: bool,
-    font: SvgFont,
-) {
+pub(crate) fn push_shadows_svg(s: &mut String, list: &DisplayList, bounds: egui::Rect, masked: bool, font: SvgFont) {
     let w = bounds.width() + 2.0 * MARGIN_PX;
     let h = bounds.height() + 2.0 * MARGIN_PX;
     for (k, shadow) in list.shadows.iter().enumerate() {
@@ -212,11 +193,7 @@ pub(crate) fn push_glyphs_svg(s: &mut String, base: egui::Pos2, galley: &RichGal
 fn push_glyphs_in(s: &mut String, base: egui::Pos2, galley: &RichGalley, font: SvgFont) {
     for g in galley.glyph_placements() {
         let ch = xml_escape(g.chr);
-        let style_attr = if g.italic {
-            r#" font-style="italic""#
-        } else {
-            ""
-        };
+        let style_attr = if g.italic { r#" font-style="italic""# } else { "" };
         let y = base.y + g.baseline_y;
         let family = glyph_family(g.font, font);
         let fill = svg_paint("fill", g.color.to_srgba_unmultiplied());
@@ -259,13 +236,8 @@ fn push_structure_svg<'i, 'a: 'i>(
 /// One item as an SVG element (a glyph's text, one element per glyph). A ring fill's colour is
 /// always written with its opacity; any other colour as [`svg_paint`] writes it.
 fn push_item_svg(s: &mut String, item: &Item, font: SvgFont) {
-    let points = |points: &[egui::Pos2]| {
-        points
-            .iter()
-            .map(|p| format!("{:.2},{:.2}", p.x, p.y))
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
+    let points =
+        |points: &[egui::Pos2]| points.iter().map(|p| format!("{:.2},{:.2}", p.x, p.y)).collect::<Vec<_>>().join(" ");
     match item.prim {
         Prim::Polygon { points: pts, rgba } if item.z == Layer::RingFill => {
             let [r, g, b, a] = rgba;
@@ -276,19 +248,9 @@ fn push_item_svg(s: &mut String, item: &Item, font: SvgFont) {
             ));
         }
         Prim::Polygon { points: pts, rgba } => {
-            s.push_str(&format!(
-                r#"<polygon points="{}" {}/>"#,
-                points(pts),
-                svg_paint("fill", rgba)
-            ));
+            s.push_str(&format!(r#"<polygon points="{}" {}/>"#, points(pts), svg_paint("fill", rgba)));
         }
-        Prim::Line {
-            a,
-            b,
-            width,
-            cap,
-            rgba,
-        } => {
+        Prim::Line { a, b, width, cap, rgba } => {
             let cap = match cap {
                 Cap::Butt => "butt",
             };
@@ -322,10 +284,7 @@ mod tests {
                 Item {
                     z: Layer::RingFill,
                     tag: Tag::None,
-                    prim: Prim::Polygon {
-                        points: &ring,
-                        rgba: [255, 0, 0, 255],
-                    },
+                    prim: Prim::Polygon { points: &ring, rgba: [255, 0, 0, 255] },
                 },
                 Item {
                     z: Layer::Bond,
@@ -338,22 +297,10 @@ mod tests {
                         rgba: [0, 0, 255, 128],
                     },
                 },
-                Item {
-                    z: Layer::Object,
-                    tag: Tag::Object(3),
-                    prim: Prim::Polygon {
-                        points: &head,
-                        rgba: BLACK,
-                    },
-                },
+                Item { z: Layer::Object, tag: Tag::Object(3), prim: Prim::Polygon { points: &head, rgba: BLACK } },
             ],
             cuts: vec![Rect::from_min_size(pos2(4.0, -1.0), vec2(2.0, 2.0))],
-            shadows: vec![Shadow {
-                offset: vec2(1.0, 2.0),
-                blur: 3.0,
-                rgba: [10, 20, 30, 255],
-                items: vec![1],
-            }],
+            shadows: vec![Shadow { offset: vec2(1.0, 2.0), blur: 3.0, rgba: [10, 20, 30, 255], items: vec![1] }],
         };
         let bounds = Rect::from_min_max(pos2(0.0, 0.0), pos2(24.0, 8.0));
         let svg = to_svg(&list, bounds, SvgFont::EguiBundled);
@@ -376,11 +323,7 @@ mod tests {
         assert_eq!(svg, expected);
 
         // Without cuts there is no mask, and without shadows no filter.
-        let bare = DisplayList {
-            cuts: Vec::new(),
-            shadows: Vec::new(),
-            ..list
-        };
+        let bare = DisplayList { cuts: Vec::new(), shadows: Vec::new(), ..list };
         let svg = to_svg(&bare, bounds, SvgFont::EguiBundled);
         assert!(!svg.contains("mask") && !svg.contains("filter"), "{svg}");
         assert!(svg.contains(line), "{svg}");

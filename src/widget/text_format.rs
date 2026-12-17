@@ -27,9 +27,9 @@
 
 use std::ops::Range;
 
+use super::ChemStructEditor;
 use super::fonts::{self, FontName};
 use super::rich_text::{RichText, Script, SpanStyle};
-use super::ChemStructEditor;
 use crate::molecule::depict::{atom_label, should_show_label};
 use crate::molecule::lookup::MolIndex;
 use crate::molecule::{LabelStyle, PageObject};
@@ -310,9 +310,8 @@ impl ChemStructEditor {
         // Bold, italic, a font or a size for a selection of atoms' labels alone is theirs: new
         // texts keep their style. With a text box or a selected text it is also new texts'
         // style, as before.
-        let labels_only = self.text_edit.is_none()
-            && self.selected_texts().is_empty()
-            && !self.selected_labels().is_empty();
+        let labels_only =
+            self.text_edit.is_none() && self.selected_texts().is_empty() && !self.selected_labels().is_empty();
         match change {
             FormatChange::Font(_) | FormatChange::Size(_) | FormatChange::Bold(_) | FormatChange::Italic(_)
                 if labels_only => {}
@@ -467,9 +466,10 @@ mod tests {
     use crate::widget::TextEditState;
 
     fn editing(text: &str, selection: Option<Range<usize>>) -> ChemStructEditor {
-        let mut e = ChemStructEditor::default();
-        e.text_edit = Some(TextEditState { text: text.into(), selection, ..TextEditState::new([0.0, 0.0]) });
-        e
+        ChemStructEditor {
+            text_edit: Some(TextEditState { text: text.into(), selection, ..TextEditState::new([0.0, 0.0]) }),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -680,7 +680,10 @@ mod tests {
         assert_eq!(chemistry(&e.molecule), before, "the labels mean what they meant");
         // Every run as drawn is in them: hydrogens, counts and charge too.
         let styles = e.selected_label_styles();
-        assert!(styles.len() >= 4 && styles.iter().all(|s| s.font == Some(georgia) && s.size == Some(14.0)), "{styles:?}");
+        assert!(
+            styles.len() >= 4 && styles.iter().all(|s| s.font == Some(georgia) && s.size == Some(14.0)),
+            "{styles:?}"
+        );
         assert!(!e.apply_text_format(FormatChange::Size(Some(14.0))), "nothing more to change");
 
         // Labels alone: what the bar shows is theirs, not new texts'.
@@ -712,10 +715,11 @@ mod tests {
     /// a click finds it.
     #[test]
     fn a_label_is_laid_out_at_its_size() {
-        use crate::widget::scene::{build_labels, RenderTransform};
+        use crate::widget::scene::{RenderTransform, build_labels};
         let (mut e, [o, ..], _) = labelled();
         let style = crate::config::StyleConfig::chemdraw();
-        let xf = RenderTransform { coord_scale: crate::widget::SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
+        let xf =
+            RenderTransform { coord_scale: crate::widget::SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
         let mut fonts = crate::widget::fonts::standalone_fonts();
         let mut view = fonts.with_pixels_per_point(1.0);
         let rect = |m: &crate::Molecule, view: &mut egui::epaint::text::FontsView<'_>| {
@@ -767,7 +771,10 @@ mod tests {
         assert!(!e.apply_text_format(FormatChange::Size(Some(14.0))));
         assert!(e.molecule.atom_by_id(o).unwrap().label_style.is_plain());
         let boxed = RichText::parse(&e.text_edit.as_ref().unwrap().text);
-        assert_eq!(boxed.spans.iter().map(|s| (s.text.as_str(), s.style.bold, s.style.size)).collect::<Vec<_>>(), [("x", true, Some(14.0))]);
+        assert_eq!(
+            boxed.spans.iter().map(|s| (s.text.as_str(), s.style.bold, s.style.size)).collect::<Vec<_>>(),
+            [("x", true, Some(14.0))]
+        );
     }
 
     /// Styled labels come back from CDXML and CDX as they went (ChemDraw's face bits: bold 1,
@@ -828,7 +835,10 @@ mod tests {
         let want = styles(&e.molecule);
         assert!(want.contains(&("O".into(), LabelStyle { bold: true, font: Some(georgia), ..Default::default() })));
         assert!(want.contains(&("N".into(), LabelStyle { size: Some(14.0), ..Default::default() })));
-        assert!(want.contains(&("Ph".into(), LabelStyle { bold: true, font: Some(georgia), size: Some(14.0), ..Default::default() })));
+        assert!(want.contains(&(
+            "Ph".into(),
+            LabelStyle { bold: true, font: Some(georgia), size: Some(14.0), ..Default::default() }
+        )));
 
         let xml = cdx::molecule_to_cdxml(&e.molecule);
         assert!(xml.contains("name=\"Georgia\""), "Georgia in the font table: {xml}");
@@ -889,7 +899,10 @@ mod tests {
         let atom = |runs: &str| cdx::read_cdxml(&doc(runs)).unwrap().molecule.atoms[0].clone();
         let times = atom(r#"<s font="5" size="14" face="0">Bn</s>"#);
         assert_eq!(times.element, "Bn");
-        assert_eq!(times.label_style, LabelStyle { font: Some(FontName::new("Times New Roman")), size: Some(14.0), ..Default::default() });
+        assert_eq!(
+            times.label_style,
+            LabelStyle { font: Some(FontName::new("Times New Roman")), size: Some(14.0), ..Default::default() }
+        );
         let arial = atom(r#"<s font="3" size="10" face="0">Bn</s>"#);
         assert!(arial.label_style.is_plain());
         let part = atom(r#"<s font="5" size="12" face="0">B</s><s font="3" size="10" face="0">n</s>"#);
@@ -901,7 +914,10 @@ mod tests {
         let xml = doc(r#"<s font="5" size="8" face="96">OH</s>"#).replace("NodeType=\"Unspecified\"", "Element=\"8\"");
         let oxygen = cdx::read_cdxml(&xml).unwrap().molecule.atoms[0].clone();
         assert_eq!(oxygen.element, "O");
-        assert_eq!((oxygen.label_style.font, oxygen.label_style.size), (Some(FontName::new("Times New Roman")), Some(8.0)));
+        assert_eq!(
+            (oxygen.label_style.font, oxygen.label_style.size),
+            (Some(FontName::new("Times New Roman")), Some(8.0))
+        );
     }
 
     /// A ChemDraw label made bold whole is the atom's style, not markup; one bold in part keeps
@@ -916,7 +932,10 @@ mod tests {
         let atom = |xml: &str| cdx::read_cdxml(xml).unwrap().molecule.atoms[0].clone();
         use crate::molecule::cdx;
         let whole = atom(&doc("1\">Bn"));
-        assert_eq!((whole.element.as_str(), whole.label_style), ("Bn", LabelStyle { bold: true, ..Default::default() }));
+        assert_eq!(
+            (whole.element.as_str(), whole.label_style),
+            ("Bn", LabelStyle { bold: true, ..Default::default() })
+        );
         let part = cdx::read_cdxml(&doc("2\">t</s><s font=\"3\" size=\"10\" face=\"0\">Bu")).unwrap().molecule;
         assert_eq!(part.atoms[0].element, "//t//Bu");
         assert!(part.atoms[0].label_style.is_plain());

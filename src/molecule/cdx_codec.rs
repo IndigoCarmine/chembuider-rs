@@ -7,10 +7,8 @@
 //! Everything is little-endian.
 
 /// The bytes every CDX file begins with.
-pub const HEADER: [u8; 22] = [
-    b'V', b'j', b'C', b'D', b'0', b'1', b'0', b'0', 0x04, 0x03, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0,
-    0, 0,
-];
+pub const HEADER: [u8; 22] =
+    [b'V', b'j', b'C', b'D', b'0', b'1', b'0', b'0', 0x04, 0x03, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 /// One object: its tag, id, properties in file order, and the objects inside it.
 #[derive(Debug, Clone, PartialEq, Default)]

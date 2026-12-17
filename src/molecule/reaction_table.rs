@@ -10,11 +10,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::page::{ArrowKind, PageArrow, PageObject, ReactionTable, TableEntry};
 use super::Molecule;
-use crate::reaction::edit::{field_at, parse_value, set_field, CellRef, Field, ParseError};
+use super::page::{ArrowKind, PageArrow, PageObject, ReactionTable, TableEntry};
+use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
-use crate::reaction::table::{product_cells, reactant_cells, BlockKind, TableBlock, PRODUCT_ROWS, REACTANT_ROWS};
+use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
 
 /// How far (molecule units) a structure may sit off the arrow's line and still be one of its
 /// reactants or products: the line has to pass through the structure, give or take a bond.
@@ -67,11 +67,7 @@ pub fn structures(mol: &Molecule) -> Vec<Vec<u32>> {
 
 /// The atom a column is tied to: the structure's first atom that is not a group's hydrogen.
 fn anchor_of(mol: &Molecule, atoms: &[u32]) -> Option<u32> {
-    atoms
-        .iter()
-        .copied()
-        .find(|&id| mol.atom_by_id(id).is_some_and(|a| !a.group_h))
-        .or_else(|| atoms.first().copied())
+    atoms.iter().copied().find(|&id| mol.atom_by_id(id).is_some_and(|a| !a.group_h)).or_else(|| atoms.first().copied())
 }
 
 /// A structure measured in an arrow's frame: `t` along the arrow from its tail, `s` across it.
@@ -84,11 +80,7 @@ struct Placement {
 impl Placement {
     /// How far the structure is from the arrow's line (0 when the line crosses it).
     fn off_line(&self) -> f32 {
-        if self.s_min <= 0.0 && self.s_max >= 0.0 {
-            0.0
-        } else {
-            self.s_min.abs().min(self.s_max.abs())
-        }
+        if self.s_min <= 0.0 && self.s_max >= 0.0 { 0.0 } else { self.s_min.abs().min(self.s_max.abs()) }
     }
 }
 
@@ -348,7 +340,12 @@ pub fn cell_action(mol: &Molecule, table: &ReactionTable, cell: CellRef) -> Cell
 /// `table` with `cell` set to the typed `text` (empty clears the entry), or toggled when it
 /// is `Limiting?`. The entries come back tied to the structures they stand for now. `Ok(None)`
 /// when the cell is not an entry.
-pub fn edit_cell(mol: &Molecule, table: &ReactionTable, cell: CellRef, text: &str) -> Result<Option<ReactionTable>, ParseError> {
+pub fn edit_cell(
+    mol: &Molecule,
+    table: &ReactionTable,
+    cell: CellRef,
+    text: &str,
+) -> Result<Option<ReactionTable>, ParseError> {
     let Some(field) = field_at(cell.block, cell.row) else { return Ok(None) };
     let mut state = TableState::of(mol, table);
     match field {
@@ -411,7 +408,14 @@ pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
         first.limiting = true;
     }
     let products = match_entries(mol, &[], &columns.products);
-    Some(ReactionTable { id: 0, pos: [left, bottom + INSERT_GAP], arrow: arrow.map(|a| a.id), reactants, products, source: None })
+    Some(ReactionTable {
+        id: 0,
+        pos: [left, bottom + INSERT_GAP],
+        arrow: arrow.map(|a| a.id),
+        reactants,
+        products,
+        source: None,
+    })
 }
 
 #[cfg(test)]

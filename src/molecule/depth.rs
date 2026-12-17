@@ -85,11 +85,7 @@ impl Molecule {
         if !self.has_depth() {
             return out;
         }
-        let own: HashMap<u32, f32> = self
-            .atoms
-            .iter()
-            .filter_map(|a| Some((a.id, a.z?)))
-            .collect();
+        let own: HashMap<u32, f32> = self.atoms.iter().filter_map(|a| Some((a.id, a.z?))).collect();
         let mut adjacent: HashMap<u32, Vec<u32>> = HashMap::new();
         for b in &self.bonds {
             adjacent.entry(b.begin).or_default().push(b.end);
@@ -100,18 +96,12 @@ impl Molecule {
             (n > 0).then(|| (sum / n as f64) as f32)
         };
         for structure in self.structures() {
-            let Some(structure_mean) =
-                mean(&mut structure.iter().filter_map(|id| own.get(id).copied()))
-            else {
+            let Some(structure_mean) = mean(&mut structure.iter().filter_map(|id| own.get(id).copied())) else {
                 continue;
             };
             for &id in &structure {
                 let z = own.get(&id).copied().unwrap_or_else(|| {
-                    let mut neighbours = adjacent
-                        .get(&id)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|n| own.get(n).copied());
+                    let mut neighbours = adjacent.get(&id).into_iter().flatten().filter_map(|n| own.get(n).copied());
                     mean(&mut neighbours).unwrap_or(structure_mean)
                 });
                 out.insert(id, z);
@@ -128,10 +118,7 @@ impl Molecule {
         ids.iter()
             .filter_map(|&id| {
                 let a = self.atom_by_id(id)?;
-                Some((
-                    id,
-                    [a.pos[0], a.pos[1], depths.get(&id).copied().unwrap_or(0.0)],
-                ))
+                Some((id, [a.pos[0], a.pos[1], depths.get(&id).copied().unwrap_or(0.0)]))
             })
             .collect()
     }
@@ -153,17 +140,9 @@ impl Molecule {
 
     /// Put each of `points` (an atom and where it was in space) where `rotation` about `center`
     /// takes it.
-    pub(crate) fn place_turned(
-        &mut self,
-        points: &[(u32, [f32; 3])],
-        center: [f32; 3],
-        rotation: &Rotation3,
-    ) {
+    pub(crate) fn place_turned(&mut self, points: &[(u32, [f32; 3])], center: [f32; 3], rotation: &Rotation3) {
         for &(id, p) in points {
-            let d = apply(
-                rotation,
-                [p[0] - center[0], p[1] - center[1], p[2] - center[2]],
-            );
+            let d = apply(rotation, [p[0] - center[0], p[1] - center[1], p[2] - center[2]]);
             if let Some(atom) = self.atom_by_id_mut(id) {
                 atom.pos = [center[0] + d[0], center[1] + d[1]];
                 atom.z = Some(center[2] + d[2]);
@@ -178,9 +157,7 @@ pub(crate) fn centroid(points: &[(u32, [f32; 3])]) -> Option<[f32; 3]> {
         return None;
     }
     let n = points.len() as f32;
-    let sum = points.iter().fold([0.0_f32; 3], |s, (_, p)| {
-        [s[0] + p[0], s[1] + p[1], s[2] + p[2]]
-    });
+    let sum = points.iter().fold([0.0_f32; 3], |s, (_, p)| [s[0] + p[0], s[1] + p[1], s[2] + p[2]]);
     Some(sum.map(|v| v / n))
 }
 
@@ -230,10 +207,7 @@ mod tests {
         assert_eq!(depths[&a], 1.0);
         assert_eq!(depths[&b], 2.0, "the mean of its two neighbours");
         assert_eq!(depths[&d], 3.0, "its one neighbour with a depth");
-        assert!(
-            !depths.contains_key(&lone),
-            "a structure without depths has none"
-        );
+        assert!(!depths.contains_key(&lone), "a structure without depths has none");
         // An atom none of whose neighbours has a depth takes the structure's mean.
         let e = mol.add_atom("C".into(), [6.0, 0.0], 0);
         mol.add_bond(d, e, BondOrder::Single);

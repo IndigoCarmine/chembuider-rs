@@ -17,7 +17,7 @@
 use super::cdx;
 use super::cdx_codec::CdxObject;
 use crate::widget::fonts::FontName;
-use crate::widget::rich_text::{RichText, SpanStyle, BASE_POINTS};
+use crate::widget::rich_text::{BASE_POINTS, RichText, SpanStyle};
 
 /// kCDXProp_FontTable.
 pub(crate) const PROP_FONT_TABLE: u16 = 0x0100;
@@ -85,7 +85,8 @@ impl FontTable {
         }
         // ChemDraw numbers its fonts from 3 (Arial in a new document).
         let id = self.fonts.iter().map(|(i, _, _)| *i + 1).max().unwrap_or(3).max(3);
-        let charset = if name.eq_ignore_ascii_case(crate::widget::fonts::SYMBOL) { CHARSET_SYMBOL } else { CHARSET_LATIN1 };
+        let charset =
+            if name.eq_ignore_ascii_case(crate::widget::fonts::SYMBOL) { CHARSET_SYMBOL } else { CHARSET_LATIN1 };
         self.fonts.push((id, charset, name.to_owned()));
         self.changed = true;
         id

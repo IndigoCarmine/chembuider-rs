@@ -113,40 +113,28 @@ impl Analysis {
     /// Run the stoichiometry. Missing inputs simply leave the corresponding cells empty;
     /// nothing here can fail.
     pub fn compute(&self) -> AnalysisResult {
-        let mws: Vec<Option<f64>> = self
-            .reactants
-            .iter()
-            .map(|r| r.formula().weight())
-            .collect();
+        let mws: Vec<Option<f64>> = self.reactants.iter().map(|r| r.formula().weight()).collect();
 
         // The limiting reagent: the one flagged, else the first whose amount is known
         // outright (a sample mass, or a concentration × volume).
         let declared = self.reactants.iter().position(|r| r.limiting);
-        let limiting_index = declared.or_else(|| {
-            (0..self.reactants.len()).find(|&i| entered_moles(&self.reactants[i], mws[i]).is_some())
-        });
+        let limiting_index = declared
+            .or_else(|| (0..self.reactants.len()).find(|&i| entered_moles(&self.reactants[i], mws[i]).is_some()));
         let limiting_origin = |i: usize| match (Some(i) == limiting_index, declared.is_some()) {
             (false, _) => None,
             (true, true) => Some(Origin::Entered),
             (true, false) => Some(Origin::Computed),
         };
-        let limiting_moles =
-            limiting_index.and_then(|i| entered_moles(&self.reactants[i], mws[i]));
+        let limiting_moles = limiting_index.and_then(|i| entered_moles(&self.reactants[i], mws[i]));
 
         let reactants = self
             .reactants
             .iter()
             .enumerate()
-            .map(|(i, r)| {
-                analyse_reactant(r, mws[i], limiting_moles, limiting_origin(i))
-            })
+            .map(|(i, r)| analyse_reactant(r, mws[i], limiting_moles, limiting_origin(i)))
             .collect();
 
-        let products = self
-            .products
-            .iter()
-            .map(|p| analyse_product(p, limiting_moles))
-            .collect();
+        let products = self.products.iter().map(|p| analyse_product(p, limiting_moles)).collect();
 
         AnalysisResult { reactants, products, limiting_moles, limiting_index }
     }
@@ -156,18 +144,18 @@ impl Analysis {
 /// a weighed sample, a volume of stock solution, or a volume of neat liquid.
 fn entered_moles(r: &Reactant, mw: Option<f64>) -> Option<f64> {
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;
-    if let (Some(mass), Some(mw)) = (r.sample_mass, mw) {
-        if mw > 0.0 {
-            return Some(mass.as_grams() * assay / mw);
-        }
+    if let (Some(mass), Some(mw)) = (r.sample_mass, mw)
+        && mw > 0.0
+    {
+        return Some(mass.as_grams() * assay / mw);
     }
     if let (Some(molarity), Some(volume)) = (r.molarity, r.volume) {
         return Some(molarity * volume / 1000.0); // mol/L × mL
     }
-    if let (Some(density), Some(volume), Some(mw)) = (r.density, r.volume, mw) {
-        if mw > 0.0 {
-            return Some(density * volume * assay / mw);
-        }
+    if let (Some(density), Some(volume), Some(mw)) = (r.density, r.volume, mw)
+        && mw > 0.0
+    {
+        return Some(density * volume * assay / mw);
     }
     None
 }
@@ -213,9 +201,7 @@ fn analyse_reactant(
     let volume = match (r.volume, r.density, r.molarity, material_mass, moles) {
         (Some(v), ..) => Some(Quantity::entered(v)),
         (None, Some(d), _, Some(m), _) if d > 0.0 => Some(Quantity::computed(m.value / d)),
-        (None, None, Some(c), _, Some(n)) if c > 0.0 => {
-            Some(Quantity::computed(n.value / c * 1000.0))
-        }
+        (None, None, Some(c), _, Some(n)) if c > 0.0 => Some(Quantity::computed(n.value / c * 1000.0)),
         _ => None,
     };
 
@@ -253,17 +239,13 @@ fn analyse_product(p: &Product, limiting_moles: Option<f64>) -> ProductAnalysis 
     };
 
     let purity_factor = p.purity.unwrap_or(100.0) / 100.0;
-    let mass = p
-        .measured_mass
-        .map(|m| Quantity::computed(m.as_grams() * purity_factor));
+    let mass = p.measured_mass.map(|m| Quantity::computed(m.as_grams() * purity_factor));
     let moles = match (mass, mw) {
         (Some(m), Some(mw)) if mw > 0.0 => Some(Quantity::computed(m.value / mw)),
         _ => None,
     };
     let percent_yield = match (moles, expected_moles) {
-        (Some(got), Some(want)) if want.value > 0.0 => {
-            Some(Quantity::computed(got.value / want.value * 100.0))
-        }
+        (Some(got), Some(want)) if want.value > 0.0 => Some(Quantity::computed(got.value / want.value * 100.0)),
         _ => None,
     };
 
@@ -341,11 +323,7 @@ pub fn format_number(value: f64) -> Formatted {
 
 /// Volume in mL (or L above 1000 mL).
 pub fn format_volume(ml: f64) -> Formatted {
-    if ml.abs() >= 1000.0 {
-        Formatted::new(ml / 1000.0, "L")
-    } else {
-        Formatted::new(ml, "mL")
-    }
+    if ml.abs() >= 1000.0 { Formatted::new(ml / 1000.0, "L") } else { Formatted::new(ml, "mL") }
 }
 
 /// Concentration in mol/L.
@@ -385,21 +363,9 @@ mod tests {
             let who = names[i];
             assert_eq!(r.formula.plain(), formulas[i], "{who} formula");
             assert_eq!(format!("{:.2}", r.mw.unwrap()), mws[i], "{who} MW");
-            assert_eq!(
-                format_number(r.equivalents.unwrap().value).number,
-                equivs[i],
-                "{who} equivalents"
-            );
-            assert_eq!(
-                format_moles(r.moles.unwrap().value).joined(),
-                moles[i],
-                "{who} reactant moles"
-            );
-            assert_eq!(
-                format_mass(r.mass.unwrap().value).joined(),
-                masses[i],
-                "{who} reactant mass"
-            );
+            assert_eq!(format_number(r.equivalents.unwrap().value).number, equivs[i], "{who} equivalents");
+            assert_eq!(format_moles(r.moles.unwrap().value).joined(), moles[i], "{who} reactant moles");
+            assert_eq!(format_mass(r.mass.unwrap().value).joined(), masses[i], "{who} reactant mass");
         }
 
         // Sample Mass is filled for every reactant: entered for the weighed-out phenol,
@@ -414,20 +380,11 @@ mod tests {
         assert_eq!(p.formula.plain(), "C7H8O");
         assert_eq!(format!("{:.2}", p.mw.unwrap()), "108.14");
         assert_eq!(format_mass(p.expected_mass.unwrap().value).joined(), "1.15g");
-        assert_eq!(
-            format_moles(p.expected_moles.unwrap().value).joined(),
-            "10.63mmol"
-        );
-        assert_eq!(
-            format_mass(p.measured_mass.unwrap().value).joined(),
-            "700.00mg"
-        );
+        assert_eq!(format_moles(p.expected_moles.unwrap().value).joined(), "10.63mmol");
+        assert_eq!(format_mass(p.measured_mass.unwrap().value).joined(), "700.00mg");
         assert_eq!(format_mass(p.mass.unwrap().value).joined(), "700.00mg");
         assert_eq!(format_moles(p.moles.unwrap().value).joined(), "6.47mmol");
-        assert_eq!(
-            format_percent(p.percent_yield.unwrap().value).joined(),
-            "60.92%"
-        );
+        assert_eq!(format_percent(p.percent_yield.unwrap().value).joined(), "60.92%");
     }
 
     /// The cells that are blank in the figure stay `None` — the rows exist, the values don't.
@@ -458,10 +415,7 @@ mod tests {
             assert!(!r.mass.unwrap().is_entered(), "reactant mass is computed");
         }
         assert!(a.reactants[0].sample_mass.unwrap().is_entered(), "phenol was weighed out");
-        assert!(
-            !a.reactants[1].sample_mass.unwrap().is_entered(),
-            "a back-filled sample mass is a computed value"
-        );
+        assert!(!a.reactants[1].sample_mass.unwrap().is_entered(), "a back-filled sample mass is a computed value");
 
         let p = &a.products[0];
         assert!(p.measured_mass.unwrap().is_entered());
@@ -477,16 +431,8 @@ mod tests {
 
         // A neat liquid co-reagent: 1.10 eq of MeI (d = 2.28 g/mL) → 1.66 g → 0.73 mL.
         let a = Analysis::new()
-            .reactant(
-                Reactant::new(demo::phenol())
-                    .limiting()
-                    .sample_mass(Mass::grams(1.0)),
-            )
-            .reactant(
-                Reactant::new(demo::methyl_iodide())
-                    .equivalents(1.10)
-                    .density(2.28),
-            )
+            .reactant(Reactant::new(demo::phenol()).limiting().sample_mass(Mass::grams(1.0)))
+            .reactant(Reactant::new(demo::methyl_iodide()).equivalents(1.10).density(2.28))
             .compute();
         let mei = &a.reactants[1];
         assert_eq!(format_mass(mei.mass.unwrap().value).joined(), "1.66g");
@@ -496,32 +442,16 @@ mod tests {
 
         // A stock solution defines its own amount: 5.00 mL of 2.00 M is 10.00 mmol, and it
         // becomes the limiting reagent when nothing else is flagged.
-        let a = Analysis::new()
-            .reactant(Reactant::new(demo::methyl_iodide()).molarity(2.0).volume(5.0))
-            .compute();
+        let a = Analysis::new().reactant(Reactant::new(demo::methyl_iodide()).molarity(2.0).volume(5.0)).compute();
         assert_eq!(a.limiting_index, Some(0));
-        assert_eq!(
-            format_moles(a.reactants[0].moles.unwrap().value).joined(),
-            "10.00mmol"
-        );
+        assert_eq!(format_moles(a.reactants[0].moles.unwrap().value).joined(), "10.00mmol");
 
         // %Weight is an assay: 2.00 g of 50 % material is 1.00 g of reagent.
         let a = Analysis::new()
-            .reactant(
-                Reactant::new(demo::phenol())
-                    .limiting()
-                    .sample_mass(Mass::grams(2.0))
-                    .percent_weight(50.0),
-            )
+            .reactant(Reactant::new(demo::phenol()).limiting().sample_mass(Mass::grams(2.0)).percent_weight(50.0))
             .compute();
-        assert_eq!(
-            format_mass(a.reactants[0].mass.unwrap().value).joined(),
-            "1.00g"
-        );
-        assert_eq!(
-            format_moles(a.reactants[0].moles.unwrap().value).joined(),
-            "10.63mmol"
-        );
+        assert_eq!(format_mass(a.reactants[0].mass.unwrap().value).joined(), "1.00g");
+        assert_eq!(format_moles(a.reactants[0].moles.unwrap().value).joined(), "10.63mmol");
     }
 
     /// %Weight on a reagent measured by equivalents: Reactant Mass stays the pure reagent,
@@ -532,18 +462,9 @@ mod tests {
         use crate::reaction::model::{Analysis, Reactant};
 
         let a = Analysis::new()
-            .reactant(
-                Reactant::new(demo::phenol())
-                    .limiting()
-                    .sample_mass(Mass::grams(1.0)),
-            )
+            .reactant(Reactant::new(demo::phenol()).limiting().sample_mass(Mass::grams(1.0)))
             .reactant(Reactant::new(demo::methyl_iodide()).equivalents(1.0).percent_weight(50.0))
-            .reactant(
-                Reactant::new(demo::methyl_iodide())
-                    .equivalents(1.0)
-                    .percent_weight(50.0)
-                    .density(2.28),
-            )
+            .reactant(Reactant::new(demo::methyl_iodide()).equivalents(1.0).percent_weight(50.0).density(2.28))
             .compute();
 
         for r in &a.reactants[1..] {
@@ -573,10 +494,7 @@ mod tests {
                     .percent_weight(50.0),
             )
             .compute();
-        assert!(
-            (back.reactants[0].moles.unwrap().value - a.reactants[1].moles.unwrap().value).abs()
-                < 1e-12
-        );
+        assert!((back.reactants[0].moles.unwrap().value - a.reactants[1].moles.unwrap().value).abs() < 1e-12);
     }
 
     /// %Completion scales the expectation, purity scales what was actually isolated.
@@ -584,11 +502,7 @@ mod tests {
     fn completion_and_purity_scale_the_product() {
         use crate::reaction::model::{Analysis, Product, Reactant};
         let a = Analysis::new()
-            .reactant(
-                Reactant::new(demo::phenol())
-                    .limiting()
-                    .sample_mass(Mass::grams(1.0)),
-            )
+            .reactant(Reactant::new(demo::phenol()).limiting().sample_mass(Mass::grams(1.0)))
             .product(
                 Product::new(demo::anisole())
                     .percent_completion(50.0)
@@ -598,17 +512,11 @@ mod tests {
             .compute();
         let p = &a.products[0];
         // Half the limiting moles are expected …
-        assert_eq!(
-            format_moles(p.expected_moles.unwrap().value).joined(),
-            "5.31mmol"
-        );
+        assert_eq!(format_moles(p.expected_moles.unwrap().value).joined(), "5.31mmol");
         // … and only 90 % of the 700 mg is product.
         assert_eq!(format_mass(p.mass.unwrap().value).joined(), "630.00mg");
         assert_eq!(format_moles(p.moles.unwrap().value).joined(), "5.83mmol");
-        assert_eq!(
-            format_percent(p.percent_yield.unwrap().value).joined(),
-            "109.66%"
-        );
+        assert_eq!(format_percent(p.percent_yield.unwrap().value).joined(), "109.66%");
     }
 
     #[test]

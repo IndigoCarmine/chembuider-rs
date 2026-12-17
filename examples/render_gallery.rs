@@ -24,12 +24,7 @@ const CELL_W: usize = 380;
 const CELL_H: usize = 280;
 /// How each structure is framed in its cell: a 14 px margin, and a zoom between 0.2 and
 /// 1.3 so small molecules are drawn a little larger than the editor's natural size.
-const FIT: FitOptions = FitOptions {
-    margin: 14.0,
-    min_zoom: 0.2,
-    max_zoom: 1.3,
-    keep_zoom: false,
-};
+const FIT: FitOptions = FitOptions { margin: 14.0, min_zoom: 0.2, max_zoom: 1.3, keep_zoom: false };
 /// Height of the strip at the top of each cell that the editor's canvas leaves out, so the
 /// drawing stays below the caption (drawn at y = 4 in a 13 px font; its glyphs end by
 /// y = 18). The fitted drawing starts `FIT.margin` below the canvas top, at y = 24, and
@@ -41,11 +36,8 @@ fn main() {
     // non-flag argument is the output directory.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let single = args.iter().any(|a| a == "--single");
-    let out_dir = args
-        .iter()
-        .find(|a| !a.starts_with("--"))
-        .cloned()
-        .unwrap_or_else(|| "target/render_gallery".to_string());
+    let out_dir =
+        args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| "target/render_gallery".to_string());
     std::fs::create_dir_all(&out_dir).unwrap();
 
     let fixture_dir = std::path::Path::new("tests/fixtures/rendering");
@@ -53,8 +45,7 @@ fn main() {
         .expect("run from the repo root; fixtures come from scripts/gen_test_structures.py")
         .filter_map(|e| {
             let p = e.ok()?.path();
-            (p.extension()? == "json")
-                .then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
+            (p.extension()? == "json").then(|| p.file_stem().unwrap().to_string_lossy().into_owned())
         })
         .collect();
     names.sort();
@@ -68,26 +59,17 @@ fn main() {
         let json = std::fs::read_to_string(fixture_dir.join(format!("{name}.json"))).unwrap();
         for &cleaned in variants {
             let mut editor = ChemStructEditor::default();
-            assert!(
-                editor.paste_from_string(&format!("chembuilder-mol:{json}")),
-                "fixture {name} failed to load"
-            );
+            assert!(editor.paste_from_string(&format!("chembuilder-mol:{json}")), "fixture {name} failed to load");
             editor.selected_atoms.clear(); // paste selects; no selection rings in renders
             if cleaned {
                 chembuider_rs::molecule::cleanup::cleanup_2d(&mut editor.molecule);
             }
-            let label = if single {
-                name.clone()
-            } else {
-                format!("{name}{}", if cleaned { " (cleanup)" } else { "" })
-            };
+            let label =
+                if single { name.clone() } else { format!("{name}{}", if cleaned { " (cleanup)" } else { "" }) };
             let cell = renderer.render(&mut editor, &label);
             if !single {
                 write_bmp(
-                    &format!(
-                        "{out_dir}/{name}{}.bmp",
-                        if cleaned { "_cleanup" } else { "" }
-                    ),
+                    &format!("{out_dir}/{name}{}.bmp", if cleaned { "_cleanup" } else { "" }),
                     &cell,
                     CELL_W,
                     CELL_H,
@@ -125,19 +107,12 @@ struct CellRenderer {
 
 impl CellRenderer {
     fn new() -> Self {
-        Self {
-            ctx: egui::Context::default(),
-            textures: HashMap::new(),
-        }
+        Self { ctx: egui::Context::default(), textures: HashMap::new() }
     }
 
     fn render(&mut self, editor: &mut ChemStructEditor, caption: &str) -> Vec<u8> {
-        let cell =
-            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(CELL_W as f32, CELL_H as f32));
-        let raw = egui::RawInput {
-            screen_rect: Some(cell),
-            ..Default::default()
-        };
+        let cell = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(CELL_W as f32, CELL_H as f32));
+        let raw = egui::RawInput { screen_rect: Some(cell), ..Default::default() };
         // The editor draws below the caption band; the fit uses that same rect, so the
         // drawing is centered in it and its margin keeps it clear of the caption.
         let canvas = egui::Rect::from_min_max(egui::pos2(0.0, CAPTION_BAND_H), cell.max);
@@ -181,8 +156,7 @@ impl CellRenderer {
                 let egui::epaint::image::ImageData::Color(img) = &delta.image;
                 match delta.pos {
                     None => {
-                        self.textures
-                            .insert(*mid, (img.size[0], img.size[1], img.pixels.clone()));
+                        self.textures.insert(*mid, (img.size[0], img.size[1], img.pixels.clone()));
                     }
                     Some([px, py]) => {
                         if let Some((w, _h, pixels)) = self.textures.get_mut(mid) {
@@ -218,20 +192,14 @@ fn rasterize(
             egui::TextureId::Managed(mid) => textures.get(&mid),
             _ => None,
         };
-        for tri in mesh.indices.chunks_exact(3) {
-            let v = [
-                &mesh.vertices[tri[0] as usize],
-                &mesh.vertices[tri[1] as usize],
-                &mesh.vertices[tri[2] as usize],
-            ];
+        for tri in mesh.indices.as_chunks::<3>().0 {
+            let v = [&mesh.vertices[tri[0] as usize], &mesh.vertices[tri[1] as usize], &mesh.vertices[tri[2] as usize]];
             let xs = [v[0].pos.x, v[1].pos.x, v[2].pos.x];
             let ys = [v[0].pos.y, v[1].pos.y, v[2].pos.y];
             let min_x = xs.iter().cloned().fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-            let max_x =
-                (xs.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(w - 1);
+            let max_x = (xs.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(w - 1);
             let min_y = ys.iter().cloned().fold(f32::MAX, f32::min).floor().max(0.0) as usize;
-            let max_y =
-                (ys.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(h - 1);
+            let max_y = (ys.iter().cloned().fold(f32::MIN, f32::max).ceil().max(0.0) as usize).min(h - 1);
             let denom = (ys[1] - ys[2]) * (xs[0] - xs[2]) + (xs[2] - xs[1]) * (ys[0] - ys[2]);
             if denom.abs() < 1e-9 {
                 continue;
@@ -244,10 +212,8 @@ fn rasterize(
                     for (ox, oy) in [(0.25, 0.25), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
                         let x = px as f32 + ox;
                         let y = py as f32 + oy;
-                        let l0 =
-                            ((ys[1] - ys[2]) * (x - xs[2]) + (xs[2] - xs[1]) * (y - ys[2])) / denom;
-                        let l1 =
-                            ((ys[2] - ys[0]) * (x - xs[2]) + (xs[0] - xs[2]) * (y - ys[2])) / denom;
+                        let l0 = ((ys[1] - ys[2]) * (x - xs[2]) + (xs[2] - xs[1]) * (y - ys[2])) / denom;
+                        let l1 = ((ys[2] - ys[0]) * (x - xs[2]) + (xs[0] - xs[2]) * (y - ys[2])) / denom;
                         let l2 = 1.0 - l0 - l1;
                         if l0 < -0.001 || l1 < -0.001 || l2 < -0.001 {
                             continue;
@@ -291,10 +257,7 @@ fn rasterize(
         }
     }
 
-    canvas
-        .iter()
-        .flat_map(|p| [p[0], p[1], p[2]].map(|c| c.clamp(0.0, 255.0) as u8))
-        .collect()
+    canvas.iter().flat_map(|p| [p[0], p[1], p[2]].map(|c| c.clamp(0.0, 255.0) as u8)).collect()
 }
 
 /// Minimal dependency-free 24-bit BMP writer (BGR, bottom-up rows).

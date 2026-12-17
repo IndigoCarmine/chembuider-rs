@@ -19,18 +19,21 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::cdx::{self, OBJ_GROUP, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE};
+use super::Molecule;
+use super::cdx::{
+    self, OBJ_GROUP, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE,
+};
 use super::cdx_bracket::{self, OBJ_BRACKETED_GROUP};
-use super::cdx_curly;
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
+use super::cdx_curly;
 use super::cdx_fonts::{self, FontTable};
 use super::cdx_table::{self, OBJ_STOICHIOMETRY_GRID};
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
-use super::Molecule;
 use crate::widget::rich_text::RichText;
 use crate::widget::scene::{
-    arrow_primitives, ARROW_HEAD_CENTER, ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, ARROW_SHAFT_SPACING, TEXT_LINE_HEIGHT,
+    ARROW_HEAD_CENTER, ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, ARROW_SHAFT_SPACING, TEXT_LINE_HEIGHT,
+    arrow_primitives,
 };
 
 const OBJ_GRAPHIC: u16 = 0x8007;
@@ -179,8 +182,7 @@ fn read_text(t: &CdxObject, fonts: &FontTable, colors: &ColorTable) -> Option<Pa
     if markup.trim().is_empty() {
         return None;
     }
-    let pos = point_2d(t, PROP_2D_POSITION)
-        .or_else(|| cdx::bounding_box(t).map(|b| (b[0], b[1] + ASCENT_PT * PT)))?;
+    let pos = point_2d(t, PROP_2D_POSITION).or_else(|| cdx::bounding_box(t).map(|b| (b[0], b[1] + ASCENT_PT * PT)))?;
     // That of its first coloured run (0, black, is what ChemDraw writes for a plain one), else
     // the text's own, else the page's or the document's.
     let runs = t.prop(cdx::PROP_TEXT).and_then(cdx_fonts::parse_string).map(|(runs, _)| runs).unwrap_or_default();
@@ -239,10 +241,13 @@ pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTa
             }
             OBJ_ARROW => {
                 let Some(&kind) = arrows.get(&obj.id) else { continue };
-                let (Some(head), Some(tail)) = (point_3d(obj, PROP_HEAD_3D), point_3d(obj, PROP_TAIL_3D)) else { continue };
+                let (Some(head), Some(tail)) = (point_3d(obj, PROP_HEAD_3D), point_3d(obj, PROP_TAIL_3D)) else {
+                    continue;
+                };
                 let mut ids = vec![obj.id];
                 ids.extend(graphic_of.get(&obj.id));
-                let arrow = PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
+                let arrow =
+                    PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
                 out.push(Converted { object: PageObject::Arrow(arrow), ids, links: None });
             }
             OBJ_GRAPHIC => {
@@ -253,13 +258,18 @@ pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTa
                 }
                 if cdx_curly::is_curly_graphic(obj) {
                     if let Some(arrow) = cdx_curly::read_graphic(obj) {
-                        out.push(Converted { object: PageObject::Curly(arrow), ids: vec![obj.id], links: Some(Default::default()) });
+                        out.push(Converted {
+                            object: PageObject::Curly(arrow),
+                            ids: vec![obj.id],
+                            links: Some(Default::default()),
+                        });
                     }
                     continue;
                 }
                 let Some(kind) = graphic_kind(obj) else { continue };
                 let Some((head, tail)) = graphic_ends(obj) else { continue };
-                let arrow = PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
+                let arrow =
+                    PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
                 out.push(Converted { object: PageObject::Arrow(arrow), ids: vec![obj.id], links: None });
             }
             OBJ_TEXT => {
@@ -307,9 +317,7 @@ pub(crate) fn reaction_steps(page: &CdxObject) -> Vec<&CdxObject> {
 }
 
 fn id_array(obj: &CdxObject, tag: u16) -> Vec<u32> {
-    obj.prop(tag)
-        .map(|v| v.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect())
-        .unwrap_or_default()
+    obj.prop(tag).map(|v| v.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect()).unwrap_or_default()
 }
 
 /// Tie a table read from a document to the drawing it was read into: each column to the first
@@ -331,7 +339,10 @@ pub(crate) fn link_table(
     table.arrow = steps
         .iter()
         .find(|s| {
-            id_array(s, PROP_STEP_REACTANTS).iter().chain(&id_array(s, PROP_STEP_PRODUCTS)).any(|f| fragments.contains(f))
+            id_array(s, PROP_STEP_REACTANTS)
+                .iter()
+                .chain(&id_array(s, PROP_STEP_PRODUCTS))
+                .any(|f| fragments.contains(f))
         })
         .and_then(|s| id_array(s, PROP_STEP_ARROWS).into_iter().find_map(|a| object_of.get(&a).copied()));
 }
@@ -350,7 +361,9 @@ fn table_unchanged(mol: &Molecule, table: &ReactionTable, read: &ReactionTable) 
     }
     let state = super::reaction_table::TableState::of(mol, table);
     let (reactants, products) = state.formulas();
-    let shown = |entries: &[super::TableEntry]| entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>();
+    let shown = |entries: &[super::TableEntry]| {
+        entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>()
+    };
     reactants == shown(&read.reactants) && products == shown(&read.products)
 }
 
@@ -486,7 +499,13 @@ fn justification_value(align: TextAlign) -> Option<Vec<u8>> {
 }
 
 /// Write `text`'s characters, alignment and box into `t`, anchored at `at` (CDX units).
-fn set_text_content(t: &mut CdxObject, text: &PageText, at: (f64, f64), fonts: &mut FontTable, colors: &mut ColorTable) {
+fn set_text_content(
+    t: &mut CdxObject,
+    text: &PageText,
+    at: (f64, f64),
+    fonts: &mut FontTable,
+    colors: &mut ColorTable,
+) {
     let (runs, chars) = text_runs(text, fonts, colors);
     t.set(PROP_2D_POSITION, cdx::point(at.0, at.1));
     t.set(PROP_BOUNDING_BOX, cdx::rect(text_bbox(text, at)));
@@ -503,7 +522,13 @@ fn set_text_content(t: &mut CdxObject, text: &PageText, at: (f64, f64), fonts: &
     }
 }
 
-fn new_text(text: &PageText, shift: (f64, f64), next: &mut u32, fonts: &mut FontTable, colors: &mut ColorTable) -> CdxObject {
+fn new_text(
+    text: &PageText,
+    shift: (f64, f64),
+    next: &mut u32,
+    fonts: &mut FontTable,
+    colors: &mut ColorTable,
+) -> CdxObject {
     *next += 1;
     let mut t = CdxObject::new(OBJ_TEXT, *next);
     set_text_content(&mut t, text, cdx_point(text.pos, shift), fonts, colors);
@@ -582,7 +607,8 @@ pub(crate) fn write_objects(
         match (object, original) {
             (PageObject::Arrow(a), Some((PageObject::Arrow(read), mut cdx_objects))) if read.kind == a.kind => {
                 let (tail, head) = (cdx_point(a.tail, shift), cdx_point(a.head, shift));
-                let moved = !same_point(tail, cdx_point(read.tail, (0.0, 0.0))) || !same_point(head, cdx_point(read.head, (0.0, 0.0)));
+                let moved = !same_point(tail, cdx_point(read.tail, (0.0, 0.0)))
+                    || !same_point(head, cdx_point(read.head, (0.0, 0.0)));
                 if moved {
                     for o in &mut cdx_objects {
                         set_arrow_geometry(o, tail, head, a.kind);
@@ -635,7 +661,8 @@ pub(crate) fn write_objects(
                 }
             }
             (PageObject::Curly(c), original) => {
-                let original = original.and_then(|(read, objects)| matches!(read, PageObject::Curly(_)).then_some(objects));
+                let original =
+                    original.and_then(|(read, objects)| matches!(read, PageObject::Curly(_)).then_some(objects));
                 out.extend(cdx_curly::write(mol, c, original, ids, shift, next));
             }
             // Written with the fragments they enclose (`cdx_bracket::write_brackets`); what
@@ -653,9 +680,11 @@ pub(crate) fn write_objects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml, CdxImport, OBJ_PAGE};
-    use crate::molecule::cdx_codec;
     use crate::molecule::Molecule;
+    use crate::molecule::cdx::{
+        CdxImport, OBJ_PAGE, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
+    };
+    use crate::molecule::cdx_codec;
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
@@ -692,8 +721,16 @@ mod tests {
         assert_eq!(a.len(), 1, "{what}: one arrow, not one per graphic and arrow object");
         assert_eq!(a[0].kind, ArrowKind::Reaction);
         assert_eq!(a[0].source, Some(arrow_id), "{what}: the arrow object is the source");
-        assert!((pt(a[0].tail[0]) - 130.95).abs() < 0.02 && (pt(a[0].head[0]) - 161.15).abs() < 0.02, "{what}: {:?}", a[0]);
-        assert!((pt(a[0].tail[1]) - 47.02).abs() < 0.02 && (pt(a[0].head[1]) - 47.02).abs() < 0.02, "{what}: {:?}", a[0]);
+        assert!(
+            (pt(a[0].tail[0]) - 130.95).abs() < 0.02 && (pt(a[0].head[0]) - 161.15).abs() < 0.02,
+            "{what}: {:?}",
+            a[0]
+        );
+        assert!(
+            (pt(a[0].tail[1]) - 47.02).abs() < 0.02 && (pt(a[0].head[1]) - 47.02).abs() < 0.02,
+            "{what}: {:?}",
+            a[0]
+        );
         let t = texts(m);
         assert_eq!(t.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["(I)", "(I)"], "{what}");
         assert!(t.iter().all(|t| t.align == TextAlign::Center), "{what}");
@@ -769,7 +806,10 @@ mod tests {
         let (head, tail) = graphic_ends(&find(&doc, GRAPHIC, OBJ_GRAPHIC).unwrap()).unwrap();
         assert!(((tail.1 / PT) - (47.02 + 14.4)).abs() < 0.02 && ((head.1 / PT) - (47.02 + 14.4)).abs() < 0.02);
         let before = cdx_codec::parse(&original).unwrap();
-        assert_eq!(find(&doc, 83, OBJ_TEXT).unwrap().prop(PROP_TEXT), find(&before, 83, OBJ_TEXT).unwrap().prop(PROP_TEXT));
+        assert_eq!(
+            find(&doc, 83, OBJ_TEXT).unwrap().prop(PROP_TEXT),
+            find(&before, 83, OBJ_TEXT).unwrap().prop(PROP_TEXT)
+        );
     }
 
     #[test]
@@ -804,7 +844,8 @@ mod tests {
         assert_eq!(texts(&again.molecule).len(), 3);
         assert_eq!(texts(&again.molecule)[2].text, "H_2O, 25 \u{b0}C");
         let max_before = cdx_codec::parse(&original).unwrap().max_id();
-        let new_ids: Vec<u32> = again.molecule.objects.iter().filter_map(|o| o.source()).filter(|&s| s > max_before).collect();
+        let new_ids: Vec<u32> =
+            again.molecule.objects.iter().filter_map(|o| o.source()).filter(|&s| s > max_before).collect();
         assert_eq!(new_ids.len(), 2, "new objects get ids the document never used");
         assert_eq!(again.other_objects, 3);
     }
@@ -817,7 +858,14 @@ mod tests {
         m.add_arrow([7.0, 5.0], [11.5, 5.0], ArrowKind::Reaction);
         m.add_arrow([7.0, 8.0], [11.5, 6.0], ArrowKind::Equilibrium);
         m.add_text([7.5, 4.2], "Pd(PPh_3)_4\nTHF, 60 \u{b0}C");
-        m.push_object(PageObject::Text(PageText { id: 0, pos: [9.0, 7.0], text: "K_2CO_3".into(), align: TextAlign::Center, source: None, color: None }));
+        m.push_object(PageObject::Text(PageText {
+            id: 0,
+            pos: [9.0, 7.0],
+            text: "K_2CO_3".into(),
+            align: TextAlign::Center,
+            source: None,
+            color: None,
+        }));
         m
     }
 
@@ -839,7 +887,11 @@ mod tests {
                     assert_eq!(x.kind, y.kind, "{x:?} vs {y:?}");
                 }
                 (PageObject::Bracket(x), PageObject::Bracket(y)) => {
-                    assert_eq!((x.usage, &x.label, x.atoms.len()), (y.usage, &y.label, y.atoms.len()), "{x:?} vs {y:?}");
+                    assert_eq!(
+                        (x.usage, &x.label, x.atoms.len()),
+                        (y.usage, &y.label, y.atoms.len()),
+                        "{x:?} vs {y:?}"
+                    );
                 }
                 (PageObject::Table(x), PageObject::Table(y)) => {
                     let same = |a: &[super::super::TableEntry], b: &[super::super::TableEntry]| {
@@ -871,7 +923,8 @@ mod tests {
         // Merged into ChemDraw's document, too.
         let merged = merge_into_cdx(&reaction_cdx(), &m);
         let doc = cdx_codec::parse(&merged).unwrap();
-        let read = cdx_file_rs::cdxml::parse_cdxml_with_warnings(&crate::molecule::cdx::cdxml_of_document(&doc)).unwrap();
+        let read =
+            cdx_file_rs::cdxml::parse_cdxml_with_warnings(&crate::molecule::cdx::cdxml_of_document(&doc)).unwrap();
         assert!(read.warnings.is_empty(), "{:?}", read.warnings);
     }
 
@@ -941,7 +994,8 @@ mod tests {
             let t = symbol_text(&import.molecule);
             assert_eq!(t.text, SYMBOL_MARKUP, "{what}");
             // Shown as Greek; kept as ChemDraw's ASCII.
-            let shown: String = t.lines()[0].spans.iter().map(|s| crate::widget::fonts::display_text(s.style.font, &s.text)).collect();
+            let shown: String =
+                t.lines()[0].spans.iter().map(|s| crate::widget::fonts::display_text(s.style.font, &s.text)).collect();
             assert_eq!(shown, "60 μL, Δ, cat.", "{what}");
             // ChemDraw's 10 pt Arial is no font of its own.
             assert!(texts(&import.molecule).iter().any(|t| t.text == "(I)"), "{what}");
@@ -973,7 +1027,8 @@ mod tests {
         // Symbol is reused (id 4); Georgia is new, after the fonts the file had.
         assert_eq!(table.name(4), Some("Symbol"));
         assert_eq!(table.name(6), Some("Georgia"));
-        let (runs, chars) = cdx_fonts::parse_string(find(&doc, 85, OBJ_TEXT).unwrap().prop(PROP_TEXT).unwrap()).unwrap();
+        let (runs, chars) =
+            cdx_fonts::parse_string(find(&doc, 85, OBJ_TEXT).unwrap().prop(PROP_TEXT).unwrap()).unwrap();
         assert_eq!(chars, "p-(I)", "Symbol text is stored as ChemDraw's ASCII");
         assert_eq!((runs[0].font, runs[1].font), (4, 3));
         let again = read_cdx(&saved).unwrap().molecule;

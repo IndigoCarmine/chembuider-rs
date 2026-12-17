@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use crate::i18n::{self, Language, Msg, tr_in, trf};
 use crate::molecule::Molecule;
 use crate::molecule::bracket::expand;
-use crate::naming::{has_stereo_marks, iupac_naming, NameKind, NameResult, Naming};
+use crate::naming::{NameKind, NameResult, Naming, has_stereo_marks, iupac_naming};
 use crate::reaction::ion::{Adduct, Ion, IonError};
 use crate::reaction::{FormulaAnalysis, MolecularFormula, PolymerFormula};
 use crate::widget::rich_text::RichLabel;
@@ -92,9 +92,7 @@ impl AnalysisPanel {
         let adduct = match &self.adduct {
             AdductChoice::Neutral => return Ok(None),
             AdductChoice::Preset(i) => Adduct::presets().swap_remove(*i),
-            AdductChoice::Custom => {
-                Adduct::custom(&self.custom_name, &self.custom_formula, self.custom_charge)?
-            }
+            AdductChoice::Custom => Adduct::custom(&self.custom_name, &self.custom_formula, self.custom_charge)?,
         };
         Ok(Some(Ion::simple(adduct, self.charge)?.multimer(self.multimer)))
     }
@@ -140,11 +138,8 @@ impl AnalysisPanel {
     /// Draw the panel. Returns `true` when the user copied the report to the clipboard.
     pub fn ui(&mut self, ui: &mut egui::Ui, mol: &Molecule, selection: &HashSet<u32>) -> bool {
         let lang = self.language();
-        let scope = if selection.is_empty() {
-            tr_in(lang, Msg::WholeDrawing)
-        } else {
-            tr_in(lang, Msg::SelectedStructures)
-        };
+        let scope =
+            if selection.is_empty() { tr_in(lang, Msg::WholeDrawing) } else { tr_in(lang, Msg::SelectedStructures) };
         ui.heading(tr_in(lang, Msg::Analysis));
         ui.weak(scope);
         ui.separator();
@@ -156,11 +151,8 @@ impl AnalysisPanel {
         let ion_result = self.analysis(mol, selection).cloned();
         // A polymer's formula is written with its repeat units labelled `n`, `C2H6(C2H4)n`; the
         // values are then those of n = 1 (the end groups and each unit once).
-        let polymer = if mol.brackets().next().is_some() {
-            PolymerFormula::of(&analysis_target(mol, selection))
-        } else {
-            None
-        };
+        let polymer =
+            if mol.brackets().next().is_some() { PolymerFormula::of(&analysis_target(mol, selection)) } else { None };
         match ion_result {
             Ok(a) if a.formula.is_empty() => {
                 ui.weak(tr_in(lang, Msg::NothingDrawn));
@@ -175,21 +167,25 @@ impl AnalysisPanel {
                     copied = true;
                 }
                 ui.add_space(4.0);
-                let copy = ui
-                    .button(format!("📋 {}", tr_in(lang, Msg::Copy)))
-                    .on_hover_text(tr_in(lang, Msg::CopyAnalysis));
+                let copy =
+                    ui.button(format!("📋 {}", tr_in(lang, Msg::Copy))).on_hover_text(tr_in(lang, Msg::CopyAnalysis));
                 if copy.clicked() {
                     let mut report = a.report();
                     if let Some(p) = &polymer {
                         let plain = format!("Chemical formula: {}", a.formula.plain());
-                        let mut with = format!("Chemical formula: {} (values for n = 1: {})", p.plain(), a.formula.plain());
+                        let mut with =
+                            format!("Chemical formula: {} (values for n = 1: {})", p.plain(), a.formula.plain());
                         if let Some(m) = per_unit(p, MolecularFormula::exact_mass) {
                             with.push_str(&format!("\nExact mass with n: {m}"));
                         }
                         report = report.replacen(&plain, &with, 1);
                     }
-                    ui.ctx().copy_text(format!("{}
-IUPAC name: {}", report, name_text(&name)));
+                    ui.ctx().copy_text(format!(
+                        "{}
+IUPAC name: {}",
+                        report,
+                        name_text(&name)
+                    ));
                     copied = true;
                 }
             }
@@ -211,17 +207,15 @@ IUPAC name: {}", report, name_text(&name)));
         egui::Grid::new("analysis_ion").num_columns(2).show(ui, |ui| {
             ui.label(tr_in(lang, Msg::Adduct));
             let before = self.adduct.clone();
-            egui::ComboBox::from_id_salt("analysis_adduct")
-                .selected_text(label(&self.adduct))
-                .show_ui(ui, |ui| {
-                    let choices = std::iter::once(AdductChoice::Neutral)
-                        .chain((0..presets.len()).map(AdductChoice::Preset))
-                        .chain(std::iter::once(AdductChoice::Custom));
-                    for choice in choices {
-                        let text = label(&choice);
-                        ui.selectable_value(&mut self.adduct, choice, text);
-                    }
-                });
+            egui::ComboBox::from_id_salt("analysis_adduct").selected_text(label(&self.adduct)).show_ui(ui, |ui| {
+                let choices = std::iter::once(AdductChoice::Neutral)
+                    .chain((0..presets.len()).map(AdductChoice::Preset))
+                    .chain(std::iter::once(AdductChoice::Custom));
+                for choice in choices {
+                    let text = label(&choice);
+                    ui.selectable_value(&mut self.adduct, choice, text);
+                }
+            });
             if self.adduct != before {
                 self.charge = default_charge(&self.adduct, &presets, self.custom_charge);
             }
@@ -241,9 +235,11 @@ IUPAC name: {}", report, name_text(&name)));
 
             if self.adduct != AdductChoice::Neutral {
                 ui.label(tr_in(lang, Msg::Charge));
-                ui.add(egui::DragValue::new(&mut self.charge).range(-10..=10).custom_formatter(
-                    |z, _| if z > 0.0 { format!("+{z}") } else { format!("{z}") },
-                ));
+                ui.add(
+                    egui::DragValue::new(&mut self.charge)
+                        .range(-10..=10)
+                        .custom_formatter(|z, _| if z > 0.0 { format!("+{z}") } else { format!("{z}") }),
+                );
                 ui.end_row();
                 ui.label(tr_in(lang, Msg::Molecules));
                 ui.add(egui::DragValue::new(&mut self.multimer).range(1..=10).prefix("n = "));
@@ -306,11 +302,7 @@ fn show_values(
             Some(p) => {
                 ui.vertical(|ui| {
                     ui.add(RichLabel::new(p.rich()));
-                    ui.weak(format!(
-                        "{} ({})",
-                        tr_in(lang, Msg::ValuesForN1),
-                        a.formula.plain()
-                    ));
+                    ui.weak(format!("{} ({})", tr_in(lang, Msg::ValuesForN1), a.formula.plain()));
                 });
             }
             None => {
@@ -320,17 +312,17 @@ fn show_values(
         ui.end_row();
 
         // With `n`, the mass for any n under the n = 1 value.
-        let with_n = |ui: &mut egui::Ui, value: Option<f64>, of: fn(&MolecularFormula) -> Option<f64>| {
-            match polymer.and_then(|p| per_unit(p, of)) {
-                Some(general) => {
-                    ui.vertical(|ui| {
-                        ui.label(mass(value));
-                        ui.weak(general);
-                    });
-                }
-                None => {
+        let with_n = |ui: &mut egui::Ui, value: Option<f64>, of: fn(&MolecularFormula) -> Option<f64>| match polymer
+            .and_then(|p| per_unit(p, of))
+        {
+            Some(general) => {
+                ui.vertical(|ui| {
                     ui.label(mass(value));
-                }
+                    ui.weak(general);
+                });
+            }
+            None => {
+                ui.label(mass(value));
             }
         };
         ui.label(tr_in(lang, Msg::ExactMass));
@@ -379,17 +371,14 @@ fn show_values(
             NameResult::Ok(n) => {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(n);
-                    let copy = ui
-                        .small_button("📋")
-                        .on_hover_text(tr_in(lang, Msg::CopyName));
+                    let copy = ui.small_button("📋").on_hover_text(tr_in(lang, Msg::CopyName));
                     if copy.clicked() {
                         ui.ctx().copy_text(n.clone());
                         copied = true;
                     }
                 });
                 if !stereo_notes.is_empty() {
-                    ui.weak(tr_in(lang, Msg::StereoNotIncluded))
-                        .on_hover_text(stereo_notes.join("\n"));
+                    ui.weak(tr_in(lang, Msg::StereoNotIncluded)).on_hover_text(stereo_notes.join("\n"));
                 }
                 if !alternatives.is_empty() {
                     let count = alternatives.len().to_string();
@@ -401,9 +390,7 @@ fn show_values(
                                 ui.horizontal_wrapped(|ui| {
                                     ui.weak(format!("{}:", tr_in(lang, kind_msg(*kind))));
                                     ui.label(alternative);
-                                    let copy = ui
-                                        .small_button("📋")
-                                        .on_hover_text(tr_in(lang, Msg::CopyName));
+                                    let copy = ui.small_button("📋").on_hover_text(tr_in(lang, Msg::CopyName));
                                     if copy.clicked() {
                                         ui.ctx().copy_text(alternative.clone());
                                         copied = true;
@@ -442,11 +429,7 @@ fn adduct_label(a: &Adduct) -> String {
         z if z < 0 => "⁻",
         _ => "",
     };
-    if a.atoms.is_empty() {
-        format!("e{sign} (radical)")
-    } else {
-        format!("{}{sign}", a.name)
-    }
+    if a.atoms.is_empty() { format!("e{sign} (radical)") } else { format!("{}{sign}", a.name) }
 }
 
 /// The charge a newly picked adduct starts at: one unit of it — except the electron, which is
@@ -510,9 +493,7 @@ mod tests {
     #[test]
     fn selection_picks_whole_structures() {
         let (m, c1, o) = two_structures();
-        let formula = |sel: &[u32]| {
-            MolecularFormula::of(&analysis_target(&m, &sel.iter().copied().collect())).plain()
-        };
+        let formula = |sel: &[u32]| MolecularFormula::of(&analysis_target(&m, &sel.iter().copied().collect())).plain();
         assert_eq!(formula(&[]), "C3H8O");
         assert_eq!(formula(&[c1]), "C2H4", "one atom selects its whole molecule, H count intact");
         assert_eq!(formula(&[o]), "CH4O");

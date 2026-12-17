@@ -54,13 +54,7 @@ pub fn galley_baseline(galley: &egui::Galley) -> f32 {
 pub fn rich_baseline(rich: &RichGalley) -> f32 {
     rich.parts
         .iter()
-        .max_by(|a, b| {
-            a.galley
-                .rect
-                .height()
-                .partial_cmp(&b.galley.rect.height())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        })
+        .max_by(|a, b| a.galley.rect.height().partial_cmp(&b.galley.rect.height()).unwrap_or(std::cmp::Ordering::Equal))
         .map(|p| p.offset.y + galley_baseline(&p.galley))
         .unwrap_or(0.0)
 }
@@ -102,11 +96,7 @@ impl RunLayout {
 
     /// Flattened text of every run, in order — the readable oracle for tests.
     pub fn text(&self) -> String {
-        self.parts
-            .iter()
-            .flat_map(|(g, _)| g.parts.iter())
-            .map(|p| p.galley.job.text.clone())
-            .collect()
+        self.parts.iter().flat_map(|(g, _)| g.parts.iter()).map(|p| p.galley.job.text.clone()).collect()
     }
 }
 
@@ -126,11 +116,8 @@ pub fn layout_runs(
         if run.text.is_empty() {
             continue;
         }
-        let run_style = RichTextStyle {
-            size: style.size * run.scale,
-            color: style.color,
-            family: style.family.clone(),
-        };
+        let run_style =
+            RichTextStyle { size: style.size * run.scale, color: style.color, family: style.family.clone() };
         let galley = run.text.layout_with(&run_style, &mut layout);
         let baseline = rich_baseline(&galley);
         laid.push((galley, baseline));
@@ -185,9 +172,7 @@ pub fn value_runs(value: RichText, unit: &str, unit_scale: f32) -> Vec<Run> {
 /// One run per character, so [`layout_runs`]'s tracking can space them out — the
 /// *R e a c t a n t s* treatment. The text itself stays intact (no injected spaces).
 pub fn tracked_runs(text: &str, style: SpanStyle) -> Vec<Run> {
-    text.chars()
-        .map(|c| Run::new(RichText::new().span(c.to_string(), style)))
-        .collect()
+    text.chars().map(|c| Run::new(RichText::new().span(c.to_string(), style))).collect()
 }
 
 #[cfg(test)]
@@ -196,10 +181,7 @@ mod tests {
     use egui::Color32;
 
     fn fonts() -> egui::epaint::text::Fonts {
-        egui::epaint::text::Fonts::new(
-            egui::epaint::text::TextOptions::default(),
-            egui::FontDefinitions::default(),
-        )
+        egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), egui::FontDefinitions::default())
     }
 
     fn lay(runs: &[Run], size: f32, tracking: f32) -> RunLayout {
@@ -223,10 +205,7 @@ mod tests {
         // Same baseline, in absolute layout coordinates.
         let n_base = n_off.y + rich_baseline(number);
         let u_base = u_off.y + rich_baseline(unit);
-        assert!(
-            (n_base - u_base).abs() < 0.01,
-            "baselines differ: {n_base} vs {u_base}"
-        );
+        assert!((n_base - u_base).abs() < 0.01, "baselines differ: {n_base} vs {u_base}");
 
         // The unit really is smaller, and starts lower down than the number.
         assert!(unit.size.y < number.size.y, "unit must use a smaller face");

@@ -69,17 +69,6 @@ fn add_phen(mol: &mut Molecule, metal: u32, origin: [f32; 2], theta: f32) {
     }
 }
 
-/// [Fe(phen)₃]²⁺ roughly drawn: the three ligands around the iron, crowding each other.
-fn fe_phen3() -> Molecule {
-    let mut mol = Molecule::default();
-    let fe = mol.add_atom("Fe".to_owned(), [0.0, 0.0], 2);
-    for k in 0..3 {
-        let theta = (90.0 + 120.0 * k as f32).to_radians();
-        add_phen(&mut mol, fe, [1.5 * theta.cos(), 1.5 * theta.sin()], theta);
-    }
-    mol
-}
-
 fn is_dative(mol: &Molecule, bond: usize) -> bool {
     mol.bonds[bond].stereo == BondStereo::Dative
 }
@@ -95,17 +84,10 @@ fn length(mol: &Molecule, bond: usize) -> f32 {
 fn crossings(mol: &Molecule) -> usize {
     let seg = |i: usize| {
         let b = &mol.bonds[i];
-        (
-            mol.atom_by_id(b.begin).unwrap().pos,
-            mol.atom_by_id(b.end).unwrap().pos,
-            b.begin,
-            b.end,
-        )
+        (mol.atom_by_id(b.begin).unwrap().pos, mol.atom_by_id(b.end).unwrap().pos, b.begin, b.end)
     };
     let cross = |p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], p4: [f32; 2]| {
-        let d = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
-            (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
-        };
+        let d = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         let (d1, d2) = (d(p3, p4, p1), d(p3, p4, p2));
         let (d3, d4) = (d(p1, p2, p3), d(p1, p2, p4));
         d1 * d2 < 0.0 && d3 * d4 < 0.0
@@ -128,18 +110,12 @@ fn crossings(mol: &Molecule) -> usize {
 
 /// The largest departure (in the editor's bond length, 1.5) of an ordinary bond from 1.5.
 fn worst_ordinary_bond(mol: &Molecule) -> f32 {
-    (0..mol.bonds.len())
-        .filter(|&i| !is_dative(mol, i))
-        .map(|i| (length(mol, i) - 1.5).abs())
-        .fold(0.0, f32::max)
+    (0..mol.bonds.len()).filter(|&i| !is_dative(mol, i)).map(|i| (length(mol, i) - 1.5).abs()).fold(0.0, f32::max)
 }
 
 /// The dative bonds' lengths, shortest first.
 fn dative_lengths(mol: &Molecule) -> Vec<f32> {
-    let mut v: Vec<f32> = (0..mol.bonds.len())
-        .filter(|&i| is_dative(mol, i))
-        .map(|i| length(mol, i))
-        .collect();
+    let mut v: Vec<f32> = (0..mol.bonds.len()).filter(|&i| is_dative(mol, i)).map(|i| length(mol, i)).collect();
     v.sort_by(f32::total_cmp);
     v
 }

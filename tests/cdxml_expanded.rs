@@ -21,12 +21,8 @@ fn methyls_with(labels: &[&str]) -> ChemStructEditor {
 }
 
 fn labels(mol: &Molecule) -> Vec<String> {
-    let mut v: Vec<String> = mol
-        .atoms
-        .iter()
-        .filter(|a| element_of_label(&a.element).is_none())
-        .map(|a| a.element.clone())
-        .collect();
+    let mut v: Vec<String> =
+        mol.atoms.iter().filter(|a| element_of_label(&a.element).is_none()).map(|a| a.element.clone()).collect();
     v.sort();
     v
 }
@@ -39,9 +35,7 @@ fn heavy_atoms(mol: &Molecule) -> usize {
 #[test]
 fn the_plain_writer_keeps_labels() {
     let e = methyls_with(&["Ph", "OMe"]);
-    let back = read_cdxml(&molecule_to_cdxml(&e.molecule))
-        .unwrap()
-        .molecule;
+    let back = read_cdxml(&molecule_to_cdxml(&e.molecule)).unwrap().molecule;
     assert_eq!(labels(&back), ["OMe", "Ph"]);
 }
 
@@ -50,11 +44,7 @@ fn the_plain_writer_keeps_labels() {
 fn the_expanded_writer_writes_the_atoms_of_every_label() {
     let e = methyls_with(&["Ph", "OMe", "CF3", "MeOPh"]);
     let back = read_cdxml(&e.to_cdxml_expanded()).unwrap().molecule;
-    assert!(
-        labels(&back).is_empty(),
-        "left as labels: {:?}",
-        labels(&back)
-    );
+    assert!(labels(&back).is_empty(), "left as labels: {:?}", labels(&back));
     // CH3–Ph 7, CH3–OMe 3, CH3–CF3 5, CH3–CH2–O–Ph 9.
     assert_eq!(heavy_atoms(&back), 7 + 3 + 5 + 9);
     // The editor's own drawing keeps its labels.

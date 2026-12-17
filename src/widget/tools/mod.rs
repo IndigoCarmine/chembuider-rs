@@ -332,9 +332,7 @@ pub(crate) fn dispatch(
 fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior) -> (bool, bool) {
     let mut changed = false;
     let response = cx.response;
-    let at = response
-        .interact_pointer_pos()
-        .or_else(|| cx.ui.input(|i| i.pointer.latest_pos()));
+    let at = response.interact_pointer_pos().or_else(|| cx.ui.input(|i| i.pointer.latest_pos()));
     let drag = PrimaryDrag::of(response, cx.ui);
 
     // The selection's rotation handle and flip button, whatever the tool.
@@ -526,12 +524,10 @@ fn canvas_focus(cx: &Cx) {
             m.request_focus(id);
         }
         if m.has_focus(id) {
-            m.set_focus_lock_filter(id, egui::EventFilter {
-                tab: true,
-                horizontal_arrows: true,
-                vertical_arrows: true,
-                escape: true,
-            });
+            m.set_focus_lock_filter(
+                id,
+                egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true },
+            );
         }
     });
 }

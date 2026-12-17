@@ -26,7 +26,7 @@
 //!
 //! [`set_shadow`]: crate::widget::ChemStructEditor::set_shadow
 
-use super::cdx::{self, WrittenIds, PROP_BOUNDING_BOX, SCALE};
+use super::cdx::{self, PROP_BOUNDING_BOX, SCALE, WrittenIds};
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
 use super::{Molecule, Shadow};
@@ -82,7 +82,9 @@ pub(crate) fn tag_named<'a>(obj: &'a CdxObject, name: &str) -> Option<&'a CdxObj
 /// Whether `obj` is an object tag named `name`.
 pub(crate) fn is_tag_named(obj: &CdxObject, name: &str) -> bool {
     obj.tag == OBJ_OBJECT_TAG
-        && obj.prop(PROP_NAME).is_some_and(|v| v == name.as_bytes() || v.strip_prefix(&[0, 0][..]) == Some(name.as_bytes()))
+        && obj
+            .prop(PROP_NAME)
+            .is_some_and(|v| v == name.as_bytes() || v.strip_prefix(&[0, 0][..]) == Some(name.as_bytes()))
 }
 
 /// The text an object tag holds, if it holds one.
@@ -254,7 +256,7 @@ pub(crate) fn link_ring_fills(mol: &mut Molecule, fills: Vec<ReadFill>) {
 mod tests {
     use super::*;
     use crate::molecule::cdx::{molecule_to_cdx_document, read_cdx};
-    use crate::molecule::{cdx_codec, BondOrder, RingFill};
+    use crate::molecule::{BondOrder, RingFill, cdx_codec};
 
     /// A triangle of carbons, filled.
     fn triangle() -> Molecule {

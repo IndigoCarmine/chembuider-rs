@@ -9,9 +9,7 @@ pub(crate) const MAX_NUMERAL: usize = 9999;
 /// combination 1 is "hen" (but 11 is "undeca") and 2 is "do" (but 200 "dicta", 2000 "dilia"),
 /// and the "i" of "icosa" is elided after a vowel ("docosa", "tricosa").
 fn numerical_term(n: usize) -> Option<String> {
-    const UNITS: [&str; 10] = [
-        "", "hen", "do", "tri", "tetra", "penta", "hexa", "hepta", "octa", "nona",
-    ];
+    const UNITS: [&str; 10] = ["", "hen", "do", "tri", "tetra", "penta", "hexa", "hepta", "octa", "nona"];
     const TENS: [&str; 10] = [
         "",
         "deca",
@@ -24,14 +22,10 @@ fn numerical_term(n: usize) -> Option<String> {
         "octaconta",
         "nonaconta",
     ];
-    const HUNDREDS: [&str; 10] = [
-        "", "hecta", "dicta", "tricta", "tetracta", "pentacta", "hexacta", "heptacta", "octacta",
-        "nonacta",
-    ];
-    const THOUSANDS: [&str; 10] = [
-        "", "kilia", "dilia", "trilia", "tetralia", "pentalia", "hexalia", "heptalia", "octalia",
-        "nonalia",
-    ];
+    const HUNDREDS: [&str; 10] =
+        ["", "hecta", "dicta", "tricta", "tetracta", "pentacta", "hexacta", "heptacta", "octacta", "nonacta"];
+    const THOUSANDS: [&str; 10] =
+        ["", "kilia", "dilia", "trilia", "tetralia", "pentalia", "hexalia", "heptalia", "octalia", "nonalia"];
     if !(5..=MAX_NUMERAL).contains(&n) {
         return None;
     }

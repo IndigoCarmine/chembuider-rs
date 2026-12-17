@@ -31,14 +31,8 @@ fn count_order(mol: &Molecule, order: BondOrder) -> usize {
 fn only_single_atom_keys_can_start_a_structure() {
     for key in ["c", "o", "n", "s", "f", "b"] {
         let editor = type_keys(key);
-        assert!(
-            !editor.molecule.atoms.is_empty(),
-            "{key:?} should seed a structure on an empty canvas",
-        );
-        assert!(
-            editor.hotspot_atom.is_some(),
-            "{key:?} must leave a hotspot, or nothing can be built from it",
-        );
+        assert!(!editor.molecule.atoms.is_empty(), "{key:?} should seed a structure on an empty canvas",);
+        assert!(editor.hotspot_atom.is_some(), "{key:?} must leave a hotspot, or nothing can be built from it",);
     }
 
     for key in ["a", "1", "6"] {
@@ -61,14 +55,9 @@ fn only_single_atom_keys_can_start_a_structure() {
 /// atoms already had double bonds, which produced impossible ring-fusion carbons.
 fn assert_no_overvalent_atom(mol: &Molecule, what: &str) {
     for a in &mol.atoms {
-        let doubles = mol.bonds.iter()
-            .filter(|b| (b.begin == a.id || b.end == a.id) && b.order == BondOrder::Double)
-            .count();
-        assert!(
-            doubles <= 1,
-            "{what}: atom {} ({}) carries {doubles} double bonds",
-            a.id, a.element,
-        );
+        let doubles =
+            mol.bonds.iter().filter(|b| (b.begin == a.id || b.end == a.id) && b.order == BondOrder::Double).count();
+        assert!(doubles <= 1, "{what}: atom {} ({}) carries {doubles} double bonds", a.id, a.element,);
     }
 }
 
@@ -117,16 +106,10 @@ fn space_clears_the_bond_target() {
 #[test]
 fn bond_order_is_reachable_by_keyboard() {
     let editor = type_keys("c 1 Shift+ArrowLeft 2");
-    assert_eq!(
-        count_order(&editor.molecule, BondOrder::Double), 1,
-        "`2` on a targeted bond should make it double",
-    );
+    assert_eq!(count_order(&editor.molecule, BondOrder::Double), 1, "`2` on a targeted bond should make it double",);
 
     let editor = type_keys("c 1 Shift+ArrowLeft 3");
-    assert_eq!(
-        count_order(&editor.molecule, BondOrder::Triple), 1,
-        "`3` on a targeted bond should make it triple",
-    );
+    assert_eq!(count_order(&editor.molecule, BondOrder::Triple), 1, "`3` on a targeted bond should make it triple",);
 }
 
 /// Ring fusion. 20 of the goal set are polycyclic (naphthalene, indole, caffeine, purine,
@@ -138,10 +121,7 @@ fn ring_fusion_is_reachable_by_keyboard() {
     assert_eq!(one_ring.molecule.atoms.len(), 6, "`c a` should build benzene");
 
     let fused = type_keys("c a Shift+ArrowRight a");
-    assert_eq!(
-        fused.molecule.atoms.len(), 10,
-        "fusing benzene onto a benzene bond should give naphthalene's 10 atoms",
-    );
+    assert_eq!(fused.molecule.atoms.len(), 10, "fusing benzene onto a benzene bond should give naphthalene's 10 atoms",);
     assert_no_overvalent_atom(&fused.molecule, "benzene fused onto benzene");
     assert!(
         is_isomorphic(&fused.molecule, &load_fixture("naphthalene")),
@@ -178,10 +158,7 @@ fn ring_keys_use_the_standard_bond_length() {
         assert_eq!(e.molecule.atoms.len(), n, "`c {key}` should build a {n}-membered ring");
         assert_eq!(e.molecule.bonds.len(), n, "`c {key}` should close the ring");
         for len in bond_lengths(&e.molecule) {
-            assert!(
-                (len - L).abs() < 0.01,
-                "`c {key}`: ring edge is {len:.3}, expected the standard bond length {L}",
-            );
+            assert!((len - L).abs() < 0.01, "`c {key}`: ring edge is {len:.3}, expected the standard bond length {L}",);
         }
     }
 }
@@ -196,10 +173,7 @@ fn ring_key_and_benzene_fragment_build_the_same_hexagon() {
     let benz = bond_lengths(&type_keys("c a").molecule);
     let mean = |v: &[f32]| v.iter().sum::<f32>() / v.len() as f32;
     let (r, b) = (mean(&ring), mean(&benz));
-    assert!(
-        (r - b).abs() < 0.01,
-        "`6` builds edges of {r:.3} but `a` builds {b:.3} — the same ring at two scales",
-    );
+    assert!((r - b).abs() < 0.01, "`6` builds edges of {r:.3} but `a` builds {b:.3} — the same ring at two scales",);
 }
 
 /// Fusing a *saturated* ring must leave the fragment's own orders alone — the Kekulé repair
@@ -208,7 +182,8 @@ fn ring_key_and_benzene_fragment_build_the_same_hexagon() {
 fn fusing_a_saturated_ring_adds_no_double_bonds() {
     let fused = type_keys("c 6 Shift+ArrowRight 6");
     assert_eq!(
-        count_order(&fused.molecule, BondOrder::Double), 0,
+        count_order(&fused.molecule, BondOrder::Double),
+        0,
         "fusing cyclohexane onto cyclohexane must stay fully saturated",
     );
 }
@@ -229,10 +204,7 @@ fn heteroatom_keys_join_the_structure() {
     let e = type_keys("c 1 O");
     assert_eq!(e.molecule.atoms.len(), 2, "`O` should retarget the hotspot, not add an atom");
     assert_eq!(e.molecule.bonds.len(), 1, "the oxygen must stay bonded to the carbon");
-    assert!(
-        e.molecule.atoms.iter().any(|a| a.element == "O"),
-        "the hotspot atom should have become oxygen",
-    );
+    assert!(e.molecule.atoms.iter().any(|a| a.element == "O"), "the hotspot atom should have become oxygen",);
 
     // Clearing the hotspot restores deliberate placement of a separate atom.
     let loose = type_keys("c 1 Space ArrowRight ArrowRight ArrowRight O");
@@ -262,25 +234,23 @@ fn elements(mol: &Molecule) -> std::collections::BTreeMap<&str, usize> {
 fn a_carbon_rooted_fragment_keeps_the_heteroatom_it_grows_from() {
     for (keys, elem) in [("N a", "N"), ("O a", "O"), ("s a", "S")] {
         let e = type_keys(keys);
+        assert_eq!(e.molecule.atoms.len(), 6, "`{keys}` should build one six-ring, got {:?}", elements(&e.molecule),);
         assert_eq!(
-            e.molecule.atoms.len(), 6,
-            "`{keys}` should build one six-ring, got {:?}", elements(&e.molecule),
+            elements(&e.molecule).get(elem),
+            Some(&1),
+            "`{keys}` must keep its {elem}, got {:?}",
+            elements(&e.molecule),
         );
         assert_eq!(
-            elements(&e.molecule).get(elem), Some(&1),
-            "`{keys}` must keep its {elem}, got {:?}", elements(&e.molecule),
-        );
-        assert_eq!(
-            elements(&e.molecule).get("C"), Some(&5),
-            "`{keys}`: the other five ring atoms are carbon, got {:?}", elements(&e.molecule),
+            elements(&e.molecule).get("C"),
+            Some(&5),
+            "`{keys}`: the other five ring atoms are carbon, got {:?}",
+            elements(&e.molecule),
         );
     }
 
     // The headline case, against the real structure.
-    assert!(
-        is_isomorphic(&type_keys("N a").molecule, &load_fixture("pyridine")),
-        "`N a` should be pyridine",
-    );
+    assert!(is_isomorphic(&type_keys("N a").molecule, &load_fixture("pyridine")), "`N a` should be pyridine",);
 
     // Ring keys go through the same path, so they behave the same way.
     let e = type_keys("N 6");
@@ -316,16 +286,20 @@ fn a_heteroatom_rooted_fragment_still_retargets_the_atom() {
     let e = type_keys("c 1 o");
     assert_eq!(e.molecule.atoms.len(), 3, "`o` inserts O–H onto the hotspot carbon");
     assert_eq!(
-        elements(&e.molecule).get("C"), Some(&1),
-        "the hotspot carbon must have *become* the O, got {:?}", elements(&e.molecule),
+        elements(&e.molecule).get("C"),
+        Some(&1),
+        "the hotspot carbon must have *become* the O, got {:?}",
+        elements(&e.molecule),
     );
     assert_eq!(elements(&e.molecule).get("O"), Some(&1));
 
     // Retargeting one heteroatom to another is still allowed.
     let e = type_keys("O 1 1 n");
     assert_eq!(
-        elements(&e.molecule).get("N"), Some(&1),
-        "`n` on a carbon must give the N of an NH2, got {:?}", elements(&e.molecule),
+        elements(&e.molecule).get("N"),
+        Some(&1),
+        "`n` on a carbon must give the N of an NH2, got {:?}",
+        elements(&e.molecule),
     );
 }
 
@@ -335,8 +309,10 @@ fn a_heteroatom_rooted_fragment_still_retargets_the_atom() {
 fn hydrogen_is_not_preserved_by_a_skeleton_fragment() {
     let e = type_keys("c 1 h a");
     assert_eq!(
-        elements(&e.molecule).get("H"), None,
-        "the H should have become the ring's carbon, got {:?}", elements(&e.molecule),
+        elements(&e.molecule).get("H"),
+        None,
+        "the H should have become the ring's carbon, got {:?}",
+        elements(&e.molecule),
     );
 }
 
@@ -347,8 +323,10 @@ fn fusing_onto_a_bond_keeps_both_shared_atoms() {
     let e = type_keys("N 1 Shift+ArrowLeft a");
     assert_eq!(e.molecule.atoms.len(), 6, "benzene fused onto the N–C bond is a six-ring");
     assert_eq!(
-        elements(&e.molecule).get("N"), Some(&1),
-        "the fused ring must keep the nitrogen, got {:?}", elements(&e.molecule),
+        elements(&e.molecule).get("N"),
+        Some(&1),
+        "the fused ring must keep the nitrogen, got {:?}",
+        elements(&e.molecule),
     );
 }
 
@@ -366,17 +344,11 @@ fn a_disconnected_component_can_be_placed_apart() {
     // Seed an oxygen, drop the hotspot, walk the insertion cursor away, seed a nitrogen.
     let editor = type_keys("o Space ArrowRight ArrowRight ArrowRight n");
     assert_eq!(editor.molecule.atoms.len(), 2, "both atoms should exist");
-    assert!(
-        editor.molecule.bonds.is_empty(),
-        "the two atoms must stay unbonded — they are separate components",
-    );
+    assert!(editor.molecule.bonds.is_empty(), "the two atoms must stay unbonded — they are separate components",);
 
     let (a, b) = (&editor.molecule.atoms[0], &editor.molecule.atoms[1]);
     let dist = ((a.pos[0] - b.pos[0]).powi(2) + (a.pos[1] - b.pos[1]).powi(2)).sqrt();
-    assert!(
-        dist > crate::molecule::Molecule::SNAP_RADIUS,
-        "components placed {dist} apart would snap together",
-    );
+    assert!(dist > crate::molecule::Molecule::SNAP_RADIUS, "components placed {dist} apart would snap together",);
 }
 
 /// Deletion must work with no pointer, falling back to the keyboard target.
@@ -446,12 +418,9 @@ fn label_editing_accepts_a_two_letter_element() {
 /// formula: `CH2OH` is kept as `CH_2OH`. Digits already in markup are left as typed.
 #[test]
 fn digits_typed_into_a_label_are_subscripts() {
-    for (typed, kept) in [
-        ("CH2OH", "CH_2OH"),
-        ("C12H25", "C_{12}H_{25}"),
-        ("SO_4^{2-}", "SO_4^{2-}"),
-        ("NH4+", "NH_4^+"),
-    ] {
+    for (typed, kept) in
+        [("CH2OH", "CH_2OH"), ("C12H25", "C_{12}H_{25}"), ("SO_4^{2-}", "SO_4^{2-}"), ("NH4+", "NH_4^+")]
+    {
         let e = type_keys(&format!("c 1 ` text:{typed} Enter"));
         assert!(
             e.molecule.atoms.iter().any(|a| a.element == kept),
@@ -492,10 +461,7 @@ fn tool_switching_is_reachable_by_keyboard() {
 fn selection_is_reachable_by_keyboard() {
     // Ctrl+1 switches to the Select tool, where `g` adds the hotspot to the selection.
     let editor = type_keys("c 1 Ctrl+1 g");
-    assert!(
-        !editor.selected_atoms.is_empty(),
-        "`g` must add the hotspot atom to the selection with no pointer",
-    );
+    assert!(!editor.selected_atoms.is_empty(), "`g` must add the hotspot atom to the selection with no pointer",);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -531,9 +497,7 @@ fn assert_no_invisible_atom_inflates_a_valence(mol: &Molecule, what: &str) {
 #[test]
 fn a_hydrogen_placed_on_purpose_is_drawn() {
     let e = type_keys("c 1 h");
-    let h = e.molecule.atoms.iter()
-        .find(|a| a.element == "H")
-        .expect("`h` should put a hydrogen on the canvas");
+    let h = e.molecule.atoms.iter().find(|a| a.element == "H").expect("`h` should put a hydrogen on the canvas");
     assert!(
         !draw::is_folded_h(&e.molecule, h.id),
         "a hydrogen the user placed is an atom like any other and must be drawn",
@@ -550,7 +514,8 @@ fn assert_no_valence_warning(mol: &Molecule, what: &str) {
         assert!(
             !draw::is_valence_invalid(mol, a.id),
             "{what}: atom {} ({}) wears the over-valence ring",
-            a.id, a.element,
+            a.id,
+            a.element,
         );
     }
 }
@@ -566,15 +531,10 @@ fn assert_no_valence_warning(mol: &Molecule, what: &str) {
 /// twelve carbons, two nitrogens, no hydrogen atoms at all and no warning.
 #[test]
 fn azobenzene_from_the_n_key_needs_no_hand_cleanup() {
-    let e = type_keys(
-        "c a ArrowLeft 1 n ArrowDown 1 n ArrowRight Shift+ArrowRight 2 ArrowRight ArrowDown 1 a",
-    );
+    let e = type_keys("c a ArrowLeft 1 n ArrowDown 1 n ArrowRight Shift+ArrowRight 2 ArrowRight ArrowDown 1 a");
 
     // The skeleton really is Ph–N=N–Ph: two nitrogens, joined to each other by a double bond.
-    let ns: Vec<u32> = e.molecule.atoms.iter()
-        .filter(|a| a.element == "N")
-        .map(|a| a.id)
-        .collect();
+    let ns: Vec<u32> = e.molecule.atoms.iter().filter(|a| a.element == "N").map(|a| a.id).collect();
     assert_eq!(ns.len(), 2, "azobenzene has two nitrogens");
     assert_eq!(
         e.molecule.bond_between(ns[0], ns[1]).map(|b| b.order.clone()),
@@ -621,20 +581,20 @@ fn a_ring_grown_on_a_group_nitrogen_is_pyridine() {
 /// [`a_fragment_never_lands_an_atom_on_an_existing_one`].
 #[test]
 fn an_untouched_group_keeps_every_hydrogen_it_brought() {
-    for (key, heavy, hydrogens) in
-        [("n", "N", 1), ("o", "O", 1), ("s", "S", 1), ("p", "P", 2), ("S", "Si", 3)]
-    {
+    for (key, heavy, hydrogens) in [("n", "N", 1), ("o", "O", 1), ("s", "S", 1), ("p", "P", 2), ("S", "Si", 3)] {
         let e = type_keys(&format!("c 1 {key}"));
         let got = elements(&e.molecule);
         assert_eq!(
-            got.get("H"), Some(&hydrogens),
+            got.get("H"),
+            Some(&hydrogens),
             "`c 1 {key}` should keep all {hydrogens} of its hydrogens, got {got:?}",
         );
         assert_eq!(got.get(heavy), Some(&1), "`c 1 {key}` should place one {heavy}, got {got:?}");
         for h in e.molecule.atoms.iter().filter(|a| a.element == "H") {
             assert!(
                 draw::is_folded_h(&e.molecule, h.id),
-                "`c 1 {key}`: hydrogen {} belongs inside the label, not on the canvas", h.id,
+                "`c 1 {key}`: hydrogen {} belongs inside the label, not on the canvas",
+                h.id,
             );
         }
         assert_no_valence_warning(&e.molecule, &format!("`c 1 {key}`"));
@@ -691,11 +651,7 @@ fn a_fragment_never_lands_an_atom_on_an_existing_one() {
         }
     }
 
-    assert!(
-        failures.is_empty(),
-        "fragments lost atoms to the insertion snap:\n{}",
-        failures.join("\n"),
-    );
+    assert!(failures.is_empty(), "fragments lost atoms to the insertion snap:\n{}", failures.join("\n"),);
 }
 
 /// The same rule seen from the keyboard, on the group that actually shipped broken.
@@ -716,7 +672,10 @@ fn sih3_arrives_with_three_hydrogens() {
             assert!(
                 d >= snap,
                 "atoms {} ({}) and {} ({}) are {d:.4} apart — closer than the snap radius {snap}",
-                a.id, a.element, b.id, b.element,
+                a.id,
+                a.element,
+                b.id,
+                b.element,
             );
         }
     }
@@ -731,17 +690,12 @@ fn sih3_arrives_with_three_hydrogens() {
 #[test]
 fn a_hydrogen_placed_on_purpose_survives_any_amount_of_bonding() {
     let e = type_keys("c 1 h ArrowLeft N a");
-    let h = e.molecule.atoms.iter()
-        .find(|a| a.element == "H")
-        .expect("a hand-placed hydrogen is never consumed");
+    let h = e.molecule.atoms.iter().find(|a| a.element == "H").expect("a hand-placed hydrogen is never consumed");
     assert!(!h.group_h, "`h` places an ordinary atom, not a group's decoration");
     assert!(!draw::is_folded_h(&e.molecule, h.id), "and it is drawn on the canvas");
 
     let n = e.molecule.atoms.iter().find(|a| a.element == "N").expect("the N survives the ring");
-    assert_eq!(
-        e.molecule.bond_order_sum(n.id), 4,
-        "N–H plus the ring's single and double bond is four bond-orders",
-    );
+    assert_eq!(e.molecule.bond_order_sum(n.id), 4, "N–H plus the ring's single and double bond is four bond-orders",);
     assert!(
         draw::is_valence_invalid(&e.molecule, n.id),
         "an explicit hydrogen that over-bonds its neighbour must still say so",
@@ -789,130 +743,249 @@ struct Golden {
 /// record of what the editor accepted, not as pretty prose. Regenerate with
 /// `cargo test --lib solve_all_fixtures -- --ignored --nocapture`.
 const GOLDENS: &[Golden] = &[
-    Golden { fixture: "benzene",      keys: "c a" },
-    Golden { fixture: "cyclohexane",  keys: "c 6" },
+    Golden { fixture: "benzene", keys: "c a" },
+    Golden { fixture: "cyclohexane", keys: "c 6" },
     Golden { fixture: "cyclopropane", keys: "c v" },
-    Golden { fixture: "naphthalene",  keys: "c a Shift+ArrowRight a" },
-    Golden { fixture: "ethanol",      keys: "c 1 1 O" },
-
-    Golden { fixture: "acetaldehyde",         keys: "c 1 2" },
-    Golden { fixture: "acetamide",            keys: "N 1 1 ArrowLeft 2" },
-    Golden { fixture: "acetanilide",          keys: "N 1 a ArrowRight ArrowUp 1 1 ArrowRight 2" },
-    Golden { fixture: "acetate",              keys: "O 1 1 ArrowLeft 2 ArrowRight ArrowUp -" },
-    Golden { fixture: "acetic_acid",          keys: "O 1 1 ArrowLeft 2" },
-    Golden { fixture: "acetone",              keys: "c 1 1 ArrowLeft 2" },
-    Golden { fixture: "acetonitrile",         keys: "N 1 1 ArrowLeft ArrowLeft Shift+ArrowDown 3 ArrowDown" },
-    Golden { fixture: "acetylene_diol",       keys: "O 1 1 1 O ArrowLeft ArrowLeft Shift+ArrowRight 3 ArrowRight" },
-    Golden { fixture: "alanine",              keys: "N 1 1 ArrowLeft 1 1 O ArrowRight 2" },
-    Golden { fixture: "ammonium_acetate",     keys: "N + Space ArrowRight ArrowRight ArrowRight O 1 1 ArrowLeft 2 ArrowRight ArrowUp -" },
-    Golden { fixture: "aniline",              keys: "N 1 a" },
-    Golden { fixture: "anisole",              keys: "O 1 ArrowLeft 1 a" },
-    Golden { fixture: "anthracene",           keys: "c a ArrowRight ArrowRight ArrowDown Shift+ArrowRight a ArrowRight ArrowRight ArrowRight Shift+ArrowDown a ArrowDown" },
-    Golden { fixture: "aspirin",              keys: "c a ArrowLeft 1 1 1 ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowRight 1 1 O ArrowRight 2 ArrowLeft ArrowRight ArrowUp ArrowLeft O" },
-    Golden { fixture: "benzaldehyde",         keys: "c a ArrowLeft 1 2" },
-    Golden { fixture: "benzenesulfonamide",   keys: "N 1 1 a ArrowLeft ArrowLeft 2 ArrowRight 2 ArrowLeft s" },
-    Golden { fixture: "benzimidazole",        keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp N ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "benzofuran",           keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "benzoic_acid",         keys: "O 1 1 a ArrowLeft ArrowLeft 2" },
-    Golden { fixture: "benzonitrile",         keys: "N 1 1 a ArrowLeft ArrowLeft ArrowLeft Shift+ArrowDown 3 ArrowDown" },
-    Golden { fixture: "benzothiophene",       keys: "c a ArrowRight ArrowRight ArrowDown 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "bicarbonate",          keys: "O 1 2 ArrowLeft 1 O -" },
-    Golden { fixture: "biphenyl",             keys: "c a ArrowRight ArrowRight 1 a" },
-    Golden { fixture: "caffeine",             keys: "N 6 5 ArrowUp 1 ArrowLeft N ArrowDown ArrowRight 2 ArrowLeft ArrowDown 1 ArrowLeft N ArrowLeft 2 ArrowRight ArrowUp 1 ArrowRight ArrowUp ArrowLeft N ArrowRight Shift+ArrowDown 2 ArrowDown ArrowDown ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "carbamate",            keys: "N 1 1 1 ArrowLeft O ArrowLeft 2" },
-    Golden { fixture: "carbazole",            keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight a ArrowRight" },
+    Golden { fixture: "naphthalene", keys: "c a Shift+ArrowRight a" },
+    Golden { fixture: "ethanol", keys: "c 1 1 O" },
+    Golden { fixture: "acetaldehyde", keys: "c 1 2" },
+    Golden { fixture: "acetamide", keys: "N 1 1 ArrowLeft 2" },
+    Golden { fixture: "acetanilide", keys: "N 1 a ArrowUp ArrowLeft 1 1 ArrowRight 2" },
+    Golden { fixture: "acetate", keys: "O 1 1 ArrowLeft 2 ArrowRight ArrowUp -" },
+    Golden { fixture: "acetic_acid", keys: "O 1 1 ArrowLeft 2" },
+    Golden { fixture: "acetone", keys: "c 1 1 ArrowLeft 2" },
+    Golden { fixture: "acetonitrile", keys: "N 1 1 ArrowLeft ArrowLeft Shift+ArrowDown 3 ArrowDown" },
+    Golden { fixture: "acetylene_diol", keys: "O 1 1 1 O ArrowLeft ArrowLeft Shift+ArrowRight 3 ArrowRight" },
+    Golden { fixture: "alanine", keys: "N 1 1 ArrowLeft 1 1 O ArrowRight 2" },
+    Golden {
+        fixture: "ammonium_acetate",
+        keys: "N + Space ArrowRight ArrowRight ArrowRight O 1 1 ArrowLeft 2 ArrowRight ArrowUp -",
+    },
+    Golden { fixture: "aniline", keys: "N 1 a" },
+    Golden { fixture: "anisole", keys: "O 1 ArrowLeft 1 a" },
+    Golden {
+        fixture: "anthracene",
+        keys: "c a ArrowRight ArrowRight ArrowDown Shift+ArrowRight a ArrowRight ArrowRight ArrowRight Shift+ArrowDown a ArrowDown",
+    },
+    Golden {
+        fixture: "aspirin",
+        keys: "O 1 a ArrowUp ArrowLeft 1 1 ArrowRight ArrowDown ArrowRight ArrowRight 1 1 O ArrowRight 2 ArrowLeft ArrowDown ArrowLeft ArrowLeft ArrowUp 2",
+    },
+    Golden { fixture: "benzaldehyde", keys: "c a ArrowLeft 1 2" },
+    Golden { fixture: "benzenesulfonamide", keys: "N 1 1 a ArrowLeft ArrowLeft 2 ArrowRight 2 ArrowLeft s" },
+    Golden {
+        fixture: "benzimidazole",
+        keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp N ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "benzofuran",
+        keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "benzoic_acid", keys: "O 1 1 a ArrowLeft ArrowLeft 2" },
+    Golden { fixture: "benzonitrile", keys: "N 1 1 a ArrowLeft ArrowLeft ArrowLeft Shift+ArrowDown 3 ArrowDown" },
+    Golden {
+        fixture: "benzothiophene",
+        keys: "c a ArrowRight ArrowRight ArrowDown 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "bicarbonate", keys: "O 1 2 ArrowLeft 1 O -" },
+    Golden { fixture: "biphenyl", keys: "c a ArrowRight ArrowRight 1 a" },
+    Golden {
+        fixture: "caffeine",
+        keys: "N 5 ArrowRight 1 ArrowLeft ArrowDown 6 N 1 ArrowRight ArrowRight 2 ArrowRight ArrowRight 1 ArrowLeft N ArrowUp 2 ArrowLeft ArrowLeft ArrowUp N ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "carbamate", keys: "N 1 1 1 ArrowLeft O ArrowLeft 2" },
+    Golden {
+        fixture: "carbazole",
+        keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight a ArrowRight",
+    },
     Golden { fixture: "carbon_tetrachloride", keys: "l 1 1 l ArrowLeft 1 l ArrowRight 1 l" },
-    Golden { fixture: "carbonate",            keys: "O 1 2 ArrowLeft 2 - ArrowRight ArrowUp - ArrowRight ArrowLeft Shift+ArrowRight 1 ArrowRight" },
-    Golden { fixture: "catechol",             keys: "O 1 a ArrowRight ArrowRight 1 O" },
-    Golden { fixture: "cf3_chlorobenzene",    keys: "f 1 1 a ArrowLeft ArrowLeft 1 f ArrowRight 1 f ArrowLeft ArrowRight ArrowRight ArrowRight ArrowRight 1 l" },
-    Golden { fixture: "chloroform",           keys: "l 1 1 l ArrowLeft 1 l" },
-    Golden { fixture: "citric_acid",          keys: "O 1 1 1 1 1 1 O ArrowRight ArrowDown ArrowRight 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft 1 O ArrowLeft ArrowDown ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowLeft ArrowUp 2" },
-    Golden { fixture: "coumarin",             keys: "O 1 2 ArrowLeft ArrowLeft Shift+ArrowDown a ArrowDown ArrowLeft ArrowLeft ArrowLeft Shift+ArrowUp a ArrowUp" },
-    Golden { fixture: "cyclohexene",          keys: "c 6 ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "cyclopentanone",       keys: "c 5 ArrowLeft 2" },
-    Golden { fixture: "cysteine",             keys: "N 1 1 1 s Delete ArrowLeft ArrowLeft 1 1 O ArrowRight 2" },
-    Golden { fixture: "dibenzofuran",         keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight a ArrowRight" },
-    Golden { fixture: "diethyl_ether",        keys: "O 1 1 ArrowLeft ArrowLeft 1 1" },
-    Golden { fixture: "dimethyl_carbonate",   keys: "O 1 ArrowLeft 1 1 1 ArrowLeft O ArrowRight 2" },
-    Golden { fixture: "dimethyl_disulfide",   keys: "c 1 1 1 ArrowLeft ArrowLeft s Delete ArrowRight s Delete" },
-    Golden { fixture: "dimethyl_ether",       keys: "O 1 ArrowLeft 1" },
-    Golden { fixture: "dimethyl_sulfone",     keys: "c 1 1 ArrowLeft 2 ArrowRight 2 ArrowLeft s" },
-    Golden { fixture: "dimethyl_sulfoxide",   keys: "c 1 1 ArrowLeft 2 ArrowRight s Delete" },
-    Golden { fixture: "dioxane",              keys: "O 6 ArrowRight ArrowRight O" },
-    Golden { fixture: "diphenylacetylene",    keys: "c a ArrowRight ArrowRight 1 1 1 a ArrowRight ArrowRight ArrowDown Shift+ArrowRight 3 ArrowRight" },
-    Golden { fixture: "dopamine",             keys: "N 1 1 1 a ArrowRight 1 O ArrowLeft ArrowLeft 1 O" },
-    Golden { fixture: "epoxide",              keys: "O v" },
-    Golden { fixture: "ethanethiol",          keys: "c 1 1 s Delete" },
-    Golden { fixture: "ethyl_benzoate",       keys: "O 1 1 ArrowLeft ArrowLeft 1 1 a ArrowRight ArrowRight 2" },
-    Golden { fixture: "ethylene_glycol",      keys: "O 1 1 1 O" },
-    Golden { fixture: "formamide",            keys: "N 1 2" },
-    Golden { fixture: "fructose",             keys: "O 1 1 1 1 1 1 1 O ArrowLeft ArrowRight 1 O ArrowLeft ArrowDown 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowDown 2" },
-    Golden { fixture: "furan",                keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight ArrowRight ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "gamma_butyrolactone",  keys: "O 5 ArrowLeft ArrowDown 2" },
-    Golden { fixture: "glucose_open",         keys: "O 1 1 1 1 1 1 2 ArrowLeft ArrowRight 1 O ArrowLeft ArrowDown 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowDown 1 O" },
-    Golden { fixture: "glucose_ring",         keys: "O 1 1 6 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowUp 1 O ArrowLeft ArrowLeft 1 O ArrowLeft ArrowLeft O" },
-    Golden { fixture: "glycine",              keys: "N 1 1 1 O ArrowLeft 2" },
-    Golden { fixture: "guanidine",            keys: "N 1 1 N ArrowLeft 1 N ArrowRight ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "guanidinium",          keys: "N 1 1 N ArrowLeft 1 N ArrowRight ArrowRight + ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "histamine",            keys: "N 1 1 1 5 N ArrowRight ArrowLeft N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft ArrowDown ArrowRight Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "ibuprofen",            keys: "O 1 1 1 a ArrowRight ArrowLeft 1 1 1 ArrowLeft 1 ArrowRight ArrowDown ArrowLeft ArrowLeft ArrowLeft ArrowRight ArrowDown 1 ArrowLeft ArrowLeft 2" },
-    Golden { fixture: "imidazole",            keys: "N 5 ArrowRight N ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "indole",               keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "indomethacin_core",    keys: "l 1 a ArrowDown ArrowRight 1 1 5 ArrowLeft ArrowUp Shift+ArrowRight a ArrowRight ArrowDown 1 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft ArrowLeft ArrowLeft 1 ArrowRight ArrowLeft N ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "isoquinoline",         keys: "N a ArrowRight ArrowRight Shift+ArrowLeft a ArrowLeft" },
-    Golden { fixture: "lactic_acid",          keys: "O 1 1 ArrowLeft 1 1 O ArrowRight 2" },
-    Golden { fixture: "malonic_acid",         keys: "O 1 1 1 1 O ArrowRight 2 ArrowLeft ArrowDown ArrowLeft 2" },
-    Golden { fixture: "mesitylene",           keys: "c a ArrowLeft 1 ArrowRight ArrowRight ArrowRight 1 ArrowLeft ArrowUp ArrowLeft 1" },
-    Golden { fixture: "methionine",           keys: "O 1 1 1 ArrowLeft 1 N ArrowLeft ArrowUp 1 1 1 ArrowRight s Delete ArrowDown ArrowRight ArrowDown ArrowLeft 2" },
-    Golden { fixture: "methoxide",            keys: "O - 1" },
-    Golden { fixture: "methylamine",          keys: "N 1" },
-    Golden { fixture: "morpholine",           keys: "N 6 ArrowRight ArrowRight O" },
-    Golden { fixture: "nicotine",             keys: "N 5 1 a ArrowRight ArrowDown ArrowLeft 1 ArrowRight ArrowRight ArrowUp ArrowRight ArrowUp N" },
-    Golden { fixture: "nitrate",              keys: "O 1 2 ArrowLeft 2 - ArrowRight N + ArrowUp - ArrowRight ArrowLeft Shift+ArrowRight 1 ArrowRight" },
-    Golden { fixture: "nitrobenzene",         keys: "O 1 1 a ArrowLeft ArrowLeft 2 ArrowRight N + ArrowUp -" },
-    Golden { fixture: "nitromethane",         keys: "O 1 2 ArrowLeft N + 1 ArrowRight ArrowUp -" },
-    Golden { fixture: "oxalic_acid",          keys: "O 1 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft 2" },
-    Golden { fixture: "oxazole",              keys: "N 5 ArrowRight ArrowDown O ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown ArrowLeft ArrowRight Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "paracetamol",          keys: "O 1 a ArrowDown ArrowRight 1 1 1 ArrowLeft 2 ArrowLeft ArrowLeft N" },
-    Golden { fixture: "phenol",               keys: "O 1 a" },
-    Golden { fixture: "phenylalanine",        keys: "N 1 1 1 a ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2" },
-    Golden { fixture: "phosphate",            keys: "O 1 2 ArrowLeft 1 O - ArrowRight 1 O - ArrowLeft ` text:P Enter" },
-    Golden { fixture: "piperazine",           keys: "N 6 ArrowRight ArrowRight N" },
-    Golden { fixture: "piperidine",           keys: "N 6" },
-    Golden { fixture: "proline",              keys: "O 1 1 5 N ArrowLeft ArrowLeft 2" },
-    Golden { fixture: "propargyl_alcohol",    keys: "O 1 1 1 ArrowLeft Shift+ArrowRight 3 ArrowRight" },
-    Golden { fixture: "propyne",              keys: "c 1 1 ArrowLeft Shift+ArrowRight 3 ArrowRight" },
-    Golden { fixture: "purine",               keys: "N a 5 ArrowUp N ArrowLeft ArrowLeft N ArrowDown ArrowRight ArrowRight ArrowDown N ArrowRight ArrowLeft ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "pyrazine",             keys: "N a ArrowRight ArrowRight N" },
-    Golden { fixture: "pyrazole",             keys: "N 5 N ArrowRight Shift+ArrowLeft 2 ArrowLeft ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "pyridine",             keys: "N a" },
-    Golden { fixture: "pyrimidine",           keys: "N a ArrowRight N" },
-    Golden { fixture: "pyrrole",              keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight ArrowRight ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "quinoline",            keys: "N a ArrowLeft ArrowRight Shift+ArrowDown a ArrowDown" },
-    Golden { fixture: "resorcinol",           keys: "O 1 a ArrowDown 1 O" },
-    Golden { fixture: "salicylic_acid",       keys: "O 1 1 a ArrowLeft ArrowRight 1 O ArrowRight ArrowDown ArrowLeft 2" },
-    Golden { fixture: "serine",               keys: "N 1 1 1 O ArrowLeft ArrowLeft 1 1 O ArrowRight 2" },
-    Golden { fixture: "serotonin",            keys: "O 1 a ArrowDown 5 ArrowLeft ArrowDown 1 1 1 N ArrowLeft ArrowRight ArrowRight ArrowRight ArrowRight N ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown" },
-    Golden { fixture: "styrene",              keys: "c a ArrowLeft 1 1 ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "succinic_acid",        keys: "O 1 1 1 1 1 O ArrowLeft 2 ArrowRight ArrowRight ArrowDown ArrowLeft 2" },
-    Golden { fixture: "sulfanilamide",        keys: "N 1 a ArrowDown ArrowRight 1 2 ArrowLeft 2 ArrowRight 1 N ArrowLeft s" },
-    Golden { fixture: "sulfate",              keys: "O 1 2 ArrowLeft 2 ArrowRight ArrowUp - ArrowRight 1 O - ArrowLeft s" },
-    Golden { fixture: "tert_butanol",         keys: "O 1 1 ArrowLeft 1 ArrowRight 1" },
-    Golden { fixture: "tetrahydrofuran",      keys: "O 5" },
-    Golden { fixture: "tetramethylammonium",  keys: "N + 1 ArrowLeft 1 ArrowLeft 1 ArrowRight 1" },
-    Golden { fixture: "tetrazole",            keys: "N 5 N ArrowRight N ArrowDown N ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown ArrowLeft ArrowRight Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "tfa",                  keys: "O 1 1 1 f ArrowLeft 1 f ArrowLeft 1 f ArrowLeft ArrowLeft 2" },
-    Golden { fixture: "thiazole",             keys: "N 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "thiophene",            keys: "c 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "tms_ether",            keys: "O 1 1 ArrowLeft ArrowLeft 1 1 ArrowRight ArrowDown ArrowDown 1 ArrowRight 1 ArrowLeft ` text:Si Enter" },
-    Golden { fixture: "toluene",              keys: "c a ArrowLeft 1" },
-    Golden { fixture: "triazole",             keys: "N 5 ArrowRight ArrowDown N ArrowRight N ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight" },
-    Golden { fixture: "triethyl_phosphate",   keys: "O 1 1 ArrowLeft ArrowLeft 1 1 O ArrowRight 1 1 1 ArrowRight ArrowDown O ArrowLeft ArrowLeft 1 1 ArrowRight ArrowDown ArrowRight 2 ArrowLeft ` text:P Enter" },
-    Golden { fixture: "trimethylamine",       keys: "N 1 ArrowLeft 1 ArrowLeft 1" },
-    Golden { fixture: "triphenylphosphine",   keys: "c a ArrowRight ArrowRight 1 1 a ArrowLeft ArrowDown 1 a ArrowUp ArrowUp ` text:P Enter" },
-    Golden { fixture: "tryptophan",           keys: "N 1 1 1 5 ArrowRight Shift+ArrowDown a ArrowDown ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2 ArrowLeft ArrowRight ArrowRight ArrowRight ArrowLeft ArrowRight N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft" },
-    Golden { fixture: "urea",                 keys: "N 1 1 N ArrowLeft 2" },
-    Golden { fixture: "vanillin",             keys: "O 1 ArrowLeft 1 a 1 O ArrowLeft ArrowLeft ArrowLeft ArrowUp 1 2" },
+    Golden {
+        fixture: "carbonate",
+        keys: "O 1 2 ArrowLeft 2 - ArrowRight ArrowLeft - ArrowRight ArrowDown Shift+ArrowRight 1 ArrowRight",
+    },
+    Golden { fixture: "catechol", keys: "O 1 a ArrowUp ArrowRight 1 O" },
+    Golden {
+        fixture: "cf3_chlorobenzene",
+        keys: "f 1 1 a ArrowLeft ArrowLeft 1 f ArrowRight 1 f ArrowLeft ArrowRight ArrowRight ArrowRight ArrowRight 1 l",
+    },
+    Golden { fixture: "chloroform", keys: "l 1 1 l ArrowLeft 1 l" },
+    Golden {
+        fixture: "citric_acid",
+        keys: "O 1 1 1 1 1 1 O ArrowRight ArrowDown ArrowRight 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft 1 O ArrowLeft ArrowDown ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowLeft ArrowUp 2",
+    },
+    Golden {
+        fixture: "coumarin",
+        keys: "O 1 2 ArrowLeft ArrowLeft Shift+ArrowDown a ArrowDown ArrowLeft ArrowLeft ArrowLeft Shift+ArrowUp a ArrowUp",
+    },
+    Golden { fixture: "cyclohexene", keys: "c 6 ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
+    Golden { fixture: "cyclopentanone", keys: "c 5 ArrowLeft 2" },
+    Golden { fixture: "cysteine", keys: "N 1 1 1 s Delete ArrowLeft ArrowLeft 1 1 O ArrowRight 2" },
+    Golden {
+        fixture: "dibenzofuran",
+        keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight a ArrowRight",
+    },
+    Golden { fixture: "diethyl_ether", keys: "O 1 1 ArrowLeft ArrowLeft 1 1" },
+    Golden { fixture: "dimethyl_carbonate", keys: "O 1 ArrowLeft 1 1 1 ArrowLeft O ArrowRight 2" },
+    Golden { fixture: "dimethyl_disulfide", keys: "c 1 1 1 ArrowLeft ArrowLeft s Delete ArrowRight s Delete" },
+    Golden { fixture: "dimethyl_ether", keys: "O 1 ArrowLeft 1" },
+    Golden { fixture: "dimethyl_sulfone", keys: "c 1 1 ArrowLeft 2 ArrowRight 2 ArrowLeft s" },
+    Golden { fixture: "dimethyl_sulfoxide", keys: "c 1 1 ArrowLeft 2 ArrowRight s Delete" },
+    Golden { fixture: "dioxane", keys: "O 6 ArrowRight ArrowRight O" },
+    Golden {
+        fixture: "diphenylacetylene",
+        keys: "c a ArrowRight ArrowRight 1 1 1 a ArrowRight ArrowRight ArrowDown Shift+ArrowRight 3 ArrowRight",
+    },
+    Golden { fixture: "dopamine", keys: "N 1 1 1 a ArrowRight 1 O ArrowLeft ArrowLeft 1 O" },
+    Golden { fixture: "epoxide", keys: "O v" },
+    Golden { fixture: "ethanethiol", keys: "c 1 1 s Delete" },
+    Golden { fixture: "ethyl_benzoate", keys: "O 1 1 ArrowLeft ArrowLeft 1 1 a ArrowRight ArrowRight 2" },
+    Golden { fixture: "ethylene_glycol", keys: "O 1 1 1 O" },
+    Golden { fixture: "formamide", keys: "N 1 2" },
+    Golden {
+        fixture: "fructose",
+        keys: "O 1 1 1 1 1 1 1 O ArrowLeft ArrowRight 1 O ArrowLeft ArrowDown 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowDown 2",
+    },
+    Golden {
+        fixture: "furan",
+        keys: "O 5 ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight ArrowRight ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "gamma_butyrolactone", keys: "O 5 ArrowLeft ArrowDown 2" },
+    Golden {
+        fixture: "glucose_open",
+        keys: "O 1 1 1 1 1 1 2 ArrowLeft ArrowRight 1 O ArrowLeft ArrowDown 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowDown 1 O",
+    },
+    Golden {
+        fixture: "glucose_ring",
+        keys: "O 1 1 6 1 O ArrowRight ArrowRight 1 O ArrowLeft ArrowUp 1 O ArrowLeft ArrowLeft 1 O ArrowLeft ArrowLeft O",
+    },
+    Golden { fixture: "glycine", keys: "N 1 1 1 O ArrowLeft 2" },
+    Golden { fixture: "guanidine", keys: "N 1 1 N ArrowLeft 1 N ArrowRight ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
+    Golden {
+        fixture: "guanidinium",
+        keys: "N 1 1 N ArrowLeft 1 N ArrowRight ArrowRight + ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "histamine",
+        keys: "N 1 1 1 5 N ArrowRight ArrowLeft N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft ArrowDown ArrowRight Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "ibuprofen",
+        keys: "O 1 1 1 a ArrowRight ArrowLeft 1 1 1 ArrowLeft 1 ArrowRight ArrowRight ArrowDown ArrowRight ArrowDown ArrowLeft ArrowDown 1 ArrowLeft ArrowLeft 2",
+    },
+    Golden {
+        fixture: "imidazole",
+        keys: "N 5 ArrowRight N ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "indole",
+        keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight a ArrowRight ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "indomethacin_core",
+        keys: "l 1 a ArrowDown ArrowRight 1 1 5 ArrowLeft ArrowUp Shift+ArrowRight a ArrowRight ArrowDown 1 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft ArrowLeft ArrowLeft 1 ArrowRight ArrowLeft N ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowRight Shift+ArrowLeft 2 ArrowLeft",
+    },
+    Golden { fixture: "isoquinoline", keys: "N a ArrowRight ArrowRight Shift+ArrowLeft a ArrowLeft" },
+    Golden { fixture: "lactic_acid", keys: "O 1 1 ArrowLeft 1 1 O ArrowRight 2" },
+    Golden { fixture: "malonic_acid", keys: "O 1 1 1 1 O ArrowRight 2 ArrowLeft ArrowDown ArrowLeft 2" },
+    Golden {
+        fixture: "mesitylene",
+        keys: "c a ArrowLeft 1 ArrowRight ArrowRight ArrowRight 1 ArrowLeft ArrowUp ArrowLeft 1",
+    },
+    Golden {
+        fixture: "methionine",
+        keys: "O 1 1 1 ArrowLeft 1 N ArrowLeft ArrowUp 1 1 1 ArrowRight s Delete ArrowDown ArrowRight ArrowDown ArrowLeft 2",
+    },
+    Golden { fixture: "methoxide", keys: "O - 1" },
+    Golden { fixture: "methylamine", keys: "N 1" },
+    Golden { fixture: "morpholine", keys: "N 6 ArrowRight ArrowRight O" },
+    Golden {
+        fixture: "nicotine",
+        keys: "N 5 1 a ArrowRight ArrowDown ArrowLeft 1 ArrowRight ArrowRight ArrowUp ArrowRight ArrowUp N",
+    },
+    Golden { fixture: "nitrate", keys: "N + 2 ArrowLeft 1 O - ArrowLeft 1 O -" },
+    Golden { fixture: "nitrobenzene", keys: "O 1 1 a ArrowLeft ArrowLeft 2 ArrowRight N + ArrowUp -" },
+    Golden { fixture: "nitromethane", keys: "O 1 2 ArrowLeft N + 1 ArrowRight ArrowUp -" },
+    Golden { fixture: "oxalic_acid", keys: "O 1 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft 2" },
+    Golden {
+        fixture: "oxazole",
+        keys: "N 5 ArrowRight ArrowDown O ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown ArrowLeft ArrowRight Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "paracetamol", keys: "O 1 a ArrowDown ArrowRight 1 1 1 ArrowLeft 2 ArrowLeft ArrowLeft N" },
+    Golden { fixture: "phenol", keys: "O 1 a" },
+    Golden { fixture: "phenylalanine", keys: "N 1 1 1 a ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2" },
+    Golden { fixture: "phosphate", keys: "O 1 2 ArrowLeft 1 O - ArrowRight 1 O - ArrowLeft ` text:P Enter" },
+    Golden { fixture: "piperazine", keys: "N 6 ArrowRight ArrowRight N" },
+    Golden { fixture: "piperidine", keys: "N 6" },
+    Golden { fixture: "proline", keys: "O 1 1 5 N ArrowLeft ArrowLeft 2" },
+    Golden { fixture: "propargyl_alcohol", keys: "O 1 1 1 ArrowLeft Shift+ArrowRight 3 ArrowRight" },
+    Golden { fixture: "propyne", keys: "c 1 1 ArrowLeft Shift+ArrowRight 3 ArrowRight" },
+    Golden {
+        fixture: "purine",
+        keys: "N a 5 N ArrowLeft ArrowLeft N ArrowDown ArrowRight ArrowRight ArrowDown N ArrowRight ArrowLeft ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "pyrazine", keys: "N a ArrowRight ArrowRight N" },
+    Golden {
+        fixture: "pyrazole",
+        keys: "N 5 N ArrowRight Shift+ArrowLeft 2 ArrowLeft ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "pyridine", keys: "N a" },
+    Golden { fixture: "pyrimidine", keys: "N a ArrowRight N" },
+    Golden {
+        fixture: "pyrrole",
+        keys: "N 5 ArrowLeft ArrowDown Shift+ArrowRight 2 ArrowRight ArrowRight ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "quinoline", keys: "N a ArrowLeft ArrowRight Shift+ArrowDown a ArrowDown" },
+    Golden { fixture: "resorcinol", keys: "O 1 a ArrowDown 1 O" },
+    Golden { fixture: "salicylic_acid", keys: "O 1 1 a ArrowLeft ArrowUp 1 O ArrowRight ArrowDown ArrowLeft 2" },
+    Golden { fixture: "serine", keys: "N 1 1 1 O ArrowLeft ArrowLeft 1 1 O ArrowRight 2" },
+    Golden {
+        fixture: "serotonin",
+        keys: "O 1 a ArrowDown 5 ArrowLeft ArrowDown 1 1 1 N ArrowLeft ArrowRight ArrowRight ArrowRight ArrowRight N ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown",
+    },
+    Golden { fixture: "styrene", keys: "c a ArrowLeft 1 1 ArrowRight Shift+ArrowLeft 2 ArrowLeft" },
+    Golden { fixture: "succinic_acid", keys: "O 1 1 1 1 1 O ArrowLeft 2 ArrowRight ArrowRight ArrowDown ArrowLeft 2" },
+    Golden { fixture: "sulfanilamide", keys: "N 1 a ArrowDown ArrowRight 1 2 ArrowLeft 2 ArrowRight 1 N ArrowLeft s" },
+    Golden { fixture: "sulfate", keys: "O 1 2 ArrowLeft 2 ArrowRight ArrowUp - ArrowRight 1 O - ArrowLeft s" },
+    Golden { fixture: "tert_butanol", keys: "O 1 1 ArrowLeft 1 ArrowRight 1" },
+    Golden { fixture: "tetrahydrofuran", keys: "O 5" },
+    Golden { fixture: "tetramethylammonium", keys: "N + 1 ArrowLeft 1 ArrowLeft 1 ArrowRight 1" },
+    Golden {
+        fixture: "tetrazole",
+        keys: "N 5 N ArrowRight N ArrowDown N ArrowLeft ArrowLeft Shift+ArrowDown 2 ArrowDown ArrowLeft ArrowRight Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden { fixture: "tfa", keys: "O 1 1 1 f ArrowLeft 1 f ArrowLeft 1 f ArrowLeft ArrowLeft 2" },
+    Golden {
+        fixture: "thiazole",
+        keys: "N 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "thiophene",
+        keys: "c 5 ArrowRight s Delete ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "tms_ether",
+        keys: "O 1 1 ArrowLeft ArrowLeft 1 1 ArrowRight ArrowDown ArrowDown 1 ArrowRight 1 ArrowLeft ` text:Si Enter",
+    },
+    Golden { fixture: "toluene", keys: "c a ArrowLeft 1" },
+    Golden {
+        fixture: "triazole",
+        keys: "N 5 ArrowRight ArrowDown N ArrowRight N ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight",
+    },
+    Golden {
+        fixture: "triethyl_phosphate",
+        keys: "O 1 1 ArrowLeft ArrowLeft 1 1 O ArrowRight 1 1 1 ArrowRight ArrowDown O ArrowLeft ArrowLeft 1 1 ArrowRight ArrowDown ArrowRight 2 ArrowLeft ` text:P Enter",
+    },
+    Golden { fixture: "trimethylamine", keys: "N 1 ArrowLeft 1 ArrowLeft 1" },
+    Golden {
+        fixture: "triphenylphosphine",
+        keys: "c a ArrowRight ArrowRight 1 1 a ArrowLeft ArrowDown 1 a ArrowUp ArrowUp ` text:P Enter",
+    },
+    Golden {
+        fixture: "tryptophan",
+        keys: "N 1 1 1 5 ArrowRight Shift+ArrowDown a ArrowDown ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2 ArrowLeft ArrowUp ArrowRight ArrowRight ArrowLeft ArrowRight N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft",
+    },
+    Golden { fixture: "urea", keys: "N 1 1 N ArrowLeft 2" },
+    Golden { fixture: "vanillin", keys: "O 1 ArrowLeft 1 a 1 O ArrowLeft ArrowLeft ArrowLeft ArrowUp 1 2" },
 ];
 
 /// The goal set must be *entirely* witnessed — that is the acceptance criterion, and a
@@ -941,9 +1014,12 @@ fn golden_key_sequences_build_their_structures() {
         if !is_isomorphic(&editor.molecule, &want) {
             failures.push(format!(
                 "  {:<14} keys {:<28} built {} atoms/{} bonds, want {} atoms/{} bonds",
-                g.fixture, g.keys,
-                editor.molecule.atoms.len(), editor.molecule.bonds.len(),
-                want.atoms.len(), want.bonds.len(),
+                g.fixture,
+                g.keys,
+                editor.molecule.atoms.len(),
+                editor.molecule.bonds.len(),
+                want.atoms.len(),
+                want.bonds.len(),
             ));
         }
     }
@@ -965,10 +1041,7 @@ fn expand(prefix: &str, label: &str) -> Molecule {
 
 /// Heavy (non-hydrogen) neighbours of an atom.
 fn heavy_degree(mol: &Molecule, id: u32) -> usize {
-    mol.neighbor_atom_ids(id)
-        .iter()
-        .filter(|n| mol.atom_by_id(**n).is_some_and(|a| a.element != "H"))
-        .count()
+    mol.neighbor_atom_ids(id).iter().filter(|n| mol.atom_by_id(**n).is_some_and(|a| a.element != "H")).count()
 }
 
 /// Each built-in alkyl fragment `CnH(2n+1)` expands to exactly n carbons: the labelled atom
@@ -1023,11 +1096,7 @@ fn a_chained_label_expands_the_same_way_on_a_bonded_atom() {
     // The methyl carbon of the bare case has one heavy neighbour; with a prefix bond it has two.
     let leading = |m: &Molecule| {
         let o = m.atoms.iter().find(|a| a.element == "O").unwrap();
-        m.neighbor_atom_ids(o.id)
-            .into_iter()
-            .map(|n| heavy_degree(m, n))
-            .min()
-            .unwrap()
+        m.neighbor_atom_ids(o.id).into_iter().map(|n| heavy_degree(m, n)).min().unwrap()
     };
     assert_eq!(leading(&bare), 1, "CH3– has only the oxygen");
     assert_eq!(leading(&bonded), 2, "–CH2– has the oxygen and the prefix carbon");
@@ -1037,14 +1106,9 @@ fn a_chained_label_expands_the_same_way_on_a_bonded_atom() {
 /// consulted for labels that are not names.
 #[test]
 fn a_single_fragment_label_still_expands_on_its_own() {
-    for (label, atoms, bonds) in [
-        ("OMe", 2, 1),
-        ("NO2", 3, 2),
-        ("CO2Me", 4, 3),
-        ("TMS", 4, 3),
-        ("Boc", 7, 6),
-        ("benzene", 6, 6),
-    ] {
+    for (label, atoms, bonds) in
+        [("OMe", 2, 1), ("NO2", 3, 2), ("CO2Me", 4, 3), ("TMS", 4, 3), ("Boc", 7, 6), ("benzene", 6, 6)]
+    {
         let mol = expand("", label);
         assert_eq!(mol.atoms.len(), atoms, "{label}: atom count");
         assert_eq!(mol.bonds.len(), bonds, "{label}: bond count");
@@ -1058,10 +1122,7 @@ fn an_unreadable_label_is_left_alone() {
         let mol = expand("", label);
         assert_eq!(mol.atoms.len(), 1, "{label}: nothing should have been added");
         assert!(mol.bonds.is_empty(), "{label}: nothing should have been bonded");
-        assert_eq!(
-            mol.atoms[0].element, label,
-            "{label}: the label text must survive verbatim",
-        );
+        assert_eq!(mol.atoms[0].element, label, "{label}: the label text must survive verbatim",);
     }
 }
 
@@ -1200,10 +1261,10 @@ fn expanded_groups_arrive_whole_and_within_valence() {
     let config = crate::Config::embedded();
     for prefix in ["1", "a 1"] {
         for label in [
-            "CN", "CHO", "COOH", "CO2Et", "COMe", "CONMe2", "CCl3", "NMe2", "NHBoc", "NHAc", "OAc",
-            "OTf", "OMs", "OTs", "OBn", "OtBu", "SO2Me", "SO3H", "SiMe3", "OSiMe3", "CH2Ph",
-            "Bn", "Bz", "tBu", "iPr", "Pr", "Bu", "Tf", "Ms", "Ts", "Fmoc", "TIPS", "TBDPS", "Piv",
-            "BPin", "Tr", "PMB", "Cy", "TES", "iBu", "sBu", "Si(iPr)3", "CPh3", "NBn2", "OTBDPS", "OTIPS",
+            "CN", "CHO", "COOH", "CO2Et", "COMe", "CONMe2", "CCl3", "NMe2", "NHBoc", "NHAc", "OAc", "OTf", "OMs",
+            "OTs", "OBn", "OtBu", "SO2Me", "SO3H", "SiMe3", "OSiMe3", "CH2Ph", "Bn", "Bz", "tBu", "iPr", "Pr", "Bu",
+            "Tf", "Ms", "Ts", "Fmoc", "TIPS", "TBDPS", "Piv", "BPin", "Tr", "PMB", "Cy", "TES", "iBu", "sBu",
+            "Si(iPr)3", "CPh3", "NBn2", "OTBDPS", "OTIPS",
         ] {
             let before = type_keys(&format!("c {prefix}")).molecule;
             let frag = crate::label_chain::resolve_label_on(&config, label, Some(1))
@@ -1222,7 +1283,9 @@ fn expanded_groups_arrive_whole_and_within_valence() {
 /// is put in between.
 #[test]
 fn abbreviations_attach_through_their_own_atom() {
-    for (label, element, atoms) in [("Ts", "S", 10), ("Ms", "S", 4), ("BPin", "B", 9), ("Bn", "C", 7), ("TIPS", "Si", 10)] {
+    for (label, element, atoms) in
+        [("Ts", "S", 10), ("Ms", "S", 4), ("BPin", "B", 9), ("Bn", "C", 7), ("TIPS", "Si", 10)]
+    {
         let editor = type_keys(&format!("c 1 ` text:{label} Enter x"));
         let mol = &editor.molecule;
         assert_eq!(mol.atoms.len(), 1 + atoms, "{label}");
@@ -1319,10 +1382,7 @@ fn three_on_an_atom_draws_what_a_draws() {
     }
     assert_eq!(type_keys("c 3").molecule.atoms.len(), 6, "a benzene, not a chain");
     assert_eq!(count_order(&type_keys("c 3").molecule, BondOrder::Double), 3);
-    assert!(
-        is_isomorphic(&type_keys("N 3").molecule, &load_fixture("pyridine")),
-        "`N 3` should be pyridine",
-    );
+    assert!(is_isomorphic(&type_keys("N 3").molecule, &load_fixture("pyridine")), "`N 3` should be pyridine",);
 
     // One press, one undo step: undo takes it back to the seed carbon.
     let mut e = type_keys("c 3");
@@ -1369,13 +1429,15 @@ fn a_saved_config_with_the_old_3_draws_benzene() {
     }
 
     // As it was saved, `3` is the old chain of three.
-    let mut unread = crate::widget::ChemStructEditor::default();
-    unread.config = serde_json::from_value(old.clone()).unwrap();
+    let mut unread =
+        crate::widget::ChemStructEditor { config: serde_json::from_value(old.clone()).unwrap(), ..Default::default() };
     crate::testkit::type_keys_into(&mut unread, "c 3");
     assert_eq!(unread.molecule.atoms.len(), 4, "the old binding was a chain of three");
 
-    let mut read = crate::widget::ChemStructEditor::default();
-    read.config = crate::Config::from_saved(&old.to_string()).unwrap();
+    let mut read = crate::widget::ChemStructEditor {
+        config: crate::Config::from_saved(&old.to_string()).unwrap(),
+        ..Default::default()
+    };
     crate::testkit::type_keys_into(&mut read, "c 3");
     assert_eq!(read.molecule, type_keys("c a").molecule, "read in, `3` is `a`");
     crate::testkit::type_keys_into(&mut read, "Shift+ArrowRight 3");
@@ -1387,8 +1449,10 @@ fn a_saved_config_with_the_old_3_draws_benzene() {
             *s = serde_json::json!({ "key": "3", "ring": 5 });
         }
     }
-    let mut custom = crate::widget::ChemStructEditor::default();
-    custom.config = crate::Config::from_saved(&old.to_string()).unwrap();
+    let mut custom = crate::widget::ChemStructEditor {
+        config: crate::Config::from_saved(&old.to_string()).unwrap(),
+        ..Default::default()
+    };
     crate::testkit::type_keys_into(&mut custom, "c 3");
     assert_eq!(custom.molecule.atoms.len(), 5, "a five-ring, as the user bound it");
 }

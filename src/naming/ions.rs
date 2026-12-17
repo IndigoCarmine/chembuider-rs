@@ -23,12 +23,7 @@ pub(crate) struct Cation {
 }
 
 const fn cation(symbol: &'static str, hydrogens: u8, charge: i8, name: &'static str) -> Cation {
-    Cation {
-        symbol,
-        hydrogens,
-        charge,
-        name,
-    }
+    Cation { symbol, hydrogens, charge, name }
 }
 
 /// The cations the namer knows (IR-5.3.2, P-73.1): ammonium and the metals of one common
@@ -56,10 +51,7 @@ pub(crate) const CATIONS: &[Cation] = &[
 
 /// The one charge of the metal `symbol` of [`CATIONS`], if it is one.
 pub(crate) fn fixed_charge(symbol: &str) -> Option<i8> {
-    CATIONS
-        .iter()
-        .find(|c| c.hydrogens == 0 && c.symbol == symbol)
-        .map(|c| c.charge)
+    CATIONS.iter().find(|c| c.hydrogens == 0 && c.symbol == symbol).map(|c| c.charge)
 }
 
 /// The name of the cation of the metal `symbol` of [`CATIONS`] with `charge`.
@@ -82,20 +74,14 @@ pub(crate) fn recognise_cation(mol: &Molecule, atoms: &[usize]) -> Option<&'stat
     let atom = &mol.atoms[a];
     let drawn_h = atoms.len() as i16 - 1;
     // Every bond is one of those hydrogens' (a lone hydrogen is a component of its own).
-    let bonds = mol
-        .bonds
-        .iter()
-        .filter(|b| b.begin == atom.id || b.end == atom.id)
-        .count() as i16;
+    let bonds = mol.bonds.iter().filter(|b| b.begin == atom.id || b.end == atom.id).count() as i16;
     if bonds != drawn_h || atoms.iter().any(|&i| i != a && mol.atoms[i].charge != 0) {
         return None;
     }
     // A metal gets no implicit hydrogens (the editor knows no valence for it).
     let implicit = (charged_valence(&atom.element, atom.charge).unwrap_or(0) - bonds).max(0);
     let h = drawn_h + implicit;
-    CATIONS
-        .iter()
-        .find(|c| c.symbol == atom.element && c.charge == atom.charge && c.hydrogens as i16 == h)
+    CATIONS.iter().find(|c| c.symbol == atom.element && c.charge == atom.charge && c.hydrogens as i16 == h)
 }
 
 /// The name of an ion, in parts.
@@ -122,9 +108,7 @@ impl IonName {
         let name = self.english();
         let compound = match self {
             IonName::Table { compound, .. } => *compound,
-            IonName::Organic(name) => {
-                name.contains(|c: char| c.is_ascii_digit() || c == ' ' || c == '(')
-            }
+            IonName::Organic(name) => name.contains(|c: char| c.is_ascii_digit() || c == ' ' || c == '('),
         };
         if n == 1 {
             name.to_string()
@@ -154,11 +138,8 @@ pub(crate) struct Salt {
 impl Salt {
     /// The English name: "potassium sodium sulfate", "calcium dichloride".
     pub(crate) fn english(&self) -> String {
-        let mut words: Vec<String> = self
-            .cations
-            .iter()
-            .map(|(c, k)| format!("{}{}", multiplier(*k), c.english()))
-            .collect();
+        let mut words: Vec<String> =
+            self.cations.iter().map(|(c, k)| format!("{}{}", multiplier(*k), c.english())).collect();
         words.push(self.anion.0.multiplied(self.anion.1));
         words.join(" ")
     }
@@ -179,11 +160,9 @@ pub(crate) fn salt(ions: &[Ion]) -> Result<Salt, String> {
     }
     let total: i32 = ions.iter().map(|i| i.charge).sum();
     if anions.is_empty() || cations.is_empty() || total != 0 {
-        return Err(
-            "charged species whose charges do not balance (a lone ion, or a salt \
+        return Err("charged species whose charges do not balance (a lone ion, or a salt \
                     with a missing or extra ion)"
-                .into(),
-        );
+            .into());
     }
     let anion = &anions[0].name;
     if anions.iter().any(|a| a.name != *anion) {
@@ -195,15 +174,10 @@ pub(crate) fn salt(ions: &[Ion]) -> Result<Salt, String> {
     }
     let anion_count = anions.len() / unit;
     if anion_count > MAX_NUMERAL || cations.iter().any(|&(_, k)| k > MAX_NUMERAL) {
-        return Err(format!(
-            "salt with more than {MAX_NUMERAL} of one ion in its formula unit"
-        ));
+        return Err(format!("salt with more than {MAX_NUMERAL} of one ion in its formula unit"));
     }
     cations.sort_by(|a, b| a.0.english().cmp(b.0.english()));
-    Ok(Salt {
-        cations,
-        anion: (anion.clone(), anion_count),
-    })
+    Ok(Salt { cations, anion: (anion.clone(), anion_count) })
 }
 
 /// The English name of the salt made of `ions` ([`salt`]).
@@ -218,9 +192,7 @@ pub(crate) fn salt_name(ions: &[Ion]) -> Result<String, String> {
 pub(crate) fn salt_name_unmultiplied(ions: &[Ion]) -> Option<String> {
     let s = salt(ions).ok()?;
     match (&s.cations[..], &s.anion) {
-        ([(cation @ IonName::Table { .. }, k)], (anion @ IonName::Table { .. }, n))
-            if *k > 1 || *n > 1 =>
-        {
+        ([(cation @ IonName::Table { .. }, k)], (anion @ IonName::Table { .. }, n)) if *k > 1 || *n > 1 => {
             Some(format!("{} {}", cation.english(), anion.english()))
         }
         _ => None,
@@ -236,49 +208,31 @@ mod tests {
     use super::*;
 
     fn ion(name: &str, charge: i32) -> Ion {
-        Ion {
-            name: IonName::Organic(name.into()),
-            charge,
-        }
+        Ion { name: IonName::Organic(name.into()), charge }
     }
 
     /// The cations of the metals are named as their elements.
     #[test]
     fn cation_names_are_the_element_names() {
         for c in CATIONS.iter().filter(|c| c.hydrogens == 0) {
-            assert_eq!(
-                super::super::inorganic::element_name(c.symbol),
-                Some(c.name)
-            );
+            assert_eq!(super::super::inorganic::element_name(c.symbol), Some(c.name));
         }
     }
 
     #[test]
     fn salts() {
-        assert_eq!(
-            salt_name(&[ion("potassium", 1), ion("propanoate", -1)]),
-            Ok("potassium propanoate".into())
-        );
+        assert_eq!(salt_name(&[ion("potassium", 1), ion("propanoate", -1)]), Ok("potassium propanoate".into()));
         assert_eq!(
             salt_name(&[ion("sodium", 1), ion("butanedioate", -2), ion("sodium", 1)]),
             Ok("disodium butanedioate".into())
         );
         assert_eq!(
-            salt_name(&[
-                ion("sodium", 1),
-                ion("potassium", 1),
-                ion("butanedioate", -2)
-            ]),
+            salt_name(&[ion("sodium", 1), ion("potassium", 1), ion("butanedioate", -2)]),
             Ok("potassium sodium butanedioate".into())
         );
         // Two formula units drawn: still one name.
         assert_eq!(
-            salt_name(&[
-                ion("acetate", -1),
-                ion("sodium", 1),
-                ion("acetate", -1),
-                ion("sodium", 1)
-            ]),
+            salt_name(&[ion("acetate", -1), ion("sodium", 1), ion("acetate", -1), ion("sodium", 1)]),
             Ok("sodium acetate".into())
         );
         // A divalent cation multiplies the anion (P-65.6.2.1).
@@ -287,11 +241,7 @@ mod tests {
             Ok("calcium diacetate".into())
         );
         assert_eq!(
-            salt_name(&[
-                ion("calcium", 2),
-                ion("2-chloropropanoate", -1),
-                ion("2-chloropropanoate", -1)
-            ]),
+            salt_name(&[ion("calcium", 2), ion("2-chloropropanoate", -1), ion("2-chloropropanoate", -1)]),
             Ok("calcium bis(2-chloropropanoate)".into())
         );
         // A count beyond the numerals (9999) is refused, not written in digits.
@@ -302,14 +252,6 @@ mod tests {
         assert!(salt_name(&[ion("acetate", -1)]).is_err());
         assert!(salt_name(&[ion("sodium", 1)]).is_err());
         assert!(salt_name(&[ion("sodium", 1), ion("butanedioate", -2)]).is_err());
-        assert!(
-            salt_name(&[
-                ion("sodium", 1),
-                ion("sodium", 1),
-                ion("acetate", -1),
-                ion("formate", -1)
-            ])
-            .is_err()
-        );
+        assert!(salt_name(&[ion("sodium", 1), ion("sodium", 1), ion("acetate", -1), ion("formate", -1)]).is_err());
     }
 }

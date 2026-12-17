@@ -265,11 +265,7 @@ impl MolecularFormula {
 
     /// Symbols with no atomic weight — group labels like `OMe` or `Ts` typed into the editor.
     pub fn unknown_elements(&self) -> Vec<&str> {
-        self.counts
-            .iter()
-            .filter(|(el, _)| atomic_weight(el).is_none())
-            .map(|(el, _)| el.as_str())
-            .collect()
+        self.counts.iter().filter(|(el, _)| atomic_weight(el).is_none()).map(|(el, _)| el.as_str()).collect()
     }
 }
 
@@ -435,10 +431,8 @@ fn parse_group(chars: &[char], pos: &mut usize) -> Option<BTreeMap<String, usize
         } else if c.is_ascii_uppercase() {
             // Prefer the two-letter symbol (`Co`, `Cs`) when it is an element; a lowercase
             // letter that does not complete one (`Me`, `Et`) is not a formula.
-            let two: Option<String> = chars
-                .get(*pos + 1)
-                .filter(|n| n.is_ascii_lowercase())
-                .map(|n| [c, *n].iter().collect());
+            let two: Option<String> =
+                chars.get(*pos + 1).filter(|n| n.is_ascii_lowercase()).map(|n| [c, *n].iter().collect());
             let symbol = match two {
                 Some(sym) if atomic_weight(&sym).is_some() => {
                     *pos += 2;
@@ -698,11 +692,7 @@ mod tests {
     #[test]
     fn subscripts_are_real_subscript_spans() {
         let rich = MolecularFormula::of(&demo::phenol()).rich();
-        let spans: Vec<(&str, Script)> = rich
-            .spans
-            .iter()
-            .map(|s| (s.text.as_str(), s.style.script))
-            .collect();
+        let spans: Vec<(&str, Script)> = rich.spans.iter().map(|s| (s.text.as_str(), s.style.script)).collect();
         assert_eq!(
             spans,
             vec![
@@ -714,12 +704,8 @@ mod tests {
             ]
         );
         // A count of 1 is not written out.
-        let flat: String = MolecularFormula::of(&demo::methyl_iodide())
-            .rich()
-            .spans
-            .iter()
-            .map(|s| s.text.as_str())
-            .collect();
+        let flat: String =
+            MolecularFormula::of(&demo::methyl_iodide()).rich().spans.iter().map(|s| s.text.as_str()).collect();
         assert_eq!(flat, "CH3I");
     }
 
@@ -772,7 +758,9 @@ mod tests {
         );
         assert_eq!(MolecularFormula::of_label("C"), Err(LabelFormulaError::NotAFormula));
         // Nested parentheses, lower-case names and full-width brackets, as the label is typed.
-        for label in ["((Ph3P)2Pd(OAc))2", "((Ph_3P)_2Pd(OAc))_2", "\u{ff08}\u{ff08}Ph3P\u{ff09}2Pd(OAc)\u{ff09}\u{ff12}"] {
+        for label in
+            ["((Ph3P)2Pd(OAc))2", "((Ph_3P)_2Pd(OAc))_2", "\u{ff08}\u{ff08}Ph3P\u{ff09}2Pd(OAc)\u{ff09}\u{ff12}"]
+        {
             assert_eq!(lone(label).plain(), "C76H66O4P4Pd2", "{label}");
             assert_eq!(format!("{:.2}", lone(label).weight().unwrap()), "1380.10", "{label}");
         }
@@ -847,14 +835,14 @@ mod tests {
 
         // Each label alone is countable; together they are not.
         let mut m = Molecule::default();
-        let a = m.add_atom(format!("C{half}").into(), [0.0, 0.0], 0);
-        let b = m.add_atom(format!("C{half}").into(), [1.5, 0.0], 0);
+        let a = m.add_atom(format!("C{half}"), [0.0, 0.0], 0);
+        let b = m.add_atom(format!("C{half}"), [1.5, 0.0], 0);
         m.add_bond(a, b, BondOrder::Single);
         assert_eq!(MolecularFormula::of(&m).weight(), None);
         assert!(PolymerFormula::of(&m).is_none());
         // Nor is a huge label next to a drawn carbon (whose implicit hydrogens count).
         let mut m = Molecule::default();
-        let a = m.add_atom(format!("C{max}").into(), [0.0, 0.0], 0);
+        let a = m.add_atom(format!("C{max}"), [0.0, 0.0], 0);
         let c = m.add_atom("C".into(), [1.5, 0.0], 0);
         m.add_bond(a, c, BondOrder::Single);
         assert_eq!(molecular_weight(&m), None);
@@ -868,8 +856,7 @@ mod tests {
     fn deeply_nested_labels_are_unknown_without_recursion() {
         let deep = format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000));
         let just_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH), ")".repeat(MAX_GROUP_DEPTH));
-        let too_deep =
-            format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH + 1), ")".repeat(MAX_GROUP_DEPTH + 1));
+        let too_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH + 1), ")".repeat(MAX_GROUP_DEPTH + 1));
         let result = std::thread::Builder::new()
             .stack_size(64 * 1024)
             .spawn(move || {

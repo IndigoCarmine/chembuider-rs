@@ -364,7 +364,13 @@ fn normalized(v: [f32; 2]) -> Option<[f32; 2]> {
 /// A bracket mark through `at`, square to `axis` (a unit vector), spanning the positions
 /// `points` project onto across it (with a margin, and at least [`MIN_LENGTH`]), its lips
 /// turned towards `inward`.
-fn side_across(at: [f32; 2], axis: [f32; 2], points: &[[f32; 2]], inward: [f32; 2], crossing: Option<CrossingBond>) -> BracketSide {
+fn side_across(
+    at: [f32; 2],
+    axis: [f32; 2],
+    points: &[[f32; 2]],
+    inward: [f32; 2],
+    crossing: Option<CrossingBond>,
+) -> BracketSide {
     let across = [-axis[1], axis[0]];
     let (mut lo, mut hi) = (0.0f32, 0.0f32);
     for p in points {
@@ -389,8 +395,12 @@ fn side_across(at: [f32; 2], axis: [f32; 2], points: &[[f32; 2]], inward: [f32; 
 /// when none of its atoms is left.
 pub fn geometry(mol: &Molecule, bracket: &Bracket) -> Option<BracketGeometry> {
     let inside = enclosed_atoms(mol, bracket);
-    let points: Vec<[f32; 2]> =
-        mol.atoms.iter().filter(|a| inside.contains(&a.id) && !super::depict::is_folded_h(mol, a.id)).map(|a| a.pos).collect();
+    let points: Vec<[f32; 2]> = mol
+        .atoms
+        .iter()
+        .filter(|a| inside.contains(&a.id) && !super::depict::is_folded_h(mol, a.id))
+        .map(|a| a.pos)
+        .collect();
     if points.is_empty() {
         return None;
     }
@@ -427,7 +437,8 @@ pub fn geometry(mol: &Molecule, bracket: &Bracket) -> Option<BracketGeometry> {
         [c1, c2] => {
             // Both square to the line through the two crossings.
             let (m1, m2) = (mid(c1), mid(c2));
-            let axis = normalized(sub(m2, m1)).or_else(|| normalized(sub(pos(c1.inner), pos(c1.outer)))).unwrap_or([1.0, 0.0]);
+            let axis =
+                normalized(sub(m2, m1)).or_else(|| normalized(sub(pos(c1.inner), pos(c1.outer)))).unwrap_or([1.0, 0.0]);
             let mut span = points.clone();
             span.extend([m1, m2]);
             vec![
@@ -452,7 +463,9 @@ pub fn geometry(mol: &Molecule, bracket: &Bracket) -> Option<BracketGeometry> {
     let closing = (0..sides.len()).max_by(|&a, &b| key(&sides[a]).total_cmp(&key(&sides[b]))).unwrap_or(0);
     let last = sides.remove(closing);
     sides.push(last);
-    let lower = if last.start[1] > last.end[1] + 1e-4 || ((last.start[1] - last.end[1]).abs() <= 1e-4 && last.start[0] > last.end[0]) {
+    let lower = if last.start[1] > last.end[1] + 1e-4
+        || ((last.start[1] - last.end[1]).abs() <= 1e-4 && last.start[0] > last.end[0])
+    {
         last.start
     } else {
         last.end
@@ -480,13 +493,15 @@ pub fn side_polylines(side: &BracketSide, shape: BracketShape) -> Vec<Vec<[f32; 
         }
         BracketShape::Curly => {
             // Ends turned in, a point out at the middle.
-            vec![(0..=STEPS)
-                .map(|k| k as f32 / STEPS as f32)
-                .map(|t| {
-                    let u = (2.0 * t - 1.0).abs();
-                    at(t, lip * u * u - lip * 0.8 * (1.0 - u).powi(3))
-                })
-                .collect()]
+            vec![
+                (0..=STEPS)
+                    .map(|k| k as f32 / STEPS as f32)
+                    .map(|t| {
+                        let u = (2.0 * t - 1.0).abs();
+                        at(t, lip * u * u - lip * 0.8 * (1.0 - u).powi(3))
+                    })
+                    .collect(),
+            ]
         }
     }
 }
@@ -497,7 +512,10 @@ pub fn atoms_for_selection(mol: &Molecule, selected: &HashSet<u32>) -> Vec<u32> 
     let mut out: Vec<u32> = mol.atoms.iter().filter(|a| selected.contains(&a.id)).map(|a| a.id).collect();
     let chosen: HashSet<u32> = out.iter().copied().collect();
     for a in &mol.atoms {
-        if !chosen.contains(&a.id) && super::depict::is_folded_h(mol, a.id) && mol.neighbor_atom_ids(a.id).iter().any(|n| chosen.contains(n)) {
+        if !chosen.contains(&a.id)
+            && super::depict::is_folded_h(mol, a.id)
+            && mol.neighbor_atom_ids(a.id).iter().any(|n| chosen.contains(n))
+        {
             out.push(a.id);
         }
     }
@@ -622,7 +640,8 @@ pub fn open_ends(mol: &Molecule) -> HashSet<u32> {
     for b in brackets.iter().filter(|b| b.usage.is_polymer_unit()) {
         for c in crossing_bonds(mol, b) {
             let Some(atom) = mol.atom_by_id(c.outer) else { continue };
-            let heavy_bonds = mol.neighbor_atom_ids(c.outer).into_iter().filter(|&n| !super::depict::is_folded_h(mol, n)).count();
+            let heavy_bonds =
+                mol.neighbor_atom_ids(c.outer).into_iter().filter(|&n| !super::depict::is_folded_h(mol, n)).count();
             if atom.element == "C" && atom.charge == 0 && heavy_bonds == 1 && !enclosed.contains(&c.outer) {
                 out.insert(c.outer);
             }
@@ -639,9 +658,8 @@ mod tests {
     /// Polyethylene's repeat unit as drawn: C0–[C1–C2]–C3, a zigzag along x.
     pub(crate) fn polyethylene() -> (Molecule, u32) {
         let mut m = Molecule::default();
-        let ids: Vec<u32> = (0..4)
-            .map(|k| m.add_atom("C".into(), [k as f32 * 1.3, if k % 2 == 0 { 0.0 } else { -0.75 }], 0))
-            .collect();
+        let ids: Vec<u32> =
+            (0..4).map(|k| m.add_atom("C".into(), [k as f32 * 1.3, if k % 2 == 0 { 0.0 } else { -0.75 }], 0)).collect();
         for w in ids.windows(2) {
             m.add_bond(w[0], w[1], BondOrder::Single);
         }

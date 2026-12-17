@@ -40,13 +40,7 @@ fn check_names(cases: &[(&str, &str)]) {
             other => Some(format!("{smiles}: expected {expected:?}, got {other:?}")),
         })
         .collect();
-    assert!(
-        failures.is_empty(),
-        "{} of {} names wrong:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} of {} names wrong:\n{}", failures.len(), cases.len(), failures.join("\n"));
 }
 
 fn check_refused(cases: &[(&str, &str)]) {
@@ -54,9 +48,7 @@ fn check_refused(cases: &[(&str, &str)]) {
         .iter()
         .filter_map(|(smiles, reason)| match name_of(smiles) {
             NameResult::Unsupported(r) if r.contains(reason) => None,
-            other => Some(format!(
-                "{smiles}: expected a refusal with {reason:?}, got {other:?}"
-            )),
+            other => Some(format!("{smiles}: expected a refusal with {reason:?}, got {other:?}")),
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -95,10 +87,7 @@ fn every_element_is_named() {
     use crate::molecule::elements::symbol;
     for z in 1..=118 {
         let s = symbol(z).unwrap();
-        assert!(
-            !super::inorganic::element_name(s).unwrap().is_empty(),
-            "{s}"
-        );
+        assert!(!super::inorganic::element_name(s).unwrap().is_empty(), "{s}");
     }
     assert_eq!(super::inorganic::element_name("S"), Some("sulfur"));
     assert_eq!(super::inorganic::element_name("Ds"), Some("darmstadtium"));
@@ -110,9 +99,9 @@ fn every_element_is_named() {
 #[test]
 fn salts_of_separate_ions() {
     check_names(&[
-        ("[Na+].[Cl-]", "sodium chloride"), // Wikipedia; Red Book IR-1.5.3.2, Example 2
+        ("[Na+].[Cl-]", "sodium chloride"),  // Wikipedia; Red Book IR-1.5.3.2, Example 2
         ("[K+].[Br-]", "potassium bromide"), // Wikipedia
-        ("[Na+].[H-]", "sodium hydride"),   // Wikipedia
+        ("[Na+].[H-]", "sodium hydride"),    // Wikipedia
         // Wikipedia: "calcium chloride" (see the module notes).
         ("[Ca+2].[Cl-].[Cl-]", "calcium dichloride"),
         ("[Cl-].[Mg+2].[Cl-]", "magnesium dichloride"),
@@ -147,18 +136,12 @@ fn several_cations() {
     check_names(&[
         ("[K+].[Na+].[O-]S([O-])(=O)=O", "potassium sodium sulfate"),
         ("[Na+].[K+].[O-]S(=O)(=O)[O-]", "potassium sodium sulfate"),
-        (
-            "[K+].[Mg+2].[Cl-].[Cl-].[Cl-]",
-            "magnesium potassium trichloride",
-        ), // IR-5.4.2.1, Ex. 4
+        ("[K+].[Mg+2].[Cl-].[Cl-].[Cl-]", "magnesium potassium trichloride"), // IR-5.4.2.1, Ex. 4
         (
             "[K+].[Al+3].[O-]S([O-])(=O)=O.[O-]S([O-])(=O)=O",
             "aluminium potassium bis(sulfate)", // IR-5.5, Ex. 11 (KAl(SO4)2 of the hydrate)
         ),
-        (
-            "[NH4+].[Na+].OP([O-])([O-])=O",
-            "ammonium sodium hydrogenphosphate",
-        ), // IR-5.4.1, Ex. 7
+        ("[NH4+].[Na+].OP([O-])([O-])=O", "ammonium sodium hydrogenphosphate"), // IR-5.4.1, Ex. 7
     ]);
 }
 
@@ -170,28 +153,19 @@ fn oxoanions() {
         ("[Na+].[Na+].[O-]C([O-])=O", "disodium carbonate"),
         // Wikipedia: "sodium hydrogen carbonate" (see the module notes).
         ("[Na+].OC([O-])=O", "sodium hydrogencarbonate"),
-        (
-            "[Ca+2].OC([O-])=O.OC([O-])=O",
-            "calcium bis(hydrogencarbonate)",
-        ), // IR-5.4.2.1, Ex. 11
+        ("[Ca+2].OC([O-])=O.OC([O-])=O", "calcium bis(hydrogencarbonate)"), // IR-5.4.2.1, Ex. 11
         ("[Na+].[O-][N+]([O-])=O", "sodium nitrate"),
         ("[Na+].[O-]N(=O)=O", "sodium nitrate"),
         // "bis": Table IX has dinitrate(N–N)(2−), so "dinitrate" is ambiguous (IR-5.4.2.1),
         // though IR-2.6, Example 2, writes "sodium thallium(I) dinitrate".
-        (
-            "[Ca+2].[O-][N+]([O-])=O.[O-][N+]([O-])=O",
-            "calcium bis(nitrate)",
-        ),
+        ("[Ca+2].[O-][N+]([O-])=O.[O-][N+]([O-])=O", "calcium bis(nitrate)"),
         ("[Na+].[O-]N=O", "sodium nitrite"),
         ("[Na+].[Na+].[O-]S([O-])(=O)=O", "disodium sulfate"),
         ("[Na+].[Na+].[O-][S+2]([O-])([O-])[O-]", "disodium sulfate"),
         ("[Na+].OS([O-])(=O)=O", "sodium hydrogensulfate"),
         ("[Na+].[Na+].[O-]S([O-])=O", "disodium sulfite"),
         ("[Na+].OS([O-])=O", "sodium hydrogensulfite"),
-        (
-            "[Na+].[Na+].[Na+].[O-]P([O-])([O-])=O",
-            "trisodium phosphate",
-        ),
+        ("[Na+].[Na+].[Na+].[O-]P([O-])([O-])=O", "trisodium phosphate"),
         (
             "[Ca+2].[Ca+2].[Ca+2].[O-]P([O-])([O-])=O.[O-]P([O-])([O-])=O",
             "tricalcium bis(phosphate)", // IR-5.4.2.1, Example 9
@@ -248,19 +222,10 @@ fn bonded_salts_are_named_one_by_one() {
         ("Cl[Mg]Cl.[K]Cl", "magnesium dichloride; potassium chloride"),
         ("[Na]Br.[K]Br", "sodium bromide; potassium bromide"),
         ("[Na]Cl.[K]Cl", "sodium chloride; potassium chloride"),
-        (
-            "[Na]OS(=O)(=O)O[Na].[K]OS(=O)(=O)O[K]",
-            "disodium sulfate; dipotassium sulfate",
-        ),
+        ("[Na]OS(=O)(=O)O[Na].[K]OS(=O)(=O)O[K]", "disodium sulfate; dipotassium sulfate"),
         // A bonded salt beside a salt drawn as ions: each its own name, in drawing order.
-        (
-            "Cl[Ca]Cl.[Na+].[Cl-]",
-            "calcium dichloride; sodium chloride",
-        ),
-        (
-            "[Na+].[Cl-].Cl[Ca]Cl",
-            "sodium chloride; calcium dichloride",
-        ),
+        ("Cl[Ca]Cl.[Na+].[Cl-]", "calcium dichloride; sodium chloride"),
+        ("[Na+].[Cl-].Cl[Ca]Cl", "sodium chloride; calcium dichloride"),
         ("[Na]Cl.[K+].[Br-]", "sodium chloride; potassium bromide"),
         ("[Na]O[Na].[Na]Cl", "disodium oxide; sodium chloride"),
         ("[Na]Cl.[Na+].CC([O-])=O", "sodium chloride; sodium acetate"),
@@ -269,10 +234,7 @@ fn bonded_salts_are_named_one_by_one() {
     ]);
     // The ions drawn on their own are still one salt.
     check_names(&[
-        (
-            "[K+].[Mg+2].[Cl-].[Cl-].[Cl-]",
-            "magnesium potassium trichloride",
-        ),
+        ("[K+].[Mg+2].[Cl-].[Cl-].[Cl-]", "magnesium potassium trichloride"),
         ("[Na+].[K+].[O-]S(=O)(=O)[O-]", "potassium sodium sulfate"),
         ("CCO.[Na+].[Cl-]", "ethanol; sodium chloride"),
     ]);
@@ -310,29 +272,17 @@ fn refusals() {
         ("[Sn+2].[Cl-].[Cl-]", "oxidation number"),
         // Silver and gallium have one common charge, but are outside the supported set.
         ("[Ag+].[Cl-]", "not in the supported fixed-charge set"),
-        (
-            "[Ga+3].[Cl-].[Cl-].[Cl-]",
-            "not in the supported fixed-charge set",
-        ),
-        (
-            "[Fe+2].[Cl-].[Cl-]",
-            "not in the supported fixed-charge set",
-        ),
+        ("[Ga+3].[Cl-].[Cl-].[Cl-]", "not in the supported fixed-charge set"),
+        ("[Fe+2].[Cl-].[Cl-]", "not in the supported fixed-charge set"),
         // Coordination compounds: K4[Fe(CN)6], [Cu(NH3)4]2+.
-        (
-            "[K+].[K+].[K+].[K+].N#C[Fe-4](C#N)(C#N)(C#N)(C#N)C#N",
-            "coordination",
-        ),
+        ("[K+].[K+].[K+].[K+].N#C[Fe-4](C#N)(C#N)(C#N)(C#N)C#N", "coordination"),
         ("N[Cu+2](N)(N)N.[O-]S([O-])(=O)=O", "coordination"),
         // A charge the metal does not take.
         ("[Na+2].[O-2]", "charge"),
         ("[Ca+].[Cl-]", "charge"),
         // Ions outside the tables, and more than one kind of anion.
         ("[Na+].[NH2-]", "not in the table"),
-        (
-            "[Na+].[O-]P([O-])(=O)P([O-])([O-])=O.[Na+].[Na+].[Na+]",
-            "not in the table",
-        ),
+        ("[Na+].[O-]P([O-])(=O)P([O-])([O-])=O.[Na+].[Na+].[Na+]", "not in the table"),
         ("[Na+].[Na+].[Cl-].[Br-]", "more than one kind of anion"),
         ("[H+].[Cl-]", "hydron"),
         // Molecular compounds other than elements: hydrides, oxoacids, binary compounds of
@@ -353,10 +303,7 @@ fn refusals() {
 #[test]
 fn counts_beyond_the_numerals_are_refused() {
     let ring = |n: usize| format!("S1{}S1", "S".repeat(n - 2));
-    assert_eq!(
-        name_of(&ring(9999)),
-        NameResult::Ok("nonanonacontanonactanonaliasulfur".into())
-    );
+    assert_eq!(name_of(&ring(9999)), NameResult::Ok("nonanonacontanonactanonaliasulfur".into()));
     match name_of(&ring(12000)) {
         NameResult::Unsupported(r) => assert!(r.contains("9999"), "{r}"),
         other => panic!("expected a refusal, got {other:?}"),

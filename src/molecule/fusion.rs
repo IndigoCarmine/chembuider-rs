@@ -24,11 +24,7 @@ const CLEARANCE_INSIDE_A_RING: f32 = 0.75;
 fn distance_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let len2 = dx * dx + dy * dy;
-    let t = if len2 > 0.0 {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if len2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0.0, 1.0) } else { 0.0 };
     (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dy)
 }
 
@@ -48,9 +44,7 @@ fn inside_polygon(p: [f32; 2], polygon: &[[f32; 2]]) -> bool {
     let mut j = polygon.len() - 1;
     for (i, &a) in polygon.iter().enumerate() {
         let b = polygon[j];
-        if (a[1] > p[1]) != (b[1] > p[1])
-            && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0]
-        {
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
             inside = !inside;
         }
         j = i;
@@ -112,8 +106,7 @@ impl Molecule {
         for (i, id) in ids.iter().enumerate() {
             let Some(id) = *id else { continue };
             // Two vertices on one atom would collapse the ring, and a drawn hydrogen is a cap.
-            if ids[..i].contains(&Some(id)) || self.atom_by_id(id).is_some_and(|a| a.element == "H")
-            {
+            if ids[..i].contains(&Some(id)) || self.atom_by_id(id).is_some_and(|a| a.element == "H") {
                 return false;
             }
         }
@@ -142,35 +135,18 @@ impl Molecule {
             let (p, q) = (positions[edge.0], positions[edge.1]);
             (p[0] - q[0]).hypot(p[1] - q[1])
         };
-        let clearance = bond_length
-            * if inside_a_ring {
-                CLEARANCE_INSIDE_A_RING
-            } else {
-                CLEARANCE
-            };
+        let clearance = bond_length * if inside_a_ring { CLEARANCE_INSIDE_A_RING } else { CLEARANCE };
 
         // The drawing, less what no vertex stands for: a folded hydrogen is part of a label.
-        let atoms: Vec<(u32, [f32; 2])> = self
-            .atoms
-            .iter()
-            .filter(|a| !a.group_h)
-            .map(|a| (a.id, a.pos))
-            .collect();
+        let atoms: Vec<(u32, [f32; 2])> = self.atoms.iter().filter(|a| !a.group_h).map(|a| (a.id, a.pos)).collect();
         let position = |id: u32| atoms.iter().find(|a| a.0 == id).map(|a| a.1);
-        let bonds: Vec<(u32, u32, [f32; 2], [f32; 2])> = self
-            .bonds
-            .iter()
-            .filter_map(|b| Some((b.begin, b.end, position(b.begin)?, position(b.end)?)))
-            .collect();
+        let bonds: Vec<(u32, u32, [f32; 2], [f32; 2])> =
+            self.bonds.iter().filter_map(|b| Some((b.begin, b.end, position(b.begin)?, position(b.end)?))).collect();
 
         for &i in &new_atoms {
             let p = positions[i];
-            let near_atom = atoms
-                .iter()
-                .any(|a| (a.1[0] - p[0]).hypot(a.1[1] - p[1]) < clearance);
-            let near_bond = bonds
-                .iter()
-                .any(|b| distance_to_segment(p, b.2, b.3) < clearance);
+            let near_atom = atoms.iter().any(|a| (a.1[0] - p[0]).hypot(a.1[1] - p[1]) < clearance);
+            let near_bond = bonds.iter().any(|b| distance_to_segment(p, b.2, b.3) < clearance);
             if near_atom || near_bond {
                 return false;
             }
@@ -178,14 +154,10 @@ impl Molecule {
         for &(u, v) in &new_bonds {
             let (p, q) = (positions[u], positions[v]);
             let ends = [ids[u], ids[v]];
-            let on_it = atoms
+            let on_it = atoms.iter().any(|a| !ends.contains(&Some(a.0)) && distance_to_segment(a.1, p, q) < clearance);
+            let crosses = bonds
                 .iter()
-                .any(|a| !ends.contains(&Some(a.0)) && distance_to_segment(a.1, p, q) < clearance);
-            let crosses = bonds.iter().any(|b| {
-                !ends.contains(&Some(b.0))
-                    && !ends.contains(&Some(b.1))
-                    && segments_cross(p, q, b.2, b.3)
-            });
+                .any(|b| !ends.contains(&Some(b.0)) && !ends.contains(&Some(b.1)) && segments_cross(p, q, b.2, b.3));
             if on_it || crosses {
                 return false;
             }
@@ -195,9 +167,7 @@ impl Molecule {
             Some(cycle) => {
                 let polygon: Vec<[f32; 2]> = cycle.iter().map(|&i| positions[i]).collect();
                 let vertices: Vec<Option<u32>> = cycle.iter().map(|&i| ids[i]).collect();
-                let enclosed = atoms
-                    .iter()
-                    .any(|a| !vertices.contains(&Some(a.0)) && inside_polygon(a.1, &polygon));
+                let enclosed = atoms.iter().any(|a| !vertices.contains(&Some(a.0)) && inside_polygon(a.1, &polygon));
                 let n = vertices.len();
                 let chord = (0..n).any(|i| {
                     (i + 2..n).any(|j| {
@@ -281,11 +251,7 @@ impl Molecule {
         let (Some(p), Some(q)) = (at(shared.0), at(shared.1)) else {
             return false;
         };
-        let start = if cross(p, q, point) > 0.0 {
-            shared
-        } else {
-            (shared.1, shared.0)
-        };
+        let start = if cross(p, q, point) > 0.0 { shared } else { (shared.1, shared.0) };
 
         let (mut u, mut v) = start;
         let mut area = 0.0;
@@ -301,17 +267,9 @@ impl Molecule {
                 let Some(pos) = at(n) else { return f32::MAX };
                 let angle = (pos[1] - to[1]).atan2(pos[0] - to[0]);
                 let clockwise = (back - angle).rem_euclid(std::f32::consts::TAU);
-                if n == u {
-                    std::f32::consts::TAU
-                } else {
-                    clockwise
-                }
+                if n == u { std::f32::consts::TAU } else { clockwise }
             };
-            let Some(next) = self
-                .neighbor_atom_ids(v)
-                .into_iter()
-                .min_by(|&x, &y| turn(x).total_cmp(&turn(y)))
-            else {
+            let Some(next) = self.neighbor_atom_ids(v).into_iter().min_by(|&x, &y| turn(x).total_cmp(&turn(y))) else {
                 return false;
             };
             (u, v) = (v, next);

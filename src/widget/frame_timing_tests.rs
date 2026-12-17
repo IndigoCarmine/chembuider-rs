@@ -12,7 +12,7 @@
 //! printable key produces, so the label editor sees typing exactly as it would in the app.
 
 use crate::molecule::canonical::canonical_key;
-use crate::testkit::{chord, run_ui, CANVAS};
+use crate::testkit::{CANVAS, chord, run_ui};
 use crate::widget::ChemStructEditor;
 
 /// One user action, as the events egui-winit emits for it, in order.
@@ -79,12 +79,7 @@ fn pointer_gone() -> Action {
 }
 
 fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) {
-    let raw = egui::RawInput {
-        screen_rect: Some(CANVAS),
-        events,
-        focused: true,
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
     let _ = run_ui(ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -256,15 +251,15 @@ fn atoms_are(n: usize) -> impl Fn(&ChemStructEditor) -> Result<(), String> {
 #[test]
 fn fragment_keys_on_the_hotspot_ignore_frame_batching() {
     for (seq, n) in [
-        ("c 1 a", 7),        // benzene off the chain end
-        ("c 1 e", 3),        // ethyl
-        ("c 1 o", 3),        // OH retargets the end carbon
-        ("c 1 E", 5),        // CO2Me
-        ("c 1 Q", 8),        // Boc
-        ("c 1 y", 8),        // Boc, the other key
-        ("c 1 6", 7),        // cyclohexane
-        ("c 1 a e", 8),      // two fragments in a row
-        ("c 1 6 6", 11),     // ring repeat
+        ("c 1 a", 7),    // benzene off the chain end
+        ("c 1 e", 3),    // ethyl
+        ("c 1 o", 3),    // OH retargets the end carbon
+        ("c 1 E", 5),    // CO2Me
+        ("c 1 Q", 8),    // Boc
+        ("c 1 y", 8),    // Boc, the other key
+        ("c 1 6", 7),    // cyclohexane
+        ("c 1 a e", 8),  // two fragments in a row
+        ("c 1 6 6", 11), // ring repeat
     ] {
         assert_split_invariant(&no_setup, &keys(seq), &atoms_are(n));
     }
@@ -349,12 +344,25 @@ fn a_typed_fragment_label_expands_whatever_the_batching() {
 
 #[test]
 fn building_goes_on_after_a_label_whatever_the_batching() {
-    // A second label straight after the first.
+    // A second label straight after the first: the hotspot stays on the ipso carbon, and
+    // ArrowUp walks back to the methyl carbon, where OMe expands into a methoxy group.
+    //
+    // ArrowLeft would not do: the methyl carbon and the ring carbon below the ipso one are
+    // mirror images about the horizontal, both 60° from left, so it may pick the ring carbon,
+    // where OMe (three bond orders on its O) has no reading and stays a label.
     let mut script = label_script("Ph", "Enter x");
-    script.extend(keys("ArrowLeft `"));
+    script.extend(keys("ArrowUp `"));
     script.extend(typed("OMe"));
     script.extend(keys("Enter x"));
-    assert_split_invariant(&no_setup, &script, &atoms_are(8));
+    let methoxy = |e: &ChemStructEditor| {
+        atoms_are(8)(e)?;
+        match e.molecule.atoms.iter().find(|a| a.element == "O") {
+            Some(o) if e.molecule.bond_order_sum(o.id) == 2 => Ok(()),
+            Some(o) => Err(format!("the O has {} bond orders, want 2", e.molecule.bond_order_sum(o.id))),
+            None => Err(format!("no O: {:?}", elements(e))),
+        }
+    };
+    assert_split_invariant(&no_setup, &script, &methoxy);
 }
 
 #[test]
@@ -448,4 +456,3 @@ fn clicking_away_commits_the_label_and_draws_nothing() {
     script.push(key("x"));
     assert_pointer_split_invariant(&no_setup, &script, &atoms_are(7));
 }
-

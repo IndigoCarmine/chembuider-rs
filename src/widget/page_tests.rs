@@ -121,7 +121,11 @@ fn clicking_with_the_arrow_tool_places_a_default_arrow() {
     d.click(at([1.0, 1.0]));
     let a = d.arrows();
     assert_eq!(a.len(), 1);
-    assert!(close(a[0].tail, [1.0, 1.0]) && close(a[0].head, [1.0 + crate::molecule::page::DEFAULT_ARROW_LENGTH, 1.0]), "{:?}", a[0]);
+    assert!(
+        close(a[0].tail, [1.0, 1.0]) && close(a[0].head, [1.0 + crate::molecule::page::DEFAULT_ARROW_LENGTH, 1.0]),
+        "{:?}",
+        a[0]
+    );
 }
 
 #[test]
@@ -300,8 +304,8 @@ fn cell_center(d: &Driver, id: u32, cell: crate::reaction::edit::CellRef) -> egu
 
 #[test]
 fn a_reaction_table_is_inserted_edited_moved_and_deleted() {
-    use crate::reaction::edit::CellRef;
     use crate::reaction::BlockKind;
+    use crate::reaction::edit::CellRef;
     let mut d = Driver::new(Tool::Select);
     // Small labels, so the whole table fits the test screen.
     d.editor.config.style.label_size = 6.0;
@@ -359,8 +363,8 @@ fn a_reaction_table_is_inserted_edited_moved_and_deleted() {
 
 #[test]
 fn the_tables_limiting_cell_toggles() {
-    use crate::reaction::edit::CellRef;
     use crate::reaction::BlockKind;
+    use crate::reaction::edit::CellRef;
     let mut d = Driver::new(Tool::Select);
     reaction(&mut d);
     let id = d.editor.insert_reaction_table().unwrap();
@@ -382,7 +386,9 @@ fn a_table_without_structures_is_not_inserted() {
 /// Polyethylene's unit drawn as C–C–C–C along x (zigzag), its middle two carbons selected.
 fn chain(d: &mut Driver) -> Vec<u32> {
     let ids: Vec<u32> = (0..4)
-        .map(|k| d.editor.molecule.add_atom("C".into(), [-2.0 + k as f32 * 1.3, if k % 2 == 0 { 0.0 } else { -0.75 }], 0))
+        .map(|k| {
+            d.editor.molecule.add_atom("C".into(), [-2.0 + k as f32 * 1.3, if k % 2 == 0 { 0.0 } else { -0.75 }], 0)
+        })
         .collect();
     for w in ids.windows(2) {
         d.editor.molecule.add_bond(w[0], w[1], BondOrder::Single);
@@ -413,7 +419,11 @@ fn a_bracket_is_hit_on_its_mark_dragged_with_its_atoms_and_deleted_alone() {
     let id = d.editor.bracket_selection(crate::molecule::BracketUsage::Sru).unwrap();
     d.editor.selected_atoms.clear();
     d.editor.selected_objects.clear();
-    let g = crate::molecule::bracket::geometry(&d.editor.molecule, d.editor.molecule.object_by_id(id).unwrap().as_bracket().unwrap()).unwrap();
+    let g = crate::molecule::bracket::geometry(
+        &d.editor.molecule,
+        d.editor.molecule.object_by_id(id).unwrap().as_bracket().unwrap(),
+    )
+    .unwrap();
     let mark = [g.sides[0].start[0], (g.sides[0].start[1] + g.sides[0].end[1]) / 2.0 + 0.3];
     d.frame(Vec::new());
     d.click(at(mark));
@@ -520,7 +530,9 @@ fn the_reaction_cleanup_is_one_undo_step() {
     assert_eq!(after.object_by_id(arrow).unwrap().key_points(), vec![[0.0, 0.0], [5.0, 0.0]], "the arrow stays");
     for s in crate::molecule::reaction_table::structures(&after) {
         let ys: Vec<f32> = s.iter().map(|&id| after.atom_by_id(id).unwrap().pos[1]).collect();
-        let mid = (ys.iter().copied().fold(f32::INFINITY, f32::min) + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max)) * 0.5;
+        let mid = (ys.iter().copied().fold(f32::INFINITY, f32::min)
+            + ys.iter().copied().fold(f32::NEG_INFINITY, f32::max))
+            * 0.5;
         assert!(mid.abs() < 1e-3, "every structure is centred on the shaft: {mid}");
     }
     assert_eq!(editor.undo_stack.len(), depth + 1, "one undo step");

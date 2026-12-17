@@ -62,17 +62,13 @@ struct Z {
 
 impl Z {
     fn of(z: u8) -> Z {
-        Z {
-            num: z.into(),
-            den: 1,
-        }
+        Z { num: z.into(), den: 1 }
     }
 }
 
 impl Ord for Z {
     fn cmp(&self, other: &Z) -> Ordering {
-        (u64::from(self.num) * u64::from(other.den))
-            .cmp(&(u64::from(other.num) * u64::from(self.den)))
+        (u64::from(self.num) * u64::from(other.den)).cmp(&(u64::from(other.num) * u64::from(self.den)))
     }
 }
 
@@ -115,19 +111,13 @@ impl<'a> Atoms<'a> {
         };
         // The atoms of mancude rings: those with a double bond in a ring. Their Kekulé
         // structures are the ways of pairing them all up across ring bonds.
-        let mancude: Vec<bool> = (0..n)
-            .map(|a| adj[a].iter().any(|&(b, o)| o == 2 && in_ring(a, b)))
-            .collect();
+        let mancude: Vec<bool> = (0..n).map(|a| adj[a].iter().any(|&(b, o)| o == 2 && in_ring(a, b))).collect();
         let mut kekule: Vec<Vec<usize>> = (0..n)
             .map(|a| {
                 if !mancude[a] {
                     return Vec::new();
                 }
-                adj[a]
-                    .iter()
-                    .filter(|&&(b, o)| mancude[b] && o <= 2 && in_ring(a, b))
-                    .map(|e| e.0)
-                    .collect()
+                adj[a].iter().filter(|&&(b, o)| mancude[b] && o <= 2 && in_ring(a, b)).map(|e| e.0).collect()
             })
             .collect();
         let mut dup = vec![Dup::Drawn; n];
@@ -152,45 +142,23 @@ impl<'a> Atoms<'a> {
             // Only double bonds drawn as one Kekulé structure (each atom of the system doubly
             // bonded to exactly one other) can be placed otherwise; cumulated ones cannot, and
             // keep their duplicates as drawn (P-92.1.4.2).
-            let drawn_kekule = system.iter().all(|&a| {
-                adj[a]
-                    .iter()
-                    .filter(|&&(b, o)| o == 2 && kekule[a].contains(&b))
-                    .count()
-                    == 1
-            });
+            let drawn_kekule =
+                system.iter().all(|&a| adj[a].iter().filter(|&&(b, o)| o == 2 && kekule[a].contains(&b)).count() == 1);
             if !drawn_kekule {
                 for &a in &system {
                     kekule[a].clear();
                 }
                 continue;
             }
-            let mut found = Kekule {
-                partner: vec![None; n],
-                sum: vec![0; n],
-                structures: 0,
-                steps: 0,
-            };
+            let mut found = Kekule { partner: vec![None; n], sum: vec![0; n], structures: 0, steps: 0 };
             let complete = found.go(&system, &kekule, &z);
             // The structure drawn is one of them, so there is at least one.
             for &a in &system {
-                dup[a] = if complete {
-                    Dup::Mean(Z {
-                        num: found.sum[a],
-                        den: found.structures,
-                    })
-                } else {
-                    Dup::Unknown
-                };
+                dup[a] =
+                    if complete { Dup::Mean(Z { num: found.sum[a], den: found.structures }) } else { Dup::Unknown };
             }
         }
-        Atoms {
-            z,
-            h,
-            adj,
-            dup,
-            kekule,
-        }
+        Atoms { z, h, adj, dup, kekule }
     }
 }
 
@@ -465,12 +433,7 @@ mod tests {
             (7, 10, 1),
             (0, 11, 1),
         ];
-        let ligands = [
-            Ligand::Atom(7),
-            Ligand::Atom(1),
-            Ligand::Atom(11),
-            Ligand::H,
-        ];
+        let ligands = [Ligand::Atom(7), Ligand::Atom(1), Ligand::Atom(11), Ligand::H];
         assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![1, 0, 2, 3]));
     }
 
@@ -483,19 +446,7 @@ mod tests {
     fn sets_in_the_order_of_their_branches() {
         // 0 the root CH, 1 CH (methyl 2 first, then 3 CH2 with 4 OH), 5 CH with 6–7 and 8–9
         // ethyl groups, 10 a methyl on the root.
-        let atoms = [
-            (6, 1),
-            (6, 1),
-            (6, 3),
-            (6, 2),
-            (8, 1),
-            (6, 1),
-            (6, 2),
-            (6, 3),
-            (6, 2),
-            (6, 3),
-            (6, 3),
-        ];
+        let atoms = [(6, 1), (6, 1), (6, 3), (6, 2), (8, 1), (6, 1), (6, 2), (6, 3), (6, 2), (6, 3), (6, 3)];
         let bonds = [
             (0, 1, 1),
             (1, 2, 1),
@@ -508,12 +459,7 @@ mod tests {
             (8, 9, 1),
             (0, 10, 1),
         ];
-        let ligands = [
-            Ligand::Atom(5),
-            Ligand::Atom(1),
-            Ligand::Atom(10),
-            Ligand::H,
-        ];
+        let ligands = [Ligand::Atom(5), Ligand::Atom(1), Ligand::Atom(10), Ligand::H];
         assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![1, 0, 2, 3]));
     }
 
@@ -531,9 +477,8 @@ mod tests {
             atoms.extend([(6, 0), (7, 0), (6, 1), (6, 1), (6, 1), (6, 1)]);
             atoms.extend([(6, 0), (7, 0), (6, 2), (8, 1), (6, 3), (6, 3), (6, 3)]);
             let first = if c2_n { 0 } else { 1 };
-            let mut bonds: Vec<(usize, usize, u8)> = (0..6)
-                .map(|k| (2 + k, 2 + (k + 1) % 6, if k % 2 == first { 2 } else { 1 }))
-                .collect();
+            let mut bonds: Vec<(usize, usize, u8)> =
+                (0..6).map(|k| (2 + k, 2 + (k + 1) % 6, if k % 2 == first { 2 } else { 1 })).collect();
             bonds.extend([
                 (0, 1, 1),
                 (0, 2, 1),
@@ -546,11 +491,7 @@ mod tests {
                 (9, 13, 1),
             ]);
             let ligands = [Ligand::Atom(8), Ligand::Atom(2), Ligand::Atom(1), Ligand::H];
-            assert_eq!(
-                rank_of(&atoms, &bonds, 0, &ligands),
-                Ok(vec![2, 1, 0, 3]),
-                "C2'=N1' drawn: {c2_n}"
-            );
+            assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![2, 1, 0, 3]), "C2'=N1' drawn: {c2_n}");
         }
     }
 
@@ -562,16 +503,10 @@ mod tests {
         let mut atoms = vec![(6, 1), (8, 1), (6, 0), (6, 0), (6, 1)];
         atoms.extend([(6, 2); 6]);
         atoms.extend([(6, 1), (6, 3), (6, 3)]);
-        let mut bonds: Vec<(usize, usize, u8)> = (0..9)
-            .map(|k| (2 + k, 2 + (k + 1) % 9, if k < 2 { 2 } else { 1 }))
-            .collect();
+        let mut bonds: Vec<(usize, usize, u8)> =
+            (0..9).map(|k| (2 + k, 2 + (k + 1) % 9, if k < 2 { 2 } else { 1 })).collect();
         bonds.extend([(0, 1, 1), (0, 2, 1), (0, 11, 1), (11, 12, 1), (11, 13, 1)]);
-        let ligands = [
-            Ligand::Atom(11),
-            Ligand::Atom(2),
-            Ligand::Atom(1),
-            Ligand::H,
-        ];
+        let ligands = [Ligand::Atom(11), Ligand::Atom(2), Ligand::Atom(1), Ligand::H];
         assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![2, 1, 0, 3]));
     }
 
@@ -582,9 +517,6 @@ mod tests {
         let atoms = [(6, 1), (6, 2), (6, 3), (6, 2), (6, 3), (8, 1)];
         let bonds = [(0, 1, 1), (1, 2, 1), (0, 3, 1), (3, 4, 1), (0, 5, 1)];
         let ligands = [Ligand::Atom(1), Ligand::Atom(3), Ligand::Atom(5), Ligand::H];
-        assert_eq!(
-            rank_of(&atoms, &bonds, 0, &ligands),
-            Err(Unranked::Tie(0, 1))
-        );
+        assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Err(Unranked::Tie(0, 1)));
     }
 }

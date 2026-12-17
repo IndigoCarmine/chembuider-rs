@@ -4,16 +4,16 @@
 
 use std::collections::HashMap;
 
-use super::cdx::{self, cdxml_document, cdxml_of_document, merge_into_cdx, molecule_to_cdxml, read_cdxml, PT, SCALE};
+use super::cdx::{self, PT, SCALE, cdxml_document, cdxml_of_document, merge_into_cdx, molecule_to_cdxml, read_cdxml};
 use super::cdx_codec::{self, CdxObject};
 use super::reaction_table::{edit_cell, new_table};
 use super::{ArrowKind, BondOrder, Molecule, PageObject, PageText, TextAlign};
 use crate::config::StyleConfig;
-use crate::reaction::edit::CellRef;
 use crate::reaction::BlockKind;
+use crate::reaction::edit::CellRef;
 use crate::widget::scene::{
-    build_object, build_table, RenderTransform, ARROW_HEAD_LENGTH, TABLE_BASELINE, TABLE_CELL_PAD, TABLE_FRAME_TOP,
-    TABLE_ROW_HEIGHT,
+    ARROW_HEAD_LENGTH, RenderTransform, TABLE_BASELINE, TABLE_CELL_PAD, TABLE_FRAME_TOP, TABLE_ROW_HEIGHT,
+    build_object, build_table,
 };
 use crate::widget::{DEFAULT_BOND_LENGTH, SCALE_FACTOR};
 
@@ -49,7 +49,14 @@ fn reaction() -> Molecule {
     bond(&mut m, c2, c3);
     bond(&mut m, c2, o);
     m.add_arrow([8.0, 5.0], [12.0, 5.0], ArrowKind::Reaction);
-    m.push_object(PageObject::Text(PageText { id: 0, pos: [10.0, 4.4], text: "NaH".into(), align: TextAlign::Center, source: None, color: None }));
+    m.push_object(PageObject::Text(PageText {
+        id: 0,
+        pos: [10.0, 4.4],
+        text: "NaH".into(),
+        align: TextAlign::Center,
+        source: None,
+        color: None,
+    }));
     let r1 = m.add_atom("C".into(), [14.0, 5.0], 0);
     let r2 = m.add_atom("C".into(), [15.5, 5.0], 0);
     let ro = m.add_atom("O".into(), [14.75, 3.7], 0);
@@ -173,7 +180,10 @@ fn written_attributes_are_chemdraws() {
 
 /// The `Width` of every `sgcomponent` of a CDXML text, as written.
 fn component_widths(xml: &str) -> Vec<String> {
-    xml.split("<sgcomponent").skip(1).map(|s| element_attrs(&format!("<sgcomponent{s}"), "sgcomponent")["Width"].clone()).collect()
+    xml.split("<sgcomponent")
+        .skip(1)
+        .map(|s| element_attrs(&format!("<sgcomponent{s}"), "sgcomponent")["Width"].clone())
+        .collect()
 }
 
 fn point_of(o: &CdxObject) -> (f64, f64) {
@@ -218,7 +228,8 @@ fn look(xml: &str) -> Vec<Look> {
         const POINTS: [u16; 3] = [0x0200, 0x0207, 0x0208];
         let exact: Vec<String> =
             o.props.iter().filter(|(t, _)| EXACT.contains(t)).map(|(t, v)| format!("{t:04x}={v:?}")).collect();
-        let points: Vec<f64> = o.props.iter().filter(|(t, _)| POINTS.contains(t)).flat_map(|(_, v)| coords(v)).collect();
+        let points: Vec<f64> =
+            o.props.iter().filter(|(t, _)| POINTS.contains(t)).flat_map(|(_, v)| coords(v)).collect();
         let bbox = o.prop(cdx::PROP_BOUNDING_BOX).map(coords).unwrap_or_default();
         let structure = structure || o.tag == 0x8003;
         if (!exact.is_empty() || !points.is_empty()) && o.tag != 0x8000 && o.tag != 0x8001 {
@@ -228,7 +239,9 @@ fn look(xml: &str) -> Vec<Look> {
     }
     let mut out = Vec::new();
     walk(&cdxml_document(xml).unwrap(), false, &mut out);
-    out.sort_by_key(|l| (l.tag, l.exact.clone(), l.points.iter().map(|v| (v * 2.0).round() as i64).collect::<Vec<_>>()));
+    out.sort_by_key(|l| {
+        (l.tag, l.exact.clone(), l.points.iter().map(|v| (v * 2.0).round() as i64).collect::<Vec<_>>())
+    });
     out
 }
 
@@ -240,7 +253,8 @@ fn look(xml: &str) -> Vec<Look> {
 #[track_caller]
 fn assert_same_look(a: &[Look], b: &[Look], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: as many objects");
-    let near = |p: &[f64], q: &[f64], tol: f64| p.len() == q.len() && p.iter().zip(q).all(|(u, v)| (u - v).abs() <= tol);
+    let near =
+        |p: &[f64], q: &[f64], tol: f64| p.len() == q.len() && p.iter().zip(q).all(|(u, v)| (u - v).abs() <= tol);
     for (x, y) in a.iter().zip(b) {
         assert_eq!((x.tag, &x.exact), (y.tag, &y.exact), "{what}: {x:?} vs {y:?}");
         assert!(near(&x.points, &y.points, 0.02), "{what}: {x:?} vs {y:?}");

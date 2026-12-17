@@ -64,11 +64,7 @@ pub struct Adduct {
 
 impl Adduct {
     fn preset(name: &str, atoms: &[(&str, usize)], charge: i32) -> Self {
-        Self {
-            name: name.to_string(),
-            atoms: atoms.iter().map(|&(el, n)| (el.to_string(), n)).collect(),
-            charge,
-        }
+        Self { name: name.to_string(), atoms: atoms.iter().map(|&(el, n)| (el.to_string(), n)).collect(), charge }
     }
 
     /// H⁺. Taken away (count −1) it is the deprotonation of `[M-H]-`.
@@ -292,10 +288,7 @@ impl MolecularFormula {
     /// own isotopes (³⁷Cl, ⁴¹K, …) are part of it.
     pub fn ion_pattern(&self, ion: &Ion, min_relative: f64) -> Result<Vec<IsotopePeak>, IonError> {
         let z = nonzero_charge(ion)?;
-        let peaks = self
-            .ion_formula(ion)?
-            .isotope_pattern(min_relative)
-            .expect("ion_formula checked the elements");
+        let peaks = self.ion_formula(ion)?.isotope_pattern(min_relative).expect("ion_formula checked the elements");
         Ok(peaks.into_iter().map(|p| IsotopePeak { mz: mz(p.mz, z), ..p }).collect())
     }
 }

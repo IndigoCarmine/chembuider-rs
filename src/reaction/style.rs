@@ -109,32 +109,84 @@ pub struct ReactionStyle {
     pub margin: f32,
 }
 
-fn def_bond_length() -> f32 { 40.0 }
-fn def_item_gap() -> f32 { 14.0 }
-fn def_arrow_length() -> f32 { 96.0 }
-fn def_arrow_width() -> f32 { 1.5 }
-fn def_arrow_head_length() -> f32 { 10.0 }
-fn def_arrow_head_half_width() -> f32 { 4.0 }
-fn def_arrow_text_gap() -> f32 { 5.0 }
-fn def_arrow_font_size() -> f32 { 13.0 }
-fn def_plus_font_size() -> f32 { 17.0 }
-fn def_scheme_font_size() -> f32 { 13.0 }
-fn def_compound_label_font_size() -> f32 { 13.0 }
-fn def_compound_label_gap() -> f32 { 6.0 }
-fn def_row_gap() -> f32 { 24.0 }
-fn def_table_font_size() -> f32 { 12.0 }
-fn def_unit_scale() -> f32 { 0.75 }
-fn def_cell_pad_x() -> f32 { 6.0 }
-fn def_cell_pad_y() -> f32 { 3.0 }
-fn def_min_column_width() -> f32 { 62.0 }
-fn def_block_gap() -> f32 { 26.0 }
-fn def_title_font_size() -> f32 { 13.0 }
-fn def_title_tracking() -> f32 { 0.35 }
-fn def_title_gap() -> f32 { 4.0 }
-fn def_rule_width() -> f32 { 1.0 }
-fn def_scheme_table_gap() -> f32 { 26.0 }
-fn def_white_background() -> bool { true }
-fn def_margin() -> f32 { 8.0 }
+fn def_bond_length() -> f32 {
+    40.0
+}
+fn def_item_gap() -> f32 {
+    14.0
+}
+fn def_arrow_length() -> f32 {
+    96.0
+}
+fn def_arrow_width() -> f32 {
+    1.5
+}
+fn def_arrow_head_length() -> f32 {
+    10.0
+}
+fn def_arrow_head_half_width() -> f32 {
+    4.0
+}
+fn def_arrow_text_gap() -> f32 {
+    5.0
+}
+fn def_arrow_font_size() -> f32 {
+    13.0
+}
+fn def_plus_font_size() -> f32 {
+    17.0
+}
+fn def_scheme_font_size() -> f32 {
+    13.0
+}
+fn def_compound_label_font_size() -> f32 {
+    13.0
+}
+fn def_compound_label_gap() -> f32 {
+    6.0
+}
+fn def_row_gap() -> f32 {
+    24.0
+}
+fn def_table_font_size() -> f32 {
+    12.0
+}
+fn def_unit_scale() -> f32 {
+    0.75
+}
+fn def_cell_pad_x() -> f32 {
+    6.0
+}
+fn def_cell_pad_y() -> f32 {
+    3.0
+}
+fn def_min_column_width() -> f32 {
+    62.0
+}
+fn def_block_gap() -> f32 {
+    26.0
+}
+fn def_title_font_size() -> f32 {
+    13.0
+}
+fn def_title_tracking() -> f32 {
+    0.35
+}
+fn def_title_gap() -> f32 {
+    4.0
+}
+fn def_rule_width() -> f32 {
+    1.0
+}
+fn def_scheme_table_gap() -> f32 {
+    26.0
+}
+fn def_white_background() -> bool {
+    true
+}
+fn def_margin() -> f32 {
+    8.0
+}
 
 impl Default for ReactionStyle {
     fn default() -> Self {

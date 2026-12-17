@@ -11,6 +11,7 @@ use chembuider_rs::office::session::socket_name;
 use chembuider_rs::office::wire;
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{ListenerNonblockingMode, ListenerOptions, Stream};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -21,6 +22,13 @@ const TOKEN: &str = "0123456789abcdef0123456789abcdef";
 struct Host {
     stream: Stream,
     child: Child,
+    /// How long the editor's log was when it started: what it writes from here on is this run's.
+    log_start: u64,
+}
+
+/// The editor's log (`app::log`): it has no console, so what went wrong is written here.
+fn log_path() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("ChemBuilder").join("office.log"))
 }
 
 impl Host {
@@ -33,6 +41,7 @@ impl Host {
             .nonblocking(ListenerNonblockingMode::Accept)
             .create_sync()
             .unwrap();
+        let log_start = log_path().and_then(|p| std::fs::metadata(p).ok()).map_or(0, |m| m.len());
         let child = Command::new(env!("CARGO_BIN_EXE_chembuilder-office"))
             .args(["--ibis-embed", &name, "--token", TOKEN, "--mode", mode])
             .envs(env.iter().copied())
@@ -49,7 +58,7 @@ impl Host {
             }
         };
         stream.set_nonblocking(false).unwrap();
-        let mut host = Host { stream, child };
+        let mut host = Host { stream, child, log_start };
         let hello: serde_json::Value = serde_json::from_slice(&wire::read_frame(&mut host.stream).unwrap()).unwrap();
         assert_eq!(hello, serde_json::json!({"type": "Hello", "token": TOKEN, "protocol": 1}));
         host
@@ -60,7 +69,29 @@ impl Host {
     }
 
     fn recv(&mut self) -> EditorMsg {
-        serde_json::from_slice(&wire::read_frame(&mut self.stream).unwrap()).unwrap()
+        self.recv_with_a_window().unwrap_or_else(|| panic!("the editor could not open its window: no OpenGL 2.0"))
+    }
+
+    /// The next message from an editor that opens a window, or `None` if it could not: it
+    /// exited, and what it logged meanwhile says there is no OpenGL 2.0 (a CI runner, or a
+    /// virtual machine, with no graphics driver). Any other way of hanging up fails the test.
+    fn recv_with_a_window(&mut self) -> Option<EditorMsg> {
+        match wire::read_frame(&mut self.stream) {
+            Ok(frame) => Some(serde_json::from_slice(&frame).unwrap()),
+            Err(e) => {
+                let status = self.child.wait().map_or_else(|w| format!("unknown ({w})"), |s| s.to_string());
+                let logged = log_path()
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|bytes| {
+                        String::from_utf8_lossy(&bytes[(self.log_start as usize).min(bytes.len())..]).into_owned()
+                    })
+                    .unwrap_or_default();
+                if logged.to_lowercase().contains("requires opengl 2.0") {
+                    return None;
+                }
+                panic!("the editor hung up ({e}); it exited with {status}; it logged: {logged:?}")
+            }
+        }
     }
 
     fn finish(mut self) {
@@ -97,7 +128,12 @@ fn an_edit_goes_back_as_chemdraw_content() {
     let mut original = content::new_content(SAMPLE.to_vec());
     original.prog_id = "ChemDraw.Document.6.0".into();
     host.send(&HostMsg::Open { content: original, title: "sample.pptx".into(), locale: "ja".into() });
-    let EditorMsg::Update { content, preview, size_emu } = host.recv() else { panic!("Update") };
+    let Some(update) = host.recv_with_a_window() else {
+        // Not something this test can check here; the headless requests still run.
+        eprintln!("skipped: the editor's window needs OpenGL 2.0, which this machine does not have");
+        return;
+    };
+    let EditorMsg::Update { content, preview, size_emu } = update else { panic!("Update") };
     assert_eq!(content.prog_id, "ChemDraw.Document.6.0", "the object's class is kept");
     let mol = cdx::cdx_bytes_to_molecule(content.stream("CONTENTS").unwrap()).unwrap();
     assert_eq!(mol.atoms.len(), 7, "benzene and the added carbon");
