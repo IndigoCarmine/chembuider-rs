@@ -111,7 +111,7 @@ pub struct SceneBond {
     pub strokes: Vec<SceneStroke>,
     pub fills: Vec<Vec<Pos2>>,
     /// Polygons drawn fainter than the bond's colour, over its `fills`: the strokes of a
-    /// hand-drawn [`look`](crate::molecule::Bond::look) (a pencil's passes, chalk). Empty for
+    /// hand-drawn [`line style`](crate::molecule::Bond::line_style) (a pencil's passes, chalk). Empty for
     /// any other look.
     pub washes: Vec<Wash>,
     /// Polygons drawn before everything else of the bond, each in its own colour: a marker's
@@ -955,9 +955,9 @@ pub fn build_bonds(
         let mut scene_bond =
             SceneBond { bond_id: bond.id, strokes, fills, washes: Vec::new(), under: Vec::new(), color: bond.color };
         if let Some(tint) = bond.underlay {
-            scene_bond.under = super::stroke_look::marker_band(&scene_bond.strokes, bond.id, tint);
+            scene_bond.under = super::line_style::marker_band(&scene_bond.strokes, bond.id, tint);
         }
-        if bond.look.is_plain() {
+        if bond.line_style.is_plain() {
             // Lines wider than the style's show a notch where two of them meet at an atom,
             // their square ends crossing; a disc as wide as the line on each end at an atom
             // rounds the join. Lines of the style's own width are drawn as before. (Every other
@@ -967,14 +967,14 @@ pub fn build_bonds(
             }
         } else {
             let cx = look_context(&index, labels, xf, bond, [p1, p2]);
-            super::stroke_look::stylize(bond.look, &mut scene_bond, &cx);
+            super::line_style::stylize(bond.line_style, &mut scene_bond, &cx);
         }
         out.push(scene_bond);
     }
     out
 }
 
-/// What `bond`'s look needs to know beyond its lines ([`stroke_look::LookContext`](super::stroke_look::LookContext)):
+/// What `bond`'s look needs to know beyond its lines ([`line_style::LookContext`](super::line_style::LookContext)):
 /// which of its atoms (at `atoms` on screen) are unlabelled junctions, and which side of it its
 /// neighbours are on.
 fn look_context(
@@ -983,7 +983,7 @@ fn look_context(
     xf: RenderTransform,
     bond: &crate::molecule::Bond,
     atoms: [Pos2; 2],
-) -> super::stroke_look::LookContext {
+) -> super::line_style::LookContext {
     let mut junctions = [false; 2];
     let mut tips = [false; 2];
     let mut inner = true;
@@ -1003,7 +1003,7 @@ fn look_context(
     let d = atoms[1] - atoms[0];
     let normal = Vec2::new(-d.y, d.x).normalized();
     let inside = if toward.dot(normal) < 0.0 { -normal } else { normal };
-    super::stroke_look::LookContext {
+    super::line_style::LookContext {
         bond_id: bond.id,
         atoms,
         junctions,

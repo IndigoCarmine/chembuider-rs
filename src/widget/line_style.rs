@@ -1,4 +1,4 @@
-//! A bond's [`StrokeLook`] as plain geometry: its scene lines and polygons ([`SceneBond`])
+//! A bond's [`LineStyle`] as plain geometry: its scene lines and polygons ([`SceneBond`])
 //! turned into those of the drawing tool, still only lines and polygons, so that every backend
 //! draws them as it draws any bond.
 //!
@@ -25,7 +25,7 @@
 //! every platform.
 
 use super::scene::{SceneBond, SceneStroke, Wash};
-use crate::molecule::StrokeLook;
+use crate::molecule::LineStyle;
 use crate::render::texture::{Grain, Texture, UvMap};
 use egui::{Pos2, Vec2};
 
@@ -56,26 +56,26 @@ pub(crate) struct LookContext {
 const DISC_SIDES: usize = 16;
 
 /// Turn `bond`'s lines and polygons into `look`'s.
-pub(crate) fn stylize(look: StrokeLook, bond: &mut SceneBond, cx: &LookContext) {
+pub(crate) fn stylize(look: LineStyle, bond: &mut SceneBond, cx: &LookContext) {
     let mut noise = Noise::new(cx.bond_id, look as u64 + 1);
     let noise = &mut noise;
     match look {
-        StrokeLook::Plain => {}
-        StrokeLook::Round => round(bond),
-        StrokeLook::Outline => outline(bond),
-        StrokeLook::Fountain => fountain(bond, cx),
-        StrokeLook::BrushPen => each_line(bond, cx, noise, brush_pen),
-        StrokeLook::InkBrush => each_line(bond, cx, noise, ink_brush),
-        StrokeLook::InkPen => each_line(bond, cx, noise, ink_pen),
-        StrokeLook::Pencil => each_line(bond, cx, noise, pencil),
-        StrokeLook::ColoredPencil => each_line(bond, cx, noise, colored_pencil),
-        StrokeLook::Ballpoint => each_line(bond, cx, noise, ballpoint),
-        StrokeLook::Chalk => each_line(bond, cx, noise, chalk),
-        StrokeLook::Crayon => each_line(bond, cx, noise, crayon),
-        StrokeLook::Watercolor => each_line(bond, cx, noise, watercolor),
-        StrokeLook::OilPaint => each_line(bond, cx, noise, oil_paint),
-        StrokeLook::Highlighter => each_line(bond, cx, noise, highlighter),
-        StrokeLook::Engraved => engraved(bond, cx),
+        LineStyle::Plain => {}
+        LineStyle::Round => round(bond),
+        LineStyle::Outline => outline(bond),
+        LineStyle::Fountain => fountain(bond, cx),
+        LineStyle::BrushPen => each_line(bond, cx, noise, brush_pen),
+        LineStyle::InkBrush => each_line(bond, cx, noise, ink_brush),
+        LineStyle::InkPen => each_line(bond, cx, noise, ink_pen),
+        LineStyle::Pencil => each_line(bond, cx, noise, pencil),
+        LineStyle::ColoredPencil => each_line(bond, cx, noise, colored_pencil),
+        LineStyle::Ballpoint => each_line(bond, cx, noise, ballpoint),
+        LineStyle::Chalk => each_line(bond, cx, noise, chalk),
+        LineStyle::Crayon => each_line(bond, cx, noise, crayon),
+        LineStyle::Watercolor => each_line(bond, cx, noise, watercolor),
+        LineStyle::OilPaint => each_line(bond, cx, noise, oil_paint),
+        LineStyle::Highlighter => each_line(bond, cx, noise, highlighter),
+        LineStyle::Engraved => engraved(bond, cx),
     }
 }
 
@@ -643,7 +643,7 @@ mod tests {
         }
     }
 
-    fn styled(look: StrokeLook, junctions: [bool; 2]) -> SceneBond {
+    fn styled(look: LineStyle, junctions: [bool; 2]) -> SceneBond {
         let mut b = line(W);
         stylize(look, &mut b, &cx(junctions));
         b
@@ -669,14 +669,14 @@ mod tests {
 
     #[test]
     fn plain_changes_nothing() {
-        let b = styled(StrokeLook::Plain, [true, true]);
+        let b = styled(LineStyle::Plain, [true, true]);
         assert_eq!(b.strokes, line(W).strokes);
         assert!(b.fills.is_empty() && b.washes.is_empty());
     }
 
     #[test]
     fn round_puts_a_disc_as_wide_as_the_line_on_each_end() {
-        let b = styled(StrokeLook::Round, [false, false]);
+        let b = styled(LineStyle::Round, [false, false]);
         assert_eq!(b.strokes, line(W).strokes);
         assert_eq!(b.fills.len(), 2);
         for (disc, end) in b.fills.iter().zip([Pos2::new(0.0, 0.0), Pos2::new(75.0, 0.0)]) {
@@ -686,7 +686,7 @@ mod tests {
 
     #[test]
     fn an_outline_is_the_lines_two_edges() {
-        let b = styled(StrokeLook::Outline, [false, false]);
+        let b = styled(LineStyle::Outline, [false, false]);
         let t = W * OUTLINE_EDGE;
         assert_eq!(b.strokes.len(), 2);
         for (s, y) in b.strokes.iter().zip([1.5 - t / 2.0, -(1.5 - t / 2.0)]) {
@@ -701,7 +701,7 @@ mod tests {
         let mut b = line(W);
         b.strokes.clear();
         b.fills.push(vec![Pos2::new(0.0, 0.0), Pos2::new(75.0, 4.0), Pos2::new(75.0, -4.0)]);
-        stylize(StrokeLook::Outline, &mut b, &cx([false, false]));
+        stylize(LineStyle::Outline, &mut b, &cx([false, false]));
         assert!(b.fills.is_empty());
         assert_eq!(b.strokes.len(), 3);
     }
@@ -715,7 +715,7 @@ mod tests {
             b.strokes[0].b = Pos2::new(0.0, 0.0) + dir * 75.0;
             let mut c = cx([false, false]);
             c.atoms[1] = b.strokes[0].b;
-            stylize(StrokeLook::Fountain, &mut b, &c);
+            stylize(LineStyle::Fountain, &mut b, &c);
             let body = &b.fills[0];
             let n = Vec2::new(-dir.y, dir.x);
             let ys: Vec<f32> = body.iter().map(|p| p.to_vec2().dot(n)).collect();
@@ -726,7 +726,7 @@ mod tests {
         assert!(along < 1e-3, "a line along the nib is its hairline only: {along}");
         assert!((square - NIB_LENGTH * W).abs() < 1e-3, "{square}");
         // It keeps a hairline, and drops ink at the junctions it reaches.
-        let b = styled(StrokeLook::Fountain, [true, false]);
+        let b = styled(LineStyle::Fountain, [true, false]);
         assert!(b.strokes.iter().all(|s| (s.width - 0.3 * W).abs() < 1e-6));
         assert_eq!(b.fills.len(), 2, "its body and one drop");
     }
@@ -736,17 +736,17 @@ mod tests {
         let half_at = |b: &SceneBond, x: f32| {
             b.fills[0].iter().filter(|p| (p.x - x).abs() < 0.8).map(|p| p.y.abs()).fold(0.0_f32, f32::max)
         };
-        let free = styled(StrokeLook::BrushPen, [false, false]);
+        let free = styled(LineStyle::BrushPen, [false, false]);
         assert!(half_at(&free, 0.0) < 0.5 * W * 0.4, "a point at a free end: {}", half_at(&free, 0.0));
         assert!(half_at(&free, 37.5) > 0.5 * W * 0.85);
-        let joined = styled(StrokeLook::BrushPen, [true, true]);
+        let joined = styled(LineStyle::BrushPen, [true, true]);
         assert!(half_at(&joined, 0.0) > 0.5 * W * 0.85);
         assert_eq!(joined.fills.len(), 3, "its body and a blob at each junction");
     }
 
     #[test]
     fn an_ink_brush_is_strands_whose_outer_ones_run_dry() {
-        let b = styled(StrokeLook::InkBrush, [false, false]);
+        let b = styled(LineStyle::InkBrush, [false, false]);
         assert_eq!(b.washes.len(), 11);
         let reach = |w: &Wash| w.points.iter().map(|p| p.x).fold(f32::MIN, f32::max);
         let middle = reach(&b.washes[5]);
@@ -759,7 +759,7 @@ mod tests {
             let mut b = line(W);
             let mut c = cx([false, false]);
             c.bond_id = id;
-            stylize(StrokeLook::InkBrush, &mut b, &c);
+            stylize(LineStyle::InkBrush, &mut b, &c);
             o += 75.0 - reach(&b.washes[0]);
             m += 75.0 - reach(&b.washes[5]);
         }
@@ -774,7 +774,7 @@ mod tests {
 
     #[test]
     fn a_pencil_is_four_paths_through_the_papers_grain_that_cross_at_junctions() {
-        let b = styled(StrokeLook::Pencil, [true, false]);
+        let b = styled(LineStyle::Pencil, [true, false]);
         assert_eq!(b.washes.len(), 4);
         assert!(b.washes.iter().all(|w| texture(w) == Some(Texture::Paper)));
         let start = |w: &Wash| w.points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
@@ -796,10 +796,10 @@ mod tests {
                 g.texture == t && g.uv.u.normalized().dot(Vec2::X) > 0.999
             })
         };
-        let pencil = styled(StrokeLook::ColoredPencil, [false, false]);
+        let pencil = styled(LineStyle::ColoredPencil, [false, false]);
         assert_eq!(pencil.washes.len(), 2, "two layers");
         assert!(along(&pencil, Texture::Tooth));
-        let crayon = styled(StrokeLook::Crayon, [false, false]);
+        let crayon = styled(LineStyle::Crayon, [false, false]);
         assert!(along(&crayon, Texture::Wax));
         assert!(crayon.washes.len() > 1, "the mask breaks the stroke into runs: {}", crayon.washes.len());
         let length: f32 = crayon
@@ -817,7 +817,7 @@ mod tests {
     /// Chalk: two strokes through a coarse tooth, and specks of dust each stamped as one tile.
     #[test]
     fn chalk_is_grained_strokes_and_stamped_specks() {
-        let b = styled(StrokeLook::Chalk, [false, false]);
+        let b = styled(LineStyle::Chalk, [false, false]);
         let strokes: Vec<&Wash> = b.washes.iter().filter(|w| texture(w) == Some(Texture::Tooth)).collect();
         let specks: Vec<&Wash> = b.washes.iter().filter(|w| texture(w) == Some(Texture::Speck)).collect();
         assert_eq!(strokes.len(), 2);
@@ -835,7 +835,7 @@ mod tests {
 
     #[test]
     fn watercolour_is_blooming_layers_and_oil_paint_is_streaked_and_shaded() {
-        let b = styled(StrokeLook::Watercolor, [false, false]);
+        let b = styled(LineStyle::Watercolor, [false, false]);
         assert_eq!(b.washes.len(), 5, "three layers and the two pooled edges");
         assert_eq!(b.washes.iter().filter(|w| texture(w) == Some(Texture::Bloom)).count(), 3);
         assert!(b.washes.iter().all(|w| w.opacity < 100));
@@ -843,7 +843,7 @@ mod tests {
 
         let mut oil = line(W);
         oil.color = Some([100, 60, 40, 255]);
-        stylize(StrokeLook::OilPaint, &mut oil, &cx([false, false]));
+        stylize(LineStyle::OilPaint, &mut oil, &cx([false, false]));
         assert_eq!(texture(&oil.washes[0]), Some(Texture::Bristle), "the paint, streaked");
         assert_eq!(oil.washes.len(), 1 + 8, "and the bristles");
         let shades: std::collections::HashSet<[u8; 4]> = oil.washes.iter().filter_map(|w| w.rgba).collect();
@@ -855,7 +855,7 @@ mod tests {
         let mut c = cx([false, false]);
         c.tips = [true, false];
         let mut b = line(W);
-        stylize(StrokeLook::BrushPen, &mut b, &c);
+        stylize(LineStyle::BrushPen, &mut b, &c);
         let half_at =
             |x: f32| b.fills[0].iter().filter(|p| (p.x - x).abs() < 0.8).map(|p| p.y.abs()).fold(0.0_f32, f32::max);
         assert!(half_at(0.0) < 0.5 * W * 0.4, "the tip: {}", half_at(0.0));
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn a_highlighter_is_one_translucent_chisel_band() {
-        let b = styled(StrokeLook::Highlighter, [false, false]);
+        let b = styled(LineStyle::Highlighter, [false, false]);
         assert_eq!(b.washes.len(), 1);
         let band = &b.washes[0];
         assert!(band.opacity < 200 && band.points.len() == 4);
@@ -888,7 +888,7 @@ mod tests {
 
     #[test]
     fn hand_drawn_tools_are_the_same_every_time_and_differ_from_bond_to_bond() {
-        for look in StrokeLook::ALL {
+        for look in LineStyle::ALL {
             let b = styled(look, [true, false]);
             let again = styled(look, [true, false]);
             assert_eq!(points(&b).len(), points(&again).len(), "{look:?}");
@@ -902,14 +902,14 @@ mod tests {
         let mut other = line(W);
         let mut c = cx([false, false]);
         c.bond_id = 8;
-        stylize(StrokeLook::Pencil, &mut other, &c);
-        let first = styled(StrokeLook::Pencil, [false, false]);
+        stylize(LineStyle::Pencil, &mut other, &c);
+        let first = styled(LineStyle::Pencil, [false, false]);
         assert!(points(&other).iter().zip(points(&first)).any(|(p, q)| p.distance(q) > 0.05));
     }
 
     #[test]
     fn engraving_hatches_the_inside_densely_longest_at_the_middle() {
-        let b = styled(StrokeLook::Engraved, [false, false]);
+        let b = styled(LineStyle::Engraved, [false, false]);
         assert_eq!(b.strokes[0], line(W).strokes[0]);
         let hatches = &b.strokes[1..];
         assert!(hatches.len() >= 20, "{}", hatches.len());
@@ -920,7 +920,7 @@ mod tests {
         let mut c = cx([false, false]);
         c.inner = false;
         let mut b = line(W);
-        stylize(StrokeLook::Engraved, &mut b, &c);
+        stylize(LineStyle::Engraved, &mut b, &c);
         assert_eq!(b.strokes, line(W).strokes, "a bond out to a terminal atom is only its line");
     }
 

@@ -1,4 +1,4 @@
-//! Caffeine drawn in every design ([`DESIGNS`]), one PNG each, for eyeballing the designs and
+//! Caffeine drawn in every design ([`PRESETS`]), one PNG each, for eyeballing the designs and
 //! the bond looks they draw in whenever their drawing changes:
 //!
 //! ```text
@@ -10,7 +10,7 @@
 //! size on white.
 
 use chembuider_rs::config::StyleConfig;
-use chembuider_rs::molecule::design::DESIGNS;
+use chembuider_rs::molecule::design::PRESETS;
 use chembuider_rs::molecule::svg::{SvgOptions, molecule_to_svg_with};
 use chembuider_rs::molecule::{BondOrder, Molecule};
 use std::collections::HashSet;
@@ -22,7 +22,7 @@ fn main() {
     let out_dir = std::env::args().nth(1).unwrap_or_else(|| "target/design_gallery".to_string());
     std::fs::create_dir_all(&out_dir).unwrap();
     let style = StyleConfig::default();
-    for design in &DESIGNS {
+    for design in &PRESETS {
         let mut mol = caffeine();
         let atoms: HashSet<u32> = mol.atoms.iter().map(|a| a.id).collect();
         design.apply(&mut mol, &atoms, true);
@@ -37,11 +37,11 @@ fn main() {
     // Every design on one page, six to a row, each with its number and name under it: a
     // document to open in an app and look through.
     let mut page = Molecule::default();
-    for (k, design) in DESIGNS.iter().enumerate() {
+    for (k, design) in PRESETS.iter().enumerate() {
         let (dx, dy) = ((k % 6) as f32 * 9.5, (k / 6) as f32 * 9.5);
         let atoms: HashSet<u32> = add_caffeine(&mut page, [dx, dy]).into_iter().collect();
         design.apply(&mut page, &atoms, true);
-        page.add_text([dx - 2.0, dy + 4.6], &format!("{:02} {}", design.number, design.name));
+        page.add_text([dx - 2.0, dy + 4.6], format!("{:02} {}", design.number, design.name));
     }
     let path = format!("{out_dir}/designs.cdxml");
     std::fs::write(&path, chembuider_rs::molecule::cdx::molecule_to_cdxml(&page)).unwrap();
