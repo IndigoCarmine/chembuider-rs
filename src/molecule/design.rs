@@ -46,8 +46,11 @@ pub struct Design {
     pub bold: bool,
     /// The labels' font; `None` keeps the document's.
     pub font: Option<&'static str>,
-    /// The structure's drop shadow, as a soft underlay (a marker's or watercolour's wash);
-    /// `None` takes any shadow away.
+    /// A marker's translucent band under the bonds' lines (straight RGBA,
+    /// [`Bond::underlay`](super::Bond::underlay)); `None` takes any band away.
+    pub underlay: Option<[u8; 4]>,
+    /// The structure's drop shadow, as a soft glow (a watercolour's wash); `None` takes any
+    /// shadow away.
     pub shadow: Option<Shadow>,
 }
 
@@ -62,189 +65,229 @@ const PASTEL_LABELS: &[(&str, [u8; 4])] = &[("O", [236, 120, 112, 255])];
 const PASTEL_BONDS: &[(&str, [u8; 4])] = &[("N", [70, 182, 172, 255])];
 const PENCIL_COLOURS: &[(&str, [u8; 4])] = &[("N", [58, 92, 168, 255]), ("O", [178, 72, 58, 255])];
 const MARKER_LABELS: &[(&str, [u8; 4])] = &[("O", [205, 112, 90, 255])];
+const WATERCOLOR_BONDS: &[(&str, [u8; 4])] = &[("O", [226, 140, 112, 255])];
 
-/// Every design, in its order.
-pub const DESIGNS: [Design; 20] = [
-    d(
-        "classic_editorial",
-        1,
-        "Classic editorial",
-        StrokeLook::Plain,
-        1.0,
-        BLACK,
-        Accent::None,
-        true,
-        Some("Arial"),
-        None,
-    ),
-    d("monoline", 2, "Monoline", StrokeLook::Plain, 0.45, BLACK, Accent::None, false, Some("Segoe UI"), None),
-    d("bold_geometry", 3, "Bold geometry", StrokeLook::Round, 1.7, NAVY, Accent::None, true, Some("Arial"), None),
-    d(
-        "element_accent",
-        4,
-        "Element accent",
-        StrokeLook::Plain,
-        0.9,
-        CHARCOAL,
-        Accent::Labels(ELEMENT),
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d("duotone", 5, "Duotone", StrokeLook::Plain, 0.9, NAVY, Accent::Labels(DUOTONE), false, Some("Arial"), None),
-    d(
-        "pastel_accents",
-        6,
-        "Pastel accents",
-        StrokeLook::Plain,
-        0.9,
-        [62, 66, 78, 255],
-        Accent::LabelsAndBonds { labels: PASTEL_LABELS, bonds: PASTEL_BONDS },
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d("rounded_bonds", 7, "Rounded bonds", StrokeLook::Round, 1.5, DEEP_BLUE, Accent::None, true, Some("Arial"), None),
-    d(
-        "double_stroke",
-        8,
-        "Double stroke",
-        StrokeLook::Outline,
-        1.6,
-        NAVY,
-        Accent::None,
-        false,
-        Some("Times New Roman"),
-        None,
-    ),
-    d(
-        "serif_chemistry",
-        9,
-        "Serif chemistry",
-        StrokeLook::Plain,
-        0.75,
-        BLACK,
-        Accent::None,
-        false,
-        Some("Times New Roman"),
-        None,
-    ),
-    d(
-        "gradient_ink",
-        10,
-        "Gradient ink",
-        StrokeLook::Plain,
-        1.0,
-        NAVY,
-        Accent::Gradient { from: [16, 38, 102, 255], to: [32, 170, 214, 255] },
-        true,
-        Some("Arial"),
-        None,
-    ),
-    d(
-        "graphite_pencil",
-        11,
-        "Graphite pencil",
-        StrokeLook::Pencil,
-        0.9,
-        [72, 72, 72, 255],
-        Accent::None,
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d(
-        "colored_pencil",
-        12,
-        "Colored pencil",
-        StrokeLook::Pencil,
-        0.9,
-        [82, 82, 86, 255],
-        Accent::Labels(PENCIL_COLOURS),
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d("technical_pen", 13, "Technical pen", StrokeLook::Round, 0.7, BLACK, Accent::None, false, Some("Arial"), None),
-    d(
-        "fountain_pen",
-        14,
-        "Fountain pen",
-        StrokeLook::Ink,
-        0.9,
-        [20, 26, 72, 255],
-        Accent::None,
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d("brush_pen", 15, "Brush pen", StrokeLook::Brush, 1.3, BLACK, Accent::None, true, Some("Arial"), None),
-    d(
-        "ballpoint",
-        16,
-        "Ballpoint",
-        StrokeLook::Ballpoint,
-        0.7,
-        [38, 40, 150, 255],
-        Accent::None,
-        false,
-        Some("Arial"),
-        None,
-    ),
-    d(
-        "alcohol_marker",
-        17,
-        "Alcohol marker",
-        StrokeLook::Plain,
-        0.9,
-        [40, 40, 40, 255],
-        Accent::Labels(MARKER_LABELS),
-        false,
-        Some("Arial"),
-        Some(Shadow { color: [110, 206, 186, 255], offset: [0.06, 0.05], blur: 0.08 }),
-    ),
-    d("chalk", 18, "Chalk", StrokeLook::Chalk, 1.0, CHARCOAL, Accent::None, false, Some("Arial"), None),
-    d(
-        "watercolor_ink",
-        19,
-        "Watercolor ink",
-        StrokeLook::Plain,
-        0.9,
-        NAVY,
-        Accent::None,
-        false,
-        Some("Arial"),
-        Some(Shadow { color: [110, 176, 232, 170], offset: [0.0, 0.0], blur: 0.22 }),
-    ),
-    d(
-        "engraved_ink",
-        20,
-        "Engraved ink",
-        StrokeLook::Engraved,
-        0.8,
-        BLACK,
-        Accent::None,
-        false,
-        Some("Times New Roman"),
-        None,
-    ),
+/// What a design is unless it says otherwise: plain black lines of ChemDraw's width, labels in
+/// Arial, no accent, no underlay, no shadow.
+const BASE: Design = Design {
+    id: "",
+    number: 0,
+    name: "",
+    look: StrokeLook::Plain,
+    width: 0.6,
+    ink: BLACK,
+    accent: Accent::None,
+    bold: false,
+    font: Some("Arial"),
+    underlay: None,
+    shadow: None,
+};
+
+/// Every design, in its order: first the graphic ones, then those drawn as a tool draws.
+pub const DESIGNS: [Design; 26] = [
+    Design { id: "classic_editorial", number: 1, name: "Classic editorial", width: 1.0, bold: true, ..BASE },
+    Design { id: "monoline", number: 2, name: "Monoline", width: 0.45, font: Some("Segoe UI"), ..BASE },
+    Design {
+        id: "bold_geometry",
+        number: 3,
+        name: "Bold geometry",
+        look: StrokeLook::Round,
+        width: 1.7,
+        ink: NAVY,
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "element_accent",
+        number: 4,
+        name: "Element accent",
+        width: 0.9,
+        ink: CHARCOAL,
+        accent: Accent::Labels(ELEMENT),
+        ..BASE
+    },
+    Design {
+        id: "duotone",
+        number: 5,
+        name: "Duotone",
+        width: 0.9,
+        ink: NAVY,
+        accent: Accent::Labels(DUOTONE),
+        ..BASE
+    },
+    Design {
+        id: "pastel_accents",
+        number: 6,
+        name: "Pastel accents",
+        width: 0.9,
+        ink: [62, 66, 78, 255],
+        accent: Accent::LabelsAndBonds { labels: PASTEL_LABELS, bonds: PASTEL_BONDS },
+        ..BASE
+    },
+    Design {
+        id: "rounded_bonds",
+        number: 7,
+        name: "Rounded bonds",
+        look: StrokeLook::Round,
+        width: 1.5,
+        ink: DEEP_BLUE,
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "double_stroke",
+        number: 8,
+        name: "Double stroke",
+        look: StrokeLook::Outline,
+        width: 1.6,
+        ink: NAVY,
+        font: Some("Times New Roman"),
+        ..BASE
+    },
+    Design {
+        id: "serif_chemistry",
+        number: 9,
+        name: "Serif chemistry",
+        width: 0.75,
+        font: Some("Times New Roman"),
+        ..BASE
+    },
+    Design {
+        id: "gradient_ink",
+        number: 10,
+        name: "Gradient ink",
+        width: 1.0,
+        ink: NAVY,
+        accent: Accent::Gradient { from: [16, 38, 102, 255], to: [32, 170, 214, 255] },
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "graphite_pencil",
+        number: 11,
+        name: "Graphite pencil",
+        look: StrokeLook::Pencil,
+        width: 0.8,
+        ink: [64, 64, 64, 255],
+        ..BASE
+    },
+    Design {
+        id: "colored_pencil",
+        number: 12,
+        name: "Colored pencil",
+        look: StrokeLook::ColoredPencil,
+        width: 0.8,
+        ink: [70, 78, 96, 255],
+        accent: Accent::Labels(PENCIL_COLOURS),
+        ..BASE
+    },
+    Design { id: "technical_pen", number: 13, name: "Technical pen", look: StrokeLook::Round, width: 0.7, ..BASE },
+    Design {
+        id: "fountain_pen",
+        number: 14,
+        name: "Fountain pen",
+        look: StrokeLook::Fountain,
+        width: 0.8,
+        ink: [20, 26, 72, 255],
+        ..BASE
+    },
+    Design {
+        id: "brush_pen",
+        number: 15,
+        name: "Brush pen",
+        look: StrokeLook::BrushPen,
+        width: 1.4,
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "ballpoint",
+        number: 16,
+        name: "Ballpoint",
+        look: StrokeLook::Ballpoint,
+        width: 0.55,
+        ink: [38, 40, 150, 255],
+        ..BASE
+    },
+    Design {
+        id: "alcohol_marker",
+        number: 17,
+        name: "Alcohol marker",
+        width: 0.9,
+        ink: [40, 40, 40, 255],
+        accent: Accent::Labels(MARKER_LABELS),
+        underlay: Some([110, 206, 186, 110]),
+        ..BASE
+    },
+    Design { id: "chalk", number: 18, name: "Chalk", look: StrokeLook::Chalk, width: 1.0, ink: CHARCOAL, ..BASE },
+    Design {
+        id: "watercolor_ink",
+        number: 19,
+        name: "Watercolor ink",
+        width: 0.8,
+        ink: NAVY,
+        accent: Accent::LabelsAndBonds { labels: &[], bonds: WATERCOLOR_BONDS },
+        shadow: Some(Shadow { color: [110, 176, 232, 170], offset: [0.0, 0.0], blur: 0.22 }),
+        ..BASE
+    },
+    Design {
+        id: "engraved_ink",
+        number: 20,
+        name: "Engraved ink",
+        look: StrokeLook::Engraved,
+        width: 0.7,
+        font: Some("Times New Roman"),
+        ..BASE
+    },
+    Design {
+        id: "ink_brush",
+        number: 21,
+        name: "Ink brush",
+        look: StrokeLook::InkBrush,
+        width: 1.7,
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "crayon",
+        number: 22,
+        name: "Crayon",
+        look: StrokeLook::Crayon,
+        width: 1.1,
+        ink: [44, 78, 160, 255],
+        ..BASE
+    },
+    Design {
+        id: "watercolor",
+        number: 23,
+        name: "Watercolor",
+        look: StrokeLook::Watercolor,
+        width: 1.4,
+        ink: [36, 104, 184, 255],
+        ..BASE
+    },
+    Design {
+        id: "oil_paint",
+        number: 24,
+        name: "Oil paint",
+        look: StrokeLook::OilPaint,
+        width: 1.6,
+        ink: [70, 50, 40, 255],
+        bold: true,
+        ..BASE
+    },
+    Design {
+        id: "highlighter",
+        number: 25,
+        name: "Highlighter",
+        look: StrokeLook::Highlighter,
+        width: 2.6,
+        ink: [236, 72, 153, 255],
+        accent: Accent::Labels(&[("N", [40, 40, 40, 255]), ("O", [40, 40, 40, 255])]),
+        ..BASE
+    },
+    Design { id: "ink_pen", number: 26, name: "Ink pen", look: StrokeLook::InkPen, width: 0.9, ..BASE },
 ];
-
-#[allow(clippy::too_many_arguments)]
-const fn d(
-    id: &'static str,
-    number: u8,
-    name: &'static str,
-    look: StrokeLook,
-    width: f32,
-    ink: [u8; 4],
-    accent: Accent,
-    bold: bool,
-    font: Option<&'static str>,
-    shadow: Option<Shadow>,
-) -> Design {
-    Design { id, number, name, look, width, ink, accent, bold, font, shadow }
-}
 
 impl Design {
     /// The design whose [`id`](Self::id) is `id`.
@@ -279,6 +322,7 @@ impl Design {
             bond.color = Some(colour);
             bond.width = Some(self.width);
             bond.look = self.look;
+            bond.underlay = self.underlay;
         }
         for atom in mol.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
             atom.color = Some(label_accent(&atom.element).unwrap_or_else(|| colour_at(atom.pos[0])));
@@ -334,7 +378,7 @@ mod tests {
     }
 
     #[test]
-    fn there_are_twenty_designs_numbered_in_order_with_unique_ids() {
+    fn the_designs_are_numbered_in_order_with_unique_ids() {
         for (i, d) in DESIGNS.iter().enumerate() {
             assert_eq!(usize::from(d.number), i + 1);
             assert_eq!(Design::by_id(d.id), Some(d));
@@ -355,8 +399,8 @@ mod tests {
         assert!(design.apply(&mut m, &atoms, true));
         for b in &m.bonds {
             let inside = atoms.contains(&b.begin) && atoms.contains(&b.end);
-            assert_eq!(b.look == StrokeLook::Ink, inside);
-            assert_eq!(b.width == Some(0.9), inside);
+            assert_eq!(b.look == StrokeLook::Fountain, inside);
+            assert_eq!(b.width == Some(design.width), inside);
             assert_eq!(b.color == Some(design.ink), inside);
         }
         for a in &m.atoms {

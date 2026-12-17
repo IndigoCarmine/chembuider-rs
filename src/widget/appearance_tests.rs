@@ -358,7 +358,7 @@ fn a_design_formats_the_selected_structure_in_one_undo_step() {
     let c1 = e.molecule.atoms[0].id;
     e.selected_atoms.insert(c1);
     assert!(e.apply_design(fountain));
-    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Ink && b.color == Some(fountain.ink)));
+    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Fountain && b.color == Some(fountain.ink)));
     assert_eq!(e.molecule.atom_by_id(lone).unwrap().color, None, "another structure is left alone");
     assert!(!e.apply_design(fountain), "nothing more to change");
     let lines: Vec<Color32> = painted(&mut e).iter().filter_map(line_color).collect();

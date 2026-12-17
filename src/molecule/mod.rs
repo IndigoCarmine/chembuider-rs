@@ -333,6 +333,11 @@ pub struct Bond {
     /// object tag on the bond (`cdx_appearance`), which ChemDraw keeps and draws as plain lines.
     #[serde(default, skip_serializing_if = "StrokeLook::is_plain")]
     pub look: StrokeLook,
+    /// A broad translucent band of this colour (straight RGBA) under the bond's lines, as a
+    /// marker highlights them; `None` for none. Saved in CDX and CDXML as an object tag on the
+    /// bond (`cdx_appearance`), which ChemDraw keeps and does not draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlay: Option<[u8; 4]>,
 }
 
 pub use look::StrokeLook;
@@ -538,6 +543,7 @@ impl Molecule {
             color: None,
             width: None,
             look: StrokeLook::Plain,
+            underlay: None,
         });
         id
     }

@@ -24,7 +24,9 @@
 //! **A bond's look** ([`StrokeLook`](super::StrokeLook)) has no ChemDraw form either: a bond
 //! drawn in any look but plain carries an object tag named [`STROKE_TAG`] whose value is the
 //! look's name (`ink`, `chalk`, …). ChemDraw keeps it and draws the bond as plain lines, in
-//! its colour and width.
+//! its colour and width. **A bond's underlay** (a marker's band, [`Bond::underlay`](super::Bond::underlay))
+//! is likewise a tag named [`UNDERLAY_TAG`] whose value is its colour, `r g b a`; ChemDraw
+//! draws nothing of it.
 //!
 //! A drawing without fills, shadows or looks writes none of them, so its file is byte for byte what it was
 //! before these existed.
@@ -63,6 +65,8 @@ pub(crate) const RING_FILL_TAG: &str = "ChemBuilder/RingFill";
 pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
 /// The name of the object tag that holds a bond's look.
 pub(crate) const STROKE_TAG: &str = "ChemBuilder/Stroke";
+/// The name of the object tag that holds a bond's underlay colour.
+pub(crate) const UNDERLAY_TAG: &str = "ChemBuilder/Underlay";
 
 /// How far a fill's vertex may be from its atom, in molecule units (a bond is 1.5). This covers
 /// a coordinate rounded in CDXML, but not a vertex of a neighbouring atom.
@@ -116,6 +120,18 @@ pub(crate) fn shadow_tag(id: u32, shadow: &Shadow) -> CdxObject {
 /// The object tag of a bond drawn in `look`.
 pub(crate) fn stroke_tag(id: u32, look: super::StrokeLook) -> CdxObject {
     object_tag(id, STROKE_TAG, Some(look.name()))
+}
+
+/// The object tag of a bond with an underlay of `tint`.
+pub(crate) fn underlay_tag(id: u32, [r, g, b, a]: [u8; 4]) -> CdxObject {
+    object_tag(id, UNDERLAY_TAG, Some(&format!("{r} {g} {b} {a}")))
+}
+
+/// The underlay colour of `bond`, if it has an [`UNDERLAY_TAG`] that reads as one.
+pub(crate) fn read_underlay(bond: &CdxObject) -> Option<[u8; 4]> {
+    let text = tag_text(tag_named(bond, UNDERLAY_TAG)?)?;
+    let parts: Vec<u8> = text.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
+    parts.try_into().ok()
 }
 
 /// The look of `bond`, if it has a [`STROKE_TAG`] naming one.
@@ -298,6 +314,7 @@ mod tests {
             let ab = mol.add_bond(a, b, BondOrder::Single);
             mol.add_bond(b, c, BondOrder::Double);
             mol.bond_by_id_mut(ab).unwrap().look = look;
+            mol.bond_by_id_mut(ab).unwrap().underlay = (!look.is_plain()).then_some([10, 200, 30, 90]);
             let cdx = cdx::molecule_to_cdx_document(&mol);
             assert_eq!(cdx.windows(STROKE_TAG.len()).any(|w| w == STROKE_TAG.as_bytes()), !look.is_plain());
             let looks = |m: &Molecule| {
@@ -307,18 +324,29 @@ mod tests {
             };
             let mut want = vec![look, StrokeLook::Plain];
             want.sort_by_key(|l| l.name());
-            assert_eq!(looks(&cdx::read_cdx(&cdx).unwrap().molecule), want, "{look:?} in CDX");
+            let underlays = |m: &Molecule| m.bonds.iter().filter_map(|b| b.underlay).collect::<Vec<_>>();
+            let want_underlay = if look.is_plain() { vec![] } else { vec![[10, 200, 30, 90]] };
+            let read = cdx::read_cdx(&cdx).unwrap().molecule;
+            assert_eq!(looks(&read), want, "{look:?} in CDX");
+            assert_eq!(underlays(&read), want_underlay);
             let xml = cdx::molecule_to_cdxml(&mol);
-            assert_eq!(looks(&cdx::read_cdxml(&xml).unwrap().molecule), want, "{look:?} in CDXML");
+            let read = cdx::read_cdxml(&xml).unwrap().molecule;
+            assert_eq!(looks(&read), want, "{look:?} in CDXML");
+            assert_eq!(underlays(&read), want_underlay);
         }
     }
 
     #[test]
     fn a_stroke_tag_that_names_no_look_is_plain() {
         let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
-        bond.children.push(object_tag(2, STROKE_TAG, Some("crayon")));
+        bond.children.push(object_tag(2, STROKE_TAG, Some("crayola")));
         assert_eq!(read_stroke(&bond), None);
         assert_eq!(read_stroke(&CdxObject::new(cdx::OBJ_BOND, 1)), None);
+        for bad in ["1 2 3", "1 2 3 4 5", "1 2 3 300", "red"] {
+            let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
+            bond.children.push(object_tag(2, UNDERLAY_TAG, Some(bad)));
+            assert_eq!(read_underlay(&bond), None, "{bad}");
+        }
     }
 
     #[test]
