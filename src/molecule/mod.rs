@@ -7,6 +7,7 @@ pub mod cdx_codec;
 pub(crate) mod cdx_colors;
 pub(crate) mod cdx_curly;
 pub(crate) mod cdx_fonts;
+pub(crate) mod cdx_kept;
 pub(crate) mod cdx_page;
 pub(crate) mod cdx_table;
 #[cfg(test)]
@@ -427,6 +428,11 @@ pub struct Molecule {
     /// carry it with the drawing. A record of how the drawing came about, not part of it: it is
     /// not saved, and a leftover read from a file is simply a CH₂.
     pub(crate) press_leftovers: BTreeSet<u32>,
+    /// What the ChemDraw document the atoms and bonds were read from says of them that the
+    /// editor does not model (an isotope, a radical, enhanced stereo, query data, object
+    /// tags), by atom and bond id, for writing it back ([`cdx_kept`]). Saved with the
+    /// molecule, for the atoms and bonds it still has.
+    pub(crate) chemdraw: cdx_kept::Kept,
 }
 
 /// What a saved [`Molecule`] holds: everything but the id allocator, which is re-derived on
@@ -442,6 +448,9 @@ struct MoleculeData {
     /// Written only when there are any, so a plain structure saves as it always did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objects: Vec<PageObject>,
+    /// Written only when there is any, so a molecule drawn here saves as it always did.
+    #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
+    chemdraw: cdx_kept::Kept,
 }
 
 impl From<MoleculeData> for Molecule {
@@ -454,6 +463,7 @@ impl From<MoleculeData> for Molecule {
             .chain(d.objects.iter().map(PageObject::id))
             .max();
         Self {
+            chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             name: d.name,
             atoms: d.atoms,
             bonds: d.bonds,
@@ -467,8 +477,16 @@ impl From<MoleculeData> for Molecule {
 
 impl From<Molecule> for MoleculeData {
     fn from(m: Molecule) -> Self {
-        Self { name: m.name, atoms: m.atoms, bonds: m.bonds, ring_fills: m.ring_fills, objects: m.objects }
+        let chemdraw = kept_of(m.chemdraw, &m.atoms, &m.bonds);
+        Self { name: m.name, atoms: m.atoms, bonds: m.bonds, ring_fills: m.ring_fills, objects: m.objects, chemdraw }
     }
+}
+
+/// What `kept` holds of `atoms` and `bonds`: a molecule saves and loads nothing kept for an
+/// atom or bond it no longer has, whose id a new one could be given.
+fn kept_of(mut kept: cdx_kept::Kept, atoms: &[Atom], bonds: &[Bond]) -> cdx_kept::Kept {
+    kept.retain(&atoms.iter().map(|a| a.id).collect(), &bonds.iter().map(|b| b.id).collect());
+    kept
 }
 
 impl Default for Molecule {
@@ -481,6 +499,7 @@ impl Default for Molecule {
             objects: Vec::new(),
             next_id: 1,
             press_leftovers: BTreeSet::new(),
+            chemdraw: cdx_kept::Kept::default(),
         }
     }
 }

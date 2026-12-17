@@ -239,6 +239,32 @@ scripts/gen_test_structures.py  RDKit generator for tests/fixtures/rendering/
 assets/               default config + built-in fragment JSON
 ```
 
+## Known limitations
+
+Saving into a ChemDraw document (`molecule::cdx::merge_into_cdx`, which saving as CDXML goes
+through too) keeps the document's settings, the objects the editor does not show, and what
+ChemDraw says of each atom and bond that the editor does not model: isotopes, radicals,
+enhanced stereo, query restrictions and query bond orders, element lists and generic nicknames
+(`R`), atom numbers and other programs' object tags. The editor neither shows nor edits these;
+it writes them back as long as the edit leaves them true. An atom whose element is changed
+loses them, an atom's enhanced stereo goes when its bonds change, and a bond's query order when
+its order or stereo changes. What still does not survive a save:
+
+- CIP labels (R/S, E/Z), bond geometries and chemical warnings that ChemDraw stored: an edit
+  may make them untrue, so they are left out. So are ChemDraw's z-orders, atom ids and "needs
+  clean" flags, which ChemDraw gives anew whenever it saves.
+- The hidden structure of an abbreviation (nickname), and link nodes, multi- and
+  variable-attachment nodes, alternative groups and formula nodes: they are written back as
+  text labels.
+- Properties that name other objects by id (a node's bond ordering, a bond's circular ordering,
+  crossing bonds and attachment points), and objects elsewhere in the document that name a
+  node, bond or fragment (other than the brackets, curved arrows and reaction tables the editor
+  reads): ids are given anew when the structures are written.
+- A fragment's own properties and object tags (other than this library's drop shadow).
+- In CDXML, an attribute the CDXML codec does not know (one a newer ChemDraw added) is not
+  read, and a property read from CDX that CDXML has no name for is not written.
+- A structure pasted from ChemDraw's clipboard keeps only what the editor models.
+
 ## Status
 
 Pre-1.0 and evolving; the public API may change between minor versions.
