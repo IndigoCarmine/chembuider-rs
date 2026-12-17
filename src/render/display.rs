@@ -84,6 +84,9 @@ pub enum Prim<'a> {
     Polygon { points: &'a [Pos2], rgba: [u8; 4] },
     /// A stroked straight line.
     Line { a: Pos2, b: Pos2, width: f32, cap: Cap, rgba: [u8; 4] },
+    /// A filled polygon seen through a texture: its colour's alpha times the texture's, the
+    /// texture laid as `grain` says (a hand-drawn bond look's paper grain, or one stamp).
+    Textured { points: &'a [Pos2], rgba: [u8; 4], grain: super::texture::Grain },
     /// Laid-out text with its top-left corner at `origin`. Its colours are its spans' own (in the
     /// galley); how its glyphs are drawn (font atlas, SVG text, outlines) is up to the backend.
     Glyphs { galley: &'a RichGalley, origin: Pos2 },
@@ -154,7 +157,21 @@ impl<'a> DisplayList<'a> {
                 let start = items.len();
                 let tag = Tag::Bond(bond.bond_id);
                 let rgba = bond.color.unwrap_or(BLACK);
+                let push_washes = |items: &mut Vec<Item<'a>>, washes: &'a [crate::widget::scene::Wash]| {
+                    for wash in washes {
+                        let [r, g, b, a] = wash.rgba.unwrap_or(rgba);
+                        let alpha = (u32::from(a) * u32::from(wash.opacity) + 127) / 255;
+                        let rgba = [r, g, b, alpha as u8];
+                        let prim = match wash.grain {
+                            Some(grain) => Prim::Textured { points: &wash.points, rgba, grain },
+                            None => Prim::Polygon { points: &wash.points, rgba },
+                        };
+                        items.push(Item { z: Layer::Bond, tag, prim });
+                    }
+                };
+                push_washes(&mut items, &bond.under);
                 push_strokes_and_fills(&mut items, Layer::Bond, tag, rgba, &bond.strokes, &bond.fills);
+                push_washes(&mut items, &bond.washes);
                 start..items.len()
             })
             .collect();
@@ -276,7 +293,8 @@ mod tests {
         let count = |z: Layer| list.items.iter().filter(|i| i.z == z).count();
         assert_eq!(count(Layer::RingFill), scene.ring_fills.len());
         assert_eq!(count(Layer::RingFill), 1);
-        let bond_prims: usize = scene.bonds.iter().map(|b| b.strokes.len() + b.fills.len()).sum();
+        let bond_prims: usize =
+            scene.bonds.iter().map(|b| b.strokes.len() + b.fills.len() + b.washes.len() + b.under.len()).sum();
         assert_eq!(count(Layer::Bond), bond_prims);
         assert_eq!(count(Layer::Label), scene.labels.len());
         assert_eq!(count(Layer::Label), 3, "the O, N and Cl");
@@ -290,7 +308,7 @@ mod tests {
             .filter(|i| i.tag == Tag::Object(arrow))
             .map(|i| match i.prim {
                 Prim::Line { .. } => 0,
-                Prim::Polygon { .. } => 1,
+                Prim::Polygon { .. } | Prim::Textured { .. } => 1,
                 Prim::Glyphs { .. } => 2,
             })
             .collect();

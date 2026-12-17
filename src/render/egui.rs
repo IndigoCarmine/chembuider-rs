@@ -6,6 +6,7 @@
 //! | cuts | white rects, with the shadows painted again inside each ([`paint_cuts`]) |
 //! | shadows | a texture of the blurred alpha, as the export blurs it ([`paint_shadows`], [`shadow`]) |
 //! | polygons | a path when convex, otherwise a mesh of the inside ([`polygon`]) |
+//! | textured polygons | a mesh with the texture, repeating, each vertex at the page's place on it ([`textured`]) |
 //! | text | the galleys, from egui's font atlas |
 //!
 //! [`paint`] draws a whole list. A caller that draws something of its own between the layers
@@ -20,7 +21,11 @@
 pub(crate) mod shadow;
 
 use super::display::{Cap, DisplayList, Item, Layer, Prim, Shadow, Tag};
-use ::egui::{Color32, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureId};
+use super::texture::{Grain, Texture};
+use ::egui::{
+    Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureFilter, TextureHandle,
+    TextureId, TextureOptions, TextureWrapMode,
+};
 
 /// Paint all of `list`: the shadows, then its items layer by layer, the label cuts (as white
 /// rects) between the bonds and the labels.
@@ -53,7 +58,57 @@ pub fn paint_item(painter: &Painter, item: &Item, tint: impl Fn(Tag) -> Option<C
             painter.line_segment([a, b], Stroke::new(width, color(rgba)));
         }
         Prim::Glyphs { galley, origin } => galley.paint(painter, origin),
+        Prim::Textured { points, rgba, grain } => {
+            painter.add(textured(painter.ctx(), points, color(rgba), grain));
+        }
     }
+}
+
+/// The polygon `points` filled with `color` seen through `grain`'s texture: a mesh of its
+/// inside (a fan when convex, else [`fill_mesh`]) whose vertices are at their places on the
+/// texture. It has no anti-aliased edge (the texture's own edge is rough anyway).
+pub fn textured(ctx: &Context, points: &[Pos2], color: Color32, grain: Grain) -> Mesh {
+    let mut mesh = if is_convex(points) {
+        let mut fan = Mesh::default();
+        for &p in points {
+            fan.colored_vertex(p, color);
+        }
+        for i in 1..points.len().saturating_sub(1) as u32 {
+            fan.add_triangle(0, i, i + 1);
+        }
+        fan
+    } else {
+        fill_mesh(points, color)
+    };
+    for v in &mut mesh.vertices {
+        let [u, w] = grain.uv.at(v.pos);
+        v.uv = Pos2::new(u, w);
+    }
+    mesh.texture_id = texture_id(ctx, grain.texture);
+    mesh
+}
+
+/// The canvas's texture of `texture` (white, its alpha the texture's), uploaded the first time
+/// and kept: repeating unless it is a stamp, mipmapped so a grain does not shimmer when the
+/// drawing is zoomed out.
+fn texture_id(ctx: &Context, texture: Texture) -> TextureId {
+    let key = Id::unique(("chembuilder_texture", texture.name()));
+    if let Some(handle) = ctx.data(|d| d.get_temp::<TextureHandle>(key)) {
+        return handle.id();
+    }
+    let size = super::texture::SIZE;
+    let rgba: Vec<u8> = texture.alpha().iter().flat_map(|&a| [255, 255, 255, a]).collect();
+    let image = ColorImage::from_rgba_unmultiplied([size, size], &rgba);
+    let options = TextureOptions {
+        magnification: TextureFilter::Linear,
+        minification: TextureFilter::Linear,
+        wrap_mode: if texture.repeats() { TextureWrapMode::Repeat } else { TextureWrapMode::ClampToEdge },
+        mipmap_mode: Some(TextureFilter::Linear),
+    };
+    let handle = ctx.load_texture(format!("chembuilder {}", texture.name()), image, options);
+    let id = handle.id();
+    ctx.data_mut(|d| d.insert_temp(key, handle));
+    id
 }
 
 /// What the labels cut away ([`DisplayList::cuts`]), as egui has no masks: a white rect over
@@ -270,6 +325,36 @@ mod tests {
             let (s1, s2, s3) = (side(a, b), side(b, c), side(c, a));
             (s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0) || (s1 <= 0.0 && s2 <= 0.0 && s3 <= 0.0)
         })
+    }
+
+    /// A textured polygon is a mesh with the texture, each vertex at its page place on it, the
+    /// texture uploaded once and kept for every polygon of it.
+    #[test]
+    fn a_textured_polygon_is_a_mesh_with_its_page_place_on_the_texture() {
+        use crate::render::texture::{Grain, Texture, UvMap};
+        let ctx = Context::default();
+        let grain = Grain { texture: Texture::Tooth, uv: UvMap::grain(pos2(3.0, 4.0), ::egui::Vec2::X, 20.0) };
+        let colour = Color32::from_rgb(200, 10, 10);
+        for points in [vec![pos2(0.0, 0.0), pos2(40.0, 0.0), pos2(40.0, 10.0), pos2(0.0, 10.0)], u_shape()] {
+            let mesh = textured(&ctx, &points, colour, grain);
+            assert_ne!(mesh.texture_id, TextureId::default(), "not the font atlas");
+            assert!(!mesh.indices.is_empty());
+            for v in &mesh.vertices {
+                let [u, w] = grain.uv.at(v.pos);
+                assert_eq!(v.uv, Pos2::new(u, w));
+                assert_eq!(v.color, colour);
+            }
+            assert!(
+                covers(&mesh, points.iter().fold(Pos2::ZERO, |c, p| c + p.to_vec2() / points.len() as f32))
+                    || points.len() > 4
+            );
+        }
+        let again = textured(&ctx, &u_shape(), colour, grain);
+        assert_eq!(again.texture_id, textured(&ctx, &u_shape(), colour, grain).texture_id, "uploaded once");
+        let other = Grain { texture: Texture::Paper, ..grain };
+        assert_ne!(textured(&ctx, &u_shape(), colour, other).texture_id, again.texture_id);
+        let mut out = ctx.run_ui(::egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
     }
 
     #[test]

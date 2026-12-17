@@ -21,7 +21,15 @@
 //! marked persistent, and shows nothing of it, since it holds no text. On reading, every atom
 //! of the fragment casts the shadow, which is what [`set_shadow`] gives a structure.
 //!
-//! A drawing without fills or shadows writes neither, so its file is byte for byte what it was
+//! **A bond's line style** ([`LineStyle`](super::LineStyle)) has no ChemDraw form either: a bond
+//! drawn in any style but plain carries an object tag named [`LINE_STYLE_TAG`] whose value is the
+//! style's name (`fountain`, `chalk`, …) and the values it is tuned by that are not the default
+//! (`chalk grain=1.5 variation=2`). ChemDraw keeps it and draws the bond as plain lines, in
+//! its colour and width. **A bond's underlay** (a marker's band, [`Bond::underlay`](super::Bond::underlay))
+//! is likewise a tag named [`UNDERLAY_TAG`] whose value is its colour, `r g b a`; ChemDraw
+//! draws nothing of it.
+//!
+//! A drawing without fills, shadows or looks writes none of them, so its file is byte for byte what it was
 //! before these existed.
 //!
 //! [`set_shadow`]: crate::widget::ChemStructEditor::set_shadow
@@ -56,6 +64,10 @@ const FILL_SOLID: i16 = 2;
 pub(crate) const RING_FILL_TAG: &str = "ChemBuilder/RingFill";
 /// The name of the object tag that holds a fragment's drop shadow.
 pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
+/// The name of the object tag that holds a bond's look.
+pub(crate) const LINE_STYLE_TAG: &str = "ChemBuilder/LineStyle";
+/// The name of the object tag that holds a bond's underlay colour.
+pub(crate) const UNDERLAY_TAG: &str = "ChemBuilder/Underlay";
 
 /// How far a fill's vertex may be from its atom, in molecule units (a bond is 1.5). This covers
 /// a coordinate rounded in CDXML, but not a vertex of a neighbouring atom.
@@ -104,6 +116,35 @@ pub(crate) fn shadow_tag(id: u32, shadow: &Shadow) -> CdxObject {
     let [r, g, b, a] = shadow.color;
     let [dx, dy] = shadow.offset;
     object_tag(id, SHADOW_TAG, Some(&format!("{r} {g} {b} {a} {dx} {dy} {}", shadow.blur)))
+}
+
+/// The object tag of a bond drawn in `style`, tuned by `params`: the style's name, then its
+/// values that are not the default (`pencil wobble=1.5 variation=2`).
+pub(crate) fn line_style_tag(id: u32, style: super::LineStyle, params: &super::LineParams) -> CdxObject {
+    let words = params.to_words();
+    let text = if words.is_empty() { style.name().to_string() } else { format!("{} {words}", style.name()) };
+    object_tag(id, LINE_STYLE_TAG, Some(&text))
+}
+
+/// The object tag of a bond with an underlay of `tint`.
+pub(crate) fn underlay_tag(id: u32, [r, g, b, a]: [u8; 4]) -> CdxObject {
+    object_tag(id, UNDERLAY_TAG, Some(&format!("{r} {g} {b} {a}")))
+}
+
+/// The underlay colour of `bond`, if it has an [`UNDERLAY_TAG`] that reads as one.
+pub(crate) fn read_underlay(bond: &CdxObject) -> Option<[u8; 4]> {
+    let text = tag_text(tag_named(bond, UNDERLAY_TAG)?)?;
+    let parts: Vec<u8> = text.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
+    parts.try_into().ok()
+}
+
+/// The line style of `bond` and its tuning, if it has a [`LINE_STYLE_TAG`] naming one (values
+/// that do not read are the default).
+pub(crate) fn read_line_style(bond: &CdxObject) -> Option<(super::LineStyle, super::LineParams)> {
+    let text = tag_text(tag_named(bond, LINE_STYLE_TAG)?)?;
+    let mut words = text.split_whitespace();
+    let style = super::LineStyle::from_name(words.next()?)?;
+    Some((style, super::LineParams::from_words(words)))
 }
 
 /// The curve of each of `mol`'s ring fills, put into `objects` just before the fragment its
@@ -268,6 +309,60 @@ mod tests {
         }
         m.set_ring_fill(ids, [1, 2, 3, 4]);
         m
+    }
+
+    #[test]
+    fn every_look_reads_back_from_cdx_and_cdxml() {
+        use super::super::{BondOrder, LineStyle};
+        for look in LineStyle::ALL {
+            let mut mol = Molecule::default();
+            let a = mol.add_atom("C".into(), [0.0, 0.0], 0);
+            let b = mol.add_atom("C".into(), [1.5, 0.0], 0);
+            let c = mol.add_atom("O".into(), [2.25, 1.3], 0);
+            let ab = mol.add_bond(a, b, BondOrder::Single);
+            mol.add_bond(b, c, BondOrder::Double);
+            mol.bond_by_id_mut(ab).unwrap().line_style = look;
+            let tuned = super::super::LineParams { wobble: 1.75, variation: 4, ..Default::default() };
+            if !look.is_plain() {
+                mol.bond_by_id_mut(ab).unwrap().line_params = tuned;
+            }
+            mol.bond_by_id_mut(ab).unwrap().underlay = (!look.is_plain()).then_some([10, 200, 30, 90]);
+            let cdx = cdx::molecule_to_cdx_document(&mol);
+            assert_eq!(cdx.windows(LINE_STYLE_TAG.len()).any(|w| w == LINE_STYLE_TAG.as_bytes()), !look.is_plain());
+            let looks = |m: &Molecule| {
+                let mut v: Vec<LineStyle> = m.bonds.iter().map(|b| b.line_style).collect();
+                v.sort_by_key(|l| l.name());
+                v
+            };
+            let mut want = vec![look, LineStyle::Plain];
+            want.sort_by_key(|l| l.name());
+            let underlays = |m: &Molecule| m.bonds.iter().filter_map(|b| b.underlay).collect::<Vec<_>>();
+            let want_underlay = if look.is_plain() { vec![] } else { vec![[10, 200, 30, 90]] };
+            let read = cdx::read_cdx(&cdx).unwrap().molecule;
+            assert_eq!(looks(&read), want, "{look:?} in CDX");
+            let params = |m: &Molecule| {
+                m.bonds.iter().filter(|b| !b.line_style.is_plain()).map(|b| b.line_params).collect::<Vec<_>>()
+            };
+            assert_eq!(params(&read), if look.is_plain() { vec![] } else { vec![tuned] }, "{look:?}'s values in CDX");
+            assert_eq!(underlays(&read), want_underlay);
+            let xml = cdx::molecule_to_cdxml(&mol);
+            let read = cdx::read_cdxml(&xml).unwrap().molecule;
+            assert_eq!(looks(&read), want, "{look:?} in CDXML");
+            assert_eq!(underlays(&read), want_underlay);
+        }
+    }
+
+    #[test]
+    fn a_stroke_tag_that_names_no_look_is_plain() {
+        let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
+        bond.children.push(object_tag(2, LINE_STYLE_TAG, Some("crayola")));
+        assert_eq!(read_line_style(&bond), None);
+        assert_eq!(read_line_style(&CdxObject::new(cdx::OBJ_BOND, 1)), None);
+        for bad in ["1 2 3", "1 2 3 4 5", "1 2 3 300", "red"] {
+            let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
+            bond.children.push(object_tag(2, UNDERLAY_TAG, Some(bad)));
+            assert_eq!(read_underlay(&bond), None, "{bad}");
+        }
     }
 
     #[test]

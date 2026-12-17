@@ -152,14 +152,37 @@ pub(crate) fn shadow_bitmap(list: &DisplayList, bounds: Rect) -> Option<([u32; 4
     let masked = push_label_mask_svg(&mut svg, list, bounds);
     push_shadows_svg(&mut svg, list, bounds, masked, SvgFont::EguiBundled);
     svg.push_str("</g></svg>");
+    raster(&svg, 1.0)
+}
+
+/// How many bitmap pixels to the picture's pixel the textured items are rasterized at, so their
+/// grain keeps its detail when the picture is shown larger than its size.
+pub(crate) const TEXTURE_SCALE: f32 = 3.0;
+
+/// The textured items of `list` (hand-drawn bond looks seen through a grain), which GDI and EMF+
+/// cannot draw, rasterized as the SVG draws them at [`TEXTURE_SCALE`]: where they go on the
+/// picture (its left, top, width and height in picture pixels), the bitmap's size, and its
+/// pixels, premultiplied BGRA, top row first. `None` when there are none.
+pub(crate) fn textured_bitmap(list: &DisplayList, bounds: Rect) -> Option<([f32; 4], [u32; 2], Vec<u8>)> {
+    let svg = crate::render::svg::textured_svg(list, bounds)?;
+    let scale = TEXTURE_SCALE.min(4000.0 / (bounds.width().max(bounds.height()) + 2.0 * MARGIN_PX));
+    let ([left, top, w, h], bgra) = raster(&svg, scale)?;
+    let dest = [left as f32 / scale, top as f32 / scale, w as f32 / scale, h as f32 / scale];
+    Some((dest, [w, h], bgra))
+}
+
+/// `svg` rasterized at `scale`, cropped to what has something in it: that part (its left, top,
+/// width and height in bitmap pixels) and its pixels, premultiplied BGRA, top row first. `None`
+/// when it is empty or too large.
+fn raster(svg: &str, scale: f32) -> Option<([u32; 4], Vec<u8>)> {
     let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
-    let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
-    let (w, h) = (tree.size().width().ceil() as u32, tree.size().height().ceil() as u32);
+    let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
+    let (w, h) = ((tree.size().width() * scale).ceil() as u32, (tree.size().height() * scale).ceil() as u32);
     if w == 0 || h == 0 || w > 4000 || h > 4000 {
         return None;
     }
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
 
     // Only the rows and columns with something in them.
     let data = pixmap.data();
@@ -177,6 +200,22 @@ pub(crate) fn shadow_bitmap(list: &DisplayList, bounds: Rect) -> Option<([u32; 4
         }
     }
     Some(([left, top, cw, ch], bgra))
+}
+
+/// Premultiplied BGRA pixels (`w` × `h`, top row first) at half their resolution: each pixel
+/// the mean of a 2 × 2 block (a last odd row or column is dropped).
+fn halve(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (hw, hh) = (w / 2, h / 2);
+    let mut out = Vec::with_capacity(hw * hh * 4);
+    for y in 0..hh {
+        for x in 0..hw {
+            for c in 0..4 {
+                let at = |dx: usize, dy: usize| u32::from(bgra[((2 * y + dy) * w + 2 * x + dx) * 4 + c]);
+                out.push(((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8);
+            }
+        }
+    }
+    out
 }
 
 /// Premultiplied BGRA pixels (`w` × `h`, top row first) laid over white, as a 24-bit DIB's
@@ -289,9 +328,9 @@ mod emf_plus {
         payload(&[header, smooth, offset, page])
     }
 
-    /// The bitmap `bgra` (premultiplied, top row first) drawn at `[left, top, w, h]`. `None` if
-    /// it cannot be encoded.
-    pub fn shadow([left, top, w, h]: [u32; 4], bgra: &[u8]) -> Option<Vec<Vec<u8>>> {
+    /// The bitmap `bgra` (`w` × `h` pixels, premultiplied, top row first) drawn over
+    /// `[left, top, dw, dh]` of the page. `None` if it cannot be encoded.
+    pub fn image([left, top, dw, dh]: [f32; 4], [w, h]: [u32; 2], bgra: &[u8]) -> Option<Vec<Vec<u8>>> {
         // EmfPlusImage of an EmfPlusBitmap: compressed, a PNG (a blurred shadow packs small).
         let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         let png = resvg::tiny_skia::IntSize::from_wh(w, h)
@@ -303,7 +342,7 @@ mod emf_plus {
         // the destination rect.
         let mut draw = words(&[0, 2]);
         draw.extend(floats([0.0, 0.0, w as f32, h as f32]));
-        draw.extend(floats([left as f32, top as f32, w as f32, h as f32]));
+        draw.extend(floats([left, top, dw, dh]));
         Some(object(OBJECT_IMAGE, IMAGE, image, &[record(0x401A, IMAGE as u16, &draw)]))
     }
 
@@ -546,9 +585,11 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
     let tx = |x: f32| unit(x + dx);
     let ty = |y: f32| unit(y + dy);
 
-    // What is not GDI's to draw: the glyph outlines and the shadows' pixels.
+    // What is not GDI's to draw: the glyph outlines, the shadows' pixels and the textured
+    // items' pixels.
     let outlines = outlines_of(list, bounds);
     let shadows = shadow_bitmap(list, bounds);
+    let textured = textured_bitmap(list, bounds);
 
     unsafe {
         let hdc = CreateEnhMetaFileW(0, std::ptr::null(), std::ptr::null(), std::ptr::null());
@@ -577,10 +618,11 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         // for GDI's players they are their pixels laid over white and ANDed onto the page
         // (SRCAND: the page stays as it is where they are white); for EMF+ players, the bitmap
         // with its alpha (a PNG). Should that not encode, GetDC hands EMF+ players the GDI
-        // bitmap instead.
-        if let Some(([left, top, w, h], bgra)) = &shadows {
-            let plus = emf_plus::shadow([*left, *top, *w, *h], bgra);
-            match &plus {
+        // bitmap instead. A bitmap of `w` × `h` pixels over `dest` (picture pixels).
+        // With `halved`, GDI's copy is at half the bitmap's resolution: it is stored
+        // uncompressed, and only GDI's players (and the Windows metafile) draw it.
+        let bitmap = |dest: [f32; 4], [w, h]: [u32; 2], bgra: &[u8], halved: bool| {
+            match emf_plus::image(dest, [w, h], bgra) {
                 Some(payloads) => payloads.iter().for_each(|p| {
                     comment(p);
                 }),
@@ -591,10 +633,17 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             // In a state of its own: EMF+ players skip it, so what it sets is set again after.
             SaveDC(hdc);
             set_up();
+            let half;
+            let (w, h, bgra) = if halved && w >= 2 && h >= 2 {
+                half = halve(bgra, w as usize, h as usize);
+                (w / 2, h / 2, half.as_slice())
+            } else {
+                (w, h, bgra)
+            };
             let info = BitmapInfoHeader {
                 size: 40,
-                width: *w as i32,
-                height: *h as i32,
+                width: w as i32,
+                height: h as i32,
                 planes: 1,
                 bit_count: 24,
                 compression: 0,
@@ -604,24 +653,27 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
                 clr_used: 0,
                 clr_important: 0,
             };
-            let bits = over_white_bgr_bottom_up(bgra, *w as usize, *h as usize);
+            let bits = over_white_bgr_bottom_up(bgra, w as usize, h as usize);
             SetStretchBltMode(hdc, 4); // HALFTONE, should a player scale it
             StretchDIBits(
                 hdc,
-                unit(*left as f32),
-                unit(*top as f32),
-                unit(*w as f32),
-                unit(*h as f32),
+                unit(dest[0]),
+                unit(dest[1]),
+                unit(dest[2]),
+                unit(dest[3]),
                 0,
                 0,
-                *w as i32,
-                *h as i32,
+                w as i32,
+                h as i32,
                 bits.as_ptr(),
                 &info,
                 0,
                 SRCAND,
             );
             RestoreDC(hdc, -1);
+        };
+        if let Some(([left, top, w, h], bgra)) = &shadows {
+            bitmap([*left, *top, *w, *h].map(|v| v as f32), [*w, *h], bgra, false);
         }
         set_up();
         let no_pen = CreatePen(5, 0, WHITE); // PS_NULL
@@ -762,8 +814,18 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         // The items in the list's order: ring fills (backmost), then bonds' lines and wedges, cut
         // away under each label (rather than covered with white), so the background stays
         // transparent there; the labels; and each page object's lines, shapes and text.
+        // The textured items are one bitmap (GDI and EMF+ have no texture to fill with, short
+        // of a brush of the texture's one tile, which neither turns nor scales with the grain),
+        // drawn where the first of them is in the order: their pixels over white ANDed onto the
+        // page for GDI, as the shadows are, and with their alpha for EMF+.
+        let mut textured = textured.as_ref();
         for (item, outlines) in list.items.iter().zip(&outlines) {
             match item.prim {
+                Prim::Textured { .. } => {
+                    if let Some((dest, size, bgra)) = textured.take() {
+                        bitmap(*dest, *size, bgra, true);
+                    }
+                }
                 Prim::Glyphs { .. } => fill_outlines(outlines),
                 _ if item.z.is_cut() => shape(item, &list.cuts),
                 _ => shape(item, &[]),

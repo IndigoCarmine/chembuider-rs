@@ -15,10 +15,12 @@ pub mod cleanup;
 pub mod curly;
 pub mod depict;
 pub mod depth;
+pub mod design;
 pub mod elements;
 pub mod fragment;
 #[cfg(windows)]
 pub mod image;
+pub mod line_style;
 pub(crate) mod lookup;
 pub mod mol2;
 #[cfg(windows)]
@@ -325,7 +327,25 @@ pub struct Bond {
     /// bond keep their own widths, as in ChemDraw.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
+    /// How the bond's lines are drawn: plain, rounded, outlined, or as a pen, brush, pencil or
+    /// chalk would draw them ([`LineStyle`]). Only the look: the bond's order, stereo, colour
+    /// and width are the same either way. Saved only when not plain, and in CDX and CDXML as an
+    /// object tag on the bond (`cdx_appearance`), which ChemDraw keeps and draws as plain lines.
+    #[serde(default, skip_serializing_if = "LineStyle::is_plain")]
+    pub line_style: LineStyle,
+    /// The values the line style is tuned by ([`LineParams`]): how much it wobbles, how large
+    /// its grain is, …. Saved only when not the default, and in CDX and CDXML with the line
+    /// style's tag.
+    #[serde(default, skip_serializing_if = "LineParams::is_default")]
+    pub line_params: LineParams,
+    /// A broad translucent band of this colour (straight RGBA) under the bond's lines, as a
+    /// marker highlights them; `None` for none. Saved in CDX and CDXML as an object tag on the
+    /// bond (`cdx_appearance`), which ChemDraw keeps and does not draw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underlay: Option<[u8; 4]>,
 }
+
+pub use line_style::{LineParams, LineStyle, Param};
 
 impl Bond {
     /// The line width, in points, that a bond with no [`width`](Self::width) of its own is
@@ -527,6 +547,9 @@ impl Molecule {
             double_position: DoublePosition::Auto,
             color: None,
             width: None,
+            line_style: LineStyle::Plain,
+            line_params: LineParams::default(),
+            underlay: None,
         });
         id
     }

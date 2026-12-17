@@ -15,6 +15,7 @@ mod keyboard_solver;
 mod keyboard_tests;
 #[cfg(test)]
 mod lasso_fill_tests;
+mod line_style;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]
@@ -805,6 +806,53 @@ impl ChemStructEditor {
         for a in self.molecule.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
             a.shadow = shadow;
         }
+        true
+    }
+
+    /// Give the structures the selection touches (through a selected atom or bond), or every
+    /// structure when nothing is selected, the preset `design`
+    /// ([`PresetDesign::apply`](crate::molecule::design::PresetDesign::apply)): their bonds'
+    /// line style, width, colour and band, their labels' colour and face, and their shadow. One
+    /// undo step. Returns false when nothing changes.
+    pub fn apply_design(&mut self, design: &crate::molecule::design::PresetDesign) -> bool {
+        self.format_structures(|mol, atoms| design.apply(mol, atoms, true))
+    }
+
+    /// Give the structures the selection touches (or every structure) the line style `style`
+    /// ([`LineStyle::apply`](crate::molecule::LineStyle::apply)); their colours and widths stay.
+    /// One undo step. Returns false when nothing changes.
+    pub fn apply_line_style(&mut self, style: crate::molecule::LineStyle) -> bool {
+        self.format_structures(|mol, atoms| style.apply(mol, atoms))
+    }
+
+    /// Give the structures the selection touches (or every structure) the colour style `style`
+    /// ([`ColorStyle::apply`](crate::molecule::design::ColorStyle::apply)); their line styles
+    /// and widths stay. One undo step. Returns false when nothing changes.
+    pub fn apply_color_style(&mut self, style: &crate::molecule::design::ColorStyle) -> bool {
+        self.format_structures(|mol, atoms| style.apply(mol, atoms))
+    }
+
+    /// The atoms a design, line style or colour style applies to: those of the structures the
+    /// selection touches (through a selected atom or bond), or of every structure when nothing
+    /// is selected.
+    pub fn styled_atoms(&self) -> HashSet<u32> {
+        self.selected_structures().into_iter().flatten().collect()
+    }
+
+    /// `format` the atoms of the structures the selection touches (or of every structure)
+    /// ([`styled_atoms`](Self::styled_atoms)), as one undo step when it changes anything (what
+    /// it returns): how a panel of a design's settings makes each change.
+    pub fn format_structures(
+        &mut self,
+        format: impl FnOnce(&mut crate::molecule::Molecule, &HashSet<u32>) -> bool,
+    ) -> bool {
+        let atoms = self.styled_atoms();
+        let mut next = self.molecule.clone();
+        if !format(&mut next, &atoms) {
+            return false;
+        }
+        self.push_undo();
+        self.molecule = next;
         true
     }
 
