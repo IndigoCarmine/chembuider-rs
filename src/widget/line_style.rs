@@ -25,7 +25,7 @@
 //! every platform.
 
 use super::scene::{SceneBond, SceneStroke, Wash};
-use crate::molecule::LineStyle;
+use crate::molecule::{LineParams, LineStyle};
 use crate::render::texture::{Grain, Texture, UvMap};
 use egui::{Pos2, Vec2};
 
@@ -50,6 +50,8 @@ pub(crate) struct LookContext {
     /// Where the drawing's own origin is on the page: what a paper grain is anchored to, so the
     /// grain stays in its place on the drawing as it pans and runs on from bond to bond.
     pub origin: Pos2,
+    /// The bond's tuning of its line style ([`Bond::line_params`](crate::molecule::Bond::line_params)).
+    pub params: LineParams,
 }
 
 /// The sides of the polygon a disc is drawn as.
@@ -57,7 +59,8 @@ const DISC_SIDES: usize = 16;
 
 /// Turn `bond`'s lines and polygons into `look`'s.
 pub(crate) fn stylize(look: LineStyle, bond: &mut SceneBond, cx: &LookContext) {
-    let mut noise = Noise::new(cx.bond_id, look as u64 + 1);
+    // Another variation is another sequence for the same bond.
+    let mut noise = Noise::new(cx.bond_id, (look as u64 + 1) ^ (u64::from(cx.params.variation) << 16));
     let noise = &mut noise;
     match look {
         LineStyle::Plain => {}
@@ -114,6 +117,7 @@ fn outline(bond: &mut SceneBond) {
 
 /// The fountain pen's nib: a unit vector 40° up from the right (y grows downward), and how long
 /// it is, as a part of the line's width.
+#[cfg(test)]
 const NIB: Vec2 = Vec2::new(0.766_044_4, -0.642_787_6);
 const NIB_LENGTH: f32 = 1.7;
 /// How large a fountain pen's drop of ink at a junction is (its radius, as a part of the line's
@@ -126,8 +130,10 @@ const INK_DROP: f32 = 0.75;
 fn fountain(bond: &mut SceneBond, cx: &LookContext) {
     let Some(width) = bond.strokes.first().map(|s| s.width) else { return };
     let mut hairlines = Vec::new();
+    let angle = cx.params.nib_angle.to_radians();
+    let nib = Vec2::new(angle.cos(), -angle.sin());
     for s in std::mem::take(&mut bond.strokes) {
-        let h = NIB * (NIB_LENGTH * s.width * 0.5);
+        let h = nib * (NIB_LENGTH * cx.params.contrast.max(0.0) * s.width * 0.5);
         bond.fills.push(vec![s.a - h, s.a + h, s.b + h, s.b - h]);
         hairlines.push(SceneStroke { width: s.width * 0.3, ..s });
     }
@@ -225,7 +231,7 @@ fn stroke_polygon(line: &Line, ts: &[f32], off: impl Fn(f32) -> f32, half: impl 
 /// tool does.
 fn each_line(bond: &mut SceneBond, cx: &LookContext, noise: &mut Noise, tool: fn(&Line, &mut Noise, &mut Tooled)) {
     let base = bond.color.unwrap_or([0, 0, 0, 255]);
-    let mut out = Tooled { washes: Vec::new(), fills: Vec::new(), base, origin: cx.origin };
+    let mut out = Tooled { washes: Vec::new(), fills: Vec::new(), base, origin: cx.origin, p: cx.params };
     let mut keep = Vec::new();
     for s in std::mem::take(&mut bond.strokes) {
         match Line::of(&s, cx) {
@@ -246,6 +252,8 @@ struct Tooled {
     base: [u8; 4],
     /// [`LookContext::origin`].
     origin: Pos2,
+    /// [`LookContext::params`].
+    p: LineParams,
 }
 
 impl Tooled {
@@ -269,11 +277,17 @@ impl Tooled {
     }
 }
 
+/// `base` scaled by `k` and rounded, kept within `lo..=hi`: how many passes, strands or
+/// bristles a tool draws at a density of `k`.
+fn count(base: f32, k: f32, lo: usize, hi: usize) -> usize {
+    ((base * k).round().max(0.0) as usize).clamp(lo, hi)
+}
+
 /// A ballpoint: one line of a fixed width with round ends, barely off straight.
 fn ballpoint(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     let wave = Wave::over(noise, l.len, 8.0 * l.w);
     let ts = l.samples(0.0, 1.0, 2.0 * l.w);
-    let off = |t: f32| 0.06 * l.w * wave.at(t);
+    let off = |t: f32| 0.06 * out.p.wobble * l.w * wave.at(t);
     out.fills.push(stroke_polygon(l, &ts, off, |_| (l.w * 0.5, l.w * 0.5)));
     out.fills.push(disc(l.at(0.0, off(0.0)), l.w * 0.5));
     out.fills.push(disc(l.at(1.0, off(1.0)), l.w * 0.5));
@@ -284,8 +298,9 @@ fn ballpoint(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 fn brush_pen(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     let pressure = Wave::over(noise, l.len, 5.0 * l.w);
     let ts = l.samples(0.0, 1.0, 0.5 * l.w);
+    let free = (1.0 - 0.7 * out.p.taper).clamp(0.05, 1.0);
     let halves: Vec<f32> =
-        ts.iter().map(|&t| 0.5 * l.w * (1.0 + 0.1 * pressure.at(t)) * l.taper(t, 0.3, 0.3)).collect();
+        ts.iter().map(|&t| 0.5 * l.w * (1.0 + 0.1 * out.p.wobble * pressure.at(t)) * l.taper(t, free, 0.3)).collect();
     out.fills.push(stroke_polygon(l, &ts, |_| 0.0, |i| (halves[i], halves[i])));
     for (k, t) in [(0, 0.0), (1, 1.0)] {
         if l.junction[k] {
@@ -302,8 +317,10 @@ fn ink_pen(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     let edges: Vec<(f32, f32)> = ts
         .iter()
         .map(|&t| {
-            let half = 0.5 * l.w * (1.0 + 0.18 * pressure.at(t)) * l.taper(t, 0.6, 0.15);
-            (half * (1.0 + 0.14 * noise.next()), half * (1.0 + 0.14 * noise.next()))
+            let free = (1.0 - 0.4 * out.p.taper).clamp(0.05, 1.0);
+            let half = 0.5 * l.w * (1.0 + 0.18 * out.p.wobble * pressure.at(t)) * l.taper(t, free, 0.15);
+            let rough = 0.14 * out.p.roughness;
+            (half * (1.0 + rough * noise.next()), half * (1.0 + rough * noise.next()))
         })
         .collect();
     out.fills.push(stroke_polygon(l, &ts, |_| 0.0, |i| edges[i]));
@@ -317,19 +334,21 @@ fn ink_pen(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// An ink brush: eleven strands across the stroke's width, pinched together at a free end (the
 /// brush's tip); the outer strands run dry before the end, leaving streaks (掠れ).
 fn ink_brush(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    const STRANDS: usize = 11;
-    for j in 0..STRANDS {
-        let across = j as f32 / (STRANDS - 1) as f32 * 2.0 - 1.0;
+    let strands = count(11.0, out.p.density, 3, 31);
+    let (pinch, thin) = ((1.0 - 0.85 * out.p.taper).clamp(0.05, 1.0), (1.0 - 0.5 * out.p.taper).clamp(0.05, 1.0));
+    for j in 0..strands {
+        let across = j as f32 / (strands - 1) as f32 * 2.0 - 1.0;
         let base = across * 0.45 * l.w + 0.03 * l.w * noise.next();
-        let half = 0.075 * l.w * (0.8 + 0.4 * noise.unit());
+        // As wide together as eleven strands are, however many there are.
+        let half = 0.075 * l.w * 11.0 / strands as f32 * (0.8 + 0.4 * noise.unit());
         let t0 = 0.03 * noise.unit();
         let dry = across * across;
-        let t1 = 1.0 - (0.02 + 0.4 * dry * noise.unit());
+        let t1 = (1.0 - (0.02 + 0.4 * out.p.dryness * dry * noise.unit())).max(t0 + 0.05);
         let wave = Wave::over(noise, l.len, 6.0 * l.w);
         let ts = l.samples(t0, t1, 0.6 * l.w);
-        let off = |t: f32| base * l.taper(t, 0.15, 0.3) + 0.03 * l.w * wave.at(t);
+        let off = |t: f32| base * l.taper(t, pinch, 0.3) + 0.03 * out.p.wobble * l.w * wave.at(t);
         let h = |i: usize| {
-            let k = half * l.taper(ts[i], 0.5, 0.3);
+            let k = half * l.taper(ts[i], thin, 0.3);
             (k, k)
         };
         out.wash(stroke_polygon(l, &ts, off, h), 215.0 + 40.0 * noise.unit());
@@ -340,16 +359,17 @@ fn ink_brush(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// a junction and stopping a little short of a free end, all through the paper's grain (the
 /// graphite catching on its tooth).
 fn pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    let grain = out.grain(Texture::Paper, Vec2::X, 8.0 * l.w, 8.0 * l.w);
-    for _ in 0..4 {
-        let shift = 0.25 * l.w * noise.next();
+    let p = out.p;
+    let grain = out.grain(Texture::Paper, Vec2::X, 8.0 * p.grain * l.w, 8.0 * p.grain * l.w);
+    for _ in 0..count(4.0, p.density, 1, 12) {
+        let shift = 0.25 * p.wobble * l.w * noise.next();
         let half = 0.24 * l.w * (0.8 + 0.4 * noise.unit());
-        let over = [l.w * (0.2 + 0.7 * noise.unit()), l.w * (0.2 + 0.7 * noise.unit())];
-        let short = [0.3 * l.w * noise.unit(), 0.3 * l.w * noise.unit()];
+        let over = [l.w * (0.2 + 0.7 * noise.unit()), l.w * (0.2 + 0.7 * noise.unit())].map(|o| o * p.roughness);
+        let short = [0.3 * l.w * noise.unit(), 0.3 * l.w * noise.unit()].map(|o| o * p.roughness);
         let (t0, t1) = l.reach(over, short);
         let wave = Wave::over(noise, l.len, 5.0 * l.w);
         let ts = l.samples(t0, t1, 1.2 * l.w);
-        let path = stroke_polygon(l, &ts, |t| shift + 0.1 * l.w * wave.at(t), |_| (half, half));
+        let path = stroke_polygon(l, &ts, |t| shift + 0.1 * p.wobble * l.w * wave.at(t), |_| (half, half));
         out.wash_through(path, 120.0 + 60.0 * noise.unit(), grain);
     }
 }
@@ -357,15 +377,17 @@ fn pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// A coloured pencil: two layers of strokes through a coarse tooth stretched along the stroke
 /// (the wax catching on the paper's grain as the pencil runs), their edges a little uneven.
 fn colored_pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    let grain = out.grain(Texture::Tooth, l.d, 9.0 * l.w, 5.0 * l.w);
-    for layer in 0..2 {
-        let shift = 0.1 * l.w * noise.next();
+    let p = out.p;
+    let grain = out.grain(Texture::Tooth, l.d, 9.0 * p.grain * l.w, 5.0 * p.grain * l.w);
+    for layer in 0..count(2.0, p.density, 1, 6) {
+        let shift = 0.1 * p.wobble * l.w * noise.next();
         let over = [0.4 * l.w * noise.unit(), 0.4 * l.w * noise.unit()];
         let (t0, t1) = l.reach(over, [0.0, 0.0]);
         let ts = l.samples(t0, t1, 0.8 * l.w);
-        let half = l.w * if layer == 0 { 0.48 } else { 0.36 };
+        let half = l.w * if layer % 2 == 0 { 0.48 } else { 0.36 };
+        let rough = 0.15 * p.roughness;
         let edges: Vec<(f32, f32)> =
-            ts.iter().map(|_| (half * (1.0 + 0.15 * noise.next()), half * (1.0 + 0.15 * noise.next()))).collect();
+            ts.iter().map(|_| (half * (1.0 + rough * noise.next()), half * (1.0 + rough * noise.next()))).collect();
         out.wash_through(stroke_polygon(l, &ts, |_| shift, |i| edges[i]), 255.0, grain);
     }
 }
@@ -373,18 +395,20 @@ fn colored_pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// Chalk: the line gone over twice with rough edges through a coarse tooth (the chalk skipping
 /// over the board), running on past a junction, and a few specks of dust stamped about it.
 fn chalk(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    let grain = out.grain(Texture::Tooth, Vec2::X, 6.0 * l.w, 6.0 * l.w);
+    let p = out.p;
+    let grain = out.grain(Texture::Tooth, Vec2::X, 6.0 * p.grain * l.w, 6.0 * p.grain * l.w);
     let (t0, t1) = l.reach([0.5 * l.w, 0.5 * l.w], [0.0, 0.0]);
     for (half, opacity) in [(0.5, 255.0), (0.38, 170.0)] {
-        let shift = 0.15 * l.w * noise.next();
+        let shift = 0.15 * p.wobble * l.w * noise.next();
         let ts = l.samples(t0, t1, 0.4 * l.w);
+        let rough = 0.3 * p.roughness;
         let edges: Vec<(f32, f32)> = ts
             .iter()
-            .map(|_| (l.w * half * (1.0 + 0.3 * noise.next()), l.w * half * (1.0 + 0.3 * noise.next())))
+            .map(|_| (l.w * half * (1.0 + rough * noise.next()), l.w * half * (1.0 + rough * noise.next())))
             .collect();
         out.wash_through(stroke_polygon(l, &ts, |_| shift, |i| edges[i]), opacity, grain);
     }
-    let specks = (l.len / l.w * 0.6) as usize;
+    let specks = (l.len / l.w * 0.6 * p.density) as usize;
     for _ in 0..specks {
         let at = l.at(t0 + (t1 - t0) * noise.unit(), 0.95 * l.w * noise.next());
         let half = l.w * (0.15 + 0.15 * noise.unit());
@@ -399,13 +423,16 @@ fn chalk(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// broken into runs with the paper showing in short breaks between them (more of them where the
 /// wax wears thin).
 fn crayon(l: &Line, noise: &mut Noise, out: &mut Tooled) {
+    let p = out.p;
     let half = 0.55 * l.w;
-    let grain = out.grain(Texture::Wax, l.d, 14.0 * l.w, 6.0 * l.w);
+    let grain = out.grain(Texture::Wax, l.d, 14.0 * p.grain * l.w, 6.0 * p.grain * l.w);
     let ts = l.samples(0.0, 1.0, 0.45 * l.w);
     let wear = Wave::over(noise, l.len, 3.0 * l.w);
+    let rough = 0.14 * p.roughness * l.w;
     let edges: Vec<(f32, f32)> =
-        ts.iter().map(|_| (half + 0.14 * l.w * noise.next(), half + 0.14 * l.w * noise.next())).collect();
-    let kept: Vec<bool> = (0..ts.len() - 1).map(|i| noise.unit() < 0.95 + 0.04 * wear.at(ts[i])).collect();
+        ts.iter().map(|_| (half + rough * noise.next(), half + rough * noise.next())).collect();
+    let kept: Vec<bool> =
+        (0..ts.len() - 1).map(|i| noise.unit() < 1.0 - (0.05 - 0.04 * wear.at(ts[i])) * p.dryness).collect();
     let mut i = 0;
     while i < kept.len() {
         if !kept[i] {
@@ -426,8 +453,10 @@ fn crayon(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// Watercolour: three translucent layers of decreasing width, each with slowly wandering
 /// edges, and the pigment pooled in a thin darker line along the widest layer's edges.
 fn watercolor(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    for layer in 0..3 {
-        let half = l.w * (0.62 - 0.12 * layer as f32);
+    let p = out.p;
+    let layers = count(3.0, p.density, 1, 6);
+    for layer in 0..layers {
+        let half = l.w * (0.62 - 0.36 * layer as f32 / layers as f32);
         let shift = 0.12 * l.w * noise.next();
         let (left, right) = (Wave::over(noise, l.len, 2.5 * l.w), Wave::over(noise, l.len, 2.5 * l.w));
         let over = [0.3 * l.w, 0.3 * l.w];
@@ -435,9 +464,10 @@ fn watercolor(l: &Line, noise: &mut Noise, out: &mut Tooled) {
         let ts = l.samples(t0, t1, 0.5 * l.w);
         let edge = |i: usize| {
             let taper = l.taper(ts[i], 0.55, 0.12);
-            (half * taper * (1.0 + 0.28 * left.at(ts[i])), half * taper * (1.0 + 0.28 * right.at(ts[i])))
+            let rough = 0.28 * p.roughness;
+            (half * taper * (1.0 + rough * left.at(ts[i])), half * taper * (1.0 + rough * right.at(ts[i])))
         };
-        let grain = out.grain(Texture::Bloom, Vec2::X, 7.0 * l.w, 7.0 * l.w);
+        let grain = out.grain(Texture::Bloom, Vec2::X, 7.0 * p.grain * l.w, 7.0 * p.grain * l.w);
         out.wash_through(stroke_polygon(l, &ts, |_| shift, edge), 95.0, grain);
         if layer == 0 {
             for side in [1.0, -1.0] {
@@ -455,21 +485,23 @@ fn watercolor(l: &Line, noise: &mut Noise, out: &mut Tooled) {
 /// Oil paint: the paint laid down, then eight bristle marks across it, each a little lighter or
 /// darker than the paint and starting and stopping raggedly.
 fn oil_paint(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    const BRISTLES: usize = 8;
+    let p = out.p;
+    let bristles = count(8.0, p.density, 2, 24);
     let half = 0.5 * l.w;
     let ts = l.samples(0.0, 1.0, 0.6 * l.w);
     let body = stroke_polygon(l, &ts, |_| 0.0, |i| (half * l.taper(ts[i], 0.7, 0.2), half * l.taper(ts[i], 0.7, 0.2)));
-    let grain = out.grain(Texture::Bristle, l.d, 10.0 * l.w, 2.5 * l.w);
+    let grain = out.grain(Texture::Bristle, l.d, 10.0 * p.grain * l.w, 2.5 * p.grain * l.w);
     out.wash_through(body, 255.0, grain);
-    let band = 2.0 * half / BRISTLES as f32;
-    for j in 0..BRISTLES {
+    let band = 2.0 * half / bristles as f32;
+    for j in 0..bristles {
         let centre = -half + band * (j as f32 + 0.5);
-        let t0 = 0.08 * noise.unit();
-        let t1 = 1.0 - 0.08 * noise.unit();
+        let ragged = (0.08 * p.roughness).min(0.4);
+        let t0 = ragged * noise.unit();
+        let t1 = 1.0 - ragged * noise.unit();
         let wave = Wave::over(noise, l.len, 5.0 * l.w);
         let bts = l.samples(t0, t1, 0.6 * l.w);
         let h = 0.38 * band * (0.8 + 0.4 * noise.unit());
-        let off = |t: f32| (centre + 0.08 * band * wave.at(t)) * l.taper(t, 0.7, 0.2);
+        let off = |t: f32| (centre + 0.08 * p.wobble * band * wave.at(t)) * l.taper(t, 0.7, 0.2);
         let rgba = shade(out.base, noise.next());
         let points = stroke_polygon(l, &bts, off, |_| (h, h));
         out.washes.push(Wash { points, opacity: 255, rgba: Some(rgba), grain: None });
@@ -521,7 +553,7 @@ fn engraved(bond: &mut SceneBond, cx: &LookContext) {
     let side = if cx.inside.dot(n) < 0.0 { -n } else { n };
     let length = main.a.distance(main.b);
     let w = main.width;
-    let spacing = (0.9 * w).max(length / 40.0);
+    let spacing = (0.9 * w).max(length / 40.0) / cx.params.density.max(0.25);
     let mut at = length * 0.06;
     while at <= length * 0.94 {
         let t = at / length;
@@ -640,6 +672,7 @@ mod tests {
             inside: Vec2::new(0.0, 1.0),
             inner: true,
             origin: Pos2::ZERO,
+            params: LineParams::default(),
         }
     }
 
@@ -922,6 +955,74 @@ mod tests {
         let mut b = line(W);
         stylize(LineStyle::Engraved, &mut b, &c);
         assert_eq!(b.strokes, line(W).strokes, "a bond out to a terminal atom is only its line");
+    }
+
+    /// [`styled`] tuned by `params`.
+    fn tuned(look: LineStyle, junctions: [bool; 2], params: LineParams) -> SceneBond {
+        let mut b = line(W);
+        let mut c = cx(junctions);
+        c.params = params;
+        stylize(look, &mut b, &c);
+        b
+    }
+
+    #[test]
+    fn the_default_values_draw_the_style_as_designed_and_a_variation_draws_it_anew() {
+        for look in LineStyle::ALL {
+            let designed = styled(look, [true, false]);
+            let default = tuned(look, [true, false], LineParams::default());
+            assert_eq!(points(&designed), points(&default), "{look:?}");
+            let other = tuned(look, [true, false], LineParams { variation: 3, ..Default::default() });
+            let moved = points(&other).iter().zip(points(&designed)).any(|(p, q)| p.distance(q) > 1e-3)
+                || points(&other).len() != points(&designed).len();
+            assert_eq!(moved, look.varies(), "{look:?}: a variation changes exactly the styles that vary");
+        }
+    }
+
+    #[test]
+    fn density_counts_passes_strands_and_bristles() {
+        let dense = LineParams { density: 2.0, ..Default::default() };
+        assert_eq!(tuned(LineStyle::Pencil, [false, false], dense).washes.len(), 8);
+        assert_eq!(tuned(LineStyle::InkBrush, [false, false], dense).washes.len(), 22);
+        assert_eq!(tuned(LineStyle::OilPaint, [false, false], dense).washes.len(), 1 + 16);
+        let hatches = |p| tuned(LineStyle::Engraved, [false, false], p).strokes.len();
+        assert!(hatches(dense) > hatches(LineParams::default()) * 3 / 2);
+    }
+
+    /// Every value a style lists changes how it is drawn; one it does not list changes nothing.
+    #[test]
+    fn each_listed_value_changes_the_drawing() {
+        // Its points, and where its textures lie.
+        let drawing = |b: &SceneBond| (points(b), b.washes.iter().map(|w| w.grain.map(|g| g.uv)).collect::<Vec<_>>());
+        for look in LineStyle::ALL {
+            let (designed, grains) = drawing(&styled(look, [false, false]));
+            for param in crate::molecule::Param::ALL {
+                let mut p = LineParams::default();
+                let changed = if param == crate::molecule::Param::NibAngle { 0.0 } else { 2.5 };
+                param.set(&mut p, changed);
+                let (drawn, laid) = drawing(&tuned(look, [false, false], p));
+                let differs = drawn.len() != designed.len()
+                    || drawn.iter().zip(&designed).any(|(a, b)| a.distance(*b) > 1e-3)
+                    || laid != grains;
+                assert_eq!(differs, look.params().contains(&param), "{look:?} {param:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_nib_angle_turns_the_broad_stroke_and_a_dry_crayon_breaks_more() {
+        // At 0° the nib lies along a horizontal line: only the hairline is left of its breadth.
+        let flat = tuned(LineStyle::Fountain, [false, false], LineParams { nib_angle: 0.0, ..Default::default() });
+        let breadth = |b: &SceneBond| b.fills[0].iter().map(|p| p.y.abs()).fold(0.0_f32, f32::max);
+        assert!(breadth(&flat) < 1e-3, "{}", breadth(&flat));
+        let upright = tuned(LineStyle::Fountain, [false, false], LineParams { nib_angle: 90.0, ..Default::default() });
+        assert!((breadth(&upright) - NIB_LENGTH * W * 0.5).abs() < 1e-3);
+
+        let runs = |dryness: f32| {
+            tuned(LineStyle::Crayon, [false, false], LineParams { dryness, ..Default::default() }).washes.len()
+        };
+        assert_eq!(runs(0.0), 1, "no breaks at all");
+        assert!(runs(3.0) > runs(1.0));
     }
 
     #[test]

@@ -1011,6 +1011,7 @@ fn look_context(
         inside,
         inner,
         origin: xf.apply([0.0, 0.0]),
+        params: bond.line_params,
     }
 }
 
