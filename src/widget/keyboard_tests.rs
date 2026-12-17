@@ -750,7 +750,7 @@ const GOLDENS: &[Golden] = &[
     Golden { fixture: "ethanol", keys: "c 1 1 O" },
     Golden { fixture: "acetaldehyde", keys: "c 1 2" },
     Golden { fixture: "acetamide", keys: "N 1 1 ArrowLeft 2" },
-    Golden { fixture: "acetanilide", keys: "N 1 a ArrowRight ArrowUp 1 1 ArrowRight 2" },
+    Golden { fixture: "acetanilide", keys: "N 1 a ArrowUp ArrowLeft 1 1 ArrowRight 2" },
     Golden { fixture: "acetate", keys: "O 1 1 ArrowLeft 2 ArrowRight ArrowUp -" },
     Golden { fixture: "acetic_acid", keys: "O 1 1 ArrowLeft 2" },
     Golden { fixture: "acetone", keys: "c 1 1 ArrowLeft 2" },
@@ -769,7 +769,7 @@ const GOLDENS: &[Golden] = &[
     },
     Golden {
         fixture: "aspirin",
-        keys: "c a ArrowLeft 1 1 1 ArrowLeft 2 ArrowRight ArrowRight ArrowRight ArrowRight 1 1 O ArrowRight 2 ArrowLeft ArrowRight ArrowUp ArrowLeft O",
+        keys: "O 1 a ArrowUp ArrowLeft 1 1 ArrowRight ArrowDown ArrowRight ArrowRight 1 1 O ArrowRight 2 ArrowLeft ArrowDown ArrowLeft ArrowLeft ArrowUp 2",
     },
     Golden { fixture: "benzaldehyde", keys: "c a ArrowLeft 1 2" },
     Golden { fixture: "benzenesulfonamide", keys: "N 1 1 a ArrowLeft ArrowLeft 2 ArrowRight 2 ArrowLeft s" },
@@ -801,9 +801,9 @@ const GOLDENS: &[Golden] = &[
     Golden { fixture: "carbon_tetrachloride", keys: "l 1 1 l ArrowLeft 1 l ArrowRight 1 l" },
     Golden {
         fixture: "carbonate",
-        keys: "O 1 2 ArrowLeft 2 - ArrowRight ArrowUp - ArrowRight ArrowLeft Shift+ArrowRight 1 ArrowRight",
+        keys: "O 1 2 ArrowLeft 2 - ArrowRight ArrowLeft - ArrowRight ArrowDown Shift+ArrowRight 1 ArrowRight",
     },
-    Golden { fixture: "catechol", keys: "O 1 a ArrowRight ArrowRight 1 O" },
+    Golden { fixture: "catechol", keys: "O 1 a ArrowUp ArrowRight 1 O" },
     Golden {
         fixture: "cf3_chlorobenzene",
         keys: "f 1 1 a ArrowLeft ArrowLeft 1 f ArrowRight 1 f ArrowLeft ArrowRight ArrowRight ArrowRight ArrowRight 1 l",
@@ -870,7 +870,7 @@ const GOLDENS: &[Golden] = &[
     },
     Golden {
         fixture: "ibuprofen",
-        keys: "O 1 1 1 a ArrowRight ArrowLeft 1 1 1 ArrowLeft 1 ArrowRight ArrowDown ArrowLeft ArrowLeft ArrowLeft ArrowRight ArrowDown 1 ArrowLeft ArrowLeft 2",
+        keys: "O 1 1 1 a ArrowRight ArrowLeft 1 1 1 ArrowLeft 1 ArrowRight ArrowRight ArrowDown ArrowRight ArrowDown ArrowLeft ArrowDown 1 ArrowLeft ArrowLeft 2",
     },
     Golden {
         fixture: "imidazole",
@@ -902,10 +902,7 @@ const GOLDENS: &[Golden] = &[
         fixture: "nicotine",
         keys: "N 5 1 a ArrowRight ArrowDown ArrowLeft 1 ArrowRight ArrowRight ArrowUp ArrowRight ArrowUp N",
     },
-    Golden {
-        fixture: "nitrate",
-        keys: "O 1 2 ArrowLeft 2 - ArrowRight N + ArrowUp - ArrowRight ArrowLeft Shift+ArrowRight 1 ArrowRight",
-    },
+    Golden { fixture: "nitrate", keys: "N + 2 ArrowLeft 1 O - ArrowLeft 1 O -" },
     Golden { fixture: "nitrobenzene", keys: "O 1 1 a ArrowLeft ArrowLeft 2 ArrowRight N + ArrowUp -" },
     Golden { fixture: "nitromethane", keys: "O 1 2 ArrowLeft N + 1 ArrowRight ArrowUp -" },
     Golden { fixture: "oxalic_acid", keys: "O 1 1 1 O ArrowLeft 2 ArrowLeft ArrowLeft 2" },
@@ -939,7 +936,7 @@ const GOLDENS: &[Golden] = &[
     },
     Golden { fixture: "quinoline", keys: "N a ArrowLeft ArrowRight Shift+ArrowDown a ArrowDown" },
     Golden { fixture: "resorcinol", keys: "O 1 a ArrowDown 1 O" },
-    Golden { fixture: "salicylic_acid", keys: "O 1 1 a ArrowLeft ArrowRight 1 O ArrowRight ArrowDown ArrowLeft 2" },
+    Golden { fixture: "salicylic_acid", keys: "O 1 1 a ArrowLeft ArrowUp 1 O ArrowRight ArrowDown ArrowLeft 2" },
     Golden { fixture: "serine", keys: "N 1 1 1 O ArrowLeft ArrowLeft 1 1 O ArrowRight 2" },
     Golden {
         fixture: "serotonin",
@@ -985,7 +982,7 @@ const GOLDENS: &[Golden] = &[
     },
     Golden {
         fixture: "tryptophan",
-        keys: "N 1 1 1 5 ArrowRight Shift+ArrowDown a ArrowDown ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2 ArrowLeft ArrowRight ArrowRight ArrowRight ArrowLeft ArrowRight N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft",
+        keys: "N 1 1 1 5 ArrowRight Shift+ArrowDown a ArrowDown ArrowLeft ArrowDown ArrowLeft 1 1 O ArrowRight 2 ArrowLeft ArrowUp ArrowRight ArrowRight ArrowLeft ArrowRight N ArrowLeft ArrowDown Shift+ArrowLeft 2 ArrowLeft",
     },
     Golden { fixture: "urea", keys: "N 1 1 N ArrowLeft 2" },
     Golden { fixture: "vanillin", keys: "O 1 ArrowLeft 1 a 1 O ArrowLeft ArrowLeft ArrowLeft ArrowUp 1 2" },

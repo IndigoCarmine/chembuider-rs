@@ -1789,13 +1789,28 @@ fn double_count(mol: &crate::molecule::Molecule, atom_id: u32) -> usize {
     mol.bonds.iter().filter(|b| (b.begin == atom_id || b.end == atom_id) && b.order == BondOrder::Double).count()
 }
 
+/// Two neighbours whose directions are this close to the arrow's (in cosine) are a tie.
+///
+/// On the 30° grid the editor draws on, a tie is exact in theory: an arrow along a zigzag's
+/// axis has a neighbour 60° to either side. In `f32` the two cosines differ by rounding, about
+/// 1e-5, and by a different amount on each platform's maths library; this is well above that and
+/// well below the 0.13 that separates two grid directions.
+const DIRECTION_TIE: f32 = 1e-3;
+
 /// Find the neighbor atom most in direction (dx, dy) from source.
+///
+/// Of two neighbours equally far from the arrow's direction ([`DIRECTION_TIE`]), the arrow
+/// turns clockwise on screen (y grows downward): `ArrowRight` takes the lower, `ArrowLeft` the
+/// upper, `ArrowUp` the right and `ArrowDown` the left one. Before, rounding decided, so the same
+/// keys built different structures on different platforms.
 ///
 /// `pub(crate)` so the keyboard solver can enumerate arrow-key navigation without replaying
 /// frames: a duplicate of this rule in the search would silently drift from the real one.
 pub(crate) fn navigate_direction(mol: &crate::molecule::Molecule, src_id: u32, dx: f32, dy: f32) -> Option<u32> {
     let src = mol.atom_by_id(src_id)?;
-    mol.neighbor_atom_ids(src_id)
+    // (id, cosine to the arrow, how far clockwise of it)
+    let candidates: Vec<(u32, f32, f32)> = mol
+        .neighbor_atom_ids(src_id)
         .into_iter()
         .filter_map(|nid| {
             let n = mol.atom_by_id(nid)?;
@@ -1805,11 +1820,19 @@ pub(crate) fn navigate_direction(mol: &crate::molecule::Molecule, src_id: u32, d
             if len < 0.001 {
                 return None;
             }
-            let dot = (ddx / len) * dx + (ddy / len) * dy;
-            if dot > 0.0 { Some((nid, dot)) } else { None }
+            let (ux, uy) = (ddx / len, ddy / len);
+            let dot = ux * dx + uy * dy;
+            // (-dy, dx) is the arrow turned a quarter clockwise, with y downward.
+            let clockwise = ux * -dy + uy * dx;
+            if dot > 0.0 { Some((nid, dot, clockwise)) } else { None }
         })
-        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
-        .map(|(id, _)| id)
+        .collect();
+    let best = candidates.iter().map(|c| c.1).fold(f32::NEG_INFINITY, f32::max);
+    candidates
+        .into_iter()
+        .filter(|c| c.1 > best - DIRECTION_TIE)
+        .max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))
+        .map(|(id, _, _)| id)
 }
 
 fn move_atoms(editor: &mut ChemStructEditor, ids: &[u32], delta: [f32; 2]) {
@@ -2416,6 +2439,34 @@ mod tests {
     use super::*;
     use crate::config::{AtomAction, AtomShortcut};
     use crate::testkit::run_frame;
+
+    /// Two neighbours 60° either side of an arrow are a tie, and the arrow turns clockwise on
+    /// screen, however rounding leans: the same keys build the same structure on every platform.
+    #[test]
+    fn an_arrow_between_two_neighbours_turns_clockwise() {
+        // (arrow, the neighbour it must take: +1 the one turned clockwise of it, -1 the other)
+        for (dx, dy) in [(1.0_f32, 0.0_f32), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)] {
+            for lean in [0.0_f32, 1e-5, -1e-5] {
+                let mut mol = crate::molecule::Molecule::default();
+                let centre = mol.add_atom("C".into(), [0.0, 0.0], 0);
+                let at = |turn: f32| {
+                    let a = dy.atan2(dx) + turn;
+                    [1.5 * a.cos(), 1.5 * a.sin()]
+                };
+                // With y downward a positive angle turns clockwise. The lean tips the cosines
+                // one way or the other, as rounding does.
+                let clockwise = mol.add_atom("C".into(), at(60f32.to_radians() + lean), 0);
+                let counter = mol.add_atom("C".into(), at(-60f32.to_radians() + lean), 0);
+                mol.add_bond(centre, counter, BondOrder::Single);
+                mol.add_bond(centre, clockwise, BondOrder::Single);
+                assert_eq!(
+                    navigate_direction(&mol, centre, dx, dy),
+                    Some(clockwise),
+                    "arrow ({dx}, {dy}), lean {lean}"
+                );
+            }
+        }
+    }
 
     /// The aryl groups whose arms are themselves labels (TDP: three OC12H25; TTP: three TEG)
     /// expand onto a methyl: the ring is drawn, the arms stay labels, and the arms count as the
