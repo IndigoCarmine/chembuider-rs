@@ -8,6 +8,7 @@
 //! cargo run --example render_gallery                 # pairs (raw | cleanup), per-cell BMPs
 //! cargo run --example render_gallery -- --single     # one cleaned cell per fixture (compact)
 //! cargo run --example render_gallery -- out_dir      # custom output directory
+//! cargo run --example render_gallery -- --single --from=dir out_dir   # the drawings in dir
 //! ```
 //!
 //! Rendering goes through the full production path (`ChemStructEditor::ui` in an
@@ -40,7 +41,10 @@ fn main() {
         args.iter().find(|a| !a.starts_with("--")).cloned().unwrap_or_else(|| "target/render_gallery".to_string());
     std::fs::create_dir_all(&out_dir).unwrap();
 
-    let fixture_dir = std::path::Path::new("tests/fixtures/rendering");
+    // `--from=dir`: the drawings (molecule JSON) in `dir` instead of the fixtures.
+    let from = args.iter().find_map(|a| a.strip_prefix("--from=")).unwrap_or("tests/fixtures/rendering");
+    let fixture_dir = std::path::Path::new(from);
+    let from_dir = args.iter().any(|a| a.starts_with("--from="));
     let mut names: Vec<String> = std::fs::read_dir(fixture_dir)
         .expect("run from the repo root; fixtures come from scripts/gen_test_structures.py")
         .filter_map(|e| {
@@ -59,8 +63,13 @@ fn main() {
         let json = std::fs::read_to_string(fixture_dir.join(format!("{name}.json"))).unwrap();
         for &cleaned in variants {
             let mut editor = ChemStructEditor::default();
-            assert!(editor.paste_from_string(&format!("chembuilder-mol:{json}")), "fixture {name} failed to load");
-            editor.selected_atoms.clear(); // paste selects; no selection rings in renders
+            if from_dir {
+                // A saved drawing, as it is (not pasted, which moves and re-ids it).
+                editor.molecule = serde_json::from_str(&json).unwrap_or_else(|e| panic!("{name}: {e}"));
+            } else {
+                assert!(editor.paste_from_string(&format!("chembuilder-mol:{json}")), "fixture {name} failed to load");
+                editor.selected_atoms.clear(); // paste selects; no selection rings in renders
+            }
             if cleaned {
                 chembuider_rs::molecule::cleanup::cleanup_2d(&mut editor.molecule);
             }
@@ -231,8 +240,10 @@ fn rasterize(
                         if let Some((tw, th, pixels)) = tex {
                             let uvx = v[0].uv.x * l0 + v[1].uv.x * l1 + v[2].uv.x * l2;
                             let uvy = v[0].uv.y * l0 + v[1].uv.y * l1 + v[2].uv.y * l2;
-                            let tx = ((uvx * *tw as f32) as usize).min(tw - 1);
-                            let ty = ((uvy * *th as f32) as usize).min(th - 1);
+                            // Wrapped, as a repeating texture (a grain) is; the font atlas's
+                            // coordinates are inside it anyway.
+                            let tx = ((uvx.rem_euclid(1.0) * *tw as f32) as usize).min(tw - 1);
+                            let ty = ((uvy.rem_euclid(1.0) * *th as f32) as usize).min(th - 1);
                             let t = pixels[ty * tw + tx];
                             col[0] *= t.r() as f32 / 255.0;
                             col[1] *= t.g() as f32 / 255.0;

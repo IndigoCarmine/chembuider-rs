@@ -130,6 +130,8 @@ pub struct Wash {
     pub opacity: u8,
     /// Straight RGBA of its own; `None` is the bond's colour.
     pub rgba: Option<[u8; 4]>,
+    /// The texture it is seen through, and where the texture lies; `None` for a plain fill.
+    pub grain: Option<crate::render::texture::Grain>,
 }
 
 /// The drop shadow one structure casts ([`Molecule::structure_shadows`]) in target pixels: the
@@ -1001,7 +1003,15 @@ fn look_context(
     let d = atoms[1] - atoms[0];
     let normal = Vec2::new(-d.y, d.x).normalized();
     let inside = if toward.dot(normal) < 0.0 { -normal } else { normal };
-    super::stroke_look::LookContext { bond_id: bond.id, atoms, junctions, tips, inside, inner }
+    super::stroke_look::LookContext {
+        bond_id: bond.id,
+        atoms,
+        junctions,
+        tips,
+        inside,
+        inner,
+        origin: xf.apply([0.0, 0.0]),
+    }
 }
 
 /// A disc as wide as the line on each end of `strokes` that lies on one of the `atoms` (an end

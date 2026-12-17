@@ -26,6 +26,7 @@
 
 use super::scene::{SceneBond, SceneStroke, Wash};
 use crate::molecule::StrokeLook;
+use crate::render::texture::{Grain, Texture, UvMap};
 use egui::{Pos2, Vec2};
 
 /// What a look needs to know of the bond beyond its scene geometry.
@@ -46,6 +47,9 @@ pub(crate) struct LookContext {
     /// Whether both its atoms have other bonds: a bond inside a structure rather than one out to
     /// a terminal atom (a methyl, a carbonyl's O). Only these are hatched in an engraving.
     pub inner: bool,
+    /// Where the drawing's own origin is on the page: what a paper grain is anchored to, so the
+    /// grain stays in its place on the drawing as it pans and runs on from bond to bond.
+    pub origin: Pos2,
 }
 
 /// The sides of the polygon a disc is drawn as.
@@ -221,7 +225,7 @@ fn stroke_polygon(line: &Line, ts: &[f32], off: impl Fn(f32) -> f32, half: impl 
 /// tool does.
 fn each_line(bond: &mut SceneBond, cx: &LookContext, noise: &mut Noise, tool: fn(&Line, &mut Noise, &mut Tooled)) {
     let base = bond.color.unwrap_or([0, 0, 0, 255]);
-    let mut out = Tooled { washes: Vec::new(), fills: Vec::new(), base };
+    let mut out = Tooled { washes: Vec::new(), fills: Vec::new(), base, origin: cx.origin };
     let mut keep = Vec::new();
     for s in std::mem::take(&mut bond.strokes) {
         match Line::of(&s, cx) {
@@ -240,14 +244,28 @@ struct Tooled {
     fills: Vec<Vec<Pos2>>,
     /// The bond's colour (straight RGBA), for a tool that shades it.
     base: [u8; 4],
+    /// [`LookContext::origin`].
+    origin: Pos2,
 }
 
 impl Tooled {
     fn wash(&mut self, points: Vec<Pos2>, opacity: f32) {
+        self.wash_through(points, opacity, None);
+    }
+
+    /// A wash seen through `grain`.
+    fn wash_through(&mut self, points: Vec<Pos2>, opacity: f32, grain: Option<Grain>) {
         let opacity = opacity.clamp(0.0, 255.0) as u8;
         if opacity > 0 && points.len() >= 3 {
-            self.washes.push(Wash { points, opacity, rgba: None });
+            self.washes.push(Wash { points, opacity, rgba: None, grain });
         }
+    }
+
+    /// `texture` lying on the page, a tile `along` pixels long in the unit direction `dir` and
+    /// `across` pixels square to it, anchored at the drawing's origin.
+    fn grain(&self, texture: Texture, dir: Vec2, along: f32, across: f32) -> Option<Grain> {
+        let n = Vec2::new(-dir.y, dir.x);
+        Some(Grain { texture, uv: UvMap { origin: self.origin, u: dir / along, v: n / across } })
     }
 }
 
@@ -318,79 +336,76 @@ fn ink_brush(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     }
 }
 
-/// A pencil: six fine paths, each faint and a little off the line and off straight, running
-/// on past a junction and stopping a little short of a free end.
+/// A pencil: four fine paths, each a little off the line and off straight, running on past
+/// a junction and stopping a little short of a free end, all through the paper's grain (the
+/// graphite catching on its tooth).
 fn pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    for _ in 0..6 {
-        let shift = 0.3 * l.w * noise.next();
-        let half = 0.17 * l.w * (0.8 + 0.4 * noise.unit());
+    let grain = out.grain(Texture::Paper, Vec2::X, 8.0 * l.w, 8.0 * l.w);
+    for _ in 0..4 {
+        let shift = 0.25 * l.w * noise.next();
+        let half = 0.24 * l.w * (0.8 + 0.4 * noise.unit());
         let over = [l.w * (0.2 + 0.7 * noise.unit()), l.w * (0.2 + 0.7 * noise.unit())];
         let short = [0.3 * l.w * noise.unit(), 0.3 * l.w * noise.unit()];
         let (t0, t1) = l.reach(over, short);
         let wave = Wave::over(noise, l.len, 5.0 * l.w);
         let ts = l.samples(t0, t1, 1.2 * l.w);
-        out.wash(
-            stroke_polygon(l, &ts, |t| shift + 0.1 * l.w * wave.at(t), |_| (half, half)),
-            70.0 + 50.0 * noise.unit(),
-        );
+        let path = stroke_polygon(l, &ts, |t| shift + 0.1 * l.w * wave.at(t), |_| (half, half));
+        out.wash_through(path, 120.0 + 60.0 * noise.unit(), grain);
     }
 }
 
-/// A coloured pencil: three layers, each cut into short cells whose strength is noise (the wax
-/// catching on the paper's grain) and whose edges are uneven.
+/// A coloured pencil: two layers of strokes through a coarse tooth stretched along the stroke
+/// (the wax catching on the paper's grain as the pencil runs), their edges a little uneven.
 fn colored_pencil(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    for _ in 0..3 {
-        let shift = 0.12 * l.w * noise.next();
+    let grain = out.grain(Texture::Tooth, l.d, 9.0 * l.w, 5.0 * l.w);
+    for layer in 0..2 {
+        let shift = 0.1 * l.w * noise.next();
         let over = [0.4 * l.w * noise.unit(), 0.4 * l.w * noise.unit()];
         let (t0, t1) = l.reach(over, [0.0, 0.0]);
-        let ts = l.samples(t0, t1, 0.45 * l.w);
+        let ts = l.samples(t0, t1, 0.8 * l.w);
+        let half = l.w * if layer == 0 { 0.48 } else { 0.36 };
+        let edges: Vec<(f32, f32)> =
+            ts.iter().map(|_| (half * (1.0 + 0.15 * noise.next()), half * (1.0 + 0.15 * noise.next()))).collect();
+        out.wash_through(stroke_polygon(l, &ts, |_| shift, |i| edges[i]), 255.0, grain);
+    }
+}
+
+/// Chalk: the line gone over twice with rough edges through a coarse tooth (the chalk skipping
+/// over the board), running on past a junction, and a few specks of dust stamped about it.
+fn chalk(l: &Line, noise: &mut Noise, out: &mut Tooled) {
+    let grain = out.grain(Texture::Tooth, Vec2::X, 6.0 * l.w, 6.0 * l.w);
+    let (t0, t1) = l.reach([0.5 * l.w, 0.5 * l.w], [0.0, 0.0]);
+    for (half, opacity) in [(0.5, 255.0), (0.38, 170.0)] {
+        let shift = 0.15 * l.w * noise.next();
+        let ts = l.samples(t0, t1, 0.4 * l.w);
         let edges: Vec<(f32, f32)> = ts
             .iter()
-            .map(|_| (0.42 * l.w * (1.0 + 0.25 * noise.next()), 0.42 * l.w * (1.0 + 0.25 * noise.next())))
+            .map(|_| (l.w * half * (1.0 + 0.3 * noise.next()), l.w * half * (1.0 + 0.3 * noise.next())))
             .collect();
-        for i in 0..ts.len() - 1 {
-            let cell = stroke_polygon(l, &ts[i..i + 2], |_| shift, |k| edges[i + k]);
-            out.wash(cell, 60.0 + 110.0 * noise.unit());
-        }
+        out.wash_through(stroke_polygon(l, &ts, |_| shift, |i| edges[i]), opacity, grain);
+    }
+    let specks = (l.len / l.w * 0.6) as usize;
+    for _ in 0..specks {
+        let at = l.at(t0 + (t1 - t0) * noise.unit(), 0.95 * l.w * noise.next());
+        let half = l.w * (0.15 + 0.15 * noise.unit());
+        let uv = UvMap::stamp(at, l.d, half);
+        let (d, n) = (l.d * half, l.n * half);
+        let quad = vec![at - d - n, at + d - n, at + d + n, at - d + n];
+        out.wash_through(quad, 110.0 + 80.0 * noise.unit(), Some(Grain { texture: Texture::Speck, uv }));
     }
 }
 
-/// Chalk: particles scattered about the line, most near its middle, a few further out as dust;
-/// each a small uneven quad of its own strength. It runs on past a junction.
-fn chalk(l: &Line, noise: &mut Noise, out: &mut Tooled) {
-    let (t0, t1) = l.reach([0.5 * l.w, 0.5 * l.w], [0.0, 0.0]);
-    let count = ((l.len * (t1 - t0) / l.w) * 16.0).min(1200.0) as usize;
-    for _ in 0..count {
-        let t = t0 + (t1 - t0) * noise.unit();
-        let dust = noise.unit() < 0.08;
-        let (off, size, opacity) = if dust {
-            (0.95 * l.w * noise.next(), l.w * (0.08 + 0.1 * noise.unit()), 40.0 + 50.0 * noise.unit())
-        } else {
-            (
-                0.4 * l.w * (noise.unit() + noise.unit() - 1.0),
-                l.w * (0.16 + 0.22 * noise.unit()),
-                130.0 + 115.0 * noise.unit(),
-            )
-        };
-        let c = l.at(t, off);
-        let mut corner = |sx: f32, sy: f32| {
-            c + l.d * (sx * size * (0.65 + 0.7 * noise.unit())) + l.n * (sy * size * (0.65 + 0.7 * noise.unit()))
-        };
-        let quad = vec![corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
-        out.wash(quad, opacity);
-    }
-}
-
-/// A crayon: a broad stroke with rough edges, cut by a texture mask into runs of wax with the
-/// paper showing in short breaks between them (more of them where the wax wears thin), each run
-/// as one polygon of its own strength.
+/// A crayon: a broad stroke with rough edges through a texture of wax streaked along it,
+/// broken into runs with the paper showing in short breaks between them (more of them where the
+/// wax wears thin).
 fn crayon(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     let half = 0.55 * l.w;
+    let grain = out.grain(Texture::Wax, l.d, 14.0 * l.w, 6.0 * l.w);
     let ts = l.samples(0.0, 1.0, 0.45 * l.w);
     let wear = Wave::over(noise, l.len, 3.0 * l.w);
     let edges: Vec<(f32, f32)> =
         ts.iter().map(|_| (half + 0.14 * l.w * noise.next(), half + 0.14 * l.w * noise.next())).collect();
-    let kept: Vec<bool> = (0..ts.len() - 1).map(|i| noise.unit() < 0.9 + 0.08 * wear.at(ts[i])).collect();
+    let kept: Vec<bool> = (0..ts.len() - 1).map(|i| noise.unit() < 0.95 + 0.04 * wear.at(ts[i])).collect();
     let mut i = 0;
     while i < kept.len() {
         if !kept[i] {
@@ -404,7 +419,7 @@ fn crayon(l: &Line, noise: &mut Noise, out: &mut Tooled) {
         // Cells start..i, points start..=i.
         let top = (start..=i).map(|k| l.at(ts[k], edges[k].0));
         let bottom = (start..=i).rev().map(|k| l.at(ts[k], -edges[k].1));
-        out.wash(top.chain(bottom).collect(), 200.0 + 55.0 * noise.unit());
+        out.wash_through(top.chain(bottom).collect(), 225.0 + 30.0 * noise.unit(), grain);
     }
 }
 
@@ -422,7 +437,8 @@ fn watercolor(l: &Line, noise: &mut Noise, out: &mut Tooled) {
             let taper = l.taper(ts[i], 0.55, 0.12);
             (half * taper * (1.0 + 0.28 * left.at(ts[i])), half * taper * (1.0 + 0.28 * right.at(ts[i])))
         };
-        out.wash(stroke_polygon(l, &ts, |_| shift, edge), 70.0);
+        let grain = out.grain(Texture::Bloom, Vec2::X, 7.0 * l.w, 7.0 * l.w);
+        out.wash_through(stroke_polygon(l, &ts, |_| shift, edge), 95.0, grain);
         if layer == 0 {
             for side in [1.0, -1.0] {
                 let rim = |i: usize| {
@@ -442,12 +458,9 @@ fn oil_paint(l: &Line, noise: &mut Noise, out: &mut Tooled) {
     const BRISTLES: usize = 8;
     let half = 0.5 * l.w;
     let ts = l.samples(0.0, 1.0, 0.6 * l.w);
-    out.fills.push(stroke_polygon(
-        l,
-        &ts,
-        |_| 0.0,
-        |i| (half * l.taper(ts[i], 0.7, 0.2), half * l.taper(ts[i], 0.7, 0.2)),
-    ));
+    let body = stroke_polygon(l, &ts, |_| 0.0, |i| (half * l.taper(ts[i], 0.7, 0.2), half * l.taper(ts[i], 0.7, 0.2)));
+    let grain = out.grain(Texture::Bristle, l.d, 10.0 * l.w, 2.5 * l.w);
+    out.wash_through(body, 255.0, grain);
     let band = 2.0 * half / BRISTLES as f32;
     for j in 0..BRISTLES {
         let centre = -half + band * (j as f32 + 0.5);
@@ -459,7 +472,7 @@ fn oil_paint(l: &Line, noise: &mut Noise, out: &mut Tooled) {
         let off = |t: f32| (centre + 0.08 * band * wave.at(t)) * l.taper(t, 0.7, 0.2);
         let rgba = shade(out.base, noise.next());
         let points = stroke_polygon(l, &bts, off, |_| (h, h));
-        out.washes.push(Wash { points, opacity: 255, rgba: Some(rgba) });
+        out.washes.push(Wash { points, opacity: 255, rgba: Some(rgba), grain: None });
     }
 }
 
@@ -493,7 +506,7 @@ pub(crate) fn marker_band(strokes: &[SceneStroke], bond_id: u32, tint: [u8; 4]) 
     let mut noise = Noise::new(bond_id, 99);
     let over = -0.3 * w + 0.4 * w * noise.unit();
     let points = chisel_band(first.a, first.b, spread + 1.2 * w, over, shift);
-    vec![Wash { points, opacity: 255, rgba: Some(tint) }]
+    vec![Wash { points, opacity: 255, rgba: Some(tint), grain: None }]
 }
 
 /// The line, with fine slanted hatching along the inside of the bond's main line (a ring's
@@ -626,6 +639,7 @@ mod tests {
             tips: junctions.map(|j| !j),
             inside: Vec2::new(0.0, 1.0),
             inner: true,
+            origin: Pos2::ZERO,
         }
     }
 
@@ -753,24 +767,40 @@ mod tests {
         let _ = outer;
     }
 
+    /// The texture a wash is seen through, if any.
+    fn texture(w: &Wash) -> Option<Texture> {
+        w.grain.map(|g| g.texture)
+    }
+
     #[test]
-    fn a_pencil_is_six_faint_paths_that_cross_at_junctions() {
+    fn a_pencil_is_four_paths_through_the_papers_grain_that_cross_at_junctions() {
         let b = styled(StrokeLook::Pencil, [true, false]);
-        assert_eq!(b.washes.len(), 6);
-        assert!(b.washes.iter().all(|w| w.opacity < 130));
+        assert_eq!(b.washes.len(), 4);
+        assert!(b.washes.iter().all(|w| texture(w) == Some(Texture::Paper)));
         let start = |w: &Wash| w.points.iter().map(|p| p.x).fold(f32::MAX, f32::min);
         assert!(b.washes.iter().all(|w| start(w) < -0.1), "they run past the junction");
         let end = |w: &Wash| w.points.iter().map(|p| p.x).fold(f32::MIN, f32::max);
         assert!(b.washes.iter().all(|w| end(w) <= 75.0 + 1e-3), "and stop at the free end");
+        // The grain is the page's, anchored at the drawing's origin: the same for every bond.
+        let grains: Vec<_> = b.washes.iter().map(|w| w.grain.unwrap().uv).collect();
+        assert!(grains.iter().all(|g| *g == grains[0] && g.origin == Pos2::ZERO));
     }
 
+    /// A coloured pencil's and a crayon's grain runs along the stroke; the crayon's mask leaves
+    /// short breaks.
     #[test]
-    fn a_coloured_pencil_and_a_crayon_vary_cell_by_cell() {
+    fn a_coloured_pencil_and_a_crayon_are_grained_along_the_stroke() {
+        let along = |b: &SceneBond, t: Texture| {
+            b.washes.iter().all(|w| {
+                let g = w.grain.unwrap();
+                g.texture == t && g.uv.u.normalized().dot(Vec2::X) > 0.999
+            })
+        };
         let pencil = styled(StrokeLook::ColoredPencil, [false, false]);
-        assert!(pencil.washes.len() > 3 * 20);
-        let opacities: std::collections::HashSet<u8> = pencil.washes.iter().map(|w| w.opacity).collect();
-        assert!(opacities.len() > 20, "the strength varies");
+        assert_eq!(pencil.washes.len(), 2, "two layers");
+        assert!(along(&pencil, Texture::Tooth));
         let crayon = styled(StrokeLook::Crayon, [false, false]);
+        assert!(along(&crayon, Texture::Wax));
         assert!(crayon.washes.len() > 1, "the mask breaks the stroke into runs: {}", crayon.washes.len());
         let length: f32 = crayon
             .washes
@@ -784,17 +814,42 @@ mod tests {
         assert!(length > 75.0 * 0.6, "but most are drawn: {length}");
     }
 
+    /// Chalk: two strokes through a coarse tooth, and specks of dust each stamped as one tile.
     #[test]
-    fn chalk_is_particles_thickest_at_the_middle_of_the_line() {
+    fn chalk_is_grained_strokes_and_stamped_specks() {
         let b = styled(StrokeLook::Chalk, [false, false]);
-        assert!(b.washes.len() > 300);
-        assert!(b.washes.iter().all(|w| w.points.len() == 4));
-        let near = b.washes.iter().filter(|w| w.points[0].y.abs() < 0.3 * W).count();
-        let far = b.washes.iter().filter(|w| w.points[0].y.abs() > 0.6 * W).count();
-        assert!(near > 3 * far, "near {near} far {far}");
+        let strokes: Vec<&Wash> = b.washes.iter().filter(|w| texture(w) == Some(Texture::Tooth)).collect();
+        let specks: Vec<&Wash> = b.washes.iter().filter(|w| texture(w) == Some(Texture::Speck)).collect();
+        assert_eq!(strokes.len(), 2);
+        assert!(specks.len() >= 10, "{}", specks.len());
+        assert_eq!(strokes.len() + specks.len(), b.washes.len());
+        for speck in specks {
+            let uv = speck.grain.unwrap().uv;
+            let corners: Vec<[f32; 2]> = speck.points.iter().map(|&p| uv.at(p)).collect();
+            for (c, want) in corners.iter().zip([[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]) {
+                assert!((c[0] - want[0]).abs() < 1e-4 && (c[1] - want[1]).abs() < 1e-4, "{corners:?}");
+            }
+            assert!(speck.points.iter().all(|p| p.y.abs() < 1.3 * W));
+        }
     }
 
-    /// An end stopped at a label (neither a junction nor a bare tip) stays blunt.
+    #[test]
+    fn watercolour_is_blooming_layers_and_oil_paint_is_streaked_and_shaded() {
+        let b = styled(StrokeLook::Watercolor, [false, false]);
+        assert_eq!(b.washes.len(), 5, "three layers and the two pooled edges");
+        assert_eq!(b.washes.iter().filter(|w| texture(w) == Some(Texture::Bloom)).count(), 3);
+        assert!(b.washes.iter().all(|w| w.opacity < 100));
+        assert!(coverage_at(&b, 37.5) >= 3);
+
+        let mut oil = line(W);
+        oil.color = Some([100, 60, 40, 255]);
+        stylize(StrokeLook::OilPaint, &mut oil, &cx([false, false]));
+        assert_eq!(texture(&oil.washes[0]), Some(Texture::Bristle), "the paint, streaked");
+        assert_eq!(oil.washes.len(), 1 + 8, "and the bristles");
+        let shades: std::collections::HashSet<[u8; 4]> = oil.washes.iter().filter_map(|w| w.rgba).collect();
+        assert!(shades.len() > 4, "{shades:?}");
+    }
+
     #[test]
     fn a_brush_lifts_off_only_at_a_bare_tip() {
         let mut c = cx([false, false]);
@@ -805,22 +860,6 @@ mod tests {
             |x: f32| b.fills[0].iter().filter(|p| (p.x - x).abs() < 0.8).map(|p| p.y.abs()).fold(0.0_f32, f32::max);
         assert!(half_at(0.0) < 0.5 * W * 0.4, "the tip: {}", half_at(0.0));
         assert!(half_at(75.0) > 0.5 * W * 0.7, "the end at a label: {}", half_at(75.0));
-    }
-
-    #[test]
-    fn watercolour_is_translucent_layers_and_oil_paint_is_shaded_bristles() {
-        let b = styled(StrokeLook::Watercolor, [false, false]);
-        assert_eq!(b.washes.len(), 5, "three layers and the two pooled edges");
-        assert!(b.washes.iter().all(|w| w.opacity < 100));
-        assert!(coverage_at(&b, 37.5) >= 3);
-
-        let mut oil = line(W);
-        oil.color = Some([100, 60, 40, 255]);
-        stylize(StrokeLook::OilPaint, &mut oil, &cx([false, false]));
-        assert_eq!(oil.fills.len(), 1, "the paint");
-        assert_eq!(oil.washes.len(), 8, "the bristles");
-        let shades: std::collections::HashSet<[u8; 4]> = oil.washes.iter().filter_map(|w| w.rgba).collect();
-        assert!(shades.len() > 4, "{shades:?}");
     }
 
     #[test]

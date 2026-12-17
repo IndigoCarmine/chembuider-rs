@@ -9,8 +9,10 @@ pub mod display;
 pub mod egui;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod svg;
+pub mod texture;
 
 pub use display::{Cap, DisplayList, Item, Layer, Prim, RenderOpts, Shadow, Tag};
+pub use texture::{Grain, Texture, UvMap};
 
 #[cfg(windows)]
 pub mod emf;

@@ -1094,6 +1094,37 @@ mod tests {
         }
     }
 
+    /// Bonds drawn through a texture (a bitmap in the metafile) look the same in every player:
+    /// GDI's, the Windows metafile's and GDI+'s (Office's), as much ink in each.
+    #[test]
+    fn textured_bonds_survive_every_metafile_player() {
+        for look in [crate::molecule::StrokeLook::Chalk, crate::molecule::StrokeLook::Watercolor] {
+            let mut mol = benzylidene_barbiturate();
+            for b in &mut mol.bonds {
+                b.look = look;
+                b.width = Some(1.2);
+            }
+            let (_, [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
+            let (w, h) = (w as i32, h as i32);
+            let ink = |pixels: &[u8]| {
+                let (grey, dark) = grey_and_dark(pixels);
+                grey + dark
+            };
+            let base = ink(&gdi);
+            assert!(base > 2000, "{look:?}: {base} inked pixels played by GDI");
+            for (player, pixels) in [
+                ("the Windows metafile", play_as_windows_metafile(molecule_to_emf(&mol).unwrap(), w, h)),
+                ("GDI+", play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w, h)),
+            ] {
+                let n = ink(&pixels);
+                assert!(
+                    (n as f32 / base as f32 - 1.0).abs() < 0.2,
+                    "{look:?} in {player}: {n} inked pixels, GDI {base}"
+                );
+            }
+        }
+    }
+
     /// The metafile, played back at one pixel per scene pixel on white: its bounds' left and
     /// top in the picture, its width and height, and its pixels (BGRA, top row first).
     fn play_emf(hemf: isize) -> ([i32; 2], [usize; 2], Vec<u8>) {
@@ -1198,16 +1229,26 @@ mod tests {
     /// both to `target/emf_compare` for a look.
     #[test]
     fn emf_plays_back_as_the_raster_picture() {
-        for case in 0..3 {
+        for case in 0..5 {
             let shadowed = case == 1;
             let mut mol = if case == 2 { filled_ring_with_a_label() } else { benzylidene_barbiturate() };
             if shadowed {
                 shadow_all(&mut mol, crate::molecule::Shadow::default());
             }
+            // Bonds drawn through a texture, which the metafile carries as a bitmap.
+            let textured =
+                [None, None, None, Some(crate::molecule::StrokeLook::Chalk), Some(crate::molecule::StrokeLook::Crayon)]
+                    [case];
+            if let Some(look) = textured {
+                for b in &mut mol.bonds {
+                    b.look = look;
+                    b.width = Some(1.2);
+                }
+            }
             let raster = render_pixmap(&mol, &StyleConfig::default(), Some(resvg::tiny_skia::Color::WHITE)).unwrap();
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("emf_compare");
             std::fs::create_dir_all(&dir).unwrap();
-            let name = ["plain", "shadowed", "cut"][case];
+            let name = ["plain", "shadowed", "cut", "chalk", "crayon"][case];
             let hemf = molecule_to_emf(&mol).unwrap();
             // The metafile itself too, to put into a document by hand.
             #[link(name = "gdi32")]
@@ -1239,7 +1280,9 @@ mod tests {
             let from_emf = dark_grid(w, h, |x, y| level(x, y)[0] < 96);
             let from_raster = dark_grid(w, h, |x, y| level(x, y)[1] < 96);
             let (a, b) = (covered(&from_emf, &from_raster, 2), covered(&from_raster, &from_emf, 2));
-            assert!(a > 0.985 && b > 0.985, "{name}: {a} of the metafile's ink is in the raster, {b} the other way");
+            // A grain is resampled from the bitmap's finer pixels, so its specks move a little.
+            let need = if textured.is_some() { 0.95 } else { 0.985 };
+            assert!(a > need && b > need, "{name}: {a} of the metafile's ink is in the raster, {b} the other way");
 
             // The shadow is the raster's: as much soft grey, not a second hard-edged structure.
             let grey = |which: usize| {

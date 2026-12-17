@@ -128,7 +128,8 @@ impl Plan {
         for item in list.casting(shadow) {
             (item.z.is_cut()).hash(&mut h);
             match item.prim {
-                Prim::Polygon { points, rgba } => {
+                // A textured polygon casts the shadow its polygon does.
+                Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
                     (0u8, rgba[3], points.len()).hash(&mut h);
                     points.iter().for_each(|p| qp(*p).hash(&mut h));
                 }
@@ -157,7 +158,9 @@ pub(crate) fn casting_extent(list: &DisplayList, shadow: &Shadow) -> Rect {
     let mut r = Rect::NOTHING;
     for item in list.casting(shadow) {
         match item.prim {
-            Prim::Polygon { points, .. } => points.iter().for_each(|p| r.extend_with(*p)),
+            Prim::Polygon { points, .. } | Prim::Textured { points, .. } => {
+                points.iter().for_each(|p| r.extend_with(*p))
+            }
             Prim::Line { a, b, width, .. } => {
                 r = r.union(Rect::from_two_pos(a, b).expand(width * 0.5));
             }
@@ -225,7 +228,7 @@ fn cast_alpha(list: &DisplayList, shadow: &Shadow, plan: &Plan) -> Vec<f32> {
     for item in list.casting(shadow).filter(|i| i.z.is_cut()) {
         corners.clear();
         let alpha = match item.prim {
-            Prim::Polygon { points, rgba } => {
+            Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
                 corners.extend(points.iter().map(|p| plan.mask_point(*p)));
                 rgba[3]
             }
