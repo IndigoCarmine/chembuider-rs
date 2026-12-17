@@ -2280,19 +2280,34 @@ impl ChemStructEditor {
         }
 
         angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let mut max_gap = 0.0_f32;
-        let mut best = 0.0_f32;
         let n = angles.len();
-        for i in 0..n {
-            let cur = angles[i];
-            let next = if i + 1 < n { angles[i + 1] } else { angles[0] + std::f32::consts::TAU };
-            let gap = next - cur;
-            // Of equal gaps, the first in angle order.
-            if gap > max_gap + PLACEMENT_TIE {
-                max_gap = gap;
-                best = cur + gap * 0.5;
-            }
-        }
+        // Each gap between neighbouring bonds, with the direction that halves it.
+        let gaps: Vec<(f32, f32)> = (0..n)
+            .map(|i| {
+                let next = if i + 1 < n { angles[i + 1] } else { angles[0] + std::f32::consts::TAU };
+                let gap = next - angles[i];
+                (gap, angles[i] + gap * 0.5)
+            })
+            .collect();
+        let widest = gaps.iter().map(|g| g.0).fold(0.0_f32, f32::max);
+        // Of equal gaps, the rightmost direction, then the upper one (y grows downward). Not the
+        // first in angle order: a bond pointing left is at +π or -π as rounding falls, which
+        // moved it from the end of that order to the start.
+        let best = gaps
+            .iter()
+            .filter(|g| g.0 > widest - PLACEMENT_TIE)
+            .map(|g| g.1)
+            .reduce(|a, b| {
+                let (ca, cb) = (a.cos(), b.cos());
+                if (ca - cb).abs() > PLACEMENT_TIE {
+                    if cb > ca { b } else { a }
+                } else if b.sin() < a.sin() {
+                    b
+                } else {
+                    a
+                }
+            })
+            .unwrap_or(0.0);
         normalize_angle(best)
     }
 
@@ -3226,6 +3241,25 @@ mod clipboard_tests {
         e.hotspot_atom = Some(b[3]);
         assert!(e.fill_selected_ring([0, 200, 0, 255]));
         assert_eq!(e.molecule.ring_fills[0].atoms.len(), 4, "fell back to b0's smallest ring");
+    }
+
+    /// Three bonds 120° apart leave three equal gaps; the new bond takes the rightmost, however
+    /// rounding leans, including the bond pointing left landing at +π or at -π.
+    #[test]
+    fn a_new_bond_between_equal_gaps_goes_right() {
+        for lean in [0.0_f32, 1e-6, -1e-6] {
+            let mut e = ChemStructEditor::default();
+            let c = e.molecule.add_atom("C".into(), [0.0, 0.0], 0);
+            let at = |deg: f32| [1.5 * deg.to_radians().cos(), 1.5 * deg.to_radians().sin()];
+            let left = e.molecule.add_atom("C".into(), [-1.5, lean], 0);
+            let up = e.molecule.add_atom("C".into(), at(-60.0), 0);
+            let down = e.molecule.add_atom("C".into(), at(60.0), 0);
+            for n in [left, up, down] {
+                e.molecule.add_bond(c, n, BondOrder::Single);
+            }
+            let angle = e.best_new_bond_angle(c);
+            assert!(angle.cos() > 0.999, "lean {lean}: the new bond points at {}°", angle.to_degrees());
+        }
     }
 
     #[test]
