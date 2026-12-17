@@ -202,8 +202,7 @@ impl Fragment {
     /// so `molecule.atoms[i]` corresponds to `self.atoms[i]` (and the attach atom is at
     /// `self.attach_idx`).
     pub fn to_molecule(&self) -> Molecule {
-        let mut mol = Molecule::default();
-        mol.name = self.name.clone();
+        let mut mol = Molecule { name: self.name.clone(), ..Default::default() };
         let ids: Vec<u32> = self.atoms.iter().map(|a| mol.add_atom(a.element.clone(), a.pos, a.charge)).collect();
         for b in &self.bonds {
             mol.add_bond(ids[b.begin], ids[b.end], b.order.clone());
@@ -280,8 +279,7 @@ pub fn ring_membership(frag: &Fragment) -> Vec<bool> {
             degree[b.end] += 1;
         }
     }
-    loop {
-        let Some(leaf) = (0..n).find(|&i| alive[i] && degree[i] <= 1) else { break };
+    while let Some(leaf) = (0..n).find(|&i| alive[i] && degree[i] <= 1) {
         alive[leaf] = false;
         degree[leaf] = 0;
         for b in &frag.bonds {
@@ -326,17 +324,6 @@ pub fn ring_positions(n: usize) -> Vec<[f32; 2]> {
             [cx + r * angle.cos(), cy + r * angle.sin()]
         })
         .collect()
-}
-
-#[allow(dead_code)]
-impl BondOrder {
-    pub fn from_str(s: &str) -> Self {
-        match s {
-            "Double" => BondOrder::Double,
-            "Triple" => BondOrder::Triple,
-            _ => BondOrder::Single,
-        }
-    }
 }
 
 #[cfg(test)]

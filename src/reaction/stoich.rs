@@ -144,18 +144,18 @@ impl Analysis {
 /// a weighed sample, a volume of stock solution, or a volume of neat liquid.
 fn entered_moles(r: &Reactant, mw: Option<f64>) -> Option<f64> {
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;
-    if let (Some(mass), Some(mw)) = (r.sample_mass, mw) {
-        if mw > 0.0 {
-            return Some(mass.as_grams() * assay / mw);
-        }
+    if let (Some(mass), Some(mw)) = (r.sample_mass, mw)
+        && mw > 0.0
+    {
+        return Some(mass.as_grams() * assay / mw);
     }
     if let (Some(molarity), Some(volume)) = (r.molarity, r.volume) {
         return Some(molarity * volume / 1000.0); // mol/L × mL
     }
-    if let (Some(density), Some(volume), Some(mw)) = (r.density, r.volume, mw) {
-        if mw > 0.0 {
-            return Some(density * volume * assay / mw);
-        }
+    if let (Some(density), Some(volume), Some(mw)) = (r.density, r.volume, mw)
+        && mw > 0.0
+    {
+        return Some(density * volume * assay / mw);
     }
     None
 }

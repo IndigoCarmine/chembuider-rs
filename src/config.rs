@@ -543,7 +543,7 @@ fn load_fragments_from_dir(dir: &std::path::Path) -> Vec<FragmentDef> {
         return Vec::new();
     };
     let mut paths: Vec<_> =
-        entries.flatten().filter(|e| e.path().extension().map_or(false, |x| x == "json")).map(|e| e.path()).collect();
+        entries.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "json")).map(|e| e.path()).collect();
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {

@@ -1432,13 +1432,15 @@ fn a_saved_config_with_the_old_3_draws_benzene() {
     }
 
     // As it was saved, `3` is the old chain of three.
-    let mut unread = crate::widget::ChemStructEditor::default();
-    unread.config = serde_json::from_value(old.clone()).unwrap();
+    let mut unread =
+        crate::widget::ChemStructEditor { config: serde_json::from_value(old.clone()).unwrap(), ..Default::default() };
     crate::testkit::type_keys_into(&mut unread, "c 3");
     assert_eq!(unread.molecule.atoms.len(), 4, "the old binding was a chain of three");
 
-    let mut read = crate::widget::ChemStructEditor::default();
-    read.config = crate::Config::from_saved(&old.to_string()).unwrap();
+    let mut read = crate::widget::ChemStructEditor {
+        config: crate::Config::from_saved(&old.to_string()).unwrap(),
+        ..Default::default()
+    };
     crate::testkit::type_keys_into(&mut read, "c 3");
     assert_eq!(read.molecule, type_keys("c a").molecule, "read in, `3` is `a`");
     crate::testkit::type_keys_into(&mut read, "Shift+ArrowRight 3");
@@ -1450,8 +1452,10 @@ fn a_saved_config_with_the_old_3_draws_benzene() {
             *s = serde_json::json!({ "key": "3", "ring": 5 });
         }
     }
-    let mut custom = crate::widget::ChemStructEditor::default();
-    custom.config = crate::Config::from_saved(&old.to_string()).unwrap();
+    let mut custom = crate::widget::ChemStructEditor {
+        config: crate::Config::from_saved(&old.to_string()).unwrap(),
+        ..Default::default()
+    };
     crate::testkit::type_keys_into(&mut custom, "c 3");
     assert_eq!(custom.molecule.atoms.len(), 5, "a five-ring, as the user bound it");
 }

@@ -241,7 +241,7 @@ pub(crate) fn write_brackets(
     owned: &mut Owned,
     shift: (f64, f64),
     next: &mut u32,
-    fragments: &mut Vec<CdxObject>,
+    fragments: &mut [CdxObject],
 ) -> Vec<CdxObject> {
     let mut groups = Vec::new();
     for object in &mol.objects {

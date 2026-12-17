@@ -305,6 +305,8 @@ fn fit(b: &Graph, t: &Graph) -> Option<Fit> {
     best
 }
 
+// The recursion's state: both graphs, the order, the partial map and the best fit so far.
+#[allow(clippy::too_many_arguments)]
 fn fit_rec(
     b: &Graph,
     t: &Graph,

@@ -466,9 +466,10 @@ mod tests {
     use crate::widget::TextEditState;
 
     fn editing(text: &str, selection: Option<Range<usize>>) -> ChemStructEditor {
-        let mut e = ChemStructEditor::default();
-        e.text_edit = Some(TextEditState { text: text.into(), selection, ..TextEditState::new([0.0, 0.0]) });
-        e
+        ChemStructEditor {
+            text_edit: Some(TextEditState { text: text.into(), selection, ..TextEditState::new([0.0, 0.0]) }),
+            ..Default::default()
+        }
     }
 
     #[test]

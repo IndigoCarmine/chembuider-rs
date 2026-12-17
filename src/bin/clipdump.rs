@@ -93,13 +93,11 @@ mod imp {
             for (path, is_stream, len) in entries {
                 let kind = if is_stream { "stream " } else { "storage" };
                 println!("      {kind} {}  ({len} bytes)", path.display());
-                if is_stream {
-                    if let Ok(mut s) = comp.open_stream(&path) {
-                        let mut buf = Vec::new();
-                        if s.read_to_end(&mut buf).is_ok() && buf.len() >= 8 && &buf[0..8] == CDX_MAGIC {
-                            println!("         ** holds CDX → saved contents.cdx **");
-                            let _ = std::fs::write(dir.join("contents.cdx"), &buf);
-                        }
+                if is_stream && let Ok(mut s) = comp.open_stream(&path) {
+                    let mut buf = Vec::new();
+                    if s.read_to_end(&mut buf).is_ok() && buf.len() >= 8 && &buf[0..8] == CDX_MAGIC {
+                        println!("         ** holds CDX → saved contents.cdx **");
+                        let _ = std::fs::write(dir.join("contents.cdx"), &buf);
                     }
                 }
             }

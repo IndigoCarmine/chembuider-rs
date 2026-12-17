@@ -835,14 +835,14 @@ mod tests {
 
         // Each label alone is countable; together they are not.
         let mut m = Molecule::default();
-        let a = m.add_atom(format!("C{half}").into(), [0.0, 0.0], 0);
-        let b = m.add_atom(format!("C{half}").into(), [1.5, 0.0], 0);
+        let a = m.add_atom(format!("C{half}"), [0.0, 0.0], 0);
+        let b = m.add_atom(format!("C{half}"), [1.5, 0.0], 0);
         m.add_bond(a, b, BondOrder::Single);
         assert_eq!(MolecularFormula::of(&m).weight(), None);
         assert!(PolymerFormula::of(&m).is_none());
         // Nor is a huge label next to a drawn carbon (whose implicit hydrogens count).
         let mut m = Molecule::default();
-        let a = m.add_atom(format!("C{max}").into(), [0.0, 0.0], 0);
+        let a = m.add_atom(format!("C{max}"), [0.0, 0.0], 0);
         let c = m.add_atom("C".into(), [1.5, 0.0], 0);
         m.add_bond(a, c, BondOrder::Single);
         assert_eq!(molecular_weight(&m), None);

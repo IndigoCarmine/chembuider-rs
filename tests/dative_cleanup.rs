@@ -69,17 +69,6 @@ fn add_phen(mol: &mut Molecule, metal: u32, origin: [f32; 2], theta: f32) {
     }
 }
 
-/// [Fe(phen)₃]²⁺ roughly drawn: the three ligands around the iron, crowding each other.
-fn fe_phen3() -> Molecule {
-    let mut mol = Molecule::default();
-    let fe = mol.add_atom("Fe".to_owned(), [0.0, 0.0], 2);
-    for k in 0..3 {
-        let theta = (90.0 + 120.0 * k as f32).to_radians();
-        add_phen(&mut mol, fe, [1.5 * theta.cos(), 1.5 * theta.sin()], theta);
-    }
-    mol
-}
-
 fn is_dative(mol: &Molecule, bond: usize) -> bool {
     mol.bonds[bond].stereo == BondStereo::Dative
 }

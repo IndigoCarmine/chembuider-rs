@@ -294,14 +294,14 @@ pub struct PageObjectRects {
 
 pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2) {
     // Bond preview line
-    if let Some((src_id, end)) = editor.bond_preview() {
-        if let Some(src) = editor.molecule.atom_by_id(src_id) {
-            let sp = editor.mol_to_screen(src.pos, center);
-            painter.line_segment(
-                [sp, end],
-                egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgba_unmultiplied(80, 140, 255, 180)),
-            );
-        }
+    if let Some((src_id, end)) = editor.bond_preview()
+        && let Some(src) = editor.molecule.atom_by_id(src_id)
+    {
+        let sp = editor.mol_to_screen(src.pos, center);
+        painter.line_segment(
+            [sp, end],
+            egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgba_unmultiplied(80, 140, 255, 180)),
+        );
     }
 
     // The selection's rotation handle: a knob on a stem above the selection.

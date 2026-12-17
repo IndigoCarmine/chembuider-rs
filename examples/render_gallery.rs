@@ -192,7 +192,7 @@ fn rasterize(
             egui::TextureId::Managed(mid) => textures.get(&mid),
             _ => None,
         };
-        for tri in mesh.indices.chunks_exact(3) {
+        for tri in mesh.indices.as_chunks::<3>().0 {
             let v = [&mesh.vertices[tri[0] as usize], &mesh.vertices[tri[1] as usize], &mesh.vertices[tri[2] as usize]];
             let xs = [v[0].pos.x, v[1].pos.x, v[2].pos.x];
             let ys = [v[0].pos.y, v[1].pos.y, v[2].pos.y];

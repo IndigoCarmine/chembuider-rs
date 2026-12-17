@@ -357,7 +357,7 @@ pub fn build_labels(
             continue;
         }
         let label = atom_label(&index, atom);
-        let galley = label.rich.layout_with(colored(atom.color).as_ref().unwrap_or(&text_style), |job| layout(job));
+        let galley = label.rich.layout_with(colored(atom.color).as_ref().unwrap_or(&text_style), &mut layout);
         let anchor = galley
             .char_range_rect(label.anchor_chars)
             .map(|r| r.center().to_vec2())

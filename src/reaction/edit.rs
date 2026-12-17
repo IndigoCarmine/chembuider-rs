@@ -1160,24 +1160,24 @@ impl ReactionEditor {
                 self.drag = Some(DragReorder { source, insert_at, to_slot: None, over_band: false });
             }
         }
-        if response.dragged() {
-            if let (Some(drag), Some(p)) = (self.drag.as_mut(), response.interact_pointer_pos()) {
-                let source = drag.source;
-                drag.insert_at = scheme_drop_index(&layout, rect.min, p);
-                // A drop onto an arrow band takes priority over reordering: the structure lands
-                // in that slot. Only a dragged *structure* is offered a slot, and only an
-                // *acceptable* one — not the source's own, and not a text label (dropping a
-                // structure there would clobber the text, so it is left to reorder along the
-                // line instead). Anything else stays a reorder.
-                let carries_structure = source.carries_structure(&reaction.scheme);
-                drag.to_slot = arrow_slot_at(&reaction.scheme, &layout, rect.min, p).filter(|&(ti, tp)| {
-                    carries_structure && !source.is_slot(ti, tp) && !arrow_slot_holds_text(&reaction.scheme, ti, tp)
-                });
-                drag.over_band = matches!(
-                    hit_test(&reaction.scheme, &layout, rect.min, p),
-                    Some(Hit::Scheme { part: SchemePart::ArrowAbove | SchemePart::ArrowBelow, .. })
-                );
-            }
+        if response.dragged()
+            && let (Some(drag), Some(p)) = (self.drag.as_mut(), response.interact_pointer_pos())
+        {
+            let source = drag.source;
+            drag.insert_at = scheme_drop_index(&layout, rect.min, p);
+            // A drop onto an arrow band takes priority over reordering: the structure lands
+            // in that slot. Only a dragged *structure* is offered a slot, and only an
+            // *acceptable* one — not the source's own, and not a text label (dropping a
+            // structure there would clobber the text, so it is left to reorder along the
+            // line instead). Anything else stays a reorder.
+            let carries_structure = source.carries_structure(&reaction.scheme);
+            drag.to_slot = arrow_slot_at(&reaction.scheme, &layout, rect.min, p).filter(|&(ti, tp)| {
+                carries_structure && !source.is_slot(ti, tp) && !arrow_slot_holds_text(&reaction.scheme, ti, tp)
+            });
+            drag.over_band = matches!(
+                hit_test(&reaction.scheme, &layout, rect.min, p),
+                Some(Hit::Scheme { part: SchemePart::ArrowAbove | SchemePart::ArrowBelow, .. })
+            );
         }
 
         // Outlines over the finished figure. Nothing is drawn when the pointer is elsewhere
@@ -1247,43 +1247,43 @@ impl ReactionEditor {
         }
 
         // Commit the drag when it ends.
-        if response.drag_stopped() {
-            if let Some(drag) = self.drag.take() {
-                if let Some((ti, tp)) = drag.to_slot {
-                    // A structure was dropped onto an arrow slot (move, or a lossless swap).
-                    self.drop_into_arrow_slot(reaction, drag.source, ti, tp);
-                } else {
-                    match drag.source {
-                        DragSource::Item(from) => {
-                            // Reorder along the line. `insert_at` counts items left of the
-                            // pointer, so once the moved item is pulled out its final index
-                            // shifts down by one whenever it was dropped to the right of where
-                            // it started.
-                            let target = if drag.insert_at > from { drag.insert_at - 1 } else { drag.insert_at };
-                            let delta = target as isize - from as isize;
-                            if let Some(landed) = reaction.scheme.move_item(from, delta) {
-                                // The columns follow their structures by id; resync so they
-                                // are put back in the scheme's new order, values and all.
-                                reaction.sync_structures_from_scheme();
-                                // Dropped back in place moves nothing; any other landing does.
-                                self.scheme_rearranged |= landed != from;
-                                // Select what landed by the part a click on it would give — a
-                                // `+`, text or arrow is not a structure.
-                                self.selection = reaction
-                                    .scheme
-                                    .items
-                                    .get(landed)
-                                    .and_then(|item| scheme_item_parts(item).first())
-                                    .map(|&part| Hit::Scheme { index: landed, part });
-                            }
+        if response.drag_stopped()
+            && let Some(drag) = self.drag.take()
+        {
+            if let Some((ti, tp)) = drag.to_slot {
+                // A structure was dropped onto an arrow slot (move, or a lossless swap).
+                self.drop_into_arrow_slot(reaction, drag.source, ti, tp);
+            } else {
+                match drag.source {
+                    DragSource::Item(from) => {
+                        // Reorder along the line. `insert_at` counts items left of the
+                        // pointer, so once the moved item is pulled out its final index
+                        // shifts down by one whenever it was dropped to the right of where
+                        // it started.
+                        let target = if drag.insert_at > from { drag.insert_at - 1 } else { drag.insert_at };
+                        let delta = target as isize - from as isize;
+                        if let Some(landed) = reaction.scheme.move_item(from, delta) {
+                            // The columns follow their structures by id; resync so they
+                            // are put back in the scheme's new order, values and all.
+                            reaction.sync_structures_from_scheme();
+                            // Dropped back in place moves nothing; any other landing does.
+                            self.scheme_rearranged |= landed != from;
+                            // Select what landed by the part a click on it would give — a
+                            // `+`, text or arrow is not a structure.
+                            self.selection = reaction
+                                .scheme
+                                .items
+                                .get(landed)
+                                .and_then(|item| scheme_item_parts(item).first())
+                                .map(|&part| Hit::Scheme { index: landed, part });
                         }
-                        DragSource::ArrowLabel { index, part } => {
-                            // Off the bands and onto the reaction line: drop the arrow structure
-                            // back onto the line as a main-line structure. Resting on any band
-                            // (its own slot, or a text one) leaves it where it was.
-                            if !drag.over_band {
-                                self.drop_arrow_structure_onto_line(reaction, index, part, drag.insert_at);
-                            }
+                    }
+                    DragSource::ArrowLabel { index, part } => {
+                        // Off the bands and onto the reaction line: drop the arrow structure
+                        // back onto the line as a main-line structure. Resting on any band
+                        // (its own slot, or a text one) leaves it where it was.
+                        if !drag.over_band {
+                            self.drop_arrow_structure_onto_line(reaction, index, part, drag.insert_at);
                         }
                     }
                 }
@@ -2810,7 +2810,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 // Measure the same figure the editor is about to draw, with the same fonts.
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
@@ -2873,7 +2873,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
                 figure = Some((layout, origin));
@@ -2941,7 +2941,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
                 figure = Some((layout, origin));
@@ -3063,7 +3063,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
                 figure = Some((layout, origin));
@@ -3180,7 +3180,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
                 figure = Some((layout, origin));
@@ -3509,7 +3509,7 @@ mod tests {
             };
             let mut view = ReactionView::new();
             let mut figure = None;
-            let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+            let _ = crate::testkit::run_ui(ctx, raw, |ui| {
                 let layout = view.measure(ui.painter(), reaction);
                 let origin = editor.show(ui, reaction).rect.min;
                 figure = Some((layout, origin));

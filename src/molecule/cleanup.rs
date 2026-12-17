@@ -87,11 +87,7 @@ fn find_simple_cycles(adj: &HashMap<u32, Vec<u32>>, atom_ids: &[u32]) -> Vec<Vec
         let mut stack: Vec<(u32, usize)> = vec![(start, 0)];
         *color.get_mut(&start).unwrap() = 1;
 
-        loop {
-            let (u, idx) = match stack.last() {
-                Some(&x) => x,
-                None => break,
-            };
+        while let Some(&(u, idx)) = stack.last() {
             let neighbors = &adj[&u];
             if idx >= neighbors.len() {
                 *color.get_mut(&u).unwrap() = 2;
@@ -214,10 +210,9 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
             for offset in 0..n {
                 let mut cost = 0.0_f32;
                 let mut candidate: Vec<[f32; 2]> = Vec::with_capacity(n);
-                for i in 0..n {
+                for (i, &old_p) in current_pos.iter().enumerate().take(n) {
                     let slot = if direction { (2 * n - 1 - i + offset) % n } else { (i + offset) % n };
                     let new_p = angular_pos[slot];
-                    let old_p = current_pos[i];
                     let dx = new_p[0] - old_p[0];
                     let dy = new_p[1] - old_p[1];
                     cost += dx * dx + dy * dy;
@@ -492,6 +487,7 @@ impl CleanupState {
     ///   6. FIRE velocity mixing toward F_new
     ///   7. Clamp per-atom |v| ≤ V_MAX
     ///   8. Friction: v *= FRICTION  (damps ring oscillations)
+    ///
     ///   (F_new stored in self.forces for next iteration)
     pub fn step(&mut self, n: usize) -> bool {
         let p = &PARAMS;
@@ -976,13 +972,16 @@ mod job_native {
     use std::sync::{Arc, Mutex};
     use std::thread::JoinHandle;
 
+    /// The positions the worker last published: (atom id, position).
+    type Preview = Vec<(u32, [f32; 2])>;
+
     /// The built-in cleanup running on a background thread. The UI thread polls
     /// `latest()` for a live preview and `is_done()` for completion, and may `cancel()`
     /// at any time.
     pub struct ThreadedRun {
         cancel: Arc<AtomicBool>,
         done: Arc<AtomicBool>,
-        shared: Arc<Mutex<Vec<(u32, [f32; 2])>>>,
+        shared: Arc<Mutex<Preview>>,
         handle: Option<JoinHandle<()>>,
     }
 
@@ -1526,7 +1525,7 @@ impl Dative {
         let part_of = |&(a, b): &(u32, u32)| {
             if self.pairs.contains(&(a, b)) { None } else { self.part.get(&a).copied() }
         };
-        let in_complex: Vec<(&(u32, u32), Option<(usize, usize)>)> =
+        let in_complex: Vec<_> =
             bonds.iter().filter(|(a, _)| self.part.contains_key(a)).map(|b| (b, part_of(b))).collect();
         in_complex.iter().enumerate().any(|(k, &(&(a, b), pa))| {
             in_complex[k + 1..].iter().any(|&(&(c, d), pc)| {
@@ -3399,7 +3398,7 @@ mod tests {
                 .unwrap()
                 .flatten()
                 .map(|e| e.path())
-                .filter(|p| p.extension().map_or(false, |x| x == "json"))
+                .filter(|p| p.extension().is_some_and(|x| x == "json"))
                 .collect();
             files.sort();
 

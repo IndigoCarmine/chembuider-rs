@@ -293,13 +293,13 @@ pub fn exit_idx(frag: &Fragment) -> usize {
 
     let mut best = entry;
     let mut best_dist = 0usize;
-    for i in 0..n {
-        if i == entry || dist[i] == usize::MAX || frag.atoms[i].element == "H" {
+    for (i, &d) in dist.iter().enumerate().take(n) {
+        if i == entry || d == usize::MAX || frag.atoms[i].element == "H" {
             continue;
         }
         // Strictly greater keeps the lowest index on a tie.
-        if dist[i] > best_dist {
-            best_dist = dist[i];
+        if d > best_dist {
+            best_dist = d;
             best = i;
         }
     }
@@ -379,7 +379,7 @@ pub fn compose(parts: &[Fragment]) -> Option<Fragment> {
 
 /// Direction of the `k`-th link of the zigzag backbone.
 fn link_direction(k: usize) -> f32 {
-    if k % 2 == 0 { -ZIGZAG } else { ZIGZAG }
+    if k.is_multiple_of(2) { -ZIGZAG } else { ZIGZAG }
 }
 
 /// The fragment's own "forward" direction: entry→exit, or entry→body-centroid when the exit is

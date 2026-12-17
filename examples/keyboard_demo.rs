@@ -458,16 +458,15 @@ impl Replay {
             return Emitted::Token(Some(token));
         }
 
-        match parse_chord(&token) {
-            Ok(chord) => ctx.input_mut(|i| {
+        // パース不能は読み込み時に検出済み。ここに来たら黙って読み飛ばす。
+        if let Ok(chord) = parse_chord(&token) {
+            ctx.input_mut(|i| {
                 // 修飾キーはイベントに載せるだけでは足りない。Ctrl+Z / Ctrl+K や
                 // Shift+矢印 のハンドラは*フレーム単位*の `i.modifiers` を読むので、
                 // 両方を揃えないと素のキーとして扱われる。
                 i.modifiers = chord.modifiers;
                 i.events.extend(chord.events);
-            }),
-            // パース不能は読み込み時に検出済み。ここに来たら黙って読み飛ばす。
-            Err(_) => {}
+            });
         }
         self.idx += 1;
         Emitted::Token(None)

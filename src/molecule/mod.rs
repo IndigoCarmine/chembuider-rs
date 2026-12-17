@@ -795,7 +795,7 @@ impl Molecule {
                     let mut ring = Vec::with_capacity(path.len());
                     ring.push(atom_id);
                     ring.extend_from_slice(&path[..path.len() - 1]);
-                    if best.as_ref().map_or(true, |b| ring.len() < b.len()) {
+                    if best.as_ref().is_none_or(|b| ring.len() < b.len()) {
                         best = Some(ring);
                     }
                 }
