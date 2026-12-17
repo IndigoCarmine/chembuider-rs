@@ -130,9 +130,234 @@ impl LineStyle {
     }
 }
 
+/// The values a line style is tuned by ([`Bond::line_params`](super::Bond::line_params)): each
+/// a multiple of the style's own amount (1 is the style as designed), but for the nib's angle
+/// (in degrees) and the variation (a seed). A style reads only the ones it lists
+/// ([`LineStyle::params`]); the rest are kept but change nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LineParams {
+    /// How far a hand-drawn line strays from straight, and how much a pen's pressure varies.
+    pub wobble: f32,
+    /// How rough a line's edges are.
+    pub roughness: f32,
+    /// How large a texture's grain is.
+    pub grain: f32,
+    /// How many passes, strands, bristles, specks or hatches there are.
+    pub density: f32,
+    /// How dry a brush or a crayon runs: how much is left out.
+    pub dryness: f32,
+    /// How much a brush narrows to its free ends.
+    pub taper: f32,
+    /// The fountain pen's nib, in degrees up from the right.
+    pub nib_angle: f32,
+    /// How much broader a fountain pen's nib is across than along.
+    pub contrast: f32,
+    /// Which of the style's random variations it is: another seed draws the same style anew.
+    pub variation: u32,
+}
+
+impl Default for LineParams {
+    fn default() -> Self {
+        Self {
+            wobble: 1.0,
+            roughness: 1.0,
+            grain: 1.0,
+            density: 1.0,
+            dryness: 1.0,
+            taper: 1.0,
+            nib_angle: 40.0,
+            contrast: 1.0,
+            variation: 0,
+        }
+    }
+}
+
+/// One tunable value of [`LineParams`] (all but the variation).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Param {
+    Wobble,
+    Roughness,
+    Grain,
+    Density,
+    Dryness,
+    Taper,
+    NibAngle,
+    Contrast,
+}
+
+impl Param {
+    pub const ALL: [Param; 8] = [
+        Param::Wobble,
+        Param::Roughness,
+        Param::Grain,
+        Param::Density,
+        Param::Dryness,
+        Param::Taper,
+        Param::NibAngle,
+        Param::Contrast,
+    ];
+
+    /// The values it may take.
+    pub fn range(self) -> std::ops::RangeInclusive<f32> {
+        match self {
+            Param::NibAngle => -90.0..=90.0,
+            Param::Density | Param::Grain => 0.25..=4.0,
+            _ => 0.0..=3.0,
+        }
+    }
+
+    /// Its value in `p`.
+    pub fn get(self, p: &LineParams) -> f32 {
+        match self {
+            Param::Wobble => p.wobble,
+            Param::Roughness => p.roughness,
+            Param::Grain => p.grain,
+            Param::Density => p.density,
+            Param::Dryness => p.dryness,
+            Param::Taper => p.taper,
+            Param::NibAngle => p.nib_angle,
+            Param::Contrast => p.contrast,
+        }
+    }
+
+    /// `p` with this value `v`, kept within [`range`](Self::range).
+    pub fn set(self, p: &mut LineParams, v: f32) {
+        let r = self.range();
+        let v = v.clamp(*r.start(), *r.end());
+        match self {
+            Param::Wobble => p.wobble = v,
+            Param::Roughness => p.roughness = v,
+            Param::Grain => p.grain = v,
+            Param::Density => p.density = v,
+            Param::Dryness => p.dryness = v,
+            Param::Taper => p.taper = v,
+            Param::NibAngle => p.nib_angle = v,
+            Param::Contrast => p.contrast = v,
+        }
+    }
+
+    /// Its key in a saved line style's text (`wobble=1.5`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Param::Wobble => "wobble",
+            Param::Roughness => "roughness",
+            Param::Grain => "grain",
+            Param::Density => "density",
+            Param::Dryness => "dryness",
+            Param::Taper => "taper",
+            Param::NibAngle => "nib_angle",
+            Param::Contrast => "contrast",
+        }
+    }
+}
+
+impl LineParams {
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// The values that are not the default, as `key=value` words (`wobble=1.5 variation=3`),
+    /// for a saved line style's text; empty for the default.
+    pub fn to_words(&self) -> String {
+        let default = Self::default();
+        let mut words: Vec<String> = Param::ALL
+            .into_iter()
+            .filter(|p| p.get(self) != p.get(&default))
+            .map(|p| format!("{}={}", p.key(), p.get(self)))
+            .collect();
+        if self.variation != 0 {
+            words.push(format!("variation={}", self.variation));
+        }
+        words.join(" ")
+    }
+
+    /// The values `words` give ([`to_words`](Self::to_words)), the rest the default; a word that
+    /// does not read is skipped.
+    pub fn from_words<'a>(words: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut p = Self::default();
+        for word in words {
+            let Some((key, value)) = word.split_once('=') else { continue };
+            if key == "variation" {
+                if let Ok(v) = value.parse() {
+                    p.variation = v;
+                }
+            } else if let (Some(param), Ok(v)) = (Param::ALL.into_iter().find(|p| p.key() == key), value.parse::<f32>())
+                && v.is_finite()
+            {
+                param.set(&mut p, v);
+            }
+        }
+        p
+    }
+}
+
+impl LineStyle {
+    /// The values this style is tuned by, in the order a panel shows them.
+    pub fn params(self) -> &'static [Param] {
+        use Param::*;
+        match self {
+            LineStyle::Plain | LineStyle::Round | LineStyle::Outline | LineStyle::Highlighter => &[],
+            LineStyle::Fountain => &[NibAngle, Contrast],
+            LineStyle::BrushPen => &[Wobble, Taper],
+            LineStyle::InkBrush => &[Density, Dryness, Taper, Wobble],
+            LineStyle::InkPen => &[Wobble, Roughness, Taper],
+            LineStyle::Pencil => &[Wobble, Roughness, Grain, Density],
+            LineStyle::ColoredPencil => &[Wobble, Roughness, Grain, Density],
+            LineStyle::Ballpoint => &[Wobble],
+            LineStyle::Chalk => &[Wobble, Roughness, Grain, Density],
+            LineStyle::Crayon => &[Roughness, Grain, Dryness],
+            LineStyle::Watercolor => &[Roughness, Grain, Density],
+            LineStyle::OilPaint => &[Wobble, Roughness, Grain, Density],
+            LineStyle::Engraved => &[Density],
+        }
+    }
+
+    /// Whether the style is drawn with randomness, which [`LineParams::variation`] reseeds.
+    pub fn varies(self) -> bool {
+        !matches!(
+            self,
+            LineStyle::Plain
+                | LineStyle::Round
+                | LineStyle::Outline
+                | LineStyle::Fountain
+                | LineStyle::Highlighter
+                | LineStyle::Engraved
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn params_go_to_words_and_back() {
+        let mut p = LineParams::default();
+        assert_eq!(p.to_words(), "");
+        assert_eq!(LineParams::from_words(p.to_words().split_whitespace()), p);
+        p.wobble = 1.5;
+        p.nib_angle = -20.0;
+        p.variation = 7;
+        assert_eq!(p.to_words(), "wobble=1.5 nib_angle=-20 variation=7");
+        assert_eq!(LineParams::from_words(p.to_words().split_whitespace()), p);
+        // Out of range is kept in range; what does not read is skipped.
+        let q = LineParams::from_words(["density=99", "taper=x", "grain=NaN", "bogus=1", "nonsense"]);
+        assert_eq!(q.density, 4.0);
+        assert_eq!((q.taper, q.grain), (1.0, 1.0));
+    }
+
+    #[test]
+    fn styles_list_the_values_they_read() {
+        for style in LineStyle::ALL {
+            let params = style.params();
+            let unique: std::collections::HashSet<_> = params.iter().collect();
+            assert_eq!(unique.len(), params.len(), "{style:?}");
+        }
+        assert!(LineStyle::Plain.params().is_empty() && !LineStyle::Plain.varies());
+        assert!(LineStyle::Fountain.params().contains(&Param::NibAngle));
+        assert!(LineStyle::Chalk.varies());
+    }
 
     #[test]
     fn names_go_back_to_their_looks() {

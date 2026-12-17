@@ -832,13 +832,21 @@ impl ChemStructEditor {
         self.format_structures(|mol, atoms| style.apply(mol, atoms))
     }
 
-    /// `format` the atoms of the structures the selection touches (or of every structure), as
-    /// one undo step when it changes anything (what it returns).
-    fn format_structures(
+    /// The atoms a design, line style or colour style applies to: those of the structures the
+    /// selection touches (through a selected atom or bond), or of every structure when nothing
+    /// is selected.
+    pub fn styled_atoms(&self) -> HashSet<u32> {
+        self.selected_structures().into_iter().flatten().collect()
+    }
+
+    /// `format` the atoms of the structures the selection touches (or of every structure)
+    /// ([`styled_atoms`](Self::styled_atoms)), as one undo step when it changes anything (what
+    /// it returns): how a panel of a design's settings makes each change.
+    pub fn format_structures(
         &mut self,
         format: impl FnOnce(&mut crate::molecule::Molecule, &HashSet<u32>) -> bool,
     ) -> bool {
-        let atoms: HashSet<u32> = self.selected_structures().into_iter().flatten().collect();
+        let atoms = self.styled_atoms();
         let mut next = self.molecule.clone();
         if !format(&mut next, &atoms) {
             return false;

@@ -183,47 +183,58 @@ impl ColorStyle {
     /// bonds' colour and band, the labels' colour, and the glow if there is one. Returns
     /// whether anything changed. Page objects (arrows, texts) are left as they are.
     pub fn apply(&self, mol: &mut Molecule, atoms: &HashSet<u32>) -> bool {
-        let before = (mol.atoms.clone(), mol.bonds.clone());
-        let at: HashMap<u32, (&str, f32)> =
-            before.0.iter().filter(|a| atoms.contains(&a.id)).map(|a| (a.id, (a.element.as_str(), a.pos[0]))).collect();
-        let gradient = self.gradient_span(mol, atoms);
-        let colour_at = |x: f32| match (self.accent, gradient) {
-            (Accent::Gradient { from, to }, Some((left, span))) => mix(from, to, ((x - left) / span).clamp(0.0, 1.0)),
-            _ => self.ink,
-        };
-        let label_accent = |element: &str| match self.accent {
-            Accent::Labels(list) | Accent::LabelsAndBonds { labels: list, .. } => find(list, element),
-            _ => None,
-        };
-        for bond in mol.bonds.iter_mut() {
-            let (Some(&(e1, x1)), Some(&(e2, x2))) = (at.get(&bond.begin), at.get(&bond.end)) else { continue };
-            let mut colour = colour_at((x1 + x2) * 0.5);
-            if let Accent::LabelsAndBonds { bonds, .. } = self.accent
-                && let Some(c) = find(bonds, e1).or_else(|| find(bonds, e2))
-            {
-                colour = c;
-            }
-            bond.color = Some(colour);
+        let mut changed = paint(mol, atoms, self.ink, self.accent);
+        for bond in mol.bonds.iter_mut().filter(|b| atoms.contains(&b.begin) && atoms.contains(&b.end)) {
+            changed |= bond.underlay != self.underlay;
             bond.underlay = self.underlay;
         }
-        for atom in mol.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
-            atom.color = Some(label_accent(&atom.element).unwrap_or_else(|| colour_at(atom.pos[0])));
-            if self.glow.is_some() {
+        if self.glow.is_some() {
+            for atom in mol.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
+                changed |= atom.shadow != self.glow;
                 atom.shadow = self.glow;
             }
         }
-        (mol.atoms.as_slice(), mol.bonds.as_slice()) != (before.0.as_slice(), before.1.as_slice())
+        changed
     }
+}
 
-    /// For a gradient, the left edge of `atoms` and how wide they span (at least a little).
-    fn gradient_span(&self, mol: &Molecule, atoms: &HashSet<u32>) -> Option<(f32, f32)> {
-        if !matches!(self.accent, Accent::Gradient { .. }) {
-            return None;
+/// Colour the atoms `atoms` of `mol` and the bonds between two of them: everything in `ink`,
+/// but what `accent` colours otherwise (some elements' labels and bonds, or a gradient). Only
+/// the colours: the bands, line styles and shadows stay. Returns whether anything changed.
+pub fn paint(mol: &mut Molecule, atoms: &HashSet<u32>, ink: [u8; 4], accent: Accent) -> bool {
+    let before = (mol.atoms.clone(), mol.bonds.clone());
+    let at: HashMap<u32, (&str, f32)> =
+        before.0.iter().filter(|a| atoms.contains(&a.id)).map(|a| (a.id, (a.element.as_str(), a.pos[0]))).collect();
+    let span = match accent {
+        Accent::Gradient { .. } => {
+            let (lo, hi) =
+                at.values().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &(_, x)| (lo.min(x), hi.max(x)));
+            (lo <= hi).then(|| (lo, (hi - lo).max(1e-3)))
         }
-        let xs = mol.atoms.iter().filter(|a| atoms.contains(&a.id)).map(|a| a.pos[0]);
-        let (lo, hi) = xs.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), x| (lo.min(x), hi.max(x)));
-        (lo <= hi).then(|| (lo, (hi - lo).max(1e-3)))
+        _ => None,
+    };
+    let colour_at = |x: f32| match (accent, span) {
+        (Accent::Gradient { from, to }, Some((left, width))) => mix(from, to, ((x - left) / width).clamp(0.0, 1.0)),
+        _ => ink,
+    };
+    let label_accent = |element: &str| match accent {
+        Accent::Labels(list) | Accent::LabelsAndBonds { labels: list, .. } => find(list, element),
+        _ => None,
+    };
+    for bond in mol.bonds.iter_mut() {
+        let (Some(&(e1, x1)), Some(&(e2, x2))) = (at.get(&bond.begin), at.get(&bond.end)) else { continue };
+        let mut colour = colour_at((x1 + x2) * 0.5);
+        if let Accent::LabelsAndBonds { bonds, .. } = accent
+            && let Some(c) = find(bonds, e1).or_else(|| find(bonds, e2))
+        {
+            colour = c;
+        }
+        bond.color = Some(colour);
     }
+    for atom in mol.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
+        atom.color = Some(label_accent(&atom.element).unwrap_or_else(|| colour_at(atom.pos[0])));
+    }
+    (mol.atoms.as_slice(), mol.bonds.as_slice()) != (before.0.as_slice(), before.1.as_slice())
 }
 
 impl LineStyle {
@@ -598,6 +609,23 @@ mod tests {
         assert!(to_n.iter().all(|b| b.color == find(bonds, "N")));
         let c_o = m.bonds.iter().find(|b| b.end == ids[3]).unwrap();
         assert_eq!(c_o.color, Some(PASTEL.ink));
+    }
+
+    /// Painting changes only colours: a band, a line style and a shadow stay.
+    #[test]
+    fn paint_changes_only_the_colours() {
+        let (mut m, atoms, _) = sample();
+        MARKER.apply(&mut m, &atoms);
+        LineStyle::Chalk.apply(&mut m, &atoms);
+        let shadow = Some(Shadow::default());
+        m.atoms.iter_mut().for_each(|a| a.shadow = shadow);
+        let red = [200, 0, 0, 255];
+        assert!(paint(&mut m, &atoms, red, Accent::None));
+        for b in m.bonds.iter().filter(|b| atoms.contains(&b.begin)) {
+            assert_eq!((b.color, b.underlay, b.line_style), (Some(red), MARKER.underlay, LineStyle::Chalk));
+        }
+        assert!(m.atoms.iter().all(|a| a.shadow == shadow));
+        assert!(!paint(&mut m, &atoms, red, Accent::None), "nothing more to change");
     }
 
     #[test]
