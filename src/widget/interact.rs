@@ -2378,6 +2378,39 @@ pub(crate) fn place_element_at_cursor(editor: &mut ChemStructEditor, key: &str) 
     false
 }
 
+fn find_or_create_atom(editor: &mut ChemStructEditor, mol_pos: [f32; 2], center: egui::Pos2) -> u32 {
+    // Screen-space snap (covers normal hover radius)
+    let screen = editor.mol_to_screen(mol_pos, center);
+    if let Some(id) = editor.hit_test_atom(screen, center) {
+        return id;
+    }
+    // Molecular-coordinate snap (catches ring closures and overlapping atoms)
+    if let Some(id) = editor.molecule.find_atom_near(mol_pos, crate::molecule::Molecule::SNAP_RADIUS) {
+        return id;
+    }
+    editor.molecule.add_atom(editor.current_element.clone(), mol_pos, 0)
+}
+
+/// Whether `point` lies inside the closed `polygon` by the even-odd rule: what a lasso selects,
+/// and what its fill ([`crate::render::egui::fill_mesh`]) covers.
+pub(crate) fn is_point_in_polygon(point: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
+    if polygon.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = polygon.len() - 1;
+    for i in 0..polygon.len() {
+        let pi = polygon[i];
+        let pj = polygon[j];
+        if ((pi.y > point.y) != (pj.y > point.y)) && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
+        {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3914,37 +3947,4 @@ mod tests {
             }
         }
     }
-}
-
-fn find_or_create_atom(editor: &mut ChemStructEditor, mol_pos: [f32; 2], center: egui::Pos2) -> u32 {
-    // Screen-space snap (covers normal hover radius)
-    let screen = editor.mol_to_screen(mol_pos, center);
-    if let Some(id) = editor.hit_test_atom(screen, center) {
-        return id;
-    }
-    // Molecular-coordinate snap (catches ring closures and overlapping atoms)
-    if let Some(id) = editor.molecule.find_atom_near(mol_pos, crate::molecule::Molecule::SNAP_RADIUS) {
-        return id;
-    }
-    editor.molecule.add_atom(editor.current_element.clone(), mol_pos, 0)
-}
-
-/// Whether `point` lies inside the closed `polygon` by the even-odd rule: what a lasso selects,
-/// and what its fill ([`crate::render::egui::fill_mesh`]) covers.
-pub(crate) fn is_point_in_polygon(point: egui::Pos2, polygon: &[egui::Pos2]) -> bool {
-    if polygon.len() < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = polygon.len() - 1;
-    for i in 0..polygon.len() {
-        let pi = polygon[i];
-        let pj = polygon[j];
-        if ((pi.y > point.y) != (pj.y > point.y)) && (point.x < (pj.x - pi.x) * (point.y - pi.y) / (pj.y - pi.y) + pi.x)
-        {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
 }

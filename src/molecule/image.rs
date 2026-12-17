@@ -38,8 +38,7 @@ fn render_pixmap(
         return None;
     }
     let svg = molecule_to_svg_styled(mol, style)?;
-    let mut opt = resvg::usvg::Options::default();
-    opt.fontdb = egui_font().0;
+    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
 
     let size = tree.size();
@@ -67,8 +66,7 @@ pub fn preview_png(mol: &Molecule, max_side: u32) -> Option<(Vec<u8>, [f32; 2])>
         return None;
     }
     let svg = molecule_to_svg_styled(mol, &StyleConfig::chemdraw())?;
-    let mut opt = resvg::usvg::Options::default();
-    opt.fontdb = egui_font().0;
+    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
     let size = tree.size();
     let scale = (max_side as f32 / size.width().max(size.height())).min(1.0);
@@ -127,12 +125,10 @@ pub fn molecule_to_dib_styled(mol: &Molecule, style: &StyleConfig) -> Option<Vec
     // Bottom-up rows; RGBA → BGR; pad each row to `stride`.
     for row in (0..h).rev() {
         let start = row * w * 4;
-        for px in rgba[start..start + w * 4].chunks_exact(4) {
+        for px in rgba[start..start + w * 4].as_chunks::<4>().0 {
             dib.extend_from_slice(&[px[2], px[1], px[0]]);
         }
-        for _ in 0..(stride - w * 3) {
-            dib.push(0);
-        }
+        dib.resize(dib.len() + (stride - w * 3), 0);
     }
     Some(dib)
 }
@@ -341,8 +337,8 @@ mod tests {
         // The preview has a transparent background and no white box behind the label.
         let (png, _) = preview_png(&mol, 2400).unwrap();
         let pixmap = resvg::tiny_skia::Pixmap::decode_png(&png).unwrap();
-        assert!(pixmap.data().chunks_exact(4).any(|p| p[3] == 0), "background is transparent");
-        assert!(!pixmap.data().chunks_exact(4).any(|p| p == [255, 255, 255, 255]), "no white boxes");
+        assert!(pixmap.data().as_chunks::<4>().0.iter().any(|p| p[3] == 0), "background is transparent");
+        assert!(!pixmap.data().as_chunks::<4>().0.contains(&[255, 255, 255, 255]), "no white boxes");
     }
 
     #[test]

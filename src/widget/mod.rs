@@ -518,7 +518,7 @@ impl ChemStructEditor {
     /// [`push_undo`](Self::push_undo), with `target` as what undo goes back to aiming at: a press
     /// has already moved the target by the time it is known to be an undo step.
     pub(crate) fn push_undo_aimed_at(&mut self, target: KeyboardTarget) {
-        let same = self.undo_stack.back().map_or(false, |s| s == &self.molecule);
+        let same = self.undo_stack.back() == Some(&self.molecule);
         if !same {
             if self.undo_stack.len() >= 50 {
                 self.undo_stack.pop_front();
@@ -1062,13 +1062,13 @@ impl ChemStructEditor {
         for b in &clip.bonds {
             if let (Some(&begin), Some(&end)) = (new_ids.get(b.begin), new_ids.get(b.end)) {
                 let bid = self.molecule.add_bond(begin, end, b.order.clone());
-                if bid != 0 {
-                    if let Some(bond) = self.molecule.bond_by_id_mut(bid) {
-                        bond.stereo = b.stereo.clone();
-                        bond.double_position = b.double_position;
-                        bond.color = b.color;
-                        bond.width = b.width;
-                    }
+                if bid != 0
+                    && let Some(bond) = self.molecule.bond_by_id_mut(bid)
+                {
+                    bond.stereo = b.stereo.clone();
+                    bond.double_position = b.double_position;
+                    bond.color = b.color;
+                    bond.width = b.width;
                 }
             }
         }
@@ -1154,13 +1154,13 @@ impl ChemStructEditor {
         for b in &other.bonds {
             if let (Some(&begin), Some(&end)) = (map.get(&b.begin), map.get(&b.end)) {
                 let bid = self.molecule.add_bond(begin, end, b.order.clone());
-                if bid != 0 {
-                    if let Some(bond) = self.molecule.bond_by_id_mut(bid) {
-                        bond.stereo = b.stereo.clone();
-                        bond.double_position = b.double_position;
-                        bond.color = b.color;
-                        bond.width = b.width;
-                    }
+                if bid != 0
+                    && let Some(bond) = self.molecule.bond_by_id_mut(bid)
+                {
+                    bond.stereo = b.stereo.clone();
+                    bond.double_position = b.double_position;
+                    bond.color = b.color;
+                    bond.width = b.width;
                 }
             }
         }
@@ -1205,10 +1205,10 @@ impl ChemStructEditor {
         {
             // Our own copy uses the private "ChemBuilder Molecule" format (full fidelity);
             // then fall back to ChemDraw CDX, then any plain text.
-            if let Some(s) = crate::clipboard::read_app_format() {
-                if self.paste_from_string(&s) {
-                    return true;
-                }
+            if let Some(s) = crate::clipboard::read_app_format()
+                && self.paste_from_string(&s)
+            {
+                return true;
             }
             if self.try_paste_cdx() {
                 return true;
@@ -2058,10 +2058,8 @@ impl ChemStructEditor {
             // Hit within the base radius, or anywhere on the label text painted last
             // frame (wide labels like "CO2Et" stay clickable over their whole extent).
             let in_label = self.last_label_rects.get(&atom.id).is_some_and(|r| r.contains(screen));
-            if d <= NODE_HIT_RADIUS_PX || in_label {
-                if best.map_or(true, |(_, bd)| d < bd) {
-                    best = Some((atom.id, d));
-                }
+            if (d <= NODE_HIT_RADIUS_PX || in_label) && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((atom.id, d));
             }
         }
         best.map(|(id, _)| id)
@@ -2075,10 +2073,8 @@ impl ChemStructEditor {
             let p1 = self.mol_to_screen(a.pos, center);
             let p2 = self.mol_to_screen(b.pos, center);
             let d = point_to_segment_dist(screen, p1, p2);
-            if d <= BOND_HIT_THRESHOLD_PX {
-                if best.map_or(true, |(_, bd)| d < bd) {
-                    best = Some((bond.id, d));
-                }
+            if d <= BOND_HIT_THRESHOLD_PX && best.is_none_or(|(_, bd)| d < bd) {
+                best = Some((bond.id, d));
             }
         }
         best.map(|(id, _)| id)
@@ -2591,15 +2587,15 @@ impl ChemStructEditor {
         // deletion and label expansion can all remove it. Validating centrally here beats
         // relying on every mutation site to remember — the same call-site discipline that
         // `push_undo` already depends on, and occasionally loses.
-        if let Some(bid) = self.hotspot_bond {
-            if !self.molecule.bonds.iter().any(|b| b.id == bid) {
-                self.hotspot_bond = None;
-            }
+        if let Some(bid) = self.hotspot_bond
+            && !self.molecule.bonds.iter().any(|b| b.id == bid)
+        {
+            self.hotspot_bond = None;
         }
-        if let Some(bid) = self.context_bond {
-            if !self.molecule.bonds.iter().any(|b| b.id == bid) {
-                self.context_bond = None;
-            }
+        if let Some(bid) = self.context_bond
+            && !self.molecule.bonds.iter().any(|b| b.id == bid)
+        {
+            self.context_bond = None;
         }
 
         // A right-click remembers the bond under the pointer (or none) for the host's context
@@ -2773,19 +2769,19 @@ impl ChemStructEditor {
             let lost_focus = area_resp.inner.lost_focus();
             if enter || lost_focus {
                 let t = text.trim().to_string();
-                if !t.is_empty() {
-                    if let Some(a) = self.molecule.atom_by_id_mut(edit_id) {
-                        use crate::molecule::depict::{subscript_counts, typed_ion};
-                        if let Some((element, charge)) = typed_ion(&t) {
-                            // A lone ion (`Fe2+`) is the element with that charge, which the
-                            // label then shows as a superscript (Fe²⁺), not a count (Fe₂+).
-                            a.element = element;
-                            a.charge = charge;
-                        } else {
-                            // Counts typed as plain digits (`CH2OH`) are subscripts, as in a
-                            // formula, and a charge at the end a superscript.
-                            a.element = subscript_counts(&t);
-                        }
+                if !t.is_empty()
+                    && let Some(a) = self.molecule.atom_by_id_mut(edit_id)
+                {
+                    use crate::molecule::depict::{subscript_counts, typed_ion};
+                    if let Some((element, charge)) = typed_ion(&t) {
+                        // A lone ion (`Fe2+`) is the element with that charge, which the
+                        // label then shows as a superscript (Fe²⁺), not a count (Fe₂+).
+                        a.element = element;
+                        a.charge = charge;
+                    } else {
+                        // Counts typed as plain digits (`CH2OH`) are subscripts, as in a
+                        // formula, and a charge at the end a superscript.
+                        a.element = subscript_counts(&t);
                     }
                 }
                 label_confirmed = true;
@@ -3216,8 +3212,7 @@ mod clipboard_tests {
 
     #[test]
     fn paste_molecule_recenters_on_cursor() {
-        let mut e = ChemStructEditor::default();
-        e.last_mouse_mol = [5.0, 7.0];
+        let mut e = ChemStructEditor { last_mouse_mol: [5.0, 7.0], ..Default::default() };
         // A structure with large absolute coords, like CDX pasted from ChemDraw.
         let mut other = Molecule::default();
         other.add_atom("C".to_string(), [100.0, 200.0], 0);
@@ -3786,7 +3781,7 @@ mod fit_tests {
         let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 480.0));
         let raw = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
         let mut canvas = egui::Rect::NOTHING;
-        let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+        let _ = crate::testkit::run_ui(ctx, raw, |ui| {
             canvas = ui.available_rect_before_wrap();
             editor.ui(ui);
         });
@@ -3863,7 +3858,7 @@ mod fit_tests {
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
         let raw = egui::RawInput { screen_rect: Some(screen), events, focused: true, ..Default::default() };
         let mut canvas = egui::Rect::NOTHING;
-        let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
+        let _ = crate::testkit::run_ui(ctx, raw, |ui| {
             if let Some(text) = text_field.as_deref_mut() {
                 ui.add(egui::TextEdit::singleline(text)).request_focus();
             }

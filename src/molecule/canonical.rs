@@ -320,6 +320,8 @@ fn connectivity_order(g: &Graph, seed_order: Vec<usize>) -> Vec<usize> {
     out
 }
 
+// The recursion's state: two graphs, their colourings, the order and the partial map.
+#[allow(clippy::too_many_arguments)]
 fn backtrack(
     ga: &Graph,
     gb: &Graph,
@@ -374,7 +376,7 @@ fn edges_consistent(ga: &Graph, gb: &Graph, map: &[usize], i: usize, j: usize) -
         }
     }
     // Count edges from j back into the mapped image; a mismatch means j is over-connected.
-    let got = gb.adj[j].iter().filter(|&&(nj, _)| map.iter().any(|&m| m == nj)).count();
+    let got = gb.adj[j].iter().filter(|&&(nj, _)| map.contains(&nj)).count();
     got == want
 }
 

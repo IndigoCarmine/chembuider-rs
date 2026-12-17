@@ -49,10 +49,10 @@ pub fn set_clipboard(
     }
     // 2) Enhanced metafile (vector picture / OLE presentation). The clipboard takes ownership
     //    of the HENHMETAFILE handle.
-    if let Some(hemf) = emf {
-        if unsafe { SetClipboardData(CF_ENHMETAFILE, hemf) } == 0 {
-            return Err("set CF_ENHMETAFILE failed".to_string());
-        }
+    if let Some(hemf) = emf
+        && unsafe { SetClipboardData(CF_ENHMETAFILE, hemf) } == 0
+    {
+        return Err("set CF_ENHMETAFILE failed".to_string());
     }
     // 3) Raster images.
     if let Some(bytes) = png {

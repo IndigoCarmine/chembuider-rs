@@ -19,7 +19,7 @@ use crate::testkit::{CANVAS, shape_fingerprint};
 /// Run one frame on [`CANVAS`] and return its fingerprint.
 fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) -> String {
     let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
-    let output = crate::testkit::run_ui(&ctx, raw, |ui| {
+    let output = crate::testkit::run_ui(ctx, raw, |ui| {
         editor.ui(ui);
     });
     shape_fingerprint(&output.shapes)
