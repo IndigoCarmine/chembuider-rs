@@ -154,12 +154,17 @@ impl<'a> DisplayList<'a> {
                 let start = items.len();
                 let tag = Tag::Bond(bond.bond_id);
                 let rgba = bond.color.unwrap_or(BLACK);
+                let push_washes = |items: &mut Vec<Item<'a>>, washes: &'a [crate::widget::scene::Wash]| {
+                    for wash in washes {
+                        let [r, g, b, a] = wash.rgba.unwrap_or(rgba);
+                        let alpha = (u32::from(a) * u32::from(wash.opacity) + 127) / 255;
+                        let rgba = [r, g, b, alpha as u8];
+                        items.push(Item { z: Layer::Bond, tag, prim: Prim::Polygon { points: &wash.points, rgba } });
+                    }
+                };
+                push_washes(&mut items, &bond.under);
                 push_strokes_and_fills(&mut items, Layer::Bond, tag, rgba, &bond.strokes, &bond.fills);
-                for wash in &bond.washes {
-                    let alpha = (u32::from(rgba[3]) * u32::from(wash.opacity) + 127) / 255;
-                    let rgba = [rgba[0], rgba[1], rgba[2], alpha as u8];
-                    items.push(Item { z: Layer::Bond, tag, prim: Prim::Polygon { points: &wash.points, rgba } });
-                }
+                push_washes(&mut items, &bond.washes);
                 start..items.len()
             })
             .collect();
@@ -281,7 +286,8 @@ mod tests {
         let count = |z: Layer| list.items.iter().filter(|i| i.z == z).count();
         assert_eq!(count(Layer::RingFill), scene.ring_fills.len());
         assert_eq!(count(Layer::RingFill), 1);
-        let bond_prims: usize = scene.bonds.iter().map(|b| b.strokes.len() + b.fills.len() + b.washes.len()).sum();
+        let bond_prims: usize =
+            scene.bonds.iter().map(|b| b.strokes.len() + b.fills.len() + b.washes.len() + b.under.len()).sum();
         assert_eq!(count(Layer::Bond), bond_prims);
         assert_eq!(count(Layer::Label), scene.labels.len());
         assert_eq!(count(Layer::Label), 3, "the O, N and Cl");
