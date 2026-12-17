@@ -14,6 +14,9 @@
 //! - wedges, hashes, bold, dashed and wavy bonds are the bond's display.
 //! - a ring fill is a filled curve behind its fragment, a drop shadow an object tag of the
 //!   fragment ([`cdx_appearance`](super::cdx_appearance)).
+//! - what a document read says of a node or bond that the editor does not model (an isotope,
+//!   a radical, enhanced stereo, query data, another program's object tags) is kept with its
+//!   atom or bond and written back while the edits leave it true ([`cdx_kept`](super::cdx_kept)).
 //!
 //! Positions are in 1/65536 pt, y down, as on screen: [`SCALE`] maps the editor's 1.5-unit bond
 //! onto ChemDraw's 14.4 pt one.
@@ -23,7 +26,7 @@ use super::cdx_colors::ColorTable;
 use super::depict;
 use super::lookup::{AtomLookup, MolIndex};
 use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
-use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_page, cdx_table};
+use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_page, cdx_table};
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
 use std::collections::{HashMap, HashSet};
@@ -595,6 +598,9 @@ pub(crate) fn fragments_mapped(
             if let Some(label) = &rules.label {
                 node.children.push(label_object(id(), at, label, colors.index_of(atom.color), fonts));
             }
+            if let Some(kept) = mol.chemdraw.node(atom.id) {
+                cdx_kept::write_node(&mut node, kept, atom, &index, at, &mut id);
+            }
             frag.children.push(node);
         }
         for bond in bonds {
@@ -603,15 +609,7 @@ pub(crate) fn fragments_mapped(
             ids.bond_of.insert(bond.id, b.id);
             b.set(PROP_BOND_BEGIN, begin.to_le_bytes().to_vec());
             b.set(PROP_BOND_END, end.to_le_bytes().to_vec());
-            // kCDXBondOrder flags. ChemDraw keeps a dative bond as an order of its own (0x1000),
-            // not as a display.
-            let order: i16 = match (&bond.order, &bond.stereo) {
-                (_, BondStereo::Dative) => ORDER_DATIVE,
-                (BondOrder::Single, _) => 1,
-                (BondOrder::Double, _) => 2,
-                (BondOrder::Triple, _) => 4,
-                (BondOrder::Quadruple, _) => 8,
-            };
+            let order = written_order(&bond.order, &bond.stereo);
             if order != 1 {
                 b.set(PROP_BOND_ORDER, order.to_le_bytes().to_vec());
             }
@@ -650,6 +648,12 @@ pub(crate) fn fragments_mapped(
             if let Some(tint) = bond.underlay {
                 b.children.push(cdx_appearance::underlay_tag(id(), tint));
             }
+            if let Some(kept) = mol.chemdraw.bond(bond.id) {
+                let at = |a: u32| index.atom_by_id(a).map_or([0.0; 2], |a| a.pos);
+                let (p, q) = (at(bond.begin), at(bond.end));
+                let mid = |i: usize| (p[i] as f64 + q[i] as f64) / 2.0 * SCALE;
+                cdx_kept::write_bond(&mut b, kept, bond, (mid(0) + shift.0, mid(1) + shift.1), &mut id);
+            }
             frag.children.push(b);
         }
         if let Some(shadow) = shadow {
@@ -664,6 +668,18 @@ pub(crate) fn fragments_mapped(
         ids.fragment_of.insert(atom, fragment_ids[k]);
     }
     out
+}
+
+/// The kCDXBondOrder flags written for a bond of `order` and `stereo`. ChemDraw keeps a dative
+/// bond as an order of its own (0x1000), not as a display.
+fn written_order(order: &BondOrder, stereo: &BondStereo) -> i16 {
+    match (order, stereo) {
+        (_, BondStereo::Dative) => ORDER_DATIVE,
+        (BondOrder::Single, _) => 1,
+        (BondOrder::Double, _) => 2,
+        (BondOrder::Triple, _) => 4,
+        (BondOrder::Quadruple, _) => 8,
+    }
 }
 
 /// The box an object on the page covers (CDX units): its bounding box, or, for a
@@ -768,8 +784,11 @@ fn strip_structures(obj: &mut CdxObject) {
 /// back as its own ChemDraw object, under its id, with only what was edited rewritten; one
 /// deleted in the editor is gone. The document's settings and everything else on the page —
 /// shapes, curved arrows, reaction schemes — stay as they were, so editing an object
-/// made in ChemDraw loses nothing the editor cannot show. Not a CDX document: a new one, as
-/// [`molecule_to_cdx_document`].
+/// made in ChemDraw loses nothing the editor cannot show. The structures are written anew, but
+/// each atom and bond read from the document carries back what ChemDraw said of it that the
+/// editor does not model (an isotope, a radical, enhanced stereo, query data, object tags) for
+/// as long as the edits leave it true ([`cdx_kept`](super::cdx_kept) has the rules). Not a CDX
+/// document: a new one, as [`molecule_to_cdx_document`].
 pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     let Some(mut doc) = cdx_codec::parse(original).filter(|d| d.tag == OBJ_DOCUMENT) else {
         return molecule_to_cdx_document(mol);
@@ -846,7 +865,9 @@ fn read_fragment_mapped(
     // can repeat, and looking them up here keeps reading linear in the fragment's size.
     let mut bonds: HashSet<(u32, u32)> = HashSet::new();
     let mut bonded: HashSet<u32> = HashSet::new();
-    let first = mol.atoms.len();
+    let (first, first_bond) = (mol.atoms.len(), mol.bonds.len());
+    // Where each atom read is, for what is kept of the bonds between them.
+    let mut positions: HashMap<u32, [f32; 2]> = HashMap::new();
     for node in frag.children.iter().filter(|c| c.tag == OBJ_NODE) {
         let node_type = node.prop_i16(PROP_NODE_TYPE).unwrap_or(NODE_ELEMENT);
         if node_type == NODE_EXTERNAL_CONNECTION_POINT {
@@ -920,6 +941,8 @@ fn read_fragment_mapped(
             a.z = z;
             a.label_style = label_style;
         }
+        cdx_kept::read_node(node, mol);
+        positions.insert(atom, pos);
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);
         atoms_of.entry(frag.id).or_default().push(atom);
@@ -960,6 +983,7 @@ fn read_fragment_mapped(
         };
         // A bond given twice is one bond, the first, as `Molecule::add_bond` has it.
         if bonds.insert((a.min(b), a.max(b))) {
+            let written = written_order(&order, &stereo);
             mol.push_bond(a, b, order, stereo);
             if let Some(last) = mol.bonds.last_mut() {
                 last.double_position = double_position;
@@ -968,6 +992,7 @@ fn read_fragment_mapped(
                 (last.line_style, last.line_params) = cdx_appearance::read_line_style(bond).unwrap_or_default();
                 last.underlay = cdx_appearance::read_underlay(bond);
             }
+            cdx_kept::read_bond(bond, written, (positions[&a], positions[&b]), mol);
             bonded.extend([a, b]);
         }
     }
@@ -984,6 +1009,8 @@ fn read_fragment_mapped(
             mol.push_bond(atom, h, BondOrder::Single, BondStereo::None);
         }
     }
+    // The atoms' bonds, hydrogens included, for what is kept of their stereo.
+    cdx_kept::note_bonds(mol, first, first_bond);
     // The fragment's drop shadow: every atom of it casts it, as `set_shadow` has a structure.
     if let Some(shadow) = cdx_appearance::read_shadow(frag) {
         for a in &mut mol.atoms[first..] {
@@ -1290,6 +1317,9 @@ pub fn cdx_bytes_to_molecule(bytes: &[u8]) -> Option<Molecule> {
 
 #[cfg(test)]
 mod document_tag_tests;
+
+#[cfg(test)]
+mod kept_tests;
 
 #[cfg(test)]
 mod tests {
