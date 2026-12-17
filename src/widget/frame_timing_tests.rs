@@ -344,12 +344,25 @@ fn a_typed_fragment_label_expands_whatever_the_batching() {
 
 #[test]
 fn building_goes_on_after_a_label_whatever_the_batching() {
-    // A second label straight after the first.
+    // A second label straight after the first: the hotspot stays on the ipso carbon, and
+    // ArrowUp walks back to the methyl carbon, where OMe expands into a methoxy group.
+    //
+    // ArrowLeft would not do: the methyl carbon and the ring carbon below the ipso one are
+    // mirror images about the horizontal, both 60° from left, so it may pick the ring carbon,
+    // where OMe (three bond orders on its O) has no reading and stays a label.
     let mut script = label_script("Ph", "Enter x");
-    script.extend(keys("ArrowLeft `"));
+    script.extend(keys("ArrowUp `"));
     script.extend(typed("OMe"));
     script.extend(keys("Enter x"));
-    assert_split_invariant(&no_setup, &script, &atoms_are(8));
+    let methoxy = |e: &ChemStructEditor| {
+        atoms_are(8)(e)?;
+        match e.molecule.atoms.iter().find(|a| a.element == "O") {
+            Some(o) if e.molecule.bond_order_sum(o.id) == 2 => Ok(()),
+            Some(o) => Err(format!("the O has {} bond orders, want 2", e.molecule.bond_order_sum(o.id))),
+            None => Err(format!("no O: {:?}", elements(e))),
+        }
+    };
+    assert_split_invariant(&no_setup, &script, &methoxy);
 }
 
 #[test]
