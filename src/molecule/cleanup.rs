@@ -2032,9 +2032,9 @@ mod tests {
     // relaxation, which keeps the drawing centred on the origin (they were recorded when
     // `cleanup_2d` still returned it there); the result is that, moved back to the centroid
     // the drawing was drawn at, which the test checks separately.  The f32 trig calls
-    // (`atan2`) come from the platform's libm and 100k relaxation steps amplify a 1-ulp
-    // difference, so they were recorded on x86_64-pc-windows-msvc; if they disagree on another
-    // platform without any code change, that is the libm, not a regression.
+    // (`atan2`) come from the platform's libm, so the raw bits differ between platforms in their
+    // last places; the fingerprints are therefore taken on a 0.001 grid (`position_grid`),
+    // which every platform lands on alike.
 
     /// What phase 2 (the ring rescue in `CleanupSchedule`) ended up doing for a fixture.
     #[derive(Debug, PartialEq, Clone, Copy)]
@@ -2067,7 +2067,18 @@ mod tests {
         positions.iter().map(|&(id, p)| (id, [p[0].to_bits(), p[1].to_bits()])).collect()
     }
 
-    /// FNV-1a over every atom's id and coordinate bits, in order.
+    /// Positions on a 0.001 grid (the bond is 1.5), as words for [`fingerprint`].
+    ///
+    /// The recorded fingerprints must hold on every platform, and the platforms' maths libraries
+    /// round `sin`, `cos` and the like differently, so the raw bits of a relaxed coordinate
+    /// differ in their last places (about 1e-7) between Windows, Linux and macOS. A real change in
+    /// the cleanup moves atoms far more than the grid.
+    fn position_grid(positions: &[(u32, [f32; 2])]) -> Vec<(u32, [u32; 2])> {
+        let snap = |v: f32| (v * 1000.0).round() as i32 as u32;
+        positions.iter().map(|&(id, p)| (id, [snap(p[0]), snap(p[1])])).collect()
+    }
+
+    /// FNV-1a over every atom's id and coordinate words, in order.
     fn fingerprint(bits: &[(u32, [u32; 2])]) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         for &(id, [x, y]) in bits {
@@ -2135,50 +2146,50 @@ mod tests {
                 name: "propyne_bent",
                 mol: propyne,
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0x0dcf_aa10_fc30_b7e9,
+                fingerprint: 0xce63_6dd8_e048_396d,
             },
             Fixture {
                 name: "toluene_distorted",
                 mol: toluene,
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0x1d45_d142_bb29_38ca,
+                fingerprint: 0x942a_f97c_e7e4_ef4c,
             },
             // Random trials, chosen to cover every route through phase 2 (see `Rescue`).
             Fixture {
                 name: "random_trial_01",
                 mol: next(),
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0x7c68_05f3_d142_0581,
+                fingerprint: 0xf55b_2ded_b3f3_8461,
             },
             Fixture {
                 name: "random_trial_02",
                 mol: next(),
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0xf609_5d14_1c2e_9375,
+                fingerprint: 0x94b0_a207_83dd_c17e,
             },
             Fixture {
                 name: "random_trial_05",
                 mol: next(),
                 rescue: Rescue::KeptOnePass,
-                fingerprint: 0xa05e_aa4f_57dd_f0dd,
+                fingerprint: 0x287e_d353_fe0b_ca71,
             },
             Fixture {
                 name: "random_trial_10",
                 mol: next(),
                 rescue: Rescue::KeptSeveralPasses,
-                fingerprint: 0xf461_4345_0557_b563,
+                fingerprint: 0xb0e6_f50e_cdd5_0e04,
             },
             Fixture {
                 name: "random_trial_22",
                 mol: next(),
                 rescue: Rescue::Rejected,
-                fingerprint: 0x88b0_afef_6dfb_28b9,
+                fingerprint: 0x6ff3_6959_df84_bf60,
             },
             Fixture {
                 name: "random_trial_42",
                 mol: next(),
                 rescue: Rescue::KeptOnePass,
-                fingerprint: 0x2f8b_bd1c_9ab9_256a,
+                fingerprint: 0x52ba_9692_8061_611e,
             },
         ]
     }
@@ -2232,7 +2243,8 @@ mod tests {
         }
     }
 
-    /// `cleanup_2d` still produces exactly the recorded coordinates, and each fixture still
+    /// `cleanup_2d` still produces the recorded coordinates (to 0.001, [`position_grid`]; the
+    /// job and `cleanup_2d` agree bit for bit on one machine), and each fixture still
     /// takes the recorded route through phase 2 — so every branch of the ring rescue (skipped,
     /// rolled back, one pass kept, repeated passes kept) is pinned.
     #[test]
@@ -2262,7 +2274,7 @@ mod tests {
                 assert_same_point(now, was, 1e-5, &format!("{}: centroid", fx.name));
             }
 
-            let fp = fingerprint(&position_bits(&relaxed));
+            let fp = fingerprint(&position_grid(&relaxed));
             if fp != fx.fingerprint {
                 mismatches.push(format!(
                     "{}: fingerprint 0x{fp:016x} (recorded 0x{:016x}), coordinates {:?}",
