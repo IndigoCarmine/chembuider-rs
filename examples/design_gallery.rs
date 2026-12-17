@@ -33,6 +33,19 @@ fn main() {
         std::fs::write(json, serde_json::to_string(&mol).unwrap()).unwrap();
         println!("{path}");
     }
+
+    // Every design on one page, six to a row, each with its number and name under it: a
+    // document to open in an app and look through.
+    let mut page = Molecule::default();
+    for (k, design) in DESIGNS.iter().enumerate() {
+        let (dx, dy) = ((k % 6) as f32 * 9.5, (k / 6) as f32 * 9.5);
+        let atoms: HashSet<u32> = add_caffeine(&mut page, [dx, dy]).into_iter().collect();
+        design.apply(&mut page, &atoms, true);
+        page.add_text([dx - 2.0, dy + 4.6], &format!("{:02} {}", design.number, design.name));
+    }
+    let path = format!("{out_dir}/designs.cdxml");
+    std::fs::write(&path, chembuider_rs::molecule::cdx::molecule_to_cdxml(&page)).unwrap();
+    println!("{path}");
 }
 
 /// `mol`'s exported SVG as a PNG at [`ZOOM`] on white.
@@ -52,13 +65,20 @@ pub fn png(mol: &Molecule, style: &StyleConfig) -> Vec<u8> {
 /// Caffeine, drawn as the reference sheet draws it: the six-membered ring pointing up, the
 /// five-membered one on its right, a methyl on each nitrogen but N9.
 pub fn caffeine() -> Molecule {
+    let mut m = Molecule::default();
+    add_caffeine(&mut m, [0.0, 0.0]);
+    m
+}
+
+/// [`caffeine`] added to `m` with its six-membered ring's centre at `centre`: the new atoms' ids.
+pub fn add_caffeine(m: &mut Molecule, centre: [f32; 2]) -> Vec<u32> {
     const BOND: f32 = 1.5;
+    let first = m.atoms.len();
     let at = |c: [f32; 2], r: f32, deg: f32| {
         let a = deg.to_radians();
         [c[0] + r * a.cos(), c[1] + r * a.sin()]
     };
-    let mut m = Molecule::default();
-    let hex = [0.0, 0.0];
+    let hex = centre;
     // y grows downward: -90° is the top.
     let c6 = m.add_atom("C".into(), at(hex, BOND, -90.0), 0);
     let c5 = m.add_atom("C".into(), at(hex, BOND, -30.0), 0);
@@ -70,7 +90,7 @@ pub fn caffeine() -> Molecule {
     let r5 = BOND / (2.0 * 36f32.to_radians().sin());
     let apothem = BOND / (2.0 * 36f32.to_radians().tan());
     let edge_x = BOND * 30f32.to_radians().cos();
-    let pent = [edge_x + apothem, 0.0];
+    let pent = [centre[0] + edge_x + apothem, centre[1]];
     // C5 is at 180° + 36° from the pentagon's centre (y down), C4 at 180° − 36°.
     let n7 = m.add_atom("N".into(), at(pent, r5, 216.0 + 72.0), 0);
     let c8 = m.add_atom("C".into(), at(pent, r5, 0.0), 0);
@@ -88,10 +108,10 @@ pub fn caffeine() -> Molecule {
         let sub = m.add_atom(element.into(), q, 0);
         m.add_bond(atom, sub, order);
     };
-    out(&mut m, c6, "O", hex, BondOrder::Double);
-    out(&mut m, c2, "O", hex, BondOrder::Double);
-    out(&mut m, n1, "C", hex, BondOrder::Single);
-    out(&mut m, n3, "C", hex, BondOrder::Single);
-    out(&mut m, n7, "C", pent, BondOrder::Single);
-    m
+    out(m, c6, "O", hex, BondOrder::Double);
+    out(m, c2, "O", hex, BondOrder::Double);
+    out(m, n1, "C", hex, BondOrder::Single);
+    out(m, n3, "C", hex, BondOrder::Single);
+    out(m, n7, "C", pent, BondOrder::Single);
+    m.atoms[first..].iter().map(|a| a.id).collect()
 }
