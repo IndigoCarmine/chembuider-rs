@@ -264,7 +264,50 @@ fn push_item_svg(s: &mut String, item: &Item, font: SvgFont) {
             ));
         }
         Prim::Glyphs { galley, origin } => push_glyphs_in(s, origin, galley, font),
+        Prim::Textured { points: pts, rgba, grain } => push_textured_svg(s, pts, rgba, grain),
     }
+}
+
+/// The polygon `pts` filled with `rgba` through a luminance mask of `grain`'s texture: a
+/// `<pattern>` of the texture's image laid as the grain says. The image (a greyscale PNG) is
+/// written into the picture once, the first time a texture is used, and every pattern of it
+/// refers to it.
+fn push_textured_svg(s: &mut String, pts: &[egui::Pos2], rgba: [u8; 4], grain: super::texture::Grain) {
+    let points = pts.iter().map(|p| format!("{:.2},{:.2}", p.x, p.y)).collect::<Vec<_>>().join(" ");
+    let Some([a, b, c, d, e, f]) = grain.uv.svg_matrix() else {
+        s.push_str(&format!(r#"<polygon points="{points}" {}/>"#, svg_paint("fill", rgba)));
+        return;
+    };
+    let image = format!("chembuilder-{}", grain.texture.name());
+    if !s.contains(&format!(r#"id="{image}""#)) {
+        let size = super::texture::SIZE;
+        s.push_str(&format!(
+            r#"<defs><image id="{image}" width="{size}" height="{size}" href="{}"/></defs>"#,
+            grain.texture.data_url()
+        ));
+    }
+    // Unique within the picture: where in it this element starts.
+    let id = format!("grain{}", s.len());
+    let size = super::texture::SIZE;
+    s.push_str(&format!(
+        r##"<defs><pattern id="{id}p" patternUnits="userSpaceOnUse" width="{size}" height="{size}" patternTransform="matrix({a:.6} {b:.6} {c:.6} {d:.6} {e:.3} {f:.3})"><use href="#{image}"/></pattern><mask id="{id}"><polygon points="{points}" fill="url(#{id}p)"/></mask></defs><polygon points="{points}" {} mask="url(#{id})"/>"##,
+        svg_paint("fill", rgba)
+    ));
+}
+
+/// The textured items of `list` alone (through the labels' mask), as a picture of `bounds`:
+/// what the EMF draws as a bitmap.
+#[cfg(windows)]
+pub(crate) fn textured_svg(list: &DisplayList, bounds: egui::Rect) -> Option<String> {
+    let textured: Vec<&Item> = list.items.iter().filter(|i| matches!(i.prim, Prim::Textured { .. })).collect();
+    if textured.is_empty() {
+        return None;
+    }
+    let mut s = svg_open(bounds);
+    let masked = push_label_mask_svg(&mut s, list, bounds);
+    push_structure_svg(&mut s, textured.into_iter(), masked, SvgFont::EguiBundled);
+    s.push_str("</g></svg>");
+    Some(s)
 }
 
 #[cfg(test)]

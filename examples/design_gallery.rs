@@ -28,6 +28,9 @@ fn main() {
         design.apply(&mut mol, &atoms, true);
         let path = format!("{out_dir}/{:02}_{}.png", design.number, design.id);
         std::fs::write(&path, png(&mol, &style)).unwrap();
+        // The drawing itself, for `render_gallery --from=` to draw on the canvas.
+        let json = format!("{out_dir}/{:02}_{}.json", design.number, design.id);
+        std::fs::write(json, serde_json::to_string(&mol).unwrap()).unwrap();
         println!("{path}");
     }
 }

@@ -84,6 +84,9 @@ pub enum Prim<'a> {
     Polygon { points: &'a [Pos2], rgba: [u8; 4] },
     /// A stroked straight line.
     Line { a: Pos2, b: Pos2, width: f32, cap: Cap, rgba: [u8; 4] },
+    /// A filled polygon seen through a texture: its colour's alpha times the texture's, the
+    /// texture laid as `grain` says (a hand-drawn bond look's paper grain, or one stamp).
+    Textured { points: &'a [Pos2], rgba: [u8; 4], grain: super::texture::Grain },
     /// Laid-out text with its top-left corner at `origin`. Its colours are its spans' own (in the
     /// galley); how its glyphs are drawn (font atlas, SVG text, outlines) is up to the backend.
     Glyphs { galley: &'a RichGalley, origin: Pos2 },
@@ -159,7 +162,11 @@ impl<'a> DisplayList<'a> {
                         let [r, g, b, a] = wash.rgba.unwrap_or(rgba);
                         let alpha = (u32::from(a) * u32::from(wash.opacity) + 127) / 255;
                         let rgba = [r, g, b, alpha as u8];
-                        items.push(Item { z: Layer::Bond, tag, prim: Prim::Polygon { points: &wash.points, rgba } });
+                        let prim = match wash.grain {
+                            Some(grain) => Prim::Textured { points: &wash.points, rgba, grain },
+                            None => Prim::Polygon { points: &wash.points, rgba },
+                        };
+                        items.push(Item { z: Layer::Bond, tag, prim });
                     }
                 };
                 push_washes(&mut items, &bond.under);
@@ -301,7 +308,7 @@ mod tests {
             .filter(|i| i.tag == Tag::Object(arrow))
             .map(|i| match i.prim {
                 Prim::Line { .. } => 0,
-                Prim::Polygon { .. } => 1,
+                Prim::Polygon { .. } | Prim::Textured { .. } => 1,
                 Prim::Glyphs { .. } => 2,
             })
             .collect();
