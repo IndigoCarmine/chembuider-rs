@@ -345,3 +345,30 @@ fn a_transparent_bond_or_label_casts_no_shadow() {
     let (faint, _) = shadow_of(&mut e, Color32::from_rgba_unmultiplied(0, 0, 0, 128));
     assert!((faint - 128.0).abs() <= 3.0, "a translucent bond's is fainter: {faint}");
 }
+
+/// A design formats the structure the selection touches, or every one with nothing selected,
+/// as one undo step; the canvas then paints it in the design's lines and colours.
+#[test]
+fn a_design_formats_the_selected_structure_in_one_undo_step() {
+    use crate::molecule::StrokeLook;
+    use crate::molecule::design::Design;
+    let mut e = coloured();
+    let lone = e.molecule.add_atom("N".into(), [8.0, 0.0], 0);
+    let fountain = Design::by_id("fountain_pen").unwrap();
+    let c1 = e.molecule.atoms[0].id;
+    e.selected_atoms.insert(c1);
+    assert!(e.apply_design(fountain));
+    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Ink && b.color == Some(fountain.ink)));
+    assert_eq!(e.molecule.atom_by_id(lone).unwrap().color, None, "another structure is left alone");
+    assert!(!e.apply_design(fountain), "nothing more to change");
+    let lines: Vec<Color32> = painted(&mut e).iter().filter_map(line_color).collect();
+    assert!(lines.iter().all(|&c| c == c32(fountain.ink)), "{lines:?}");
+
+    e.undo();
+    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Plain));
+    assert_eq!(e.molecule.bonds[1].color, Some(RED), "as it was before");
+
+    e.selected_atoms.clear();
+    assert!(e.apply_design(Design::by_id("chalk").unwrap()));
+    assert!(e.molecule.atom_by_id(lone).unwrap().color.is_some(), "nothing selected: every structure");
+}

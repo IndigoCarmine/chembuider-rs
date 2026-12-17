@@ -21,6 +21,7 @@ mod page_tests;
 mod render_tests;
 pub mod rich_text;
 pub mod scene;
+mod stroke_look;
 pub mod text_format;
 pub(crate) mod tools;
 pub mod view;
@@ -805,6 +806,21 @@ impl ChemStructEditor {
         for a in self.molecule.atoms.iter_mut().filter(|a| atoms.contains(&a.id)) {
             a.shadow = shadow;
         }
+        true
+    }
+
+    /// Give the structures the selection touches (through a selected atom or bond), or every
+    /// structure when nothing is selected, the look of `design` ([`Design::apply`](crate::molecule::design::Design::apply)):
+    /// their bonds' colour, width and look, their labels' colour and face, and their shadow. One
+    /// undo step. Returns false when nothing changes.
+    pub fn apply_design(&mut self, design: &crate::molecule::design::Design) -> bool {
+        let atoms: HashSet<u32> = self.selected_structures().into_iter().flatten().collect();
+        let mut next = self.molecule.clone();
+        if !design.apply(&mut next, &atoms, true) {
+            return false;
+        }
+        self.push_undo();
+        self.molecule = next;
         true
     }
 

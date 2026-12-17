@@ -21,7 +21,12 @@
 //! marked persistent, and shows nothing of it, since it holds no text. On reading, every atom
 //! of the fragment casts the shadow, which is what [`set_shadow`] gives a structure.
 //!
-//! A drawing without fills or shadows writes neither, so its file is byte for byte what it was
+//! **A bond's look** ([`StrokeLook`](super::StrokeLook)) has no ChemDraw form either: a bond
+//! drawn in any look but plain carries an object tag named [`STROKE_TAG`] whose value is the
+//! look's name (`ink`, `chalk`, …). ChemDraw keeps it and draws the bond as plain lines, in
+//! its colour and width.
+//!
+//! A drawing without fills, shadows or looks writes none of them, so its file is byte for byte what it was
 //! before these existed.
 //!
 //! [`set_shadow`]: crate::widget::ChemStructEditor::set_shadow
@@ -56,6 +61,8 @@ const FILL_SOLID: i16 = 2;
 pub(crate) const RING_FILL_TAG: &str = "ChemBuilder/RingFill";
 /// The name of the object tag that holds a fragment's drop shadow.
 pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
+/// The name of the object tag that holds a bond's look.
+pub(crate) const STROKE_TAG: &str = "ChemBuilder/Stroke";
 
 /// How far a fill's vertex may be from its atom, in molecule units (a bond is 1.5). This covers
 /// a coordinate rounded in CDXML, but not a vertex of a neighbouring atom.
@@ -104,6 +111,16 @@ pub(crate) fn shadow_tag(id: u32, shadow: &Shadow) -> CdxObject {
     let [r, g, b, a] = shadow.color;
     let [dx, dy] = shadow.offset;
     object_tag(id, SHADOW_TAG, Some(&format!("{r} {g} {b} {a} {dx} {dy} {}", shadow.blur)))
+}
+
+/// The object tag of a bond drawn in `look`.
+pub(crate) fn stroke_tag(id: u32, look: super::StrokeLook) -> CdxObject {
+    object_tag(id, STROKE_TAG, Some(look.name()))
+}
+
+/// The look of `bond`, if it has a [`STROKE_TAG`] naming one.
+pub(crate) fn read_stroke(bond: &CdxObject) -> Option<super::StrokeLook> {
+    super::StrokeLook::from_name(&tag_text(tag_named(bond, STROKE_TAG)?)?)
 }
 
 /// The curve of each of `mol`'s ring fills, put into `objects` just before the fragment its
@@ -268,6 +285,40 @@ mod tests {
         }
         m.set_ring_fill(ids, [1, 2, 3, 4]);
         m
+    }
+
+    #[test]
+    fn every_look_reads_back_from_cdx_and_cdxml() {
+        use super::super::{BondOrder, StrokeLook};
+        for look in StrokeLook::ALL {
+            let mut mol = Molecule::default();
+            let a = mol.add_atom("C".into(), [0.0, 0.0], 0);
+            let b = mol.add_atom("C".into(), [1.5, 0.0], 0);
+            let c = mol.add_atom("O".into(), [2.25, 1.3], 0);
+            let ab = mol.add_bond(a, b, BondOrder::Single);
+            mol.add_bond(b, c, BondOrder::Double);
+            mol.bond_by_id_mut(ab).unwrap().look = look;
+            let cdx = cdx::molecule_to_cdx_document(&mol);
+            assert_eq!(cdx.windows(STROKE_TAG.len()).any(|w| w == STROKE_TAG.as_bytes()), !look.is_plain());
+            let looks = |m: &Molecule| {
+                let mut v: Vec<StrokeLook> = m.bonds.iter().map(|b| b.look).collect();
+                v.sort_by_key(|l| l.name());
+                v
+            };
+            let mut want = vec![look, StrokeLook::Plain];
+            want.sort_by_key(|l| l.name());
+            assert_eq!(looks(&cdx::read_cdx(&cdx).unwrap().molecule), want, "{look:?} in CDX");
+            let xml = cdx::molecule_to_cdxml(&mol);
+            assert_eq!(looks(&cdx::read_cdxml(&xml).unwrap().molecule), want, "{look:?} in CDXML");
+        }
+    }
+
+    #[test]
+    fn a_stroke_tag_that_names_no_look_is_plain() {
+        let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
+        bond.children.push(object_tag(2, STROKE_TAG, Some("crayon")));
+        assert_eq!(read_stroke(&bond), None);
+        assert_eq!(read_stroke(&CdxObject::new(cdx::OBJ_BOND, 1)), None);
     }
 
     #[test]
