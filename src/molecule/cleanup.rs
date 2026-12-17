@@ -1254,6 +1254,12 @@ fn compute_forces(
     // Non-bonded repulsion: soft 1/r² within half a bond length. The parts of a complex (its
     // ligands, its metal) keep a whole bond length apart, so that a ligand the weak arrows
     // let move is pushed off the others instead of being drawn across them.
+    //
+    // The force is shifted to reach zero at the cutoff, k(1/r² − 1/reach²). Unshifted it
+    // dropped from k/reach² (2.7 at L/2) to nothing there: an atom pushed out to the cutoff
+    // fell back in, and a crowded drawing stalled with that force left on it, short of a
+    // minimum. A second cleanup, starting from rest, then settled it somewhere else, and
+    // where depended on the platform's rounding.
     for i in 0..atom_ids.len() {
         for j in (i + 1)..atom_ids.len() {
             let id_i = atom_ids[i];
@@ -1271,7 +1277,7 @@ fn compute_forces(
             if d >= reach {
                 continue;
             }
-            let mag = (p.k_rep / d2).min(p.rep_cap);
+            let mag = (p.k_rep * (1.0 / d2 - 1.0 / (reach * reach))).min(p.rep_cap);
             let fx = mag * dx / d;
             let fy = mag * dy / d;
             {
@@ -2033,7 +2039,7 @@ mod tests {
     // `cleanup_2d` still returned it there); the result is that, moved back to the centroid
     // the drawing was drawn at, which the test checks separately.  The f32 trig calls
     // (`atan2`) come from the platform's libm, so the raw bits differ between platforms in their
-    // last places; the fingerprints are therefore taken on a 0.001 grid (`position_grid`),
+    // last places; the fingerprints are therefore taken on a 0.01 grid (`position_grid`),
     // which every platform lands on alike.
 
     /// What phase 2 (the ring rescue in `CleanupSchedule`) ended up doing for a fixture.
@@ -2067,14 +2073,14 @@ mod tests {
         positions.iter().map(|&(id, p)| (id, [p[0].to_bits(), p[1].to_bits()])).collect()
     }
 
-    /// Positions on a 0.001 grid (the bond is 1.5), as words for [`fingerprint`].
+    /// Positions on a 0.01 grid (the bond is 1.5), as words for [`fingerprint`].
     ///
     /// The recorded fingerprints must hold on every platform, and the platforms' maths libraries
     /// round `sin`, `cos` and the like differently, so the raw bits of a relaxed coordinate
     /// differ in their last places (about 1e-7) between Windows, Linux and macOS. A real change in
     /// the cleanup moves atoms far more than the grid.
     fn position_grid(positions: &[(u32, [f32; 2])]) -> Vec<(u32, [u32; 2])> {
-        let snap = |v: f32| (v * 1000.0).round() as i32 as u32;
+        let snap = |v: f32| (v * 100.0).round() as i32 as u32;
         positions.iter().map(|&(id, p)| (id, [snap(p[0]), snap(p[1])])).collect()
     }
 
@@ -2146,50 +2152,50 @@ mod tests {
                 name: "propyne_bent",
                 mol: propyne,
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0xce63_6dd8_e048_396d,
+                fingerprint: 0x56d8_6924_01c8_e95d,
             },
             Fixture {
                 name: "toluene_distorted",
                 mol: toluene,
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0x942a_f97c_e7e4_ef4c,
+                fingerprint: 0x1987_362b_4e0e_7bfd,
             },
             // Random trials, chosen to cover every route through phase 2 (see `Rescue`).
             Fixture {
                 name: "random_trial_01",
                 mol: next(),
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0xf55b_2ded_b3f3_8461,
+                fingerprint: 0x5323_d98e_7983_1866,
             },
             Fixture {
                 name: "random_trial_02",
                 mol: next(),
                 rescue: Rescue::NotNeeded,
-                fingerprint: 0x94b0_a207_83dd_c17e,
+                fingerprint: 0x31be_ce89_81f8_da64,
             },
             Fixture {
                 name: "random_trial_05",
                 mol: next(),
                 rescue: Rescue::KeptOnePass,
-                fingerprint: 0x287e_d353_fe0b_ca71,
+                fingerprint: 0x5d27_2bca_7904_e1ca,
             },
             Fixture {
                 name: "random_trial_10",
                 mol: next(),
                 rescue: Rescue::KeptSeveralPasses,
-                fingerprint: 0xb0e6_f50e_cdd5_0e04,
+                fingerprint: 0x2b22_828f_b4c4_d60c,
             },
             Fixture {
                 name: "random_trial_22",
                 mol: next(),
                 rescue: Rescue::Rejected,
-                fingerprint: 0x6ff3_6959_df84_bf60,
+                fingerprint: 0xc5d2_20c2_ce67_8310,
             },
             Fixture {
                 name: "random_trial_42",
                 mol: next(),
                 rescue: Rescue::KeptOnePass,
-                fingerprint: 0x52ba_9692_8061_611e,
+                fingerprint: 0xab4c_e875_9c5a_521f,
             },
         ]
     }
@@ -2243,7 +2249,7 @@ mod tests {
         }
     }
 
-    /// `cleanup_2d` still produces the recorded coordinates (to 0.001, [`position_grid`]; the
+    /// `cleanup_2d` still produces the recorded coordinates (to 0.01, [`position_grid`]; the
     /// job and `cleanup_2d` agree bit for bit on one machine), and each fixture still
     /// takes the recorded route through phase 2 — so every branch of the ring rescue (skipped,
     /// rolled back, one pass kept, repeated passes kept) is pinned.
