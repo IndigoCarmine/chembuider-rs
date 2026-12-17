@@ -2017,11 +2017,12 @@ mod tests {
         let table = AnalysisTable::from_result(&reaction.analysis.compute());
         with_figure(&reaction, |layout, top_left| {
             let row = REACTANT_ROWS.iter().position(|r| *r == "Limiting?").unwrap();
-            for column in 0..3 {
+            assert!(table.blocks[0].columns.len() >= 3, "three reactant columns");
+            for (column, cells) in table.blocks[0].columns.iter().enumerate().take(3) {
                 let cell = CellRef::new(BlockKind::Reactants, column, row);
                 let rect = cell_rect(layout, top_left, cell).unwrap();
                 assert_eq!(hit_test(&reaction.scheme, layout, top_left, rect.center()), Some(Hit::Cell(cell)));
-                assert_eq!(table.blocks[0].columns[column][row].plain(), if column == 0 { "Yes" } else { "No" });
+                assert_eq!(cells[row].plain(), if column == 0 { "Yes" } else { "No" });
             }
         });
     }
