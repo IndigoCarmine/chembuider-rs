@@ -110,9 +110,20 @@ pub struct SceneBond {
     pub bond_id: u32,
     pub strokes: Vec<SceneStroke>,
     pub fills: Vec<Vec<Pos2>>,
+    /// Polygons drawn fainter than the bond's colour, over its `fills`: the strokes of a
+    /// hand-drawn [`look`](crate::molecule::Bond::look) (a pencil's passes, chalk). Empty for
+    /// any other look.
+    pub washes: Vec<Wash>,
     /// The bond's own line colour (straight RGBA, [`Bond::color`](crate::molecule::Bond::color));
     /// `None` is the backend's default (black).
     pub color: Option<[u8; 4]>,
+}
+
+/// A polygon of a bond drawn in its colour at `opacity` (of 255) of the colour's own alpha.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wash {
+    pub points: Vec<Pos2>,
+    pub opacity: u8,
 }
 
 /// The drop shadow one structure casts ([`Molecule::structure_shadows`]) in target pixels: the
@@ -287,7 +298,7 @@ impl MoleculeScene {
                 r.extend_with(s.a);
                 r.extend_with(s.b);
             }
-            for f in &b.fills {
+            for f in b.fills.iter().chain(b.washes.iter().map(|w| &w.points)) {
                 f.iter().for_each(|p| r.extend_with(*p));
             }
         }
@@ -327,6 +338,7 @@ pub fn shadow_extent(
             r = r.union(Rect::from_two_pos(s.a, s.b).expand(s.width * 0.5));
         }
         b.fills.iter().flatten().for_each(|p| r.extend_with(*p));
+        b.washes.iter().flat_map(|w| &w.points).for_each(|p| r.extend_with(*p));
     }
     for l in shadow.labels.iter().filter_map(|a| labels.get(a)) {
         r = r.union(l.rect);
@@ -932,15 +944,52 @@ pub fn build_bonds(
             BondStereo::HollowWedge => push_wedge_hollow(&mut strokes, tp1, tp2, style.wedge_width * vs, width),
             BondStereo::Dative => push_dative(&mut strokes, &mut fills, tp1, tp2, style.wedge_width * vs, width),
         }
-        // Lines wider than the style's show a notch where two of them meet at an atom, their
-        // square ends crossing; a disc as wide as the line on each end at an atom rounds the
-        // join. Lines of the style's own width are drawn as before.
-        if bond.line_scale() > 1.0 {
-            round_line_ends(&strokes, [p1, p2], &mut fills);
+        let mut scene_bond = SceneBond { bond_id: bond.id, strokes, fills, washes: Vec::new(), color: bond.color };
+        if bond.look.is_plain() {
+            // Lines wider than the style's show a notch where two of them meet at an atom,
+            // their square ends crossing; a disc as wide as the line on each end at an atom
+            // rounds the join. Lines of the style's own width are drawn as before. (Every other
+            // look draws its own ends.)
+            if bond.line_scale() > 1.0 {
+                round_line_ends(&scene_bond.strokes, [p1, p2], &mut scene_bond.fills);
+            }
+        } else {
+            let cx = look_context(&index, labels, xf, bond, [p1, p2]);
+            super::stroke_look::stylize(bond.look, &mut scene_bond, &cx);
         }
-        out.push(SceneBond { bond_id: bond.id, strokes, fills, color: bond.color });
+        out.push(scene_bond);
     }
     out
+}
+
+/// What `bond`'s look needs to know beyond its lines ([`stroke_look::LookContext`](super::stroke_look::LookContext)):
+/// which of its atoms (at `atoms` on screen) are unlabelled junctions, and which side of it its
+/// neighbours are on.
+fn look_context(
+    index: &MolIndex,
+    labels: &HashMap<u32, SceneLabel>,
+    xf: RenderTransform,
+    bond: &crate::molecule::Bond,
+    atoms: [Pos2; 2],
+) -> super::stroke_look::LookContext {
+    let mut junctions = [false; 2];
+    let mut inner = true;
+    let mut toward = Vec2::ZERO;
+    let mid = atoms[0] + (atoms[1] - atoms[0]) * 0.5;
+    for (i, (end, other)) in [(bond.begin, bond.end), (bond.end, bond.begin)].into_iter().enumerate() {
+        let neighbours: Vec<u32> = index.neighbor_atom_ids(end).into_iter().filter(|&n| n != other).collect();
+        junctions[i] = !neighbours.is_empty() && !labels.contains_key(&end);
+        inner &= !neighbours.is_empty();
+        for n in neighbours {
+            if let Some(atom) = index.atom_by_id(n) {
+                toward += xf.apply(atom.pos) - mid;
+            }
+        }
+    }
+    let d = atoms[1] - atoms[0];
+    let normal = Vec2::new(-d.y, d.x).normalized();
+    let inside = if toward.dot(normal) < 0.0 { -normal } else { normal };
+    super::stroke_look::LookContext { bond_id: bond.id, atoms, junctions, inside, inner }
 }
 
 /// A disc as wide as the line on each end of `strokes` that lies on one of the `atoms` (an end

@@ -21,6 +21,7 @@ mod page_tests;
 mod render_tests;
 pub mod rich_text;
 pub mod scene;
+mod stroke_look;
 pub mod text_format;
 pub(crate) mod tools;
 pub mod view;

@@ -1,0 +1,102 @@
+//! Caffeine drawn in every bond look ([`StrokeLook`]), one PNG each, for eyeballing the looks
+//! whenever their drawing changes:
+//!
+//! ```text
+//! cargo run --example design_gallery                # into target/design_gallery
+//! cargo run --example design_gallery -- out_dir
+//! ```
+//!
+//! Each picture is the exported SVG ([`molecule_to_svg_with`]) rasterized at three times its
+//! size on white.
+
+use chembuider_rs::config::StyleConfig;
+use chembuider_rs::molecule::svg::{SvgOptions, molecule_to_svg_with};
+use chembuider_rs::molecule::{BondOrder, Molecule, StrokeLook};
+
+/// How many times the exported picture's size the PNGs are.
+const ZOOM: f32 = 3.0;
+
+fn main() {
+    let out_dir = std::env::args().nth(1).unwrap_or_else(|| "target/design_gallery".to_string());
+    std::fs::create_dir_all(&out_dir).unwrap();
+    let style = StyleConfig::default();
+    for (i, look) in StrokeLook::ALL.into_iter().enumerate() {
+        let mut mol = caffeine();
+        // Looks that want a heavier line than ChemDraw's 0.6 pt get one.
+        let width = match look {
+            StrokeLook::Outline => Some(1.6),
+            StrokeLook::Round => Some(1.5),
+            StrokeLook::Brush => Some(1.2),
+            StrokeLook::Ink | StrokeLook::Chalk => Some(1.0),
+            _ => None,
+        };
+        for b in &mut mol.bonds {
+            b.look = look;
+            b.width = width;
+        }
+        let path = format!("{out_dir}/{:02}_{}.png", i, look.name());
+        std::fs::write(&path, png(&mol, &style)).unwrap();
+        println!("{path}");
+    }
+}
+
+/// `mol`'s exported SVG as a PNG at [`ZOOM`] on white.
+pub fn png(mol: &Molecule, style: &StyleConfig) -> Vec<u8> {
+    let svg = molecule_to_svg_with(mol, style, &SvgOptions::default()).expect("a picture");
+    let mut opt = resvg::usvg::Options::default();
+    opt.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_str(&svg, &opt).expect("valid SVG");
+    let size = tree.size();
+    let (w, h) = ((size.width() * ZOOM).ceil() as u32, (size.height() * ZOOM).ceil() as u32);
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).unwrap();
+    pixmap.fill(resvg::tiny_skia::Color::WHITE);
+    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(ZOOM, ZOOM), &mut pixmap.as_mut());
+    pixmap.encode_png().unwrap()
+}
+
+/// Caffeine, drawn as the reference sheet draws it: the six-membered ring pointing up, the
+/// five-membered one on its right, a methyl on each nitrogen but N9.
+pub fn caffeine() -> Molecule {
+    const BOND: f32 = 1.5;
+    let at = |c: [f32; 2], r: f32, deg: f32| {
+        let a = deg.to_radians();
+        [c[0] + r * a.cos(), c[1] + r * a.sin()]
+    };
+    let mut m = Molecule::default();
+    let hex = [0.0, 0.0];
+    // y grows downward: -90° is the top.
+    let c6 = m.add_atom("C".into(), at(hex, BOND, -90.0), 0);
+    let c5 = m.add_atom("C".into(), at(hex, BOND, -30.0), 0);
+    let c4 = m.add_atom("C".into(), at(hex, BOND, 30.0), 0);
+    let n3 = m.add_atom("N".into(), at(hex, BOND, 90.0), 0);
+    let c2 = m.add_atom("C".into(), at(hex, BOND, 150.0), 0);
+    let n1 = m.add_atom("N".into(), at(hex, BOND, 210.0), 0);
+    // The pentagon on the C5–C4 edge, outward to the right.
+    let r5 = BOND / (2.0 * 36f32.to_radians().sin());
+    let apothem = BOND / (2.0 * 36f32.to_radians().tan());
+    let edge_x = BOND * 30f32.to_radians().cos();
+    let pent = [edge_x + apothem, 0.0];
+    // C5 is at 180° + 36° from the pentagon's centre (y down), C4 at 180° − 36°.
+    let n7 = m.add_atom("N".into(), at(pent, r5, 216.0 + 72.0), 0);
+    let c8 = m.add_atom("C".into(), at(pent, r5, 0.0), 0);
+    let n9 = m.add_atom("N".into(), at(pent, r5, 72.0), 0);
+    let ring = [(n1, c2), (c2, n3), (n3, c4), (c4, c5), (c5, c6), (c6, n1), (c5, n7), (n7, c8), (c8, n9), (n9, c4)];
+    for (a, b) in ring {
+        let order = if [(c4, c5), (c8, n9)].contains(&(a, b)) { BondOrder::Double } else { BondOrder::Single };
+        m.add_bond(a, b, order);
+    }
+    let out = |m: &mut Molecule, atom: u32, element: &str, centre: [f32; 2], order: BondOrder| {
+        let p = m.atom_by_id(atom).unwrap().pos;
+        let (dx, dy) = (p[0] - centre[0], p[1] - centre[1]);
+        let len = (dx * dx + dy * dy).sqrt();
+        let q = [p[0] + BOND * dx / len, p[1] + BOND * dy / len];
+        let sub = m.add_atom(element.into(), q, 0);
+        m.add_bond(atom, sub, order);
+    };
+    out(&mut m, c6, "O", hex, BondOrder::Double);
+    out(&mut m, c2, "O", hex, BondOrder::Double);
+    out(&mut m, n1, "C", hex, BondOrder::Single);
+    out(&mut m, n3, "C", hex, BondOrder::Single);
+    out(&mut m, n7, "C", pent, BondOrder::Single);
+    m
+}
