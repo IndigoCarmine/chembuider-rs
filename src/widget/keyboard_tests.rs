@@ -791,7 +791,7 @@ const GOLDENS: &[Golden] = &[
     Golden { fixture: "biphenyl", keys: "c a ArrowRight ArrowRight 1 a" },
     Golden {
         fixture: "caffeine",
-        keys: "N 6 5 ArrowUp 1 ArrowLeft N ArrowDown ArrowRight 2 ArrowLeft ArrowDown 1 ArrowLeft N ArrowLeft 2 ArrowRight ArrowUp 1 ArrowRight ArrowUp ArrowLeft N ArrowRight Shift+ArrowDown 2 ArrowDown ArrowDown ArrowRight Shift+ArrowLeft 2 ArrowLeft",
+        keys: "N 5 ArrowRight 1 ArrowLeft ArrowDown 6 N 1 ArrowRight ArrowRight 2 ArrowRight ArrowRight 1 ArrowLeft N ArrowUp 2 ArrowLeft ArrowLeft ArrowUp N ArrowDown ArrowLeft Shift+ArrowRight 2 ArrowRight ArrowLeft ArrowLeft Shift+ArrowRight 2 ArrowRight",
     },
     Golden { fixture: "carbamate", keys: "N 1 1 1 ArrowLeft O ArrowLeft 2" },
     Golden {
@@ -921,7 +921,7 @@ const GOLDENS: &[Golden] = &[
     Golden { fixture: "propyne", keys: "c 1 1 ArrowLeft Shift+ArrowRight 3 ArrowRight" },
     Golden {
         fixture: "purine",
-        keys: "N a 5 ArrowUp N ArrowLeft ArrowLeft N ArrowDown ArrowRight ArrowRight ArrowDown N ArrowRight ArrowLeft ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight",
+        keys: "N a 5 N ArrowLeft ArrowLeft N ArrowDown ArrowRight ArrowRight ArrowDown N ArrowRight ArrowLeft ArrowUp ArrowLeft Shift+ArrowRight 2 ArrowRight",
     },
     Golden { fixture: "pyrazine", keys: "N a ArrowRight ArrowRight N" },
     Golden {
