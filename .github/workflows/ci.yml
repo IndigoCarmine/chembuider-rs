@@ -93,3 +93,9 @@ jobs:
             libxkbcommon-dev libwayland-dev libegl1-mesa-dev \
             libgtk-3-dev libssl-dev
       - run: cargo test --all-targets ${{ matrix.features }}
+      # chembuilder-office has no console; it logs what went wrong (a window that would not
+      # open, say) to this file.
+      - name: Show the office editor's log
+        if: failure() && runner.os == 'Windows'
+        shell: pwsh
+        run: Get-Content "$env:LOCALAPPDATA\ChemBuilder\office.log" -ErrorAction SilentlyContinue
