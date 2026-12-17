@@ -39,6 +39,13 @@ use std::collections::{HashSet, VecDeque};
 
 pub const DEFAULT_BOND_LENGTH: f32 = 1.5;
 
+/// How close two geometric scores must be to count as a tie when the editor chooses where
+/// to draw (a new bond's direction, a fragment's mirror image). On the 30° grid such ties are
+/// exact in theory; in `f32` rounding tips them, by a different amount on each platform's maths
+/// library, so the same keys built different structures on macOS than on Windows. A tie keeps
+/// the choice the code makes for equal scores.
+const PLACEMENT_TIE: f32 = 1e-3;
+
 /// Marker prefix on the clipboard text so paste can recognise our own format and
 /// ignore unrelated text. The remainder is JSON (`ClipMol`).
 const CLIP_PREFIX: &str = "chembuilder-mol:";
@@ -2250,7 +2257,8 @@ impl ChemStructEditor {
         let score_normal = min_dist_sq(center_normal[0], center_normal[1]);
         let score_flip = min_dist_sq(center_flip[0], center_flip[1]);
 
-        (base_angle, score_flip > score_normal)
+        // Equally good either way: not mirrored.
+        (base_angle, score_flip > score_normal * (1.0 + PLACEMENT_TIE))
     }
 
     pub fn best_new_bond_angle(&self, atom_id: u32) -> f32 {
@@ -2264,7 +2272,11 @@ impl ChemStructEditor {
             let existing = angles[0];
             let opt1 = existing + std::f32::consts::PI * 2.0 / 3.0;
             let opt2 = existing - std::f32::consts::PI * 2.0 / 3.0;
-            return if opt1.sin() <= opt2.sin() { normalize_angle(opt1) } else { normalize_angle(opt2) };
+            return if opt1.sin() <= opt2.sin() + PLACEMENT_TIE {
+                normalize_angle(opt1)
+            } else {
+                normalize_angle(opt2)
+            };
         }
 
         angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -2275,7 +2287,8 @@ impl ChemStructEditor {
             let cur = angles[i];
             let next = if i + 1 < n { angles[i + 1] } else { angles[0] + std::f32::consts::TAU };
             let gap = next - cur;
-            if gap > max_gap {
+            // Of equal gaps, the first in angle order.
+            if gap > max_gap + PLACEMENT_TIE {
                 max_gap = gap;
                 best = cur + gap * 0.5;
             }
