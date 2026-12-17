@@ -809,6 +809,21 @@ impl ChemStructEditor {
         true
     }
 
+    /// Give the structures the selection touches (through a selected atom or bond), or every
+    /// structure when nothing is selected, the look of `design` ([`Design::apply`](crate::molecule::design::Design::apply)):
+    /// their bonds' colour, width and look, their labels' colour and face, and their shadow. One
+    /// undo step. Returns false when nothing changes.
+    pub fn apply_design(&mut self, design: &crate::molecule::design::Design) -> bool {
+        let atoms: HashSet<u32> = self.selected_structures().into_iter().flatten().collect();
+        let mut next = self.molecule.clone();
+        if !design.apply(&mut next, &atoms, true) {
+            return false;
+        }
+        self.push_undo();
+        self.molecule = next;
+        true
+    }
+
     /// The drop shadow of the first structure the selection touches, or of the first structure
     /// when nothing is selected (what a shadow control shows); `None` when it casts none.
     pub fn selected_shadow(&self) -> Option<crate::molecule::Shadow> {

@@ -1,5 +1,5 @@
-//! Caffeine drawn in every bond look ([`StrokeLook`]), one PNG each, for eyeballing the looks
-//! whenever their drawing changes:
+//! Caffeine drawn in every design ([`DESIGNS`]), one PNG each, for eyeballing the designs and
+//! the bond looks they draw in whenever their drawing changes:
 //!
 //! ```text
 //! cargo run --example design_gallery                # into target/design_gallery
@@ -10,8 +10,10 @@
 //! size on white.
 
 use chembuider_rs::config::StyleConfig;
+use chembuider_rs::molecule::design::DESIGNS;
 use chembuider_rs::molecule::svg::{SvgOptions, molecule_to_svg_with};
-use chembuider_rs::molecule::{BondOrder, Molecule, StrokeLook};
+use chembuider_rs::molecule::{BondOrder, Molecule};
+use std::collections::HashSet;
 
 /// How many times the exported picture's size the PNGs are.
 const ZOOM: f32 = 3.0;
@@ -20,21 +22,11 @@ fn main() {
     let out_dir = std::env::args().nth(1).unwrap_or_else(|| "target/design_gallery".to_string());
     std::fs::create_dir_all(&out_dir).unwrap();
     let style = StyleConfig::default();
-    for (i, look) in StrokeLook::ALL.into_iter().enumerate() {
+    for design in &DESIGNS {
         let mut mol = caffeine();
-        // Looks that want a heavier line than ChemDraw's 0.6 pt get one.
-        let width = match look {
-            StrokeLook::Outline => Some(1.6),
-            StrokeLook::Round => Some(1.5),
-            StrokeLook::Brush => Some(1.2),
-            StrokeLook::Ink | StrokeLook::Chalk => Some(1.0),
-            _ => None,
-        };
-        for b in &mut mol.bonds {
-            b.look = look;
-            b.width = width;
-        }
-        let path = format!("{out_dir}/{:02}_{}.png", i, look.name());
+        let atoms: HashSet<u32> = mol.atoms.iter().map(|a| a.id).collect();
+        design.apply(&mut mol, &atoms, true);
+        let path = format!("{out_dir}/{:02}_{}.png", design.number, design.id);
         std::fs::write(&path, png(&mol, &style)).unwrap();
         println!("{path}");
     }

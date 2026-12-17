@@ -15,6 +15,7 @@ pub mod cleanup;
 pub mod curly;
 pub mod depict;
 pub mod depth;
+pub mod design;
 pub mod elements;
 pub mod fragment;
 #[cfg(windows)]
