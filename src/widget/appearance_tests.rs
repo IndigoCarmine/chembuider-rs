@@ -350,25 +350,50 @@ fn a_transparent_bond_or_label_casts_no_shadow() {
 /// as one undo step; the canvas then paints it in the design's lines and colours.
 #[test]
 fn a_design_formats_the_selected_structure_in_one_undo_step() {
-    use crate::molecule::StrokeLook;
-    use crate::molecule::design::Design;
+    use crate::molecule::LineStyle;
+    use crate::molecule::design::PresetDesign;
     let mut e = coloured();
     let lone = e.molecule.add_atom("N".into(), [8.0, 0.0], 0);
-    let fountain = Design::by_id("fountain_pen").unwrap();
+    let fountain = PresetDesign::by_id("fountain_pen").unwrap();
     let c1 = e.molecule.atoms[0].id;
     e.selected_atoms.insert(c1);
     assert!(e.apply_design(fountain));
-    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Fountain && b.color == Some(fountain.ink)));
+    assert!(
+        e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Fountain && b.color == Some(fountain.color.ink))
+    );
     assert_eq!(e.molecule.atom_by_id(lone).unwrap().color, None, "another structure is left alone");
     assert!(!e.apply_design(fountain), "nothing more to change");
     let lines: Vec<Color32> = painted(&mut e).iter().filter_map(line_color).collect();
-    assert!(lines.iter().all(|&c| c == c32(fountain.ink)), "{lines:?}");
+    assert!(lines.iter().all(|&c| c == c32(fountain.color.ink)), "{lines:?}");
 
     e.undo();
-    assert!(e.molecule.bonds.iter().all(|b| b.look == StrokeLook::Plain));
+    assert!(e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Plain));
     assert_eq!(e.molecule.bonds[1].color, Some(RED), "as it was before");
 
     e.selected_atoms.clear();
-    assert!(e.apply_design(Design::by_id("chalk").unwrap()));
+    assert!(e.apply_design(PresetDesign::by_id("chalk").unwrap()));
     assert!(e.molecule.atom_by_id(lone).unwrap().color.is_some(), "nothing selected: every structure");
+}
+
+/// A line style and a colour style apply on their own, each one undo step, each leaving what
+/// the other sets.
+#[test]
+fn line_and_colour_styles_apply_on_their_own() {
+    use crate::molecule::LineStyle;
+    use crate::molecule::design::{ColorStyle, MARKER};
+    let mut e = coloured();
+    assert!(e.apply_line_style(LineStyle::Pencil));
+    assert!(e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Pencil));
+    assert_eq!(e.molecule.bonds[1].color, Some(RED), "the colour is the bond's own still");
+    assert!(!e.apply_line_style(LineStyle::Pencil));
+
+    assert!(e.apply_color_style(ColorStyle::by_id("marker").unwrap()));
+    assert!(e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Pencil && b.underlay == MARKER.underlay));
+    assert!(e.molecule.bonds.iter().all(|b| b.color == Some(MARKER.ink)));
+
+    e.undo();
+    assert_eq!(e.molecule.bonds[1].color, Some(RED), "the colour style taken back alone");
+    assert!(e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Pencil));
+    e.undo();
+    assert!(e.molecule.bonds.iter().all(|b| b.line_style == LineStyle::Plain));
 }

@@ -21,8 +21,8 @@
 //! marked persistent, and shows nothing of it, since it holds no text. On reading, every atom
 //! of the fragment casts the shadow, which is what [`set_shadow`] gives a structure.
 //!
-//! **A bond's look** ([`StrokeLook`](super::StrokeLook)) has no ChemDraw form either: a bond
-//! drawn in any look but plain carries an object tag named [`STROKE_TAG`] whose value is the
+//! **A bond's look** ([`LineStyle`](super::LineStyle)) has no ChemDraw form either: a bond
+//! drawn in any look but plain carries an object tag named [`LINE_STYLE_TAG`] whose value is the
 //! look's name (`ink`, `chalk`, …). ChemDraw keeps it and draws the bond as plain lines, in
 //! its colour and width. **A bond's underlay** (a marker's band, [`Bond::underlay`](super::Bond::underlay))
 //! is likewise a tag named [`UNDERLAY_TAG`] whose value is its colour, `r g b a`; ChemDraw
@@ -64,7 +64,7 @@ pub(crate) const RING_FILL_TAG: &str = "ChemBuilder/RingFill";
 /// The name of the object tag that holds a fragment's drop shadow.
 pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
 /// The name of the object tag that holds a bond's look.
-pub(crate) const STROKE_TAG: &str = "ChemBuilder/Stroke";
+pub(crate) const LINE_STYLE_TAG: &str = "ChemBuilder/LineStyle";
 /// The name of the object tag that holds a bond's underlay colour.
 pub(crate) const UNDERLAY_TAG: &str = "ChemBuilder/Underlay";
 
@@ -118,8 +118,8 @@ pub(crate) fn shadow_tag(id: u32, shadow: &Shadow) -> CdxObject {
 }
 
 /// The object tag of a bond drawn in `look`.
-pub(crate) fn stroke_tag(id: u32, look: super::StrokeLook) -> CdxObject {
-    object_tag(id, STROKE_TAG, Some(look.name()))
+pub(crate) fn line_style_tag(id: u32, look: super::LineStyle) -> CdxObject {
+    object_tag(id, LINE_STYLE_TAG, Some(look.name()))
 }
 
 /// The object tag of a bond with an underlay of `tint`.
@@ -134,9 +134,9 @@ pub(crate) fn read_underlay(bond: &CdxObject) -> Option<[u8; 4]> {
     parts.try_into().ok()
 }
 
-/// The look of `bond`, if it has a [`STROKE_TAG`] naming one.
-pub(crate) fn read_stroke(bond: &CdxObject) -> Option<super::StrokeLook> {
-    super::StrokeLook::from_name(&tag_text(tag_named(bond, STROKE_TAG)?)?)
+/// The look of `bond`, if it has a [`LINE_STYLE_TAG`] naming one.
+pub(crate) fn read_line_style(bond: &CdxObject) -> Option<super::LineStyle> {
+    super::LineStyle::from_name(&tag_text(tag_named(bond, LINE_STYLE_TAG)?)?)
 }
 
 /// The curve of each of `mol`'s ring fills, put into `objects` just before the fragment its
@@ -305,24 +305,24 @@ mod tests {
 
     #[test]
     fn every_look_reads_back_from_cdx_and_cdxml() {
-        use super::super::{BondOrder, StrokeLook};
-        for look in StrokeLook::ALL {
+        use super::super::{BondOrder, LineStyle};
+        for look in LineStyle::ALL {
             let mut mol = Molecule::default();
             let a = mol.add_atom("C".into(), [0.0, 0.0], 0);
             let b = mol.add_atom("C".into(), [1.5, 0.0], 0);
             let c = mol.add_atom("O".into(), [2.25, 1.3], 0);
             let ab = mol.add_bond(a, b, BondOrder::Single);
             mol.add_bond(b, c, BondOrder::Double);
-            mol.bond_by_id_mut(ab).unwrap().look = look;
+            mol.bond_by_id_mut(ab).unwrap().line_style = look;
             mol.bond_by_id_mut(ab).unwrap().underlay = (!look.is_plain()).then_some([10, 200, 30, 90]);
             let cdx = cdx::molecule_to_cdx_document(&mol);
-            assert_eq!(cdx.windows(STROKE_TAG.len()).any(|w| w == STROKE_TAG.as_bytes()), !look.is_plain());
+            assert_eq!(cdx.windows(LINE_STYLE_TAG.len()).any(|w| w == LINE_STYLE_TAG.as_bytes()), !look.is_plain());
             let looks = |m: &Molecule| {
-                let mut v: Vec<StrokeLook> = m.bonds.iter().map(|b| b.look).collect();
+                let mut v: Vec<LineStyle> = m.bonds.iter().map(|b| b.line_style).collect();
                 v.sort_by_key(|l| l.name());
                 v
             };
-            let mut want = vec![look, StrokeLook::Plain];
+            let mut want = vec![look, LineStyle::Plain];
             want.sort_by_key(|l| l.name());
             let underlays = |m: &Molecule| m.bonds.iter().filter_map(|b| b.underlay).collect::<Vec<_>>();
             let want_underlay = if look.is_plain() { vec![] } else { vec![[10, 200, 30, 90]] };
@@ -339,9 +339,9 @@ mod tests {
     #[test]
     fn a_stroke_tag_that_names_no_look_is_plain() {
         let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
-        bond.children.push(object_tag(2, STROKE_TAG, Some("crayola")));
-        assert_eq!(read_stroke(&bond), None);
-        assert_eq!(read_stroke(&CdxObject::new(cdx::OBJ_BOND, 1)), None);
+        bond.children.push(object_tag(2, LINE_STYLE_TAG, Some("crayola")));
+        assert_eq!(read_line_style(&bond), None);
+        assert_eq!(read_line_style(&CdxObject::new(cdx::OBJ_BOND, 1)), None);
         for bad in ["1 2 3", "1 2 3 4 5", "1 2 3 300", "red"] {
             let mut bond = CdxObject::new(cdx::OBJ_BOND, 1);
             bond.children.push(object_tag(2, UNDERLAY_TAG, Some(bad)));

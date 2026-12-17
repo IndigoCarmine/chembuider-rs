@@ -1,4 +1,4 @@
-//! How a bond's lines are drawn ([`StrokeLook`]): plainly, as ChemDraw draws them, or as a pen,
+//! How a bond's lines are drawn ([`LineStyle`]): plainly, as ChemDraw draws them, or as a pen,
 //! a brush, a pencil, chalk, a crayon, paint, a highlighter or an engraving would.
 //!
 //! The look is only drawing: it does not change the bond's chemistry, its colour or its width.
@@ -9,11 +9,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How a bond's lines are drawn ([`Bond::look`](super::Bond::look)). Each drawing tool is drawn
-/// by its own method (see `widget::stroke_look`).
+/// How a bond's lines are drawn ([`Bond::line_style`](super::Bond::line_style)). Each drawing tool is drawn
+/// by its own method (see `widget::line_style`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum StrokeLook {
+pub enum LineStyle {
     /// Straight lines with square ends, as ChemDraw draws them.
     #[default]
     Plain,
@@ -53,51 +53,73 @@ pub enum StrokeLook {
     Engraved,
 }
 
-impl StrokeLook {
+impl LineStyle {
     /// Every look, [`Plain`](Self::Plain) first.
-    pub const ALL: [StrokeLook; 16] = [
-        StrokeLook::Plain,
-        StrokeLook::Round,
-        StrokeLook::Outline,
-        StrokeLook::Fountain,
-        StrokeLook::BrushPen,
-        StrokeLook::InkBrush,
-        StrokeLook::InkPen,
-        StrokeLook::Pencil,
-        StrokeLook::ColoredPencil,
-        StrokeLook::Ballpoint,
-        StrokeLook::Chalk,
-        StrokeLook::Crayon,
-        StrokeLook::Watercolor,
-        StrokeLook::OilPaint,
-        StrokeLook::Highlighter,
-        StrokeLook::Engraved,
+    pub const ALL: [LineStyle; 16] = [
+        LineStyle::Plain,
+        LineStyle::Round,
+        LineStyle::Outline,
+        LineStyle::Fountain,
+        LineStyle::BrushPen,
+        LineStyle::InkBrush,
+        LineStyle::InkPen,
+        LineStyle::Pencil,
+        LineStyle::ColoredPencil,
+        LineStyle::Ballpoint,
+        LineStyle::Chalk,
+        LineStyle::Crayon,
+        LineStyle::Watercolor,
+        LineStyle::OilPaint,
+        LineStyle::Highlighter,
+        LineStyle::Engraved,
     ];
 
     pub fn is_plain(&self) -> bool {
-        *self == StrokeLook::Plain
+        *self == LineStyle::Plain
     }
 
     /// The look's name as it is saved (in JSON and in a CDX object tag): `"fountain"`,
     /// `"colored_pencil"`, ….
     pub fn name(self) -> &'static str {
         match self {
-            StrokeLook::Plain => "plain",
-            StrokeLook::Round => "round",
-            StrokeLook::Outline => "outline",
-            StrokeLook::Fountain => "fountain",
-            StrokeLook::BrushPen => "brush_pen",
-            StrokeLook::InkBrush => "ink_brush",
-            StrokeLook::InkPen => "ink_pen",
-            StrokeLook::Pencil => "pencil",
-            StrokeLook::ColoredPencil => "colored_pencil",
-            StrokeLook::Ballpoint => "ballpoint",
-            StrokeLook::Chalk => "chalk",
-            StrokeLook::Crayon => "crayon",
-            StrokeLook::Watercolor => "watercolor",
-            StrokeLook::OilPaint => "oil_paint",
-            StrokeLook::Highlighter => "highlighter",
-            StrokeLook::Engraved => "engraved",
+            LineStyle::Plain => "plain",
+            LineStyle::Round => "round",
+            LineStyle::Outline => "outline",
+            LineStyle::Fountain => "fountain",
+            LineStyle::BrushPen => "brush_pen",
+            LineStyle::InkBrush => "ink_brush",
+            LineStyle::InkPen => "ink_pen",
+            LineStyle::Pencil => "pencil",
+            LineStyle::ColoredPencil => "colored_pencil",
+            LineStyle::Ballpoint => "ballpoint",
+            LineStyle::Chalk => "chalk",
+            LineStyle::Crayon => "crayon",
+            LineStyle::Watercolor => "watercolor",
+            LineStyle::OilPaint => "oil_paint",
+            LineStyle::Highlighter => "highlighter",
+            LineStyle::Engraved => "engraved",
+        }
+    }
+
+    /// The style's name to show, in English: "Fountain pen", "Double stroke", ….
+    pub fn title(self) -> &'static str {
+        match self {
+            LineStyle::Plain => "Plain",
+            LineStyle::Round => "Round",
+            LineStyle::Outline => "Double stroke",
+            LineStyle::Fountain => "Fountain pen",
+            LineStyle::BrushPen => "Brush pen",
+            LineStyle::InkBrush => "Ink brush",
+            LineStyle::InkPen => "Ink pen",
+            LineStyle::Pencil => "Pencil",
+            LineStyle::ColoredPencil => "Colored pencil",
+            LineStyle::Ballpoint => "Ballpoint",
+            LineStyle::Chalk => "Chalk",
+            LineStyle::Crayon => "Crayon",
+            LineStyle::Watercolor => "Watercolor",
+            LineStyle::OilPaint => "Oil paint",
+            LineStyle::Highlighter => "Highlighter",
+            LineStyle::Engraved => "Engraved",
         }
     }
 
@@ -114,13 +136,13 @@ mod tests {
 
     #[test]
     fn names_go_back_to_their_looks() {
-        for look in StrokeLook::ALL {
-            assert_eq!(StrokeLook::from_name(look.name()), Some(look));
-            assert_eq!(StrokeLook::from_name(&format!(" {} ", look.name().to_uppercase())), Some(look));
+        for look in LineStyle::ALL {
+            assert_eq!(LineStyle::from_name(look.name()), Some(look));
+            assert_eq!(LineStyle::from_name(&format!(" {} ", look.name().to_uppercase())), Some(look));
             let json = serde_json::to_string(&look).unwrap();
             assert_eq!(json, format!("\"{}\"", look.name()), "saved by the same name");
         }
-        assert_eq!(StrokeLook::from_name("crayola"), None);
+        assert_eq!(LineStyle::from_name("crayola"), None);
     }
 
     #[test]
@@ -130,17 +152,17 @@ mod tests {
         let b = mol.add_atom("C".into(), [1.5, 0.0], 0);
         let id = mol.add_bond(a, b, super::super::BondOrder::Single);
         let plain = serde_json::to_string(&mol).unwrap();
-        assert!(!plain.contains("look") && !plain.contains("underlay"), "{plain}");
+        assert!(!plain.contains("line_style") && !plain.contains("underlay"), "{plain}");
         let bond = mol.bond_by_id_mut(id).unwrap();
-        bond.look = StrokeLook::Chalk;
+        bond.line_style = LineStyle::Chalk;
         bond.underlay = Some([1, 2, 3, 4]);
         let chalk = serde_json::to_string(&mol).unwrap();
-        assert!(chalk.contains(r#""look":"chalk""#), "{chalk}");
+        assert!(chalk.contains(r#""line_style":"chalk""#), "{chalk}");
         let back: super::super::Molecule = serde_json::from_str(&chalk).unwrap();
-        assert_eq!(back.bond_by_id(id).unwrap().look, StrokeLook::Chalk);
+        assert_eq!(back.bond_by_id(id).unwrap().line_style, LineStyle::Chalk);
         assert_eq!(back.bond_by_id(id).unwrap().underlay, Some([1, 2, 3, 4]));
         let back: super::super::Molecule = serde_json::from_str(&plain).unwrap();
-        assert_eq!(back.bond_by_id(id).unwrap().look, StrokeLook::Plain);
+        assert_eq!(back.bond_by_id(id).unwrap().line_style, LineStyle::Plain);
         assert_eq!(back.bond_by_id(id).unwrap().underlay, None);
     }
 }

@@ -20,7 +20,7 @@ pub mod elements;
 pub mod fragment;
 #[cfg(windows)]
 pub mod image;
-pub mod look;
+pub mod line_style;
 pub(crate) mod lookup;
 pub mod mol2;
 #[cfg(windows)]
@@ -328,11 +328,11 @@ pub struct Bond {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub width: Option<f32>,
     /// How the bond's lines are drawn: plain, rounded, outlined, or as a pen, brush, pencil or
-    /// chalk would draw them ([`StrokeLook`]). Only the look: the bond's order, stereo, colour
+    /// chalk would draw them ([`LineStyle`]). Only the look: the bond's order, stereo, colour
     /// and width are the same either way. Saved only when not plain, and in CDX and CDXML as an
     /// object tag on the bond (`cdx_appearance`), which ChemDraw keeps and draws as plain lines.
-    #[serde(default, skip_serializing_if = "StrokeLook::is_plain")]
-    pub look: StrokeLook,
+    #[serde(default, skip_serializing_if = "LineStyle::is_plain")]
+    pub line_style: LineStyle,
     /// A broad translucent band of this colour (straight RGBA) under the bond's lines, as a
     /// marker highlights them; `None` for none. Saved in CDX and CDXML as an object tag on the
     /// bond (`cdx_appearance`), which ChemDraw keeps and does not draw.
@@ -340,7 +340,7 @@ pub struct Bond {
     pub underlay: Option<[u8; 4]>,
 }
 
-pub use look::StrokeLook;
+pub use line_style::LineStyle;
 
 impl Bond {
     /// The line width, in points, that a bond with no [`width`](Self::width) of its own is
@@ -542,7 +542,7 @@ impl Molecule {
             double_position: DoublePosition::Auto,
             color: None,
             width: None,
-            look: StrokeLook::Plain,
+            line_style: LineStyle::Plain,
             underlay: None,
         });
         id

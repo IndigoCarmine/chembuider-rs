@@ -644,8 +644,8 @@ pub(crate) fn fragments_mapped(
             if let Some(width) = bond.width {
                 b.set(PROP_LINE_WIDTH, coordinate(width).to_le_bytes().to_vec());
             }
-            if !bond.look.is_plain() {
-                b.children.push(cdx_appearance::stroke_tag(id(), bond.look));
+            if !bond.line_style.is_plain() {
+                b.children.push(cdx_appearance::line_style_tag(id(), bond.line_style));
             }
             if let Some(tint) = bond.underlay {
                 b.children.push(cdx_appearance::underlay_tag(id(), tint));
@@ -965,7 +965,7 @@ fn read_fragment_mapped(
                 last.double_position = double_position;
                 last.color = cdx_colors::foreground(bond, colors);
                 last.width = line_width(bond);
-                last.look = cdx_appearance::read_stroke(bond).unwrap_or_default();
+                last.line_style = cdx_appearance::read_line_style(bond).unwrap_or_default();
                 last.underlay = cdx_appearance::read_underlay(bond);
             }
             bonded.extend([a, b]);

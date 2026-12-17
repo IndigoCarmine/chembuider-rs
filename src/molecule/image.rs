@@ -1098,10 +1098,10 @@ mod tests {
     /// GDI's, the Windows metafile's and GDI+'s (Office's), as much ink in each.
     #[test]
     fn textured_bonds_survive_every_metafile_player() {
-        for look in [crate::molecule::StrokeLook::Chalk, crate::molecule::StrokeLook::Watercolor] {
+        for look in [crate::molecule::LineStyle::Chalk, crate::molecule::LineStyle::Watercolor] {
             let mut mol = benzylidene_barbiturate();
             for b in &mut mol.bonds {
-                b.look = look;
+                b.line_style = look;
                 b.width = Some(1.2);
             }
             let (_, [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
@@ -1237,11 +1237,11 @@ mod tests {
             }
             // Bonds drawn through a texture, which the metafile carries as a bitmap.
             let textured =
-                [None, None, None, Some(crate::molecule::StrokeLook::Chalk), Some(crate::molecule::StrokeLook::Crayon)]
+                [None, None, None, Some(crate::molecule::LineStyle::Chalk), Some(crate::molecule::LineStyle::Crayon)]
                     [case];
             if let Some(look) = textured {
                 for b in &mut mol.bonds {
-                    b.look = look;
+                    b.line_style = look;
                     b.width = Some(1.2);
                 }
             }
