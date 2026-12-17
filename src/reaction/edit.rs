@@ -390,11 +390,7 @@ pub fn scheme_text(scheme: &ReactionScheme, index: usize, part: SchemePart) -> S
 }
 
 /// The structure drawn on an arrow's above/below label, if that label holds one.
-pub fn scheme_arrow_structure(
-    scheme: &ReactionScheme,
-    index: usize,
-    part: SchemePart,
-) -> Option<&Molecule> {
+pub fn scheme_arrow_structure(scheme: &ReactionScheme, index: usize, part: SchemePart) -> Option<&Molecule> {
     match (scheme.items.get(index), part) {
         (Some(SchemeItem::Arrow(a)), SchemePart::ArrowAbove) => a.above.as_structure(),
         (Some(SchemeItem::Arrow(a)), SchemePart::ArrowBelow) => a.below.as_structure(),
@@ -476,7 +472,7 @@ pub fn move_line_structure_to_arrow_slot(
     part: SchemePart,
 ) -> Option<usize> {
     match arrow_label(scheme, arrow_index, part) {
-        None => return None, // not an arrow band: nowhere to put the structure
+        None => return None,                           // not an arrow band: nowhere to put the structure
         Some(ArrowLabel::Structure(_)) => return None, // don't clobber a structure already there
         Some(_) => {}
     }
@@ -543,11 +539,7 @@ pub fn move_arrow_structure_to_line(
 }
 
 /// The arrow band's label, mutably, when the item is an arrow and the part names a band.
-fn arrow_label_mut(
-    scheme: &mut ReactionScheme,
-    index: usize,
-    part: SchemePart,
-) -> Option<&mut ArrowLabel> {
+fn arrow_label_mut(scheme: &mut ReactionScheme, index: usize, part: SchemePart) -> Option<&mut ArrowLabel> {
     match (scheme.items.get_mut(index), part) {
         (Some(SchemeItem::Arrow(a)), SchemePart::ArrowAbove) => Some(&mut a.above),
         (Some(SchemeItem::Arrow(a)), SchemePart::ArrowBelow) => Some(&mut a.below),
@@ -579,19 +571,10 @@ fn scheme_part_holds_structure(scheme: &ReactionScheme, index: usize, part: Sche
 
 /// Write markup back into a scheme item's text. Returns `false` when the part carries no
 /// text. The markup goes through [`RichText::parse`], so `K_2CO_3` gets real subscripts.
-pub fn set_scheme_text(
-    scheme: &mut ReactionScheme,
-    index: usize,
-    part: SchemePart,
-    markup: &str,
-) -> bool {
+pub fn set_scheme_text(scheme: &mut ReactionScheme, index: usize, part: SchemePart, markup: &str) -> bool {
     match (scheme.items.get_mut(index), part) {
-        (Some(SchemeItem::Arrow(a)), SchemePart::ArrowAbove) => {
-            a.above = ArrowLabel::from(RichText::parse(markup))
-        }
-        (Some(SchemeItem::Arrow(a)), SchemePart::ArrowBelow) => {
-            a.below = ArrowLabel::from(RichText::parse(markup))
-        }
+        (Some(SchemeItem::Arrow(a)), SchemePart::ArrowAbove) => a.above = ArrowLabel::from(RichText::parse(markup)),
+        (Some(SchemeItem::Arrow(a)), SchemePart::ArrowBelow) => a.below = ArrowLabel::from(RichText::parse(markup)),
         (Some(SchemeItem::Text(t)), SchemePart::Text) => *t = RichText::parse(markup),
         (Some(SchemeItem::Structure(s)), SchemePart::CompoundLabel) => s.set_label(RichText::parse(markup)),
         _ => return false,
@@ -632,10 +615,7 @@ pub fn cell_rect(layout: &FigureLayout, top_left: Pos2, cell: CellRef) -> Option
     let x1 = *block.column_x.get(cell.column + 2)?;
     let frame = block.frame.translate((top_left + layout.table_offset).to_vec2());
     let y0 = frame.min.y + cell.row as f32 * block.row_height;
-    Some(Rect::from_min_max(
-        Pos2::new(frame.min.x + x0, y0),
-        Pos2::new(frame.min.x + x1, y0 + block.row_height),
-    ))
+    Some(Rect::from_min_max(Pos2::new(frame.min.x + x0, y0), Pos2::new(frame.min.x + x1, y0 + block.row_height)))
 }
 
 /// Screen rect of one part of a scheme item, for a figure whose top-left corner is at
@@ -646,12 +626,7 @@ pub fn cell_rect(layout: &FigureLayout, top_left: Pos2, cell: CellRef) -> Option
 /// which is a part of its own — or, with no label yet, a band under the structure where one
 /// would go. A line break is a narrow band at the end of its row. Every other part is the
 /// item's own box.
-pub fn scheme_item_rect(
-    layout: &FigureLayout,
-    top_left: Pos2,
-    index: usize,
-    part: SchemePart,
-) -> Option<Rect> {
+pub fn scheme_item_rect(layout: &FigureLayout, top_left: Pos2, index: usize, part: SchemePart) -> Option<Rect> {
     let origin = top_left + layout.scheme_offset;
     let placed = layout.scheme.items.get(index)?;
     let rect = placed.rect.translate(origin.to_vec2());
@@ -721,9 +696,7 @@ pub fn arrow_slot_at(
     pointer: Pos2,
 ) -> Option<(usize, SchemePart)> {
     match hit_test(scheme, layout, top_left, pointer) {
-        Some(Hit::Scheme { index, part })
-            if matches!(part, SchemePart::ArrowAbove | SchemePart::ArrowBelow) =>
-        {
+        Some(Hit::Scheme { index, part }) if matches!(part, SchemePart::ArrowAbove | SchemePart::ArrowBelow) => {
             Some((index, part))
         }
         _ => None,
@@ -731,13 +704,7 @@ pub fn arrow_slot_at(
 }
 
 /// A vertical caret marking where a dragged item will drop, spanning the row it drops on.
-fn draw_drop_caret(
-    painter: &egui::Painter,
-    layout: &FigureLayout,
-    top_left: Pos2,
-    insert_at: usize,
-    color: Color32,
-) {
+fn draw_drop_caret(painter: &egui::Painter, layout: &FigureLayout, top_left: Pos2, insert_at: usize, color: Color32) {
     let origin = top_left + layout.scheme_offset;
     let scheme = &layout.scheme;
     // Before the item at the slot when it starts something on its row; otherwise after the
@@ -773,18 +740,10 @@ fn scheme_item_parts(item: &SchemeItem) -> &'static [SchemePart] {
 ///
 /// The scheme is tested before the table; the two halves are stacked and never overlap, so
 /// the order only settles which one claims the gap between them (neither does).
-pub fn hit_test(
-    scheme: &ReactionScheme,
-    layout: &FigureLayout,
-    top_left: Pos2,
-    pos: Pos2,
-) -> Option<Hit> {
+pub fn hit_test(scheme: &ReactionScheme, layout: &FigureLayout, top_left: Pos2, pos: Pos2) -> Option<Hit> {
     for (index, placed) in layout.scheme.items.iter().enumerate() {
         let parts = match scheme.items.get(index) {
-            Some(item)
-                if matches!(placed.kind, PlacedKind::Arrow { .. })
-                    == matches!(item, SchemeItem::Arrow(_)) =>
-            {
+            Some(item) if matches!(placed.kind, PlacedKind::Arrow { .. }) == matches!(item, SchemeItem::Arrow(_)) => {
                 scheme_item_parts(item)
             }
             // Layout and scheme are built from the same list; a mismatch means a stale
@@ -1171,17 +1130,13 @@ impl ReactionEditor {
             self.view.paint_layout(&layout, &painter, rect.min, reaction);
         }
 
-        let hover = response
-            .hover_pos()
-            .and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
+        let hover = response.hover_pos().and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
 
         // ── Drag a scheme item ─────────────────────────────────────────────────
         // A main-line item reorders; a structure on an arrow label moves between slots. A drag
         // that starts on the table does nothing.
         if response.drag_started() {
-            let start = response
-                .interact_pointer_pos()
-                .and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
+            let start = response.interact_pointer_pos().and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
             let source = match start {
                 // A structure riding on an arrow band is picked up as a slot source.
                 Some(Hit::Scheme { index, part })
@@ -1202,8 +1157,7 @@ impl ReactionEditor {
                 // Picking an item up is moving on from the open box, just like clicking away.
                 // Settle it now, while the indices it names still point where they did.
                 self.leave_edit(ui, reaction);
-                self.drag =
-                    Some(DragReorder { source, insert_at, to_slot: None, over_band: false });
+                self.drag = Some(DragReorder { source, insert_at, to_slot: None, over_band: false });
             }
         }
         if response.dragged() {
@@ -1216,13 +1170,9 @@ impl ReactionEditor {
                 // structure there would clobber the text, so it is left to reorder along the
                 // line instead). Anything else stays a reorder.
                 let carries_structure = source.carries_structure(&reaction.scheme);
-                drag.to_slot = arrow_slot_at(&reaction.scheme, &layout, rect.min, p).filter(
-                    |&(ti, tp)| {
-                        carries_structure
-                            && !source.is_slot(ti, tp)
-                            && !arrow_slot_holds_text(&reaction.scheme, ti, tp)
-                    },
-                );
+                drag.to_slot = arrow_slot_at(&reaction.scheme, &layout, rect.min, p).filter(|&(ti, tp)| {
+                    carries_structure && !source.is_slot(ti, tp) && !arrow_slot_holds_text(&reaction.scheme, ti, tp)
+                });
                 drag.over_band = matches!(
                     hit_test(&reaction.scheme, &layout, rect.min, p),
                     Some(Hit::Scheme { part: SchemePart::ArrowAbove | SchemePart::ArrowBelow, .. })
@@ -1309,8 +1259,7 @@ impl ReactionEditor {
                             // pointer, so once the moved item is pulled out its final index
                             // shifts down by one whenever it was dropped to the right of where
                             // it started.
-                            let target =
-                                if drag.insert_at > from { drag.insert_at - 1 } else { drag.insert_at };
+                            let target = if drag.insert_at > from { drag.insert_at - 1 } else { drag.insert_at };
                             let delta = target as isize - from as isize;
                             if let Some(landed) = reaction.scheme.move_item(from, delta) {
                                 // The columns follow their structures by id; resync so they
@@ -1333,12 +1282,7 @@ impl ReactionEditor {
                             // back onto the line as a main-line structure. Resting on any band
                             // (its own slot, or a text one) leaves it where it was.
                             if !drag.over_band {
-                                self.drop_arrow_structure_onto_line(
-                                    reaction,
-                                    index,
-                                    part,
-                                    drag.insert_at,
-                                );
+                                self.drop_arrow_structure_onto_line(reaction, index, part, drag.insert_at);
                             }
                         }
                     }
@@ -1393,15 +1337,8 @@ impl ReactionEditor {
             self.keyboard = response.contains_pointer();
         }
         let delete = ui.input(|i| i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace));
-        let pointer_here = ui
-            .input(|i| i.pointer.hover_pos())
-            .is_none_or(|p| ui.clip_rect().contains(p));
-        if delete
-            && self.keyboard
-            && self.edit.is_none()
-            && !ui.ctx().text_edit_focused()
-            && pointer_here
-        {
+        let pointer_here = ui.input(|i| i.pointer.hover_pos()).is_none_or(|p| ui.clip_rect().contains(p));
+        if delete && self.keyboard && self.edit.is_none() && !ui.ctx().text_edit_focused() && pointer_here {
             self.delete_selected(reaction);
         }
 
@@ -1418,13 +1355,7 @@ impl ReactionEditor {
     ///   dragged one — then re-derive (課題A).
     /// * From **another arrow slot**: swap the two, so above/below (or two arrows) trade
     ///   structures.
-    fn drop_into_arrow_slot(
-        &mut self,
-        reaction: &mut Reaction,
-        source: DragSource,
-        ti: usize,
-        tp: SchemePart,
-    ) {
+    fn drop_into_arrow_slot(&mut self, reaction: &mut Reaction, source: DragSource, ti: usize, tp: SchemePart) {
         match source {
             DragSource::Item(from) => {
                 if scheme_arrow_structure(&reaction.scheme, ti, tp).is_some() {
@@ -1432,12 +1363,9 @@ impl ReactionEditor {
                     if swap_line_structure_with_arrow_slot(&mut reaction.scheme, from, ti, tp) {
                         reaction.sync_structures_from_scheme();
                         self.scheme_rearranged = true;
-                        self.selection =
-                            Some(Hit::Scheme { index: from, part: SchemePart::Structure });
+                        self.selection = Some(Hit::Scheme { index: from, part: SchemePart::Structure });
                     }
-                } else if let Some(landed) =
-                    move_line_structure_to_arrow_slot(&mut reaction.scheme, from, ti, tp)
-                {
+                } else if let Some(landed) = move_line_structure_to_arrow_slot(&mut reaction.scheme, from, ti, tp) {
                     reaction.sync_structures_from_scheme();
                     self.scheme_rearranged = true;
                     self.selection = Some(Hit::Scheme { index: landed, part: tp });
@@ -1453,8 +1381,7 @@ impl ReactionEditor {
                 }
                 // The structures move whole, so each keeps its id. Whatever sits in the target
                 // slot goes back to the source (a swap); an empty target leaves the source empty.
-                let Some(moving) = take_scheme_arrow_structure(&mut reaction.scheme, index, part)
-                else {
+                let Some(moving) = take_scheme_arrow_structure(&mut reaction.scheme, index, part) else {
                     return;
                 };
                 let displaced = take_scheme_arrow_structure(&mut reaction.scheme, ti, tp);
@@ -1480,8 +1407,7 @@ impl ReactionEditor {
         part: SchemePart,
         insert_at: usize,
     ) {
-        if let Some(at) = move_arrow_structure_to_line(&mut reaction.scheme, index, part, insert_at)
-        {
+        if let Some(at) = move_arrow_structure_to_line(&mut reaction.scheme, index, part, insert_at) {
             reaction.sync_structures_from_scheme();
             self.scheme_rearranged = true;
             self.selection = Some(Hit::Scheme { index: at, part: SchemePart::Structure });
@@ -1513,21 +1439,13 @@ impl ReactionEditor {
     /// The floating text box, in the style of the structure editor's own label editor: an
     /// [`egui::Area`] over the cell, Enter to commit, Escape to abandon, and a commit on
     /// focus loss so clicking away is not a trap.
-    fn edit_overlay(
-        &mut self,
-        ui: &mut egui::Ui,
-        reaction: &mut Reaction,
-        layout: &FigureLayout,
-        top_left: Pos2,
-    ) {
+    fn edit_overlay(&mut self, ui: &mut egui::Ui, reaction: &mut Reaction, layout: &FigureLayout, top_left: Pos2) {
         let Some(target) = self.edit.as_ref().map(|e| e.target) else {
             return;
         };
         let anchor = match target {
             EditTarget::Cell(cell) => cell_rect(layout, top_left, cell),
-            EditTarget::SchemeText { index, part } => {
-                scheme_item_rect(layout, top_left, index, part)
-            }
+            EditTarget::SchemeText { index, part } => scheme_item_rect(layout, top_left, index, part),
         };
         // The target can vanish under the box (a column deleted from the host's panel);
         // close rather than float over nothing.
@@ -1583,11 +1501,7 @@ impl ReactionEditor {
                         } else {
                             egui::TextEdit::singleline(&mut text)
                         };
-                        let mut output = edit
-                            .id(box_id)
-                            .desired_width(width)
-                            .hint_text(hint)
-                            .show(ui);
+                        let mut output = edit.id(box_id).desired_width(width).hint_text(hint).show(ui);
                         // Select the seeded text on the first frame so typing replaces it —
                         // `has_focus()` is false only before `request_focus()` below lands.
                         if !output.response.has_focus() {
@@ -1692,15 +1606,7 @@ mod tests {
             let row = REACTANT_ROWS.iter().position(|r| *r == label).unwrap();
             assert_eq!(field_at(BlockKind::Reactants, row), None, "{label}");
         }
-        for label in [
-            "Formula",
-            "MW",
-            "Expected Mass",
-            "Expected Moles",
-            "Product Mass",
-            "Product Moles",
-            "%Yield",
-        ] {
+        for label in ["Formula", "MW", "Expected Mass", "Expected Moles", "Product Mass", "Product Moles", "%Yield"] {
             let row = PRODUCT_ROWS.iter().position(|r| *r == label).unwrap();
             assert_eq!(field_at(BlockKind::Products, row), None, "{label}");
         }
@@ -1820,10 +1726,7 @@ mod tests {
             let back = parse_value(field.unit(), &text)
                 .unwrap_or_else(|e| panic!("{block:?} row {row}: '{text}' rejected: {e}"))
                 .unwrap();
-            assert!(
-                (back - value).abs() < 1e-6,
-                "{block:?} row {row}: '{text}' → {back}, expected {value}"
-            );
+            assert!((back - value).abs() < 1e-6, "{block:?} row {row}: '{text}' → {back}, expected {value}");
         }
 
         // A cell with nothing entered seeds an empty box, even where the table prints a
@@ -2059,16 +1962,10 @@ mod tests {
 
         assert!(set_scheme_text(&mut scheme, 1, SchemePart::ArrowBelow, "Cs_2CO_3, DMF"));
         assert_eq!(scheme_text(&scheme, 1, SchemePart::ArrowBelow), "Cs_{2}CO_{3}, DMF");
-        let SchemeItem::Arrow(arrow) = &scheme.items[1] else {
-            panic!("item 1 is the arrow")
-        };
+        let SchemeItem::Arrow(arrow) = &scheme.items[1] else { panic!("item 1 is the arrow") };
         let below = arrow.below.as_text().expect("the label below is text");
-        assert_eq!(
-            below.spans.iter().map(|s| s.text.as_str()).collect::<String>(),
-            "Cs2CO3, DMF"
-        );
-        assert!(below.spans.iter().any(|s| s.text == "2"
-            && s.style.script == crate::widget::rich_text::Script::Sub));
+        assert_eq!(below.spans.iter().map(|s| s.text.as_str()).collect::<String>(), "Cs2CO3, DMF");
+        assert!(below.spans.iter().any(|s| s.text == "2" && s.style.script == crate::widget::rich_text::Script::Sub));
 
         // Nothing to write to is reported rather than silently dropped.
         assert!(!set_scheme_text(&mut scheme, 0, SchemePart::ArrowAbove, "x"));
@@ -2088,8 +1985,7 @@ mod tests {
                 for column in 0..columns {
                     for row in 0..REACTANT_ROWS.len() {
                         let cell = CellRef::new(block, column, row);
-                        let rect = cell_rect(layout, top_left, cell)
-                            .unwrap_or_else(|| panic!("no rect for {cell:?}"));
+                        let rect = cell_rect(layout, top_left, cell).unwrap_or_else(|| panic!("no rect for {cell:?}"));
                         assert!(rect.width() > 0.0 && rect.height() > 0.0);
                         assert_eq!(
                             hit_test(&reaction.scheme, layout, top_left, rect.center()),
@@ -2109,10 +2005,7 @@ mod tests {
             let labels = Pos2::new(first.min.x - 10.0, first.center().y);
             assert_eq!(hit_test(&reaction.scheme, layout, top_left, labels), None);
             // So is everything outside the figure.
-            assert_eq!(
-                hit_test(&reaction.scheme, layout, top_left, top_left - Vec2::splat(50.0)),
-                None
-            );
+            assert_eq!(hit_test(&reaction.scheme, layout, top_left, top_left - Vec2::splat(50.0)), None);
         });
     }
 
@@ -2127,14 +2020,8 @@ mod tests {
             for column in 0..3 {
                 let cell = CellRef::new(BlockKind::Reactants, column, row);
                 let rect = cell_rect(layout, top_left, cell).unwrap();
-                assert_eq!(
-                    hit_test(&reaction.scheme, layout, top_left, rect.center()),
-                    Some(Hit::Cell(cell))
-                );
-                assert_eq!(
-                    table.blocks[0].columns[column][row].plain(),
-                    if column == 0 { "Yes" } else { "No" }
-                );
+                assert_eq!(hit_test(&reaction.scheme, layout, top_left, rect.center()), Some(Hit::Cell(cell)));
+                assert_eq!(table.blocks[0].columns[column][row].plain(), if column == 0 { "Yes" } else { "No" });
             }
         });
     }
@@ -2172,11 +2059,7 @@ mod tests {
         // A bare arrow's labels are empty, so its box is only a few pixels tall — the bands
         // are grown so there is still something to click.
         let bare = Reaction::new(
-            ReactionScheme::new()
-                .structure(demo::phenol())
-                .plus()
-                .arrow(Arrow::new())
-                .text("Δ"),
+            ReactionScheme::new().structure(demo::phenol()).plus().arrow(Arrow::new()).text("Δ"),
             Analysis::new(),
         );
         with_figure(&bare, |layout, top_left| {
@@ -2189,10 +2072,7 @@ mod tests {
             // `+` and free text answer as themselves.
             for (index, part) in [(1, SchemePart::Plus), (3, SchemePart::Text)] {
                 let rect = scheme_item_rect(layout, top_left, index, part).unwrap();
-                assert_eq!(
-                    hit_test(&bare.scheme, layout, top_left, rect.center()),
-                    Some(Hit::Scheme { index, part })
-                );
+                assert_eq!(hit_test(&bare.scheme, layout, top_left, rect.center()), Some(Hit::Scheme { index, part }));
             }
         });
     }
@@ -2238,10 +2118,7 @@ mod tests {
         mol.add_bond(ids[1], ids[2], BondOrder::Single);
         let centroid = |m: &Molecule| {
             let n = m.atoms.len() as f32;
-            let (x, y) = m
-                .atoms
-                .iter()
-                .fold((0.0, 0.0), |(x, y), a| (x + a.pos[0], y + a.pos[1]));
+            let (x, y) = m.atoms.iter().fold((0.0, 0.0), |(x, y), a| (x + a.pos[0], y + a.pos[1]));
             [x / n, y / n]
         };
         let was = centroid(&mol);
@@ -2249,9 +2126,7 @@ mod tests {
 
         assert!(cleanup_scheme_structure(&mut scheme, 0));
 
-        let SchemeItem::Structure(relaxed) = &scheme.items[0] else {
-            panic!("item 0 is a structure")
-        };
+        let SchemeItem::Structure(relaxed) = &scheme.items[0] else { panic!("item 0 is a structure") };
         let now = centroid(relaxed);
         assert!(
             (now[0] - was[0]).abs() < 1e-3 && (now[1] - was[1]).abs() < 1e-3,
@@ -2268,12 +2143,8 @@ mod tests {
         let reaction = demo::williamson_ether_synthesis();
         with_figure(&reaction, |layout, top_left| {
             let origin = top_left + layout.scheme_offset;
-            let centre: Vec<f32> = layout
-                .scheme
-                .items
-                .iter()
-                .map(|p| p.rect.translate(origin.to_vec2()).center().x)
-                .collect();
+            let centre: Vec<f32> =
+                layout.scheme.items.iter().map(|p| p.rect.translate(origin.to_vec2()).center().x).collect();
             let y = origin.y + layout.scheme.center_line;
 
             assert_eq!(scheme_drop_index(layout, top_left, Pos2::new(origin.x - 50.0, y)), 0);
@@ -2340,14 +2211,8 @@ mod tests {
 
         // A text edit box opens on the (text) label below, but not on the structure above.
         let mut editor = ReactionEditor::new();
-        assert!(!editor.begin_edit(
-            EditTarget::SchemeText { index: 1, part: SchemePart::ArrowAbove },
-            &reaction
-        ));
-        assert!(editor.begin_edit(
-            EditTarget::SchemeText { index: 1, part: SchemePart::ArrowBelow },
-            &reaction
-        ));
+        assert!(!editor.begin_edit(EditTarget::SchemeText { index: 1, part: SchemePart::ArrowAbove }, &reaction));
+        assert!(editor.begin_edit(EditTarget::SchemeText { index: 1, part: SchemePart::ArrowBelow }, &reaction));
 
         // Taking the structure off leaves the slot empty.
         let mut scheme = reaction.scheme;
@@ -2367,8 +2232,7 @@ mod tests {
         assert_eq!(landed, Some(1), "the arrow keeps index 1 (removed item was to its right)");
         assert_eq!(scheme.items.len(), 2, "the structure left the reaction line");
         assert_eq!(
-            MolecularFormula::of(scheme_arrow_structure(&scheme, 1, SchemePart::ArrowAbove).unwrap())
-                .plain(),
+            MolecularFormula::of(scheme_arrow_structure(&scheme, 1, SchemePart::ArrowAbove).unwrap()).plain(),
             "C7H8O",
             "anisole now rides above the arrow"
         );
@@ -2393,14 +2257,12 @@ mod tests {
         place_scheme_arrow_structure(&mut scheme, 0, SchemePart::ArrowAbove, displaced.unwrap());
 
         assert_eq!(
-            MolecularFormula::of(scheme_arrow_structure(&scheme, 0, SchemePart::ArrowAbove).unwrap())
-                .plain(),
+            MolecularFormula::of(scheme_arrow_structure(&scheme, 0, SchemePart::ArrowAbove).unwrap()).plain(),
             "C6H6O",
             "phenol moved up"
         );
         assert_eq!(
-            MolecularFormula::of(scheme_arrow_structure(&scheme, 0, SchemePart::ArrowBelow).unwrap())
-                .plain(),
+            MolecularFormula::of(scheme_arrow_structure(&scheme, 0, SchemePart::ArrowBelow).unwrap()).plain(),
             "C6H6",
             "benzene moved down"
         );
@@ -2422,20 +2284,15 @@ mod tests {
         let SchemeItem::Structure(m) = &scheme.items[0] else { panic!("item 0 is a structure") };
         assert_eq!(MolecularFormula::of(m).plain(), "C12H10", "biphenyl came down onto the line");
         assert_eq!(
-            MolecularFormula::of(scheme_arrow_structure(&scheme, 1, SchemePart::ArrowAbove).unwrap())
-                .plain(),
+            MolecularFormula::of(scheme_arrow_structure(&scheme, 1, SchemePart::ArrowAbove).unwrap()).plain(),
             "C6H6O",
             "phenol went up onto the arrow"
         );
 
         // A text- or empty-occupied slot is not swappable (no structure to trade back).
-        let mut text_slot = ReactionScheme::new()
-            .structure(demo::phenol())
-            .arrow(Arrow::new().above("cat."));
+        let mut text_slot = ReactionScheme::new().structure(demo::phenol()).arrow(Arrow::new().above("cat."));
         assert!(!swap_line_structure_with_arrow_slot(&mut text_slot, 0, 1, SchemePart::ArrowAbove));
-        let mut empty_slot = ReactionScheme::new()
-            .structure(demo::phenol())
-            .arrow(Arrow::new());
+        let mut empty_slot = ReactionScheme::new().structure(demo::phenol()).arrow(Arrow::new());
         assert!(!swap_line_structure_with_arrow_slot(&mut empty_slot, 0, 1, SchemePart::ArrowAbove));
         // A non-structure source is refused too.
         assert!(!swap_line_structure_with_arrow_slot(&mut scheme, 1, 1, SchemePart::ArrowAbove));
@@ -2483,12 +2340,7 @@ mod tests {
         reaction.sync_structures_from_scheme();
         assert_eq!(reaction.analysis.compute().reactants[1].formula.plain(), "C12H10");
 
-        assert!(swap_line_structure_with_arrow_slot(
-            &mut reaction.scheme,
-            0,
-            1,
-            SchemePart::ArrowAbove
-        ));
+        assert!(swap_line_structure_with_arrow_slot(&mut reaction.scheme, 0, 1, SchemePart::ArrowAbove));
         reaction.sync_structures_from_scheme();
         let a = reaction.analysis.compute();
         assert_eq!(a.reactants[0].formula.plain(), "C12H10", "biphenyl now on the line, column 0");
@@ -2502,14 +2354,9 @@ mod tests {
     const BELOW: SchemePart = SchemePart::ArrowBelow;
 
     /// Where the structure with `id` sits: a main-line item (`part: Structure`) or an arrow band.
-    fn find_scheme_structure(
-        scheme: &ReactionScheme,
-        id: StructureId,
-    ) -> Option<Hit> {
+    fn find_scheme_structure(scheme: &ReactionScheme, id: StructureId) -> Option<Hit> {
         scheme.items.iter().enumerate().find_map(|(index, item)| match item {
-            SchemeItem::Structure(s) if s.id() == id => {
-                Some(Hit::Scheme { index, part: SchemePart::Structure })
-            }
+            SchemeItem::Structure(s) if s.id() == id => Some(Hit::Scheme { index, part: SchemePart::Structure }),
             SchemeItem::Arrow(a) => [(ABOVE, &a.above), (BELOW, &a.below)]
                 .into_iter()
                 .find(|(_, l)| matches!(l, ArrowLabel::Structure(s) if s.id() == id))
@@ -2544,11 +2391,7 @@ mod tests {
     fn id_scheme() -> ReactionScheme {
         ReactionScheme::new()
             .structure(demo::phenol())
-            .arrow(
-                Arrow::new()
-                    .above_structure(demo::biphenyl())
-                    .below_structure(demo::benzene()),
-            )
+            .arrow(Arrow::new().above_structure(demo::biphenyl()).below_structure(demo::benzene()))
             .structure(demo::anisole())
     }
 
@@ -2698,10 +2541,7 @@ mod tests {
         editor.set_edit_text("1.00g");
         editor.commit_edit(&mut reaction).unwrap();
         assert!(editor.editing().is_none(), "a good value closes the box");
-        assert_eq!(
-            reaction.analysis.products[0].measured_mass.map(Mass::as_grams),
-            Some(1.0)
-        );
+        assert_eq!(reaction.analysis.products[0].measured_mass.map(Mass::as_grams), Some(1.0));
         let a = reaction.analysis.compute();
         assert_eq!(format_percent(a.products[0].percent_yield.unwrap().value).joined(), "87.03%");
 
@@ -2761,10 +2601,7 @@ mod tests {
         assert_eq!(reaction.analysis.reactants[0].density, before.reactants[0].density);
         assert_eq!(reaction.analysis.reactants[0].volume, before.reactants[0].volume);
         assert_eq!(reaction.analysis.products[0].equivalents, before.products[0].equivalents);
-        assert_eq!(
-            reaction.analysis.products[0].percent_completion,
-            before.products[0].percent_completion
-        );
+        assert_eq!(reaction.analysis.products[0].percent_completion, before.products[0].percent_completion);
         assert_eq!(reaction.analysis.products[0].measured_mass, before.products[0].measured_mass);
         assert_eq!(reaction.analysis.products[0].purity, before.products[0].purity);
     }
@@ -2813,14 +2650,9 @@ mod tests {
         assert_eq!(editor.editing().map(|(_, t)| t), Some("MeI"));
         editor.set_edit_text("Me_2SO_4");
         editor.commit_edit(&mut reaction).unwrap();
-        let SchemeItem::Arrow(arrow) = &reaction.scheme.items[1] else {
-            panic!("item 1 is the arrow")
-        };
+        let SchemeItem::Arrow(arrow) = &reaction.scheme.items[1] else { panic!("item 1 is the arrow") };
         let above = arrow.above.as_text().expect("the label above is text");
-        assert_eq!(
-            above.spans.iter().map(|s| s.text.as_str()).collect::<String>(),
-            "Me2SO4"
-        );
+        assert_eq!(above.spans.iter().map(|s| s.text.as_str()).collect::<String>(), "Me2SO4");
     }
 
     /// Deleting the selection: a main-line structure leaves the line and takes its column, a
@@ -2934,8 +2766,7 @@ mod tests {
         run(&mut editor, &mut reaction, vec![press(benzene, true), press(benzene, false)]);
         run(&mut editor, &mut reaction, vec![key(egui::Key::Backspace)]);
         assert_eq!(reaction.scheme.items.len(), 4);
-        let formulas: Vec<String> =
-            reaction.analysis.compute().reactants.iter().map(|c| c.formula.plain()).collect();
+        let formulas: Vec<String> = reaction.analysis.compute().reactants.iter().map(|c| c.formula.plain()).collect();
         assert_eq!(formulas, ["C6H6O"]);
     }
 
@@ -2950,8 +2781,7 @@ mod tests {
         assert!(editor.begin_edit(target, &reaction));
         editor.set_edit_text("MeI, NaH");
         editor.commit_edit(&mut reaction).unwrap();
-        let formulas: Vec<String> =
-            reaction.analysis.compute().reactants.iter().map(|r| r.formula.plain()).collect();
+        let formulas: Vec<String> = reaction.analysis.compute().reactants.iter().map(|r| r.formula.plain()).collect();
         // NaH is written above the arrow, K₂CO₃ below it: scheme order puts NaH first.
         assert_eq!(formulas, ["C6H6O", "CH3I", "HNa", "CK2O3"]);
     }
@@ -2991,12 +2821,7 @@ mod tests {
 
         /// Move onto `target`, then press and release there. egui resolves a click against a
         /// widget rect it has already seen, so the move needs a frame of its own.
-        fn click_at(
-            ctx: &egui::Context,
-            editor: &mut ReactionEditor,
-            reaction: &mut Reaction,
-            target: Pos2,
-        ) {
+        fn click_at(ctx: &egui::Context, editor: &mut ReactionEditor, reaction: &mut Reaction, target: Pos2) {
             let button = |pressed| egui::Event::PointerButton {
                 pos: target,
                 button: egui::PointerButton::Primary,
@@ -3009,12 +2834,7 @@ mod tests {
 
         let (layout, origin) = frame(&ctx, &mut editor, &mut reaction, Vec::new());
         let cell = CellRef::new(BlockKind::Reactants, 1, 3); // MeI, Equivalents
-        click_at(
-            &ctx,
-            &mut editor,
-            &mut reaction,
-            cell_rect(&layout, origin, cell).unwrap().center(),
-        );
+        click_at(&ctx, &mut editor, &mut reaction, cell_rect(&layout, origin, cell).unwrap().center());
         assert_eq!(editor.selection(), Some(Hit::Cell(cell)));
         assert_eq!(
             editor.editing().map(|(t, text)| (t, text.to_string())),
@@ -3025,12 +2845,7 @@ mod tests {
         // Straight on to a computed cell — the open box must not swallow the click, and the
         // cell it lands on selects without opening anything.
         let moles = CellRef::new(BlockKind::Reactants, 1, 9);
-        click_at(
-            &ctx,
-            &mut editor,
-            &mut reaction,
-            cell_rect(&layout, origin, moles).unwrap().center(),
-        );
+        click_at(&ctx, &mut editor, &mut reaction, cell_rect(&layout, origin, moles).unwrap().center());
         assert_eq!(editor.selection(), Some(Hit::Cell(moles)));
         assert!(editor.editing().is_none(), "Reactant Moles is computed");
     }
@@ -3187,10 +3002,7 @@ mod tests {
         assert_eq!(to_slot, None, "a `+` is not offered the arrow slot");
         frame(&ctx, &mut editor, &mut reaction, vec![button(end, false)]);
         assert!(!editor.is_dragging());
-        assert!(
-            matches!(reaction.scheme.items[3], SchemeItem::Plus),
-            "the `+` reordered to just after the arrow"
-        );
+        assert!(matches!(reaction.scheme.items[3], SchemeItem::Plus), "the `+` reordered to just after the arrow");
         let SchemeItem::Arrow(a) = &reaction.scheme.items[2] else { panic!("item 2 is the arrow") };
         assert!(a.above.is_empty(), "the band was left alone");
         assert!(editor.take_scheme_rearranged(), "the reorder is reported");
@@ -3221,19 +3033,11 @@ mod tests {
         let benzene = scheme_item_rect(&layout, origin, 2, SchemePart::Structure).unwrap();
         let band = scheme_item_rect(&layout, origin, 3, SchemePart::ArrowAbove).unwrap();
         let start = benzene.center();
-        let to_slot = drag_to(
-            &ctx,
-            &mut editor,
-            &mut reaction,
-            start,
-            start + Vec2::new(12.0, 0.0),
-            band.center(),
-        );
+        let to_slot = drag_to(&ctx, &mut editor, &mut reaction, start, start + Vec2::new(12.0, 0.0), band.center());
         assert_eq!(to_slot, Some((3, SchemePart::ArrowAbove)));
         frame(&ctx, &mut editor, &mut reaction, vec![button(band.center(), false)]);
         assert!(
-            scheme_arrow_structure(&reaction.scheme, 2, SchemePart::ArrowAbove)
-                .is_some_and(|m| *m == demo::benzene()),
+            scheme_arrow_structure(&reaction.scheme, 2, SchemePart::ArrowAbove).is_some_and(|m| *m == demo::benzene()),
             "benzene now rides above the arrow"
         );
         assert!(editor.take_scheme_rearranged());
@@ -3323,10 +3127,7 @@ mod tests {
         let start = text.right_center() - Vec2::new(1.0, 0.0);
         let nudge = text.left_center() + Vec2::new(1.0, 0.0);
         drag(&ctx, &mut editor, &mut reaction, start, nudge, front);
-        assert!(
-            matches!(reaction.scheme.items[0], SchemeItem::Text(_)),
-            "the text moved to the front"
-        );
+        assert!(matches!(reaction.scheme.items[0], SchemeItem::Text(_)), "the text moved to the front");
         assert_eq!(editor.selection(), Some(Hit::Scheme { index: 0, part: SchemePart::Text }));
 
         // The arrow, picked up by its empty above band, dragged to the front of the line.
@@ -3338,14 +3139,8 @@ mod tests {
         let start = band.center();
         let nudge = start - Vec2::new(12.0, 0.0);
         drag(&ctx, &mut editor, &mut reaction, start, nudge, front);
-        assert!(
-            matches!(reaction.scheme.items[0], SchemeItem::Arrow(_)),
-            "the arrow moved to the front"
-        );
-        assert_eq!(
-            editor.selection(),
-            Some(Hit::Scheme { index: 0, part: SchemePart::ArrowAbove })
-        );
+        assert!(matches!(reaction.scheme.items[0], SchemeItem::Arrow(_)), "the arrow moved to the front");
+        assert_eq!(editor.selection(), Some(Hit::Scheme { index: 0, part: SchemePart::ArrowAbove }));
         // Nothing structure-only acts on it.
         assert_eq!(editor.cleanup_selected_structure(&mut reaction), None);
 
@@ -3495,11 +3290,7 @@ mod tests {
         });
 
         assert!((plain_rect.size() - edit_rect.size()).length() < 0.1);
-        assert_eq!(
-            texts(&plain),
-            texts(&edited),
-            "an idle editor must draw exactly the plain figure"
-        );
+        assert_eq!(texts(&plain), texts(&edited), "an idle editor must draw exactly the plain figure");
     }
 
     // ── Entered values stay with their compound through every move ──────────
@@ -3584,9 +3375,7 @@ mod tests {
             r.equivalents = e.equivalents;
             analysis.add_reactant(r);
         }
-        analysis.add_product(
-            Product::new(demo::anisole()).name("anisole").measured_mass(Mass::grams(0.7)),
-        );
+        analysis.add_product(Product::new(demo::anisole()).name("anisole").measured_mass(Mass::grams(0.7)));
         Reaction::new(scheme, analysis)
     }
 
@@ -3605,8 +3394,7 @@ mod tests {
     /// The reactant columns read `order` (by name), and every column still holds its own
     /// compound's molecule and entered values, linked to the structure that draws it.
     fn assert_values_follow(reaction: &Reaction, order: &[&str]) {
-        let names: Vec<_> =
-            reaction.analysis.reactants.iter().map(|r| r.name.as_deref().unwrap_or("?")).collect();
+        let names: Vec<_> = reaction.analysis.reactants.iter().map(|r| r.name.as_deref().unwrap_or("?")).collect();
         assert_eq!(names, order, "the reactant columns are in scheme order");
         for r in &reaction.analysis.reactants {
             let name = r.name.as_deref().unwrap();
@@ -3641,10 +3429,7 @@ mod tests {
     /// The fixture itself: [`Reaction::new`] links by position, in scheme order.
     #[test]
     fn valued_reaction_starts_linked_in_scheme_order() {
-        assert_values_follow(
-            &valued_reaction(true),
-            &["phenol", "benzene", "biphenyl", "MeI", "K2CO3"],
-        );
+        assert_values_follow(&valued_reaction(true), &["phenol", "benzene", "biphenyl", "MeI", "K2CO3"]);
         assert_values_follow(&valued_reaction(false), &["phenol", "benzene", "biphenyl", "K2CO3"]);
     }
 
@@ -3760,17 +3545,14 @@ mod tests {
             assert!(editor.take_scheme_rearranged(), "the drag changed the scheme");
             reaction
         }
-        let center = |index, part| {
-            move |l: &FigureLayout, o: Pos2| scheme_item_rect(l, o, index, part).unwrap().center()
-        };
+        let center =
+            |index, part| move |l: &FigureLayout, o: Pos2| scheme_item_rect(l, o, index, part).unwrap().center();
         // The front of the line, over phenol (not over an arrow band).
         let front = |l: &FigureLayout, o: Pos2| {
             let first = scheme_item_rect(l, o, 0, SchemePart::Structure).unwrap();
             Pos2::new(first.min.x + 2.0, first.center().y)
         };
-        let line_draws = |r: &Reaction, index: usize, m: Molecule| {
-            matches!(&r.scheme.items[index], SchemeItem::Structure(s) if *s == m)
-        };
+        let line_draws = |r: &Reaction, index: usize, m: Molecule| matches!(&r.scheme.items[index], SchemeItem::Structure(s) if *s == m);
         let band_draws = |r: &Reaction, index: usize, part: SchemePart, m: Molecule| {
             scheme_arrow_structure(&r.scheme, index, part) == Some(&m)
         };
@@ -3876,8 +3658,11 @@ mod tests {
     #[test]
     fn a_compound_label_is_edited_as_markup() {
         let mut scheme = demo::multi_step_scheme().scheme;
-        assert_eq!(scheme_text(&scheme, 10, SchemePart::CompoundLabel), "**4**
-(V)");
+        assert_eq!(
+            scheme_text(&scheme, 10, SchemePart::CompoundLabel),
+            "**4**
+(V)"
+        );
         assert!(set_scheme_text(&mut scheme, 0, SchemePart::CompoundLabel, "**1**"));
         let SchemeItem::Structure(s) = &scheme.items[0] else { panic!("a structure") };
         assert_eq!(s.label(), &RichText::parse("**1**"));

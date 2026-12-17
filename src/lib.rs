@@ -48,6 +48,6 @@ pub use egui;
 
 pub use config::Config;
 pub use molecule::{Atom, Bond, BondOrder, BondStereo, DoublePosition, LabelStyle, Molecule, Shadow};
+pub use widget::bond_menu::{BondMenuAction, bond_menu, bond_menu_in};
 pub use widget::rich_text::{RichGalley, RichLabel, RichSpan, RichText, RichTextStyle, Script, SpanStyle};
-pub use widget::bond_menu::{bond_menu, bond_menu_in, BondMenuAction};
 pub use widget::{ChemStructEditor, EditorResponse, Tool};

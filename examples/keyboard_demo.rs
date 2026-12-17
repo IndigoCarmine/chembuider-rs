@@ -17,8 +17,8 @@
 //! ネイティブ専用。`examples/editor.rs` と違い wasm のエントリポイントは持たない
 //! （ゴールデン列をファイルから実行時に読むため）。
 
-use chembuider_rs::egui;
 use chembuider_rs::ChemStructEditor;
+use chembuider_rs::egui;
 use eframe::App;
 use std::collections::VecDeque;
 
@@ -62,10 +62,7 @@ fn install_japanese_font(ctx: &egui::Context) {
         "/usr/share/fonts/truetype/fonts-japanese-gothic.ttf",
     ];
 
-    let Some((path, bytes)) = CANDIDATES
-        .iter()
-        .find_map(|p| std::fs::read(p).ok().map(|b| (*p, b)))
-    else {
+    let Some((path, bytes)) = CANDIDATES.iter().find_map(|p| std::fs::read(p).ok().map(|b| (*p, b))) else {
         eprintln!(
             "警告: 日本語フォントが見つかりませんでした。UI の日本語が表示されません。\n\
              探索したパス: {CANDIDATES:?}"
@@ -74,9 +71,7 @@ fn install_japanese_font(ctx: &egui::Context) {
     };
 
     let mut fonts = egui::FontDefinitions::default();
-    fonts
-        .font_data
-        .insert("jp".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+    fonts.font_data.insert("jp".to_owned(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts.families.entry(family).or_default().push("jp".to_owned());
     }
@@ -558,9 +553,7 @@ impl DemoApp {
         let due = self.replay.step || (self.replay.playing && now >= self.replay.next_at);
         if !due {
             if self.replay.playing {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f32(
-                    self.replay.interval.min(0.1),
-                ));
+                ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.replay.interval.min(0.1)));
             }
             return false;
         }
@@ -579,9 +572,7 @@ impl DemoApp {
                     self.push_log(text, true, now);
                 }
                 if self.replay.playing {
-                    ctx.request_repaint_after(std::time::Duration::from_secs_f32(
-                        self.replay.interval,
-                    ));
+                    ctx.request_repaint_after(std::time::Duration::from_secs_f32(self.replay.interval));
                 }
                 true
             }
@@ -635,7 +626,9 @@ impl App for DemoApp {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("キーボード操作デモ");
                 ui.separator();
-                ui.label("キャンバスをクリックせずそのままキーを打てます。右のリプレイで 123 構造の組み立てを再生できます。");
+                ui.label(
+                    "キャンバスをクリックせずそのままキーを打てます。右のリプレイで 123 構造の組み立てを再生できます。",
+                );
             });
             // テキスト欄にフォーカスがある間はキャンバスのキー処理が丸ごと止まる。
             // 黙って効かなくなるより、なぜ効かないかをその場で言うほうがデモとして誠実。
@@ -724,156 +717,126 @@ impl DemoApp {
     }
 
     fn keys_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::left("keys")
-            .default_size(230.0)
-            .show(ui, |ui| {
-                ui.heading("キー入力");
-                ui.separator();
+        egui::Panel::left("keys").default_size(230.0).show(ui, |ui| {
+            ui.heading("キー入力");
+            ui.separator();
 
-                let now = ui.ctx().input(|i| i.time);
-                let fresh = now - self.last_key_at < 0.35;
-                match self.log.front() {
-                    Some(entry) => {
-                        let color = if fresh {
-                            if entry.synthetic {
-                                egui::Color32::from_rgb(80, 180, 120)
-                            } else {
-                                egui::Color32::from_rgb(70, 150, 240)
-                            }
+            let now = ui.ctx().input(|i| i.time);
+            let fresh = now - self.last_key_at < 0.35;
+            match self.log.front() {
+                Some(entry) => {
+                    let color = if fresh {
+                        if entry.synthetic {
+                            egui::Color32::from_rgb(80, 180, 120)
                         } else {
-                            ui.visuals().text_color()
-                        };
-                        ui.label(
-                            egui::RichText::new(&entry.text)
-                                .size(30.0)
-                                .monospace()
-                                .strong()
-                                .color(color),
-                        );
-                    }
-                    None => {
-                        ui.label(
-                            egui::RichText::new("—").size(30.0).monospace().weak(),
-                        );
-                    }
+                            egui::Color32::from_rgb(70, 150, 240)
+                        }
+                    } else {
+                        ui.visuals().text_color()
+                    };
+                    ui.label(egui::RichText::new(&entry.text).size(30.0).monospace().strong().color(color));
                 }
-                // 直後のキーで即座に更新されるよう、強調が消えるタイミングで 1 枚描き直す。
-                if fresh {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+                None => {
+                    ui.label(egui::RichText::new("—").size(30.0).monospace().weak());
                 }
+            }
+            // 直後のキーで即座に更新されるよう、強調が消えるタイミングで 1 枚描き直す。
+            if fresh {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+            }
 
-                ui.add_space(6.0);
-                ui.label(egui::RichText::new("履歴（新しい順）").weak());
-                ui.separator();
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("履歴（新しい順）").weak());
+            ui.separator();
 
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (i, entry) in self.log.iter().enumerate() {
-                        // 古いものほど薄く。何が「今」なのかを色だけで示す。
-                        let fade = 1.0 - (i as f32 / LOG_LEN as f32) * 0.8;
-                        let base = if entry.synthetic {
-                            egui::Color32::from_rgb(60, 150, 100)
-                        } else {
-                            ui.visuals().text_color()
-                        };
-                        ui.label(
-                            egui::RichText::new(&entry.text)
-                                .monospace()
-                                .size(16.0)
-                                .color(base.gamma_multiply(fade)),
-                        );
-                    }
-                    if self.log.is_empty() {
-                        ui.label(egui::RichText::new("まだキーが押されていません").weak());
-                    }
-                });
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                for (i, entry) in self.log.iter().enumerate() {
+                    // 古いものほど薄く。何が「今」なのかを色だけで示す。
+                    let fade = 1.0 - (i as f32 / LOG_LEN as f32) * 0.8;
+                    let base =
+                        if entry.synthetic { egui::Color32::from_rgb(60, 150, 100) } else { ui.visuals().text_color() };
+                    ui.label(egui::RichText::new(&entry.text).monospace().size(16.0).color(base.gamma_multiply(fade)));
+                }
+                if self.log.is_empty() {
+                    ui.label(egui::RichText::new("まだキーが押されていません").weak());
+                }
             });
+        });
     }
 
     fn replay_panel(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::right("replay")
-            .default_size(330.0)
-            .show(ui, |ui| {
-                ui.heading("ゴールデン列のリプレイ");
-                ui.separator();
+        egui::Panel::right("replay").default_size(330.0).show(ui, |ui| {
+            ui.heading("ゴールデン列のリプレイ");
+            ui.separator();
 
-                let goldens = match &self.goldens {
-                    Ok(g) => g,
-                    Err(msg) => {
-                        ui.colored_label(egui::Color32::from_rgb(200, 90, 60), msg);
-                        return;
-                    }
-                };
-
-                ui.horizontal(|ui| {
-                    ui.label("絞り込み:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.filter)
-                            .hint_text("構造名")
-                            .desired_width(f32::INFINITY),
-                    );
-                });
-
-                let filter = self.filter.trim().to_ascii_lowercase();
-                let matches: Vec<usize> = goldens
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, g)| filter.is_empty() || g.name.to_ascii_lowercase().contains(&filter))
-                    .map(|(i, _)| i)
-                    .collect();
-                ui.label(
-                    egui::RichText::new(format!("{} / {} 構造", matches.len(), goldens.len()))
-                        .weak(),
-                );
-
-                let mut pick = None;
-                egui::ScrollArea::vertical()
-                    .id_salt("structure_list")
-                    .max_height(230.0)
-                    .show(ui, |ui| {
-                        for i in matches {
-                            let g = &goldens[i];
-                            let selected = self.replay.selected == Some(i);
-                            let label = if g.problem.is_some() {
-                                egui::RichText::new(&g.name).weak().italics()
-                            } else {
-                                egui::RichText::new(&g.name)
-                            };
-                            if ui.selectable_label(selected, label).clicked() {
-                                pick = Some(i);
-                            }
-                        }
-                    });
-
-                if let Some(i) = pick {
-                    self.replay.selected = Some(i);
-                    self.replay.tokens = goldens[i].tokens.clone();
-                    self.replay.rewind();
-                    // 選び直したら必ず空のキャンバスから。ゴールデン列は白紙前提で解かれている。
-                    // `reset_editor()` を呼ばず直接代入するのは借用の都合（`goldens` が
-                    // `self` を不変借用したままなので `&mut self` メソッドは呼べない）。
-                    self.editor = ChemStructEditor::default();
-                }
-
-                ui.separator();
-
-                let Some(sel) = self.replay.selected else {
-                    ui.label("上の一覧から構造を選ぶと、キー列を 1 キーずつ再生できます。");
-                    return;
-                };
-                // ここで `goldens` の借用を切ってから、以降の `&mut self` メソッドに移る。
-                let (name, problem) = {
-                    let g = &goldens[sel];
-                    (g.name.clone(), g.problem.clone())
-                };
-                ui.label(egui::RichText::new(name).heading());
-                if let Some(problem) = problem {
-                    ui.colored_label(egui::Color32::from_rgb(200, 90, 60), problem);
+            let goldens = match &self.goldens {
+                Ok(g) => g,
+                Err(msg) => {
+                    ui.colored_label(egui::Color32::from_rgb(200, 90, 60), msg);
                     return;
                 }
+            };
 
-                self.replay_controls(ui);
-                self.sequence_view(ui);
+            ui.horizontal(|ui| {
+                ui.label("絞り込み:");
+                ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("構造名").desired_width(f32::INFINITY));
             });
+
+            let filter = self.filter.trim().to_ascii_lowercase();
+            let matches: Vec<usize> = goldens
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| filter.is_empty() || g.name.to_ascii_lowercase().contains(&filter))
+                .map(|(i, _)| i)
+                .collect();
+            ui.label(egui::RichText::new(format!("{} / {} 構造", matches.len(), goldens.len())).weak());
+
+            let mut pick = None;
+            egui::ScrollArea::vertical().id_salt("structure_list").max_height(230.0).show(ui, |ui| {
+                for i in matches {
+                    let g = &goldens[i];
+                    let selected = self.replay.selected == Some(i);
+                    let label = if g.problem.is_some() {
+                        egui::RichText::new(&g.name).weak().italics()
+                    } else {
+                        egui::RichText::new(&g.name)
+                    };
+                    if ui.selectable_label(selected, label).clicked() {
+                        pick = Some(i);
+                    }
+                }
+            });
+
+            if let Some(i) = pick {
+                self.replay.selected = Some(i);
+                self.replay.tokens = goldens[i].tokens.clone();
+                self.replay.rewind();
+                // 選び直したら必ず空のキャンバスから。ゴールデン列は白紙前提で解かれている。
+                // `reset_editor()` を呼ばず直接代入するのは借用の都合（`goldens` が
+                // `self` を不変借用したままなので `&mut self` メソッドは呼べない）。
+                self.editor = ChemStructEditor::default();
+            }
+
+            ui.separator();
+
+            let Some(sel) = self.replay.selected else {
+                ui.label("上の一覧から構造を選ぶと、キー列を 1 キーずつ再生できます。");
+                return;
+            };
+            // ここで `goldens` の借用を切ってから、以降の `&mut self` メソッドに移る。
+            let (name, problem) = {
+                let g = &goldens[sel];
+                (g.name.clone(), g.problem.clone())
+            };
+            ui.label(egui::RichText::new(name).heading());
+            if let Some(problem) = problem {
+                ui.colored_label(egui::Color32::from_rgb(200, 90, 60), problem);
+                return;
+            }
+
+            self.replay_controls(ui);
+            self.sequence_view(ui);
+        });
     }
 
     fn replay_controls(&mut self, ui: &mut egui::Ui) {
@@ -907,55 +870,41 @@ impl DemoApp {
             self.replay.playing = restart;
         }
 
-        ui.add(
-            egui::Slider::new(&mut self.replay.interval, 0.2..=3.0)
-                .text("秒 / キー")
-                .fixed_decimals(2),
-        );
+        ui.add(egui::Slider::new(&mut self.replay.interval, 0.2..=3.0).text("秒 / キー").fixed_decimals(2));
 
         let total = self.replay.tokens.len();
         ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new(format!("{} / {}", self.replay.idx, total))
-                    .heading()
-                    .monospace(),
-            );
+            ui.label(egui::RichText::new(format!("{} / {}", self.replay.idx, total)).heading().monospace());
             if finished && total > 0 {
                 ui.label(egui::RichText::new("完了").color(egui::Color32::from_rgb(60, 160, 100)));
             }
         });
-        ui.add(egui::ProgressBar::new(if total == 0 {
-            0.0
-        } else {
-            self.replay.idx as f32 / total as f32
-        }));
+        ui.add(egui::ProgressBar::new(if total == 0 { 0.0 } else { self.replay.idx as f32 / total as f32 }));
     }
 
     /// キー列そのものを本文として出す。消化済みは薄く、次に送るキーは強調。
     fn sequence_view(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.label(egui::RichText::new("キー列").weak());
-        egui::ScrollArea::vertical()
-            .id_salt("sequence")
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    for (i, token) in self.replay.tokens.iter().enumerate() {
-                        let text = egui::RichText::new(token).monospace().size(15.0);
-                        if i < self.replay.idx {
-                            ui.label(text.weak().strikethrough());
-                        } else if i == self.replay.idx {
-                            ui.label(
-                                text.strong()
-                                    .background_color(egui::Color32::from_rgb(70, 150, 240))
-                                    .color(egui::Color32::WHITE),
-                            );
-                        } else {
-                            ui.label(text);
-                        }
+        egui::ScrollArea::vertical().id_salt("sequence").show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (i, token) in self.replay.tokens.iter().enumerate() {
+                    let text = egui::RichText::new(token).monospace().size(15.0);
+                    if i < self.replay.idx {
+                        ui.label(text.weak().strikethrough());
+                    } else if i == self.replay.idx {
+                        ui.label(
+                            text.strong()
+                                .background_color(egui::Color32::from_rgb(70, 150, 240))
+                                .color(egui::Color32::WHITE),
+                        );
+                    } else {
+                        ui.label(text);
                     }
-                });
+                }
             });
+        });
     }
 }
 
@@ -980,10 +929,35 @@ mod tests {
     #[test]
     fn format_and_parse_round_trip() {
         for spec in [
-            "a", "A", "c", "O", "N", "1", "6", "!", "^", "`", "-", "+", "=", "_",
-            "Enter", "Space", "Tab", "Delete", "Backspace", "Escape",
-            "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
-            "Shift+ArrowLeft", "Shift+ArrowDown", "Ctrl+Z", "Ctrl+Shift+Z", "Alt+ArrowRight",
+            "a",
+            "A",
+            "c",
+            "O",
+            "N",
+            "1",
+            "6",
+            "!",
+            "^",
+            "`",
+            "-",
+            "+",
+            "=",
+            "_",
+            "Enter",
+            "Space",
+            "Tab",
+            "Delete",
+            "Backspace",
+            "Escape",
+            "ArrowUp",
+            "ArrowDown",
+            "ArrowLeft",
+            "ArrowRight",
+            "Shift+ArrowLeft",
+            "Shift+ArrowDown",
+            "Ctrl+Z",
+            "Ctrl+Shift+Z",
+            "Alt+ArrowRight",
         ] {
             let chord = parse_chord(spec).unwrap_or_else(|e| panic!("{spec:?}: {e}"));
             let egui::Event::Key { key, modifiers, .. } = chord.events[0] else {
@@ -1030,9 +1004,7 @@ mod tests {
 
     #[test]
     fn goldens_are_parsed_into_names_and_tokens() {
-        let goldens = parse_goldens(
-            "benzene\tc a\nphosphate\tO ` text:P Enter\nbroken\tUNSOLVED\n",
-        );
+        let goldens = parse_goldens("benzene\tc a\nphosphate\tO ` text:P Enter\nbroken\tUNSOLVED\n");
         assert_eq!(goldens.len(), 3);
         assert_eq!(goldens[0].name, "benzene");
         assert_eq!(goldens[0].tokens, ["c", "a"]);
@@ -1107,11 +1079,7 @@ mod tests {
         while !replay.finished() {
             frames += 1;
             assert!(frames < 10_000, "リプレイが終わらない: {tokens:?}");
-            let raw = egui::RawInput {
-                screen_rect: Some(screen),
-                focused: true,
-                ..Default::default()
-            };
+            let raw = egui::RawInput { screen_rect: Some(screen), focused: true, ..Default::default() };
             let _ = run_ui(&ctx, raw, |ui| {
                 // アプリと同じ順序。`release_stray_focus` を含めているのは、これがラベル編集
                 // ボックスのフォーカスを巻き添えで奪わないことを `text:` を含むキー列で
@@ -1188,11 +1156,7 @@ mod tests {
                 g.name,
                 g.tokens.join(" "),
             );
-            assert!(
-                editor.label_edit.is_none(),
-                "{}: ラベル編集ボックスが開いたままキー列が終わった",
-                g.name,
-            );
+            assert!(editor.label_edit.is_none(), "{}: ラベル編集ボックスが開いたままキー列が終わった", g.name,);
         }
     }
 
@@ -1201,10 +1165,7 @@ mod tests {
     #[test]
     fn emitting_a_chord_sets_the_frame_level_modifiers() {
         let ctx = egui::Context::default();
-        let mut replay = Replay {
-            tokens: vec!["Shift+ArrowLeft".to_owned()],
-            ..Default::default()
-        };
+        let mut replay = Replay { tokens: vec!["Shift+ArrowLeft".to_owned()], ..Default::default() };
         let _ = run_ui(&ctx, egui::RawInput::default(), |_| {});
         let _ = run_ui(&ctx, egui::RawInput::default(), |_| {
             assert!(matches!(replay.emit(&ctx), Emitted::Token(None)));

@@ -11,8 +11,8 @@ use crate::molecule::Molecule;
 
 use super::edit::SchemePart;
 use super::formula::MolecularFormula;
-use crate::widget::rich_text::{RichText, Script};
 use super::scheme::{ArrowLabel, ReactionScheme, SchemeItem, SchemeStructure, StructureId};
+use crate::widget::rich_text::{RichText, Script};
 
 /// A mass. Stored in grams; the constructors say which unit the caller had in mind.
 ///
@@ -398,8 +398,7 @@ impl Reaction {
 
     /// Give every drawn structure a fresh [`StructureId`], relinking the columns.
     fn renew_structure_ids(&mut self) {
-        let mut renamed: std::collections::HashMap<StructureId, StructureId> =
-            std::collections::HashMap::new();
+        let mut renamed: std::collections::HashMap<StructureId, StructureId> = std::collections::HashMap::new();
         let mut renew = |s: &mut SchemeStructure| {
             let (old, new) = s.renew_id();
             renamed.entry(old).or_insert(new);
@@ -440,10 +439,9 @@ impl Reaction {
                     }
                 }
                 SchemeItem::Arrow(arrow) => {
-                    for (part, label) in [
-                        (SchemePart::ArrowAbove, &arrow.above),
-                        (SchemePart::ArrowBelow, &arrow.below),
-                    ] {
+                    for (part, label) in
+                        [(SchemePart::ArrowAbove, &arrow.above), (SchemePart::ArrowBelow, &arrow.below)]
+                    {
                         if let ArrowLabel::Structure(s) = label
                             && let Some(role) = self.positional_arrow_structure_role(i, part)
                         {
@@ -461,12 +459,8 @@ impl Reaction {
                 continue;
             }
             let slot = match role {
-                StructureRole::Reactant(n) => {
-                    self.analysis.reactants.get_mut(n).map(|r| &mut r.structure)
-                }
-                StructureRole::Product(n) => {
-                    self.analysis.products.get_mut(n).map(|p| &mut p.structure)
-                }
+                StructureRole::Reactant(n) => self.analysis.reactants.get_mut(n).map(|r| &mut r.structure),
+                StructureRole::Product(n) => self.analysis.products.get_mut(n).map(|p| &mut p.structure),
             };
             if let Some(slot @ None) = slot {
                 *slot = Some(id);
@@ -492,11 +486,7 @@ impl Reaction {
         if let Some(n) = self.analysis.reactants.iter().position(|r| r.structure == Some(id)) {
             return Some(StructureRole::Reactant(n));
         }
-        self.analysis
-            .products
-            .iter()
-            .position(|p| p.structure == Some(id))
-            .map(StructureRole::Product)
+        self.analysis.products.iter().position(|p| p.structure == Some(id)).map(StructureRole::Product)
     }
 
     /// Copy `molecule` into the column `role` names. `false` when there is no such column.
@@ -527,11 +517,8 @@ impl Reaction {
             match item {
                 SchemeItem::Arrow(_) => seen_arrow = true,
                 SchemeItem::Structure(_) => {
-                    let role = if seen_arrow {
-                        StructureRole::Product(products)
-                    } else {
-                        StructureRole::Reactant(reactants)
-                    };
+                    let role =
+                        if seen_arrow { StructureRole::Product(products) } else { StructureRole::Reactant(reactants) };
                     if i == scheme_index {
                         return Some(role);
                     }
@@ -750,8 +737,7 @@ impl Reaction {
                     if analysis.products.iter().any(|p| p.structure == Some(id)) {
                         continue;
                     }
-                    let adoptable =
-                        |p: &Product| p.structure.is_none() && same(MolecularFormula::of(&p.molecule));
+                    let adoptable = |p: &Product| p.structure.is_none() && same(MolecularFormula::of(&p.molecule));
                     match analysis.products.iter_mut().find(|p| adoptable(p)) {
                         Some(p) => p.structure = Some(id),
                         None => insert_in_scheme_order(
@@ -789,8 +775,7 @@ impl Reaction {
 
         // Each linked column's place in scheme order; structure columns re-derive their
         // molecule from the drawing.
-        let drawn_molecule =
-            |id: StructureId| drawn.iter().find(|(d, _, _)| *d == id).map(|(_, m, _)| (*m).clone());
+        let drawn_molecule = |id: StructureId| drawn.iter().find(|(d, _, _)| *d == id).map(|(_, m, _)| (*m).clone());
         let reactant_ranks: Vec<_> = analysis
             .reactants
             .iter_mut()
@@ -860,19 +845,12 @@ impl Reaction {
     /// ([`main_line_reactant_count`](Reaction::main_line_reactant_count)). The k-th arrow-label
     /// structure — counted above-before-below, in scheme order, over every arrow — is
     /// `Reactant(main_line_reactant_count + k)`; empty/text bands consume no ordinal.
-    fn positional_arrow_structure_role(
-        &self,
-        index: usize,
-        part: SchemePart,
-    ) -> Option<StructureRole> {
+    fn positional_arrow_structure_role(&self, index: usize, part: SchemePart) -> Option<StructureRole> {
         let base = self.main_line_reactant_count();
         let mut k = 0usize;
         for (i, item) in self.scheme.items.iter().enumerate() {
             let SchemeItem::Arrow(arrow) = item else { continue };
-            for (p, label) in [
-                (SchemePart::ArrowAbove, &arrow.above),
-                (SchemePart::ArrowBelow, &arrow.below),
-            ] {
+            for (p, label) in [(SchemePart::ArrowAbove, &arrow.above), (SchemePart::ArrowBelow, &arrow.below)] {
                 if label.as_structure().is_some() {
                     if i == index && p == part {
                         return Some(StructureRole::Reactant(base + k));
@@ -894,8 +872,7 @@ impl Reaction {
         let Some(role) = self.arrow_structure_role(index, part) else {
             return false;
         };
-        let Some(molecule) = super::edit::scheme_arrow_structure(&self.scheme, index, part).cloned()
-        else {
+        let Some(molecule) = super::edit::scheme_arrow_structure(&self.scheme, index, part).cloned() else {
             return false;
         };
         self.copy_into_column(role, molecule)
@@ -910,12 +887,7 @@ impl Reaction {
     /// band. Drawing over text or an empty band makes a new structure no column is linked to
     /// yet. Writing over a band can drop the structure that was there, so this does a full
     /// [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme).
-    pub fn set_scheme_arrow_structure(
-        &mut self,
-        index: usize,
-        part: SchemePart,
-        molecule: Molecule,
-    ) -> bool {
+    pub fn set_scheme_arrow_structure(&mut self, index: usize, part: SchemePart, molecule: Molecule) -> bool {
         if !super::edit::set_scheme_arrow_structure(&mut self.scheme, index, part, molecule) {
             return false;
         }
@@ -1155,10 +1127,7 @@ mod tests {
     #[test]
     fn syncing_a_structure_without_a_column_is_a_no_op() {
         // A scheme structure but an empty analysis: nothing to sync into.
-        let mut reaction = Reaction::new(
-            ReactionScheme::new().structure(demo::phenol()),
-            Analysis::new(),
-        );
+        let mut reaction = Reaction::new(ReactionScheme::new().structure(demo::phenol()), Analysis::new());
         assert!(!reaction.sync_structure_from_scheme(0), "no reactant column exists");
 
         // Replacing the arrow's slot (not a structure) does nothing and reports it.
@@ -1214,10 +1183,7 @@ mod tests {
         let mut reaction = Reaction::new(scheme, analysis);
 
         // The biphenyl above the arrow resolves to reactant column 1…
-        assert_eq!(
-            reaction.arrow_structure_role(1, SchemePart::ArrowAbove),
-            Some(StructureRole::Reactant(1))
-        );
+        assert_eq!(reaction.arrow_structure_role(1, SchemePart::ArrowAbove), Some(StructureRole::Reactant(1)));
         // …and the text ("cat.") band below holds no column.
         assert_eq!(reaction.arrow_structure_role(1, SchemePart::ArrowBelow), None);
         // A non-arrow item has no arrow role either.
@@ -1273,11 +1239,7 @@ mod tests {
             .structure(demo::phenol())
             .plus()
             .structure(demo::methyl_iodide())
-            .arrow(
-                Arrow::new()
-                    .above_structure(demo::biphenyl())
-                    .below_structure(demo::benzene()),
-            )
+            .arrow(Arrow::new().above_structure(demo::biphenyl()).below_structure(demo::benzene()))
             .structure(demo::anisole());
         // G-005: roles are looked up by id, so this now gives `Reaction::new` four reactant
         // columns to link (it used to pass an empty `Analysis` and read positional ordinals).
@@ -1288,14 +1250,8 @@ mod tests {
             .reactant(Reactant::new(demo::benzene()));
         let reaction = Reaction::new(scheme, analysis);
         // Two main-line reactant structures (phenol, MeI), so arrow reagents start at column 2.
-        assert_eq!(
-            reaction.arrow_structure_role(3, SchemePart::ArrowAbove),
-            Some(StructureRole::Reactant(2))
-        );
-        assert_eq!(
-            reaction.arrow_structure_role(3, SchemePart::ArrowBelow),
-            Some(StructureRole::Reactant(3))
-        );
+        assert_eq!(reaction.arrow_structure_role(3, SchemePart::ArrowAbove), Some(StructureRole::Reactant(2)));
+        assert_eq!(reaction.arrow_structure_role(3, SchemePart::ArrowBelow), Some(StructureRole::Reactant(3)));
     }
 
     // ── Characterization (G-005) ─────────────────────────────────────────────
@@ -1481,8 +1437,7 @@ mod tests {
         // Arrow text keeps its styling; a molecule keeps allocating ids past the saved ones.
         let demo = demo::williamson_ether_synthesis();
         let loaded = Reaction::from_json(&demo.to_json()).unwrap();
-        let (SchemeItem::Arrow(a), SchemeItem::Arrow(b)) = (&demo.scheme.items[1], &loaded.scheme.items[1])
-        else {
+        let (SchemeItem::Arrow(a), SchemeItem::Arrow(b)) = (&demo.scheme.items[1], &loaded.scheme.items[1]) else {
             panic!("item 1 is the arrow")
         };
         assert_eq!(a.below.as_text(), b.below.as_text(), "K_2CO_3 keeps its subscripts");
@@ -1602,10 +1557,7 @@ mod tests {
         first.structure = Some(mei);
         let mut second = Reactant::new(demo::phenol());
         second.structure = Some(elsewhere);
-        let analysis = Analysis::new()
-            .reactant(first)
-            .reactant(second)
-            .product(Product::new(demo::anisole()));
+        let analysis = Analysis::new().reactant(first).reactant(second).product(Product::new(demo::anisole()));
         let reaction = Reaction::new(scheme, analysis);
         let a = &reaction.analysis;
         assert_eq!(a.reactants[0].structure, Some(mei), "not overwritten by phenol's id");
@@ -1662,10 +1614,19 @@ mod tests {
             .structure(demo::anisole());
         let linked = |r: Reactant, id| Reactant { structure: Some(id), ..r };
         let ids = (
-            match &scheme.items[0] { SchemeItem::Structure(s) => s.id(), _ => unreachable!() },
-            match &scheme.items[2] { SchemeItem::Structure(s) => s.id(), _ => unreachable!() },
+            match &scheme.items[0] {
+                SchemeItem::Structure(s) => s.id(),
+                _ => unreachable!(),
+            },
+            match &scheme.items[2] {
+                SchemeItem::Structure(s) => s.id(),
+                _ => unreachable!(),
+            },
             match &scheme.items[3] {
-                SchemeItem::Arrow(a) => match &a.above { ArrowLabel::Structure(s) => s.id(), _ => unreachable!() },
+                SchemeItem::Arrow(a) => match &a.above {
+                    ArrowLabel::Structure(s) => s.id(),
+                    _ => unreachable!(),
+                },
                 _ => unreachable!(),
             },
         );
@@ -1779,8 +1740,7 @@ mod tests {
         assert!(reaction.scheme.remove(2).is_some()); // MeI
         reaction.sync_structures_from_scheme();
         assert_eq!(reactant_formulas(&reaction), ["C6H6O", "CK2O3", "C12H10"]);
-        let expected: Vec<_> =
-            ["C6H6O", "CK2O3", "C12H10"].into_iter().map(fixture_reactant_values).collect();
+        let expected: Vec<_> = ["C6H6O", "CK2O3", "C12H10"].into_iter().map(fixture_reactant_values).collect();
         assert_eq!(values(&reaction), expected);
         assert_links_by_id(&reaction);
 
@@ -1821,9 +1781,8 @@ mod tests {
     #[test]
     fn arrow_moves_keep_values_with_their_compound() {
         use crate::reaction::edit::{
-            move_arrow_structure_to_line, move_line_structure_to_arrow_slot,
-            place_scheme_arrow_structure, swap_line_structure_with_arrow_slot,
-            take_scheme_arrow_structure,
+            move_arrow_structure_to_line, move_line_structure_to_arrow_slot, place_scheme_arrow_structure,
+            swap_line_structure_with_arrow_slot, take_scheme_arrow_structure,
         };
         const ABOVE: SchemePart = SchemePart::ArrowAbove;
         const BELOW: SchemePart = SchemePart::ArrowBelow;
@@ -1976,10 +1935,7 @@ mod tests {
         let mut reaction = id_fixture();
         let phenol = line_id(&reaction, 0);
         // [+, MeI, →(biphenyl / phenol), anisole]
-        assert_eq!(
-            move_line_structure_to_arrow_slot(&mut reaction.scheme, 0, 3, SchemePart::ArrowBelow),
-            Some(2)
-        );
+        assert_eq!(move_line_structure_to_arrow_slot(&mut reaction.scheme, 0, 3, SchemePart::ArrowBelow), Some(2));
         reaction.sync_structures_from_scheme();
         assert_eq!(linked(&reaction, phenol), StructureRole::Reactant(3));
         let r = &reaction.analysis.reactants[3];
@@ -1993,10 +1949,7 @@ mod tests {
         let anisole = line_id(&reaction, 4);
         let SchemeItem::Arrow(arrow) = &mut reaction.scheme.items[3] else { panic!("the arrow") };
         arrow.above = ArrowLabel::Empty;
-        assert_eq!(
-            move_line_structure_to_arrow_slot(&mut reaction.scheme, 4, 3, SchemePart::ArrowAbove),
-            Some(3)
-        );
+        assert_eq!(move_line_structure_to_arrow_slot(&mut reaction.scheme, 4, 3, SchemePart::ArrowAbove), Some(3));
         reaction.sync_structures_from_scheme();
         assert_eq!(linked(&reaction, anisole), StructureRole::Reactant(3));
         assert_eq!(reaction.arrow_structure_role(3, SchemePart::ArrowAbove), Some(StructureRole::Reactant(3)));

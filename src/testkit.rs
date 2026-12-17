@@ -17,8 +17,7 @@ use crate::widget::ChemStructEditor;
 ///
 /// See the module docs: this offset is what keeps the no-pointer fallback in
 /// `ChemStructEditor::ui` from fabricating a hover at the screen origin.
-pub(crate) const CANVAS: egui::Rect =
-    egui::Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(900.0, 700.0));
+pub(crate) const CANVAS: egui::Rect = egui::Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(900.0, 700.0));
 
 /// Drive one frame with an arbitrary event list.
 ///
@@ -37,11 +36,7 @@ pub(crate) fn run_frame(
 ///
 /// egui (0.37+) debug-asserts that a frame's texture uploads were applied before its output is
 /// dropped. Tests have no renderer to apply them to, so they are discarded here.
-pub(crate) fn run_ui(
-    ctx: &egui::Context,
-    raw: egui::RawInput,
-    f: impl FnMut(&mut egui::Ui),
-) -> egui::FullOutput {
+pub(crate) fn run_ui(ctx: &egui::Context, raw: egui::RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
     let mut output = ctx.run_ui(raw, f);
     output.textures_delta.clear();
     output
@@ -53,10 +48,7 @@ pub(crate) fn run_ui_with_images(
     ctx: &egui::Context,
     raw: egui::RawInput,
     f: impl FnMut(&mut egui::Ui),
-) -> (
-    egui::FullOutput,
-    std::collections::HashMap<egui::TextureId, std::sync::Arc<egui::ColorImage>>,
-) {
+) -> (egui::FullOutput, std::collections::HashMap<egui::TextureId, std::sync::Arc<egui::ColorImage>>) {
     let mut output = ctx.run_ui(raw, f);
     let images = output
         .textures_delta
@@ -87,12 +79,7 @@ pub(crate) fn run_frame_with_modifiers(
     modifiers: egui::Modifiers,
 ) {
     let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
-    let raw = egui::RawInput {
-        screen_rect: Some(screen_rect),
-        events,
-        focused: true,
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(screen_rect), events, focused: true, ..Default::default() };
     let _ = run_ui(ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -198,10 +185,32 @@ pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
 fn letter_key(c: char) -> egui::Key {
     use egui::Key::*;
     match c {
-        'a' => A, 'b' => B, 'c' => C, 'd' => D, 'e' => E, 'f' => F, 'g' => G,
-        'h' => H, 'i' => I, 'j' => J, 'k' => K, 'l' => L, 'm' => M, 'n' => N,
-        'o' => O, 'p' => P, 'q' => Q, 'r' => R, 's' => S, 't' => T, 'u' => U,
-        'v' => V, 'w' => W, 'x' => X, 'y' => Y, 'z' => Z,
+        'a' => A,
+        'b' => B,
+        'c' => C,
+        'd' => D,
+        'e' => E,
+        'f' => F,
+        'g' => G,
+        'h' => H,
+        'i' => I,
+        'j' => J,
+        'k' => K,
+        'l' => L,
+        'm' => M,
+        'n' => N,
+        'o' => O,
+        'p' => P,
+        'q' => Q,
+        'r' => R,
+        's' => S,
+        't' => T,
+        'u' => U,
+        'v' => V,
+        'w' => W,
+        'x' => X,
+        'y' => Y,
+        'z' => Z,
         _ => unreachable!("letter_key called with {c:?}"),
     }
 }
@@ -209,8 +218,16 @@ fn letter_key(c: char) -> egui::Key {
 fn digit_key(c: char) -> egui::Key {
     use egui::Key::*;
     match c {
-        '0' => Num0, '1' => Num1, '2' => Num2, '3' => Num3, '4' => Num4,
-        '5' => Num5, '6' => Num6, '7' => Num7, '8' => Num8, '9' => Num9,
+        '0' => Num0,
+        '1' => Num1,
+        '2' => Num2,
+        '3' => Num3,
+        '4' => Num4,
+        '5' => Num5,
+        '6' => Num6,
+        '7' => Num7,
+        '8' => Num8,
+        '9' => Num9,
         _ => unreachable!("digit_key called with {c:?}"),
     }
 }
@@ -319,8 +336,7 @@ pub(crate) fn fixture_dir() -> std::path::PathBuf {
 /// irrelevant here because comparison ignores coordinates.
 pub(crate) fn load_fixture(name: &str) -> crate::molecule::Molecule {
     let path = fixture_dir().join(format!("{name}.json"));
-    let json = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("cannot read fixture {}: {e}", path.display()));
+    let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read fixture {}: {e}", path.display()));
 
     let mut editor = ChemStructEditor::default();
     assert!(
@@ -340,17 +356,20 @@ pub(crate) fn all_fixtures() -> Vec<(String, crate::molecule::Molecule)> {
         })
         .collect();
     names.sort();
-    names.into_iter().map(|n| { let m = load_fixture(&n); (n, m) }).collect()
+    names
+        .into_iter()
+        .map(|n| {
+            let m = load_fixture(&n);
+            (n, m)
+        })
+        .collect()
 }
 
 /// The goal set: every structure `scripts/gen_test_structures.py` generates.
 ///
 /// This is the definition of "any structure" for the keyboard-only objective.
 pub(crate) fn script_fixtures() -> Vec<(String, crate::molecule::Molecule)> {
-    all_fixtures()
-        .into_iter()
-        .filter(|(n, _)| !NON_SCRIPT_FIXTURES.contains(&n.as_str()))
-        .collect()
+    all_fixtures().into_iter().filter(|(n, _)| !NON_SCRIPT_FIXTURES.contains(&n.as_str())).collect()
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -487,12 +506,9 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
             fp_color(e.fill),
             fp_stroke(e.stroke),
         ),
-        Shape::LineSegment { points, stroke } => format!(
-            "line {} {} stroke={}",
-            fp_pos(points[0]),
-            fp_pos(points[1]),
-            fp_stroke(*stroke),
-        ),
+        Shape::LineSegment { points, stroke } => {
+            format!("line {} {} stroke={}", fp_pos(points[0]), fp_pos(points[1]), fp_stroke(*stroke),)
+        }
         Shape::Path(p) => {
             let stroke_color = match &p.stroke.color {
                 egui::epaint::ColorMode::Solid(c) => fp_color(*c),
@@ -523,8 +539,7 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
                     )
                 })
                 .collect();
-            let families: Vec<String> =
-                job.sections.iter().map(|s| format!("{:?}", s.format.font_id.family)).collect();
+            let families: Vec<String> = job.sections.iter().map(|s| format!("{:?}", s.format.font_id.family)).collect();
             format!(
                 "text {:?} at={} sections=[{}] families=[{}] override={} opacity={} angle={} \
                  fallback={} underline={}",
@@ -542,16 +557,12 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
         // An image (a drop shadow's texture): where, which part of it and in what tint. Its
         // pixels are not here (see `run_ui_with_images`).
         Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
-            let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |r, v| {
-                r.union(egui::Rect::from_min_max(v.uv, v.uv))
-            });
+            let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |r, v| r.union(egui::Rect::from_min_max(v.uv, v.uv)));
             format!(
                 "image rect={} uv={} tint={} vertices={} indices={}",
                 fp_rect(m.calc_bounds()),
                 fp_rect(uv),
-                m.vertices
-                    .first()
-                    .map_or_else(|| "none".to_string(), |v| fp_color(v.color)),
+                m.vertices.first().map_or_else(|| "none".to_string(), |v| fp_color(v.color)),
                 m.vertices.len(),
                 m.indices.len(),
             )
@@ -565,7 +576,9 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
             let pts: Vec<String> = b.points.iter().map(|q| fp_pos(*q)).collect();
             format!("cbezier [{}] fill={}", pts.join(" "), fp_color(b.fill))
         }
-        Shape::Band(b) => format!("band points={} fill={} stroke={}", b.points.len(), fp_color(b.fill), fp_stroke(b.stroke)),
+        Shape::Band(b) => {
+            format!("band points={} fill={} stroke={}", b.points.len(), fp_color(b.fill), fp_stroke(b.stroke))
+        }
         Shape::Callback(_) => "callback".to_string(),
     };
     out.push(FpLine::new(text));
@@ -597,10 +610,7 @@ mod tests {
 
     #[test]
     fn canvas_excludes_the_screen_origin() {
-        assert!(
-            !CANVAS.contains(egui::Pos2::ZERO),
-            "the whole keyboard-only harness rests on this"
-        );
+        assert!(!CANVAS.contains(egui::Pos2::ZERO), "the whole keyboard-only harness rests on this");
     }
 
     #[test]
@@ -626,9 +636,17 @@ mod tests {
     #[test]
     fn chord_agrees_with_the_widgets_key_parser() {
         for (spec, expected) in [
-            ("a", "a"), ("A", "A"), ("6", "6"), ("^", "^"),
-            ("`", "`"), ("-", "-"), ("=", "="), ("+", "+"),
-            ("Enter", "Enter"), ("Space", "Space"), ("Tab", "Tab"),
+            ("a", "a"),
+            ("A", "A"),
+            ("6", "6"),
+            ("^", "^"),
+            ("`", "`"),
+            ("-", "-"),
+            ("=", "="),
+            ("+", "+"),
+            ("Enter", "Enter"),
+            ("Space", "Space"),
+            ("Tab", "Tab"),
             ("ArrowLeft", "ArrowLeft"),
         ] {
             let (events, _) = chord(spec);
@@ -652,11 +670,7 @@ mod tests {
     #[test]
     fn a_repeated_key_is_delivered_on_every_frame() {
         let editor = type_keys("o o");
-        assert_eq!(
-            editor.molecule.atoms.len(),
-            2,
-            "the second `o` must not be swallowed as an auto-repeat",
-        );
+        assert_eq!(editor.molecule.atoms.len(), 2, "the second `o` must not be swallowed as an auto-repeat",);
     }
 
     /// A `text:` token must actually reach a text field, not just tick a frame.
@@ -717,10 +731,7 @@ mod tests {
                 "a pointerless frame must not fabricate hover",
             );
         }
-        assert_eq!(
-            editor.last_mouse_mol, [0.0, 0.0],
-            "a pointerless frame must not move the insertion cursor",
-        );
+        assert_eq!(editor.last_mouse_mol, [0.0, 0.0], "a pointerless frame must not move the insertion cursor",);
         assert_eq!(
             editor.molecule.atoms.len(),
             2,
@@ -756,11 +767,7 @@ mod tests {
 
         for (name, mol) in all_fixtures() {
             let shuffled = reverse_atom_order(&mol);
-            assert_eq!(
-                canonical_key(&mol),
-                canonical_key(&shuffled),
-                "{name}: canonical key changed under reordering",
-            );
+            assert_eq!(canonical_key(&mol), canonical_key(&shuffled), "{name}: canonical key changed under reordering",);
             assert!(is_isomorphic(&mol, &shuffled), "{name}: not isomorphic to itself reordered");
         }
     }

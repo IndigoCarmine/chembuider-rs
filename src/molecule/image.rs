@@ -52,11 +52,7 @@ fn render_pixmap(
     if let Some(color) = background {
         pixmap.fill(color);
     }
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
+    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     Some(pixmap)
 }
 
@@ -246,7 +242,10 @@ mod tests {
         assert!(!svg.contains(">H</text><text x=\"3"), "the group hydrogens fold into NH2");
         let mut elements: Vec<&str> = svg.split('<').collect();
         elements.sort_unstable();
-        let fnv = elements.concat().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+        let fnv = elements
+            .concat()
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
         assert_eq!((svg.len(), fnv), (2385, 3036018577948017926), "{svg}");
     }
 
@@ -398,12 +397,15 @@ mod tests {
         let wedge = molecule_to_svg(&wedged).unwrap();
         assert!(wedge.contains(r#"fill="rgb(220,20,30)"/>"#), "the red bond's wedge: {wedge}");
         assert!(svg.contains(r#"stroke="black""#), "the C–C bond stays black");
-        let glyphs = |ch: char| -> Vec<&str> {
-            svg.split("<text ").filter(|t| t.contains(&format!(">{ch}</text>"))).collect()
-        };
+        let glyphs =
+            |ch: char| -> Vec<&str> { svg.split("<text ").filter(|t| t.contains(&format!(">{ch}</text>"))).collect() };
         assert!(glyphs('O').iter().all(|t| t.contains(r#"fill="rgb(10,40,230)""#)), "the O is blue: {svg}");
         // The label's H (THF's H is the text's).
-        assert_eq!(glyphs('H').iter().filter(|t| t.contains(r#"fill="rgb(10,40,230)""#)).count(), 1, "and its H: {svg}");
+        assert_eq!(
+            glyphs('H').iter().filter(|t| t.contains(r#"fill="rgb(10,40,230)""#)).count(),
+            1,
+            "and its H: {svg}"
+        );
         assert!(!svg.contains(r#"stroke="rgb(10,40,230)""#), "the label's colour is not the bond's");
         assert!(
             glyphs('T').iter().all(|t| t.contains(r#"fill="rgb(0,128,0)" fill-opacity="0.502""#)),
@@ -490,7 +492,8 @@ mod tests {
     #[test]
     fn svg_draws_all_shadows_then_ring_fills_then_bonds_then_labels() {
         let (mut mol, ethanol, n) = two_structures();
-        let tri: Vec<u32> = [[0.0, 4.0], [1.5, 4.0], [0.75, 5.3]].into_iter().map(|p| mol.add_atom("C".into(), p, 0)).collect();
+        let tri: Vec<u32> =
+            [[0.0, 4.0], [1.5, 4.0], [0.75, 5.3]].into_iter().map(|p| mol.add_atom("C".into(), p, 0)).collect();
         for k in 0..3 {
             mol.add_bond(tri[k], tri[(k + 1) % 3], BondOrder::Single);
         }
@@ -524,7 +527,11 @@ mod tests {
         let c = mol.add_atom("C".into(), [0.0, 0.0], 0);
         let d = mol.add_atom("C".into(), [1.5, 0.0], 0);
         mol.add_bond(c, d, BondOrder::Single);
-        shadow_atoms(&mut mol, &[c, d], crate::molecule::Shadow { color: [0, 255, 0, 255], offset: [0.0, 1.0], blur: 0.0 });
+        shadow_atoms(
+            &mut mol,
+            &[c, d],
+            crate::molecule::Shadow { color: [0, 255, 0, 255], offset: [0.0, 1.0], blur: 0.0 },
+        );
         let pixmap = render_pixmap(&mol, &StyleConfig::default(), None).unwrap();
         let count = |f: &dyn Fn(u8, u8, u8) -> bool| {
             pixmap.pixels().iter().filter(|p| p.alpha() == 255 && f(p.red(), p.green(), p.blue())).count()
@@ -579,33 +586,17 @@ mod tests {
         let shift = egui::vec2(MARGIN_PX - bounds.min.x, MARGIN_PX - bounds.min.y);
         let raster = render_pixmap(&mol, &style, Some(resvg::tiny_skia::Color::WHITE)).unwrap();
         let level = |p: egui::Pos2| {
-            let px = raster
-                .pixel(p.x.floor() as u32, p.y.floor() as u32)
-                .unwrap();
+            let px = raster.pixel(p.x.floor() as u32, p.y.floor() as u32).unwrap();
             (px.red() as u32 + px.green() as u32 + px.blue() as u32) / 3
         };
         // The double bond's shortened inner line: dark along it, white just past its ends.
-        let strokes = &scene
-            .bonds
-            .iter()
-            .find(|b| b.strokes.len() == 2)
-            .unwrap()
-            .strokes;
-        let inner = strokes
-            .iter()
-            .min_by(|p, q| (p.b - p.a).length().total_cmp(&(q.b - q.a).length()))
-            .unwrap();
+        let strokes = &scene.bonds.iter().find(|b| b.strokes.len() == 2).unwrap().strokes;
+        let inner = strokes.iter().min_by(|p, q| (p.b - p.a).length().total_cmp(&(q.b - q.a).length())).unwrap();
         let along = (inner.b - inner.a).normalized();
         for (end, out) in [(inner.a, -along), (inner.b, along)] {
             let end = end + shift;
-            assert!(
-                level(end - out * 2.0) < 128,
-                "ink along the line at {end:?}"
-            );
-            assert!(
-                level(end + out * (0.45 * inner.width)) > 200,
-                "a cap past {end:?}"
-            );
+            assert!(level(end - out * 2.0) < 128, "ink along the line at {end:?}");
+            assert!(level(end + out * (0.45 * inner.width)) > 200, "a cap past {end:?}");
         }
     }
 
@@ -614,19 +605,10 @@ mod tests {
     #[test]
     fn raster_pictures_are_drawn_in_the_given_style() {
         let mol = benzylidene_barbiturate();
-        let wide = StyleConfig {
-            bond_width: StyleConfig::default().bond_width * 3.0,
-            ..StyleConfig::default()
-        };
+        let wide = StyleConfig { bond_width: StyleConfig::default().bond_width * 3.0, ..StyleConfig::default() };
         let ink = |dib: Vec<u8>| dib[40..].iter().filter(|&&v| v < 96).count();
-        let (plain, styled) = (
-            ink(molecule_to_dib(&mol).unwrap()),
-            ink(molecule_to_dib_styled(&mol, &wide).unwrap()),
-        );
-        assert!(
-            styled as f32 > 1.5 * plain as f32,
-            "{styled} dark bytes in the wide style, {plain} by default"
-        );
+        let (plain, styled) = (ink(molecule_to_dib(&mol).unwrap()), ink(molecule_to_dib_styled(&mol, &wide).unwrap()));
+        assert!(styled as f32 > 1.5 * plain as f32, "{styled} dark bytes in the wide style, {plain} by default");
         assert_ne!(molecule_to_png_styled(&mol, &wide), molecule_to_png(&mol));
     }
 
@@ -884,10 +866,8 @@ mod tests {
     /// The EMF+ records in the metafile's comments, in order: their types and flags.
     fn emf_plus_records(records: &[(u32, Vec<u8>)]) -> Vec<(u16, u16)> {
         let mut kinds = Vec::new();
-        for data in records
-            .iter()
-            .filter(|r| r.0 == EMR_GDICOMMENT && r.1.get(4..8) == Some(b"EMF+"))
-            .map(|r| &r.1[8..])
+        for data in
+            records.iter().filter(|r| r.0 == EMR_GDICOMMENT && r.1.get(4..8) == Some(b"EMF+")).map(|r| &r.1[8..])
         {
             let mut at = 0;
             while at + 12 <= data.len() {
@@ -911,30 +891,20 @@ mod tests {
         let image = |&(kind, flags): &(u16, u16)| kind == 0x4008 && (flags >> 8) & 0x7F == 5;
         let mut mol = benzylidene_barbiturate();
         let (records, _) = emf_records(molecule_to_emf(&mol).unwrap());
-        assert!(
-            !records
-                .iter()
-                .any(|r| [EMR_ALPHABLEND, EMR_STRETCHDIBITS].contains(&r.0))
-        );
+        assert!(!records.iter().any(|r| [EMR_ALPHABLEND, EMR_STRETCHDIBITS].contains(&r.0)));
         assert_eq!(records[1].0, EMR_GDICOMMENT);
         let plain = emf_plus_records(&records);
         let kinds: Vec<u16> = plain.iter().map(|r| r.0).collect();
         assert_eq!(kinds[..4], SETTINGS);
         assert_eq!(kinds.last(), Some(&0x4002));
-        assert!(
-            !kinds.contains(&0x4004) && !kinds.contains(&0x401A),
-            "{kinds:x?}"
-        );
+        assert!(!kinds.contains(&0x4004) && !kinds.contains(&0x401A), "{kinds:x?}");
         assert!(!plain.iter().any(image));
         let lines = records.iter().filter(|r| r.0 == EMR_LINETO).count();
 
         shadow_all(&mut mol, crate::molecule::Shadow::default());
         let (records, _) = emf_records(molecule_to_emf(&mol).unwrap());
         assert_eq!(records.iter().filter(|r| r.0 == EMR_ALPHABLEND).count(), 0);
-        let bitmaps: Vec<&(u32, Vec<u8>)> = records
-            .iter()
-            .filter(|r| r.0 == EMR_STRETCHDIBITS)
-            .collect();
+        let bitmaps: Vec<&(u32, Vec<u8>)> = records.iter().filter(|r| r.0 == EMR_STRETCHDIBITS).collect();
         assert_eq!(bitmaps.len(), 1);
         // After the bounds (4), the place in both (6), where the bitmap is (4) and its usage:
         // dwRop.
@@ -956,10 +926,7 @@ mod tests {
     fn grey_and_dark(bgra: &[u8]) -> (usize, usize) {
         let level = |p: &[u8; 4]| (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
         let px = bgra.as_chunks::<4>().0;
-        (
-            px.iter().filter(|p| (120..250).contains(&level(p))).count(),
-            px.iter().filter(|p| level(p) < 96).count(),
-        )
+        (px.iter().filter(|p| (120..250).contains(&level(p))).count(), px.iter().filter(|p| level(p) < 96).count())
     }
 
     /// `hemf` converted to a Windows metafile (as the clipboard's and an OLE cache's
@@ -985,10 +952,7 @@ mod tests {
             let screen = GetDC(0);
             let size = GetWinMetaFileBits(hemf, 0, std::ptr::null_mut(), 8, screen);
             let mut bits = vec![0u8; size as usize];
-            assert_eq!(
-                GetWinMetaFileBits(hemf, size, bits.as_mut_ptr(), 8, screen),
-                size
-            );
+            assert_eq!(GetWinMetaFileBits(hemf, size, bits.as_mut_ptr(), 8, screen), size);
             ReleaseDC(0, screen);
             DeleteEnhMetaFile(hemf);
             let wmf = SetMetaFileBitsEx(size, bits.as_ptr());
@@ -1015,11 +979,7 @@ mod tests {
         }
         #[link(name = "gdiplus")]
         unsafe extern "system" {
-            fn GdiplusStartup(
-                token: *mut usize,
-                input: *const StartupInput,
-                output: *mut core::ffi::c_void,
-            ) -> i32;
+            fn GdiplusStartup(token: *mut usize, input: *const StartupInput, output: *mut core::ffi::c_void) -> i32;
             fn GdipCreateMetafileFromEmf(h: isize, delete: i32, metafile: *mut isize) -> i32;
             fn GdipCreateBitmapFromScan0(
                 w: i32,
@@ -1031,42 +991,20 @@ mod tests {
             ) -> i32;
             fn GdipGetImageGraphicsContext(image: isize, graphics: *mut isize) -> i32;
             fn GdipGraphicsClear(graphics: isize, argb: u32) -> i32;
-            fn GdipDrawImageRectI(
-                graphics: isize,
-                image: isize,
-                x: i32,
-                y: i32,
-                w: i32,
-                h: i32,
-            ) -> i32;
+            fn GdipDrawImageRectI(graphics: isize, image: isize, x: i32, y: i32, w: i32, h: i32) -> i32;
             fn GdipDeleteGraphics(graphics: isize) -> i32;
             fn GdipDisposeImage(image: isize) -> i32;
         }
         unsafe {
             let mut token = 0usize;
-            let input = StartupInput {
-                version: 1,
-                callback: 0,
-                no_thread: 0,
-                no_codecs: 0,
-            };
+            let input = StartupInput { version: 1, callback: 0, no_thread: 0, no_codecs: 0 };
             assert_eq!(GdiplusStartup(&mut token, &input, std::ptr::null_mut()), 0);
             let mut metafile = 0isize;
             assert_eq!(GdipCreateMetafileFromEmf(hemf, 1, &mut metafile), 0);
             let mut pixels = vec![0u8; (w * h * 4) as usize];
             let mut bitmap = 0isize;
             // PixelFormat32bppARGB
-            assert_eq!(
-                GdipCreateBitmapFromScan0(
-                    w,
-                    h,
-                    w * 4,
-                    0x0026_200A,
-                    pixels.as_mut_ptr(),
-                    &mut bitmap
-                ),
-                0
-            );
+            assert_eq!(GdipCreateBitmapFromScan0(w, h, w * 4, 0x0026_200A, pixels.as_mut_ptr(), &mut bitmap), 0);
             let mut graphics = 0isize;
             assert_eq!(GdipGetImageGraphicsContext(bitmap, &mut graphics), 0);
             GdipGraphicsClear(graphics, 0xFFFF_FFFF);
@@ -1151,24 +1089,12 @@ mod tests {
         let (grey, dark) = grey_and_dark(&gdi);
         assert!(grey > 2000, "{grey} grey pixels played by GDI");
         for (player, pixels) in [
-            (
-                "the Windows metafile",
-                play_as_windows_metafile(molecule_to_emf(&mol).unwrap(), w, h),
-            ),
-            (
-                "GDI+",
-                play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w, h),
-            ),
+            ("the Windows metafile", play_as_windows_metafile(molecule_to_emf(&mol).unwrap(), w, h)),
+            ("GDI+", play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w, h)),
         ] {
             let (g, d) = grey_and_dark(&pixels);
-            assert!(
-                (g as f32 / grey as f32 - 1.0).abs() < 0.15,
-                "{player}: {g} grey pixels, GDI {grey}"
-            );
-            assert!(
-                (d as f32 / dark as f32) < 1.15,
-                "{player}: {d} dark pixels, GDI {dark}"
-            );
+            assert!((g as f32 / grey as f32 - 1.0).abs() < 0.15, "{player}: {g} grey pixels, GDI {grey}");
+            assert!((d as f32 / dark as f32) < 1.15, "{player}: {d} dark pixels, GDI {dark}");
         }
     }
 
@@ -1177,8 +1103,17 @@ mod tests {
     fn play_emf(hemf: isize) -> ([i32; 2], [usize; 2], Vec<u8>) {
         #[repr(C)]
         struct Header {
-            size: u32, width: i32, height: i32, planes: u16, bit_count: u16, compression: u32,
-            size_image: u32, x_ppm: i32, y_ppm: i32, clr_used: u32, clr_important: u32,
+            size: u32,
+            width: i32,
+            height: i32,
+            planes: u16,
+            bit_count: u16,
+            compression: u32,
+            size_image: u32,
+            x_ppm: i32,
+            y_ppm: i32,
+            clr_used: u32,
+            clr_important: u32,
         }
         #[link(name = "gdi32")]
         unsafe extern "system" {
@@ -1187,7 +1122,14 @@ mod tests {
             fn DeleteEnhMetaFile(h: isize) -> i32;
             fn CreateCompatibleDC(h: isize) -> isize;
             fn DeleteDC(h: isize) -> i32;
-            fn CreateDIBSection(h: isize, info: *const Header, usage: u32, bits: *mut *mut u8, section: isize, offset: u32) -> isize;
+            fn CreateDIBSection(
+                h: isize,
+                info: *const Header,
+                usage: u32,
+                bits: *mut *mut u8,
+                section: isize,
+                offset: u32,
+            ) -> isize;
             fn SelectObject(h: isize, o: isize) -> isize;
             fn DeleteObject(o: isize) -> i32;
         }
@@ -1198,8 +1140,17 @@ mod tests {
             let (left, top, right, bottom) = (int(8), int(12), int(16), int(20));
             let (w, h) = ((right - left + 1) as usize, (bottom - top + 1) as usize);
             let info = Header {
-                size: 40, width: w as i32, height: -(h as i32), planes: 1, bit_count: 32, compression: 0,
-                size_image: 0, x_ppm: 0, y_ppm: 0, clr_used: 0, clr_important: 0,
+                size: 40,
+                width: w as i32,
+                height: -(h as i32),
+                planes: 1,
+                bit_count: 32,
+                compression: 0,
+                size_image: 0,
+                x_ppm: 0,
+                y_ppm: 0,
+                clr_used: 0,
+                clr_important: 0,
             };
             let mem = CreateCompatibleDC(0);
             let mut bits: *mut u8 = std::ptr::null_mut();
@@ -1257,12 +1208,7 @@ mod tests {
             if shadowed {
                 shadow_all(&mut mol, crate::molecule::Shadow::default());
             }
-            let raster = render_pixmap(
-                &mol,
-                &StyleConfig::default(),
-                Some(resvg::tiny_skia::Color::WHITE),
-            )
-            .unwrap();
+            let raster = render_pixmap(&mol, &StyleConfig::default(), Some(resvg::tiny_skia::Color::WHITE)).unwrap();
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("emf_compare");
             std::fs::create_dir_all(&dir).unwrap();
             let name = ["plain", "shadowed", "cut"][case];
@@ -1300,7 +1246,12 @@ mod tests {
             assert!(a > 0.985 && b > 0.985, "{name}: {a} of the metafile's ink is in the raster, {b} the other way");
 
             // The shadow is the raster's: as much soft grey, not a second hard-edged structure.
-            let grey = |which: usize| (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| (120..250).contains(&level(x, y)[which])).count() as f32;
+            let grey = |which: usize| {
+                (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .filter(|&(x, y)| (120..250).contains(&level(x, y)[which]))
+                    .count() as f32
+            };
             if shadowed {
                 let (e, r) = (grey(0), grey(1));
                 assert!(e > 2000.0 && (e / r - 1.0).abs() < 0.15, "{e} grey pixels in the metafile, {r} in the raster");
@@ -1344,14 +1295,8 @@ mod tests {
         };
         let mut mol = mol.clone();
         mol.ring_fills.iter_mut().for_each(|f| each(&mut f.color));
-        mol.bonds
-            .iter_mut()
-            .filter_map(|b| b.color.as_mut())
-            .for_each(each);
-        mol.atoms
-            .iter_mut()
-            .filter_map(|a| a.color.as_mut())
-            .for_each(each);
+        mol.bonds.iter_mut().filter_map(|b| b.color.as_mut()).for_each(each);
+        mol.atoms.iter_mut().filter_map(|a| a.color.as_mut()).for_each(each);
         for object in &mut mol.objects {
             if let crate::molecule::PageObject::Text(t) = object
                 && let Some(c) = t.color.as_mut()
@@ -1370,17 +1315,13 @@ mod tests {
     /// what is under them. Writes the playbacks to `target/emf_compare` for a look.
     #[test]
     fn emf_plus_plays_back_translucency_and_stacking_as_the_raster_picture() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("target")
-            .join("emf_compare");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("emf_compare");
         std::fs::create_dir_all(&dir).unwrap();
-        for (name, mol) in [
-            ("ring_over_shadow", translucent_ring_over_its_shadow()),
-            ("overlapping_objects", overlapping_objects()),
-        ] {
+        for (name, mol) in
+            [("ring_over_shadow", translucent_ring_over_its_shadow()), ("overlapping_objects", overlapping_objects())]
+        {
             let white = Some(resvg::tiny_skia::Color::WHITE);
-            let render =
-                |mol: &Molecule| render_pixmap(mol, &StyleConfig::default(), white).unwrap();
+            let render = |mol: &Molecule| render_pixmap(mol, &StyleConfig::default(), white).unwrap();
             let raster = render(&mol);
             // Translucent colours laid over white (and so the shadows they cast deeper, which
             // the metafile's are not: this picture is GDI's only where they are).
@@ -1395,26 +1336,17 @@ mod tests {
             // Where they are: the pictures without shadows with them over white and without them.
             let mut bare = mol.clone();
             bare.atoms.iter_mut().for_each(|a| a.shadow = None);
-            let (with, without) = (
-                render(&with_translucent(&bare, over_white)),
-                render(&with_translucent(&bare, |c| c[3] = 0)),
-            );
+            let (with, without) =
+                (render(&with_translucent(&bare, over_white)), render(&with_translucent(&bare, |c| c[3] = 0)));
 
             let ([left, top], [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
             let plus = play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w as i32, h as i32);
             for (player, pixels) in [("gdi", &gdi), ("gdiplus", &plus)] {
                 let mut p = resvg::tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
-                for (px, src) in p
-                    .data_mut()
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(pixels.as_chunks::<4>().0)
-                {
+                for (px, src) in p.data_mut().as_chunks_mut::<4>().0.iter_mut().zip(pixels.as_chunks::<4>().0) {
                     px.copy_from_slice(&[src[2], src[1], src[0], 255]);
                 }
-                p.save_png(dir.join(format!("{name}_{player}.png")))
-                    .unwrap();
+                p.save_png(dir.join(format!("{name}_{player}.png"))).unwrap();
             }
 
             // RGB of a player's pixel and of a raster picture's at the same place (white off it).
@@ -1427,12 +1359,9 @@ mod tests {
                 raster
                     .pixel(rx as u32, ry as u32)
                     .filter(|_| rx >= 0 && ry >= 0)
-                    .map_or([255; 3], |p| {
-                        [p.red() as i32, p.green() as i32, p.blue() as i32]
-                    })
+                    .map_or([255; 3], |p| [p.red() as i32, p.green() as i32, p.blue() as i32])
             };
-            let differ =
-                |a: [i32; 3], b: [i32; 3], by: i32| (0..3).any(|i| (a[i] - b[i]).abs() > by);
+            let differ = |a: [i32; 3], b: [i32; 3], by: i32| (0..3).any(|i| (a[i] - b[i]).abs() > by);
             let gdis = |x: usize, y: usize| {
                 if differ(drawn(&with, x, y), drawn(&without, x, y), 6) {
                     drawn(&flat, x, y)
@@ -1450,18 +1379,14 @@ mod tests {
                         && (-1..=1).all(|j: i32| {
                             (-1..=1).all(|i: i32| {
                                 let (xx, yy) = ((x as i32 + i) as usize, (y as i32 + j) as usize);
-                                !differ(pluses(xx, yy), pluses(x, y), 6)
-                                    && !differ(gdis(xx, yy), gdis(x, y), 6)
+                                !differ(pluses(xx, yy), pluses(x, y), 6) && !differ(gdis(xx, yy), gdis(x, y), 6)
                             })
                         })
                 })
                 .collect();
             // Where translucency shows: the two pictures differ.
-            let see_through: Vec<(usize, usize)> = inside
-                .iter()
-                .copied()
-                .filter(|&(x, y)| differ(pluses(x, y), gdis(x, y), 30))
-                .collect();
+            let see_through: Vec<(usize, usize)> =
+                inside.iter().copied().filter(|&(x, y)| differ(pluses(x, y), gdis(x, y), 30)).collect();
             assert!(
                 inside.len() > 2000 && see_through.len() > 150,
                 "{name}: {} pixels inside, {} see-through",
@@ -1469,12 +1394,8 @@ mod tests {
                 see_through.len()
             );
             // The share of `at` where the player draws the expected colour.
-            let agree = |pixels: &[u8],
-                         expected: &dyn Fn(usize, usize) -> [i32; 3],
-                         at: &[(usize, usize)]| {
-                at.iter()
-                    .filter(|&&(x, y)| !differ(played(pixels, x, y), expected(x, y), 12))
-                    .count() as f32
+            let agree = |pixels: &[u8], expected: &dyn Fn(usize, usize) -> [i32; 3], at: &[(usize, usize)]| {
+                at.iter().filter(|&&(x, y)| !differ(played(pixels, x, y), expected(x, y), 12)).count() as f32
                     / at.len() as f32
             };
             let numbers = [
@@ -1501,21 +1422,14 @@ mod tests {
             // What is black (the arrow, the bonds, the black labels) is black in the same places:
             // nothing drawn before it covers it.
             let black = |c: [i32; 3]| c.iter().all(|&v| v < 128);
-            for (player, pixels, expected) in [
-                ("GDI+", &plus, &pluses as &dyn Fn(usize, usize) -> [i32; 3]),
-                ("GDI", &gdi, &gdis),
-            ] {
+            for (player, pixels, expected) in
+                [("GDI+", &plus, &pluses as &dyn Fn(usize, usize) -> [i32; 3]), ("GDI", &gdi, &gdis)]
+            {
                 let from_player = dark_grid(w, h, |x, y| black(played(pixels, x, y)));
                 let from_raster = dark_grid(w, h, |x, y| black(expected(x, y)));
-                let (a, b) = (
-                    covered(&from_player, &from_raster, 1),
-                    covered(&from_raster, &from_player, 1),
-                );
+                let (a, b) = (covered(&from_player, &from_raster, 1), covered(&from_raster, &from_player, 1));
                 eprintln!("{name}: {player}'s black {a} in the raster's, {b} the other way");
-                assert!(
-                    a > 0.97 && b > 0.97,
-                    "{name}: {a} of {player}'s black is the raster's, {b} the other way"
-                );
+                assert!(a > 0.97 && b > 0.97, "{name}: {a} of {player}'s black is the raster's, {b} the other way");
             }
         }
     }
@@ -1526,9 +1440,7 @@ mod tests {
 
     /// FNV-1a of `bytes`, carried on from `hash`.
     fn fnv(hash: u64, bytes: &[u8]) -> u64 {
-        bytes
-            .iter()
-            .fold(hash, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+        bytes.iter().fold(hash, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
     }
 
     const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
@@ -1591,9 +1503,7 @@ mod tests {
     /// the picture cannot change a single record.
     #[test]
     fn emf_records_are_pinned() {
-        let print = emf_fingerprint(
-            molecule_to_emf_styled(&bounds_sample(), &StyleConfig::default()).unwrap(),
-        );
+        let print = emf_fingerprint(molecule_to_emf_styled(&bounds_sample(), &StyleConfig::default()).unwrap());
         #[rustfmt::skip]
         let histogram = vec![
             (1, 1), (9, 1), (11, 1), (14, 1), (17, 1), (18, 1), (19, 2), (27, 11), (37, 26), (39, 7),
@@ -1601,11 +1511,7 @@ mod tests {
             (95, 5),
         ];
         // No bitmap: nothing casts a shadow.
-        assert_eq!(
-            print,
-            (histogram, 821419162998035662, FNV_START),
-            "{print:?}"
-        );
+        assert_eq!(print, (histogram, 821419162998035662, FNV_START), "{print:?}");
     }
 
     /// Pins the metafile of a shadowed structure record by record, the shadow's pixels (the GDI
@@ -1626,10 +1532,6 @@ mod tests {
             (34, 1), (37, 64), (39, 9), (40, 31), (54, 62), (59, 7), (60, 7), (61, 10), (62, 7),
             (70, 34), (81, 1), (88, 116), (91, 2), (95, 22),
         ];
-        assert_eq!(
-            print,
-            (histogram, 887131657029856375, 1588071681222363733),
-            "{print:?}"
-        );
+        assert_eq!(print, (histogram, 887131657029856375, 1588071681222363733), "{print:?}");
     }
 }

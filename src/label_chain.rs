@@ -65,8 +65,8 @@ mod condensed;
 pub(crate) use condensed::ALIASES;
 
 use crate::config::Config;
-use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
 use crate::molecule::BondOrder;
+use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
 
 /// Length of a link bond between two tokens, matching `widget::DEFAULT_BOND_LENGTH` and the
 /// spacing the fragment JSON files are drawn at.
@@ -107,15 +107,12 @@ pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Opt
 
     let plain = condensed::plain(label);
     let read = |text: &str, element_first: bool| {
-        condensed::fragment_named(config, text)
-            .or_else(|| condensed::read(config, text, bonds, element_first))
+        condensed::fragment_named(config, text).or_else(|| condensed::read(config, text, bonds, element_first))
     };
     let mut frag = read(&plain, false)
         .or_else(|| condensed::reversed(config, &plain).and_then(|text| read(&text, true)))
         .or_else(|| {
-            (!condensed::splits(config, &plain))
-                .then(|| condensed::fragment_but_for_case(config, &plain))
-                .flatten()
+            (!condensed::splits(config, &plain)).then(|| condensed::fragment_but_for_case(config, &plain)).flatten()
         })?;
     frag.name = label.to_string();
     Some(frag)
@@ -172,11 +169,7 @@ pub fn tokenize(config: &Config, label: &str) -> Option<Vec<String>> {
         return None;
     }
     let names = token_names(config);
-    let hydrogens: Vec<&str> = names
-        .iter()
-        .copied()
-        .filter(|n| is_hydrogen_token(config, n))
-        .collect();
+    let hydrogens: Vec<&str> = names.iter().copied().filter(|n| is_hydrogen_token(config, n)).collect();
     let hydrogens = &hydrogens;
     let bytes = label.as_bytes();
     // A name matching at `pos`. Compared as bytes: a name starts on a character boundary, so
@@ -216,12 +209,7 @@ pub fn tokenize(config: &Config, label: &str) -> Option<Vec<String>> {
 /// label vocabulary, and admitting them would widen the ambiguity surface for no gain. Anything
 /// that should be spellable in a label is spellable as a `fragments/<name>.json` file.
 fn token_names(config: &Config) -> Vec<&str> {
-    let mut names: Vec<&str> = config
-        .fragments
-        .iter()
-        .map(|f| f.name.as_str())
-        .filter(|n| !n.is_empty())
-        .collect();
+    let mut names: Vec<&str> = config.fragments.iter().map(|f| f.name.as_str()).filter(|n| !n.is_empty()).collect();
     // Pushed one by one: `extend` would demand the fragment names be `'static` as well.
     for symbol in element_tokens() {
         names.push(symbol);
@@ -371,30 +359,19 @@ pub fn compose(parts: &[Fragment]) -> Option<Fragment> {
         }
         for b in &part.bonds {
             if b.begin < part.atoms.len() && b.end < part.atoms.len() {
-                bonds.push(FragBond {
-                    begin: base + b.begin,
-                    end: base + b.end,
-                    order: b.order.clone(),
-                });
+                bonds.push(FragBond { begin: base + b.begin, end: base + b.end, order: b.order.clone() });
             }
         }
 
         match prev_exit {
             None => attach_idx = base + entry,
-            Some(prev) => bonds.push(FragBond {
-                begin: prev,
-                end: base + entry,
-                order: BondOrder::Single,
-            }),
+            Some(prev) => bonds.push(FragBond { begin: prev, end: base + entry, order: BondOrder::Single }),
         }
 
         prev_exit = Some(base + exit);
         let exit_pos = atoms[base + exit].pos;
         let next = link_direction(k + 1);
-        cursor = [
-            exit_pos[0] + LINK_LENGTH * next.cos(),
-            exit_pos[1] + LINK_LENGTH * next.sin(),
-        ];
+        cursor = [exit_pos[0] + LINK_LENGTH * next.cos(), exit_pos[1] + LINK_LENGTH * next.sin()];
     }
 
     Some(Fragment { name: String::new(), atoms, bonds, attach_idx })
@@ -432,8 +409,8 @@ fn axis_angle(frag: &Fragment, entry: usize, exit: usize) -> Option<f32> {
 mod tests {
     use super::*;
     use crate::config::{FragAtomDef, FragBondDef, FragmentDef};
-    use crate::molecule::canonical::is_isomorphic;
     use crate::molecule::Molecule;
+    use crate::molecule::canonical::is_isomorphic;
 
     fn cfg() -> Config {
         // Never `Config::load` — that reads the developer's own `fragments/` directory.
@@ -441,9 +418,7 @@ mod tests {
     }
 
     fn frag(name: &str) -> Fragment {
-        cfg()
-            .resolve_fragment(name)
-            .unwrap_or_else(|| panic!("fragment {name} must exist"))
+        cfg().resolve_fragment(name).unwrap_or_else(|| panic!("fragment {name} must exist"))
     }
 
     fn split(label: &str) -> Option<Vec<String>> {
@@ -500,10 +475,7 @@ mod tests {
             assert!(split(label).is_none(), "{label:?} must not tokenize");
         }
         for label in ["", "Qq", "MeQq", "QqMe", "H2O"] {
-            assert!(
-                resolve_label(&cfg(), label).is_none(),
-                "{label:?} must not expand",
-            );
+            assert!(resolve_label(&cfg(), label).is_none(), "{label:?} must not expand",);
         }
     }
 
@@ -513,10 +485,7 @@ mod tests {
     #[test]
     fn bare_element_labels_do_not_expand() {
         for label in ["C", "P", "Si", "S", "B", "Mg", "Na"] {
-            assert!(
-                resolve_label(&cfg(), label).is_none(),
-                "{label:?} is a plain element label and must not expand",
-            );
+            assert!(resolve_label(&cfg(), label).is_none(), "{label:?} is a plain element label and must not expand",);
         }
     }
 
@@ -540,10 +509,7 @@ mod tests {
         config.fragments = ["Xy", "X", "yz"].iter().map(|n| lone_atom_def(n)).collect();
 
         // Greedy takes "Xy", leaves "z", and dies; the split that works is "X" + "yz".
-        assert_eq!(
-            tokenize(&config, "Xyz").as_deref(),
-            Some(["X".to_string(), "yz".to_string()].as_slice()),
-        );
+        assert_eq!(tokenize(&config, "Xyz").as_deref(), Some(["X".to_string(), "yz".to_string()].as_slice()),);
         // And a label that really has no split still reports none.
         assert!(tokenize(&config, "Xyq").is_none());
     }
@@ -614,10 +580,7 @@ mod tests {
         let three = compose(&[frag("Me"), frag("O"), frag("Me")]).unwrap();
         let two = compose(&[frag("Me"), frag("OMe")]).unwrap();
         assert!(is_isomorphic(&three.to_molecule(), &two.to_molecule()));
-        assert!(is_isomorphic(
-            &three.to_molecule(),
-            &crate::testkit::load_fixture("dimethyl_ether"),
-        ));
+        assert!(is_isomorphic(&three.to_molecule(), &crate::testkit::load_fixture("dimethyl_ether"),));
     }
 
     #[test]
@@ -627,10 +590,7 @@ mod tests {
         assert_eq!(chain.bonds.len(), 8, "6 ring + ring–O + O–CH3");
         assert_eq!(chain.atoms[chain.attach_idx].element, "C", "the methyl leads");
         assert_eq!(formula(&chain.to_molecule()), ["C", "C", "C", "C", "C", "C", "C", "O"]);
-        assert!(
-            is_isomorphic(&chain.to_molecule(), &crate::testkit::load_fixture("anisole")),
-            "Me–O–Ph is anisole",
-        );
+        assert!(is_isomorphic(&chain.to_molecule(), &crate::testkit::load_fixture("anisole")), "Me–O–Ph is anisole",);
     }
 
     /// Reading the same molecule from the other end must give the same molecule.
@@ -638,10 +598,7 @@ mod tests {
     fn a_chain_reads_the_same_from_either_end() {
         let a = resolve_label(&cfg(), "MeOPh").unwrap();
         let b = resolve_label(&cfg(), "PhOMe").unwrap();
-        assert!(
-            is_isomorphic(&a.to_molecule(), &b.to_molecule()),
-            "MeOPh and PhOMe are both anisole",
-        );
+        assert!(is_isomorphic(&a.to_molecule(), &b.to_molecule()), "MeOPh and PhOMe are both anisole",);
     }
 
     /// Nothing may be lost to `insert_fragment`'s snap radius, which silently merges atoms that
@@ -649,18 +606,13 @@ mod tests {
     #[test]
     fn composed_atoms_stay_far_enough_apart_to_survive_insertion() {
         let min_gap = crate::molecule::Molecule::SNAP_RADIUS;
-        for label in [
-            "MeOPh", "PhOMe", "MeOMe", "EtOEt", "PhPh", "PhOPhOPh", "MeCF3", "MeNO2", "MeTMS",
-        ] {
+        for label in ["MeOPh", "PhOMe", "MeOMe", "EtOEt", "PhPh", "PhOPhOPh", "MeCF3", "MeNO2", "MeTMS"] {
             let f = resolve_label(&cfg(), label).unwrap_or_else(|| panic!("{label} expands"));
             for i in 0..f.atoms.len() {
                 for j in (i + 1)..f.atoms.len() {
                     let (p, q) = (f.atoms[i].pos, f.atoms[j].pos);
                     let d = (p[0] - q[0]).hypot(p[1] - q[1]);
-                    assert!(
-                        d > min_gap,
-                        "{label}: atoms {i} and {j} are {d:.3} apart (snap radius {min_gap})",
-                    );
+                    assert!(d > min_gap, "{label}: atoms {i} and {j} are {d:.3} apart (snap radius {min_gap})",);
                 }
             }
         }
@@ -673,11 +625,7 @@ mod tests {
         let nitro = frag("NO2");
         let charges: i32 = f.atoms.iter().map(|a| a.charge as i32).sum();
         assert_eq!(charges, nitro.atoms.iter().map(|a| a.charge as i32).sum::<i32>());
-        assert_eq!(
-            f.bonds.iter().filter(|b| b.order == BondOrder::Double).count(),
-            1,
-            "the N=O survives",
-        );
+        assert_eq!(f.bonds.iter().filter(|b| b.order == BondOrder::Double).count(), 1, "the N=O survives",);
     }
 
     // ── Element symbols as tokens ────────────────────────────────────────────
@@ -758,10 +706,7 @@ mod tests {
     fn a_hydrogen_token_never_stands_inside_a_chain() {
         for label in ["DDP", "MeHMe", "MeDOMe", "PhDPh"] {
             assert!(split(label).is_none(), "{label:?} must not tokenize");
-            assert!(
-                resolve_label(&cfg(), label).is_none(),
-                "{label:?} must not expand"
-            );
+            assert!(resolve_label(&cfg(), label).is_none(), "{label:?} must not expand");
         }
         // At either end it is the hydrogen it always was.
         assert_eq!(names("NaH"), ["Na", "H"]);
@@ -896,11 +841,7 @@ mod tests {
         let root = &want.atoms[0];
         let at = got.atom_by_id(attach).unwrap();
         assert_eq!(at.element, root.element, "{label}: attachment atom");
-        assert_eq!(
-            got.bond_order_sum(attach),
-            want.bond_order_sum(root.id),
-            "{label}: bonds of the attachment atom",
-        );
+        assert_eq!(got.bond_order_sum(attach), want.bond_order_sum(root.id), "{label}: bonds of the attachment atom",);
         // Nothing may be lost to `insert_fragment`'s snap radius.
         for (i, a) in frag.atoms.iter().enumerate() {
             for b in &frag.atoms[i + 1..] {
@@ -1121,8 +1062,7 @@ mod tests {
             ("tBuO", "OtBu"),
             ("(CH3)2N", "N(CH3)2"),
         ] {
-            let a = resolve_label_on(&cfg(), reversed, Some(1))
-                .unwrap_or_else(|| panic!("{reversed} has a reading"));
+            let a = resolve_label_on(&cfg(), reversed, Some(1)).unwrap_or_else(|| panic!("{reversed} has a reading"));
             let b = resolve_label_on(&cfg(), forward, Some(1)).unwrap();
             assert!(is_isomorphic(&a.to_molecule(), &b.to_molecule()), "{reversed} is {forward}");
             assert_eq!(a.atoms[a.attach_idx].element, b.atoms[b.attach_idx].element, "{reversed}");
@@ -1205,7 +1145,17 @@ mod tests {
     /// name is the only one it could be.
     #[test]
     fn case_is_relaxed_only_where_nothing_else_reads() {
-        for (typed, name) in [("ph", "Ph"), ("me", "Me"), ("boc", "Boc"), ("tbs", "TBS"), ("bn", "Bn"), ("bpin", "BPin"), ("tbu", "tBu"), ("OME", "OMe"), ("Benzene", "benzene")] {
+        for (typed, name) in [
+            ("ph", "Ph"),
+            ("me", "Me"),
+            ("boc", "Boc"),
+            ("tbs", "TBS"),
+            ("bn", "Bn"),
+            ("bpin", "BPin"),
+            ("tbu", "tBu"),
+            ("OME", "OMe"),
+            ("Benzene", "benzene"),
+        ] {
             let a = resolve_label(&cfg(), typed).unwrap_or_else(|| panic!("{typed} has a reading"));
             let b = cfg().resolve_fragment(name).unwrap();
             assert!(is_isomorphic(&a.to_molecule(), &b.to_molecule()), "{typed} is {name}");

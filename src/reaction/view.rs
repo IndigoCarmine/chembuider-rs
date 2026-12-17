@@ -101,13 +101,7 @@ impl ReactionView {
 
     /// Measure the figure without drawing anything.
     pub fn measure(&mut self, painter: &Painter, reaction: &Reaction) -> FigureLayout {
-        let scheme = measure_scheme(
-            &reaction.scheme,
-            painter,
-            &self.style,
-            &self.structure_style,
-            &mut self.scratch,
-        );
+        let scheme = measure_scheme(&reaction.scheme, painter, &self.style, &self.structure_style, &mut self.scratch);
         // A multi-step scheme is a drawing only: its table would describe one step of several.
         let table = if reaction.is_multi_step() {
             AnalysisTable::default()
@@ -117,48 +111,21 @@ impl ReactionView {
         let table_layout = measure_table(&table, painter, &self.style);
 
         let m = self.style.margin;
-        let gap = if reaction.scheme.is_empty() || table.is_empty() {
-            0.0
-        } else {
-            self.style.scheme_table_gap
-        };
+        let gap = if reaction.scheme.is_empty() || table.is_empty() { 0.0 } else { self.style.scheme_table_gap };
         // The two halves are centred on each other: a narrow scheme sits over the middle of
         // a wide table, as in the reference figure.
         let content = scheme.size.x.max(table_layout.size.x);
         let scheme_offset = Vec2::new(m + (content - scheme.size.x) * 0.5, m);
-        let table_offset = Vec2::new(
-            m + (content - table_layout.size.x) * 0.5,
-            m + scheme.size.y + gap,
-        );
-        let size = Vec2::new(
-            content + 2.0 * m,
-            scheme.size.y + gap + table_layout.size.y + 2.0 * m,
-        );
+        let table_offset = Vec2::new(m + (content - table_layout.size.x) * 0.5, m + scheme.size.y + gap);
+        let size = Vec2::new(content + 2.0 * m, scheme.size.y + gap + table_layout.size.y + 2.0 * m);
 
-        FigureLayout {
-            scheme,
-            table,
-            table_layout,
-            table_offset,
-            scheme_offset,
-            size,
-        }
+        FigureLayout { scheme, table, table_layout, table_offset, scheme_offset, size }
     }
 
     /// Paint a figure that has already been measured.
-    pub fn paint_layout(
-        &mut self,
-        layout: &FigureLayout,
-        painter: &Painter,
-        top_left: Pos2,
-        reaction: &Reaction,
-    ) {
+    pub fn paint_layout(&mut self, layout: &FigureLayout, painter: &Painter, top_left: Pos2, reaction: &Reaction) {
         if self.style.white_background {
-            painter.rect_filled(
-                Rect::from_min_size(top_left, layout.size),
-                0.0,
-                Color32::WHITE,
-            );
+            painter.rect_filled(Rect::from_min_size(top_left, layout.size), 0.0, Color32::WHITE);
         }
         paint_scheme(
             &reaction.scheme,
@@ -169,12 +136,7 @@ impl ReactionView {
             &self.structure_style,
             &mut self.scratch,
         );
-        paint_table(
-            &layout.table_layout,
-            painter,
-            top_left + layout.table_offset,
-            &self.style,
-        );
+        paint_table(&layout.table_layout, painter, top_left + layout.table_offset, &self.style);
     }
 
     /// The figure's scheme as a ChemDraw document, laid out in ChemDraw's units with this
@@ -237,11 +199,7 @@ mod tests {
             assert!(layout.table_layout.size.y > 0.0);
 
             // The table starts below the scheme, separated by the configured gap.
-            assert!(
-                (layout.table_offset.y - (m + layout.scheme.size.y + view.style.scheme_table_gap))
-                    .abs()
-                    < 0.01
-            );
+            assert!((layout.table_offset.y - (m + layout.scheme.size.y + view.style.scheme_table_gap)).abs() < 0.01);
             // Both halves fit inside the figure, margins included.
             assert!(layout.size.x >= layout.table_layout.size.x + 2.0 * m - 0.01);
             assert!(layout.size.x >= layout.scheme.size.x + 2.0 * m - 0.01);
@@ -254,10 +212,7 @@ mod tests {
                 (scheme_mid - table_mid).abs() < 0.01,
                 "scheme centre {scheme_mid} should sit over the table centre {table_mid}"
             );
-            assert!(
-                (layout.size.y - (layout.table_offset.y + layout.table_layout.size.y + m)).abs()
-                    < 0.01
-            );
+            assert!((layout.size.y - (layout.table_offset.y + layout.table_layout.size.y + m)).abs() < 0.01);
         });
     }
 
@@ -305,10 +260,7 @@ mod tests {
 
         // Scheme: the "HO" of phenol, the arrow labels; table: the yield.
         for expected in ["OH", "MeI", "K", "60.92"] {
-            assert!(
-                texts.iter().any(|t| t == expected),
-                "expected a '{expected}' galley among {texts:?}"
-            );
+            assert!(texts.iter().any(|t| t == expected), "expected a '{expected}' galley among {texts:?}");
         }
         // Two benzene rings (6 bonds each, doubles drawn as 2 lines) plus the arrow shaft
         // and the column rules — a comfortable lower bound.
@@ -325,8 +277,8 @@ mod tests {
     // does, and its arrow is the canvas's notched one.
 
     use crate::molecule::BondOrder;
-    use crate::reaction::{Analysis, Arrow, ReactionScheme};
     use crate::reaction::scheme::{PlacedArrowLabel, PlacedKind};
+    use crate::reaction::{Analysis, Arrow, ReactionScheme};
     use crate::testkit::shape_fingerprint;
 
     /// Fill colour given to the benzene's ring fill in [`decorated_reaction`]; the figure paints
@@ -356,11 +308,7 @@ mod tests {
         let mut lines = vec![
             format!("figure size={}", fp_vec(layout.size)),
             format!("scheme offset={}", fp_vec(layout.scheme_offset)),
-            format!(
-                "scheme size={} center_line={}",
-                fp_vec(layout.scheme.size),
-                fp_num(layout.scheme.center_line)
-            ),
+            format!("scheme size={} center_line={}", fp_vec(layout.scheme.size), fp_num(layout.scheme.center_line)),
         ];
         for item in &layout.scheme.items {
             let kind = match &item.kind {
@@ -370,12 +318,9 @@ mod tests {
                 }
                 PlacedKind::Text(t) => format!("text size={}", fp_vec(t.size)),
                 PlacedKind::LineBreak => "line break".to_string(),
-                PlacedKind::Arrow { length, above, below } => format!(
-                    "arrow length={} above=[{}] below=[{}]",
-                    fp_num(*length),
-                    label(above),
-                    label(below)
-                ),
+                PlacedKind::Arrow { length, above, below } => {
+                    format!("arrow length={} above=[{}] below=[{}]", fp_num(*length), label(above), label(below))
+                }
             };
             lines.push(format!("  item {} {kind}", fp_rect(item.rect)));
         }
@@ -432,20 +377,13 @@ mod tests {
         let c = co.add_atom("C".to_string(), [0.0, 0.0], 0);
         let o = co.add_atom("O".to_string(), [1.0, 0.0], 0);
         co.add_bond(c, o, BondOrder::Triple);
-        assert!(
-            crate::widget::draw::is_valence_invalid(&co, o),
-            "C≡O must flag the oxygen as over-valence"
-        );
+        assert!(crate::widget::draw::is_valence_invalid(&co, o), "C≡O must flag the oxygen as over-valence");
 
         let scheme = ReactionScheme::new()
             .structure(filled)
             .plus()
             .structure(co)
-            .arrow(
-                Arrow::new()
-                    .above_structure(demo::biphenyl())
-                    .below_structure(demo::methyl_iodide()),
-            )
+            .arrow(Arrow::new().above_structure(demo::biphenyl()).below_structure(demo::methyl_iodide()))
             .structure(demo::phenol())
             .text("rt");
         Reaction::new(scheme, Analysis::new())
@@ -535,19 +473,11 @@ mod tests {
         for (id, kind) in stereo {
             m.bonds.iter_mut().find(|b| b.id == id).expect("bond exists").stereo = kind;
         }
-        for kind in [
-            BondStereo::WedgeUp,
-            BondStereo::WedgeDown,
-            BondStereo::Bold,
-            BondStereo::Dashed,
-            BondStereo::Wavy,
-        ] {
+        for kind in [BondStereo::WedgeUp, BondStereo::WedgeDown, BondStereo::Bold, BondStereo::Dashed, BondStereo::Wavy]
+        {
             assert!(m.bonds.iter().any(|b| b.stereo == kind), "missing a {kind:?} bond");
         }
-        assert!(
-            crate::widget::draw::is_valence_invalid(&m, o7),
-            "the C≡O oxygen must be over-valence"
-        );
+        assert!(crate::widget::draw::is_valence_invalid(&m, o7), "the C≡O oxygen must be over-valence");
         m
     }
 
@@ -555,11 +485,7 @@ mod tests {
     /// with a non-default structure style and a non-default bond length and arrow text gap.
     fn styled_fingerprints() -> (String, String) {
         let structure_style = non_default_structure_style();
-        let style = ReactionStyle {
-            bond_length: 30.0,
-            arrow_text_gap: 9.0,
-            ..ReactionStyle::default()
-        };
+        let style = ReactionStyle { bond_length: 30.0, arrow_text_gap: 9.0, ..ReactionStyle::default() };
         assert_ne!(style.bond_length, ReactionStyle::default().bond_length);
         assert_ne!(style.arrow_text_gap, ReactionStyle::default().arrow_text_gap);
 
@@ -623,17 +549,11 @@ mod tests {
         // The fingerprint gives egui's (premultiplied) colour.
         let [r, g, b, a] = crate::render::egui::color32(RING_FILL).to_array();
         let fill = format!("fill=#{r:02x}{g:02x}{b:02x}{a:02x}");
-        let fills = shapes
-            .lines()
-            .filter(|l| l.starts_with("path ") && l.contains(&fill))
-            .count();
+        let fills = shapes.lines().filter(|l| l.starts_with("path ") && l.contains(&fill)).count();
         assert_eq!(fills, 1, "the ring fill is painted once:\n{shapes}");
         // The other filled paths are the two halves of the arrow's notched head.
         let filled_paths = shapes.lines().filter(|l| l.starts_with("path ")).count();
-        assert_eq!(
-            filled_paths, 3,
-            "the ring fill and the arrow head are the paths:\n{shapes}"
-        );
+        assert_eq!(filled_paths, 3, "the ring fill and the arrow head are the paths:\n{shapes}");
         assert!(
             shapes.lines().any(|l| l.starts_with("line ") && l.ends_with("/#dc1e1eff")),
             "the over-valence ring must be painted:\n{shapes}"

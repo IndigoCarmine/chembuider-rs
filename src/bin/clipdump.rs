@@ -27,7 +27,7 @@ fn main() {
 
 #[cfg(windows)]
 mod imp {
-    use clipboard_win::{raw, Clipboard, EnumFormats};
+    use clipboard_win::{Clipboard, EnumFormats, raw};
     use std::io::Read;
     use std::path::{Path, PathBuf};
 
@@ -88,20 +88,15 @@ mod imp {
                 println!("      (failed to open as compound file)");
                 return;
             };
-            let entries: Vec<(PathBuf, bool, u64)> = comp
-                .walk()
-                .map(|e| (e.path().to_path_buf(), e.is_stream(), e.len()))
-                .collect();
+            let entries: Vec<(PathBuf, bool, u64)> =
+                comp.walk().map(|e| (e.path().to_path_buf(), e.is_stream(), e.len())).collect();
             for (path, is_stream, len) in entries {
                 let kind = if is_stream { "stream " } else { "storage" };
                 println!("      {kind} {}  ({len} bytes)", path.display());
                 if is_stream {
                     if let Ok(mut s) = comp.open_stream(&path) {
                         let mut buf = Vec::new();
-                        if s.read_to_end(&mut buf).is_ok()
-                            && buf.len() >= 8
-                            && &buf[0..8] == CDX_MAGIC
-                        {
+                        if s.read_to_end(&mut buf).is_ok() && buf.len() >= 8 && &buf[0..8] == CDX_MAGIC {
                             println!("         ** holds CDX → saved contents.cdx **");
                             let _ = std::fs::write(dir.join("contents.cdx"), &buf);
                         }
@@ -162,16 +157,10 @@ mod imp {
     }
 
     fn hex_preview(data: &[u8], n: usize) -> String {
-        data.iter()
-            .take(n)
-            .map(|b| format!("{b:02X}"))
-            .collect::<Vec<_>>()
-            .join(" ")
+        data.iter().take(n).map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(" ")
     }
 
     fn sanitize(name: &str) -> String {
-        name.chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '_' })
-            .collect()
+        name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect()
     }
 }

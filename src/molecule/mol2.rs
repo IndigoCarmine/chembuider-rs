@@ -32,23 +32,13 @@ pub fn to_mol2_string(mol: &Molecule) -> String {
     s.push('\n');
 
     s.push_str("@<TRIPOS>BOND\n");
-    let atom_index: std::collections::HashMap<u32, usize> = mol
-        .atoms
-        .iter()
-        .enumerate()
-        .map(|(i, a)| (a.id, i + 1))
-        .collect();
+    let atom_index: std::collections::HashMap<u32, usize> =
+        mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i + 1)).collect();
 
     for (i, bond) in mol.bonds.iter().enumerate() {
         let b_idx = atom_index.get(&bond.begin).copied().unwrap_or(0);
         let e_idx = atom_index.get(&bond.end).copied().unwrap_or(0);
-        s.push_str(&format!(
-            "{:>6} {:>5} {:>5} {}\n",
-            i + 1,
-            b_idx,
-            e_idx,
-            bond.order.mol2_type(),
-        ));
+        s.push_str(&format!("{:>6} {:>5} {:>5} {}\n", i + 1, b_idx, e_idx, bond.order.mol2_type(),));
     }
 
     s
@@ -120,9 +110,9 @@ fn tripos_atom_type(mol: &Molecule, atom: &Atom) -> &'static str {
             } else if atom.charge == 1 {
                 "N.4"
             } else if atom.charge == 0
-                && bonds.iter().any(|b| {
-                    neighbour(b).is_some_and(|c| c.element == "C" && has_double_bond_to_oxygen(mol, c))
-                })
+                && bonds
+                    .iter()
+                    .any(|b| neighbour(b).is_some_and(|c| c.element == "C" && has_double_bond_to_oxygen(mol, c)))
             {
                 "N.am"
             } else {
@@ -167,9 +157,9 @@ fn partner<'a>(mol: &'a Molecule, bond: &Bond, atom_id: u32) -> Option<&'a Atom>
 
 /// Whether `atom` carries a double bond to an oxygen (the carbonyl of an amide).
 fn has_double_bond_to_oxygen(mol: &Molecule, atom: &Atom) -> bool {
-    mol.bonds_for_atom(atom.id).iter().any(|b| {
-        b.order == BondOrder::Double && partner(mol, b, atom.id).is_some_and(|o| o.element == "O")
-    })
+    mol.bonds_for_atom(atom.id)
+        .iter()
+        .any(|b| b.order == BondOrder::Double && partner(mol, b, atom.id).is_some_and(|o| o.element == "O"))
 }
 
 /// Whether `atom` is the carbon of a carboxylate: its terminal oxygens are exactly one neutral
@@ -245,23 +235,14 @@ mod tests {
     #[test]
     fn nitrile_carbon_and_nitrogen_are_sp() {
         // Acetonitrile: CH3-C#N
-        assert_eq!(
-            types_of(&[("C", 0), ("C", 0), ("N", 0)], &[(0, 1, S), (1, 2, T)]),
-            ["C.3", "C.1", "N.1"]
-        );
+        assert_eq!(types_of(&[("C", 0), ("C", 0), ("N", 0)], &[(0, 1, S), (1, 2, T)]), ["C.3", "C.1", "N.1"]);
     }
 
     #[test]
     fn cumulated_double_bonds_make_the_centre_sp() {
         // Allene CH2=C=CH2 and carbon dioxide O=C=O.
-        assert_eq!(
-            types_of(&[("C", 0), ("C", 0), ("C", 0)], &[(0, 1, D), (1, 2, D)]),
-            ["C.2", "C.1", "C.2"]
-        );
-        assert_eq!(
-            types_of(&[("O", 0), ("C", 0), ("O", 0)], &[(0, 1, D), (1, 2, D)]),
-            ["O.2", "C.1", "O.2"]
-        );
+        assert_eq!(types_of(&[("C", 0), ("C", 0), ("C", 0)], &[(0, 1, D), (1, 2, D)]), ["C.2", "C.1", "C.2"]);
+        assert_eq!(types_of(&[("O", 0), ("C", 0), ("O", 0)], &[(0, 1, D), (1, 2, D)]), ["O.2", "C.1", "O.2"]);
     }
 
     #[test]
@@ -321,10 +302,7 @@ mod tests {
     #[test]
     fn sulfur_types_follow_its_double_bonds() {
         // Dimethyl sulfide, thioformaldehyde, DMSO, dimethyl sulfone.
-        assert_eq!(
-            types_of(&[("C", 0), ("S", 0), ("C", 0)], &[(0, 1, S), (1, 2, S)]),
-            ["C.3", "S.3", "C.3"]
-        );
+        assert_eq!(types_of(&[("C", 0), ("S", 0), ("C", 0)], &[(0, 1, S), (1, 2, S)]), ["C.3", "S.3", "C.3"]);
         assert_eq!(types_of(&[("C", 0), ("S", 0)], &[(0, 1, D)]), ["C.2", "S.2"]);
         assert_eq!(
             types_of(&[("C", 0), ("S", 0), ("C", 0), ("O", 0)], &[(0, 1, S), (1, 2, S), (1, 3, D)]),

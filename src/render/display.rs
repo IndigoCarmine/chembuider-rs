@@ -83,19 +83,10 @@ pub enum Prim<'a> {
     /// A filled polygon, without an outline.
     Polygon { points: &'a [Pos2], rgba: [u8; 4] },
     /// A stroked straight line.
-    Line {
-        a: Pos2,
-        b: Pos2,
-        width: f32,
-        cap: Cap,
-        rgba: [u8; 4],
-    },
+    Line { a: Pos2, b: Pos2, width: f32, cap: Cap, rgba: [u8; 4] },
     /// Laid-out text with its top-left corner at `origin`. Its colours are its spans' own (in the
     /// galley); how its glyphs are drawn (font atlas, SVG text, outlines) is up to the backend.
-    Glyphs {
-        galley: &'a RichGalley,
-        origin: Pos2,
-    },
+    Glyphs { galley: &'a RichGalley, origin: Pos2 },
 }
 
 /// One thing to draw.
@@ -149,10 +140,7 @@ impl<'a> DisplayList<'a> {
                 items.push(Item {
                     z: Layer::RingFill,
                     tag: Tag::None,
-                    prim: Prim::Polygon {
-                        points: &poly.points,
-                        rgba: poly.rgba,
-                    },
+                    prim: Prim::Polygon { points: &poly.points, rgba: poly.rgba },
                 });
                 items.len() - 1
             })
@@ -166,14 +154,7 @@ impl<'a> DisplayList<'a> {
                 let start = items.len();
                 let tag = Tag::Bond(bond.bond_id);
                 let rgba = bond.color.unwrap_or(BLACK);
-                push_strokes_and_fills(
-                    &mut items,
-                    Layer::Bond,
-                    tag,
-                    rgba,
-                    &bond.strokes,
-                    &bond.fills,
-                );
+                push_strokes_and_fills(&mut items, Layer::Bond, tag, rgba, &bond.strokes, &bond.fills);
                 start..items.len()
             })
             .collect();
@@ -189,32 +170,19 @@ impl<'a> DisplayList<'a> {
             items.push(Item {
                 z: Layer::Label,
                 tag: Tag::Atom(atom),
-                prim: Prim::Glyphs {
-                    galley: &label.galley,
-                    origin: label.rect.min,
-                },
+                prim: Prim::Glyphs { galley: &label.galley, origin: label.rect.min },
             });
             cuts.push(label.mask.expand(scene.label_bg_pad));
         }
 
         for obj in &scene.objects {
             let tag = Tag::Object(obj.object_id);
-            push_strokes_and_fills(
-                &mut items,
-                Layer::Object,
-                tag,
-                BLACK,
-                &obj.strokes,
-                &obj.fills,
-            );
+            push_strokes_and_fills(&mut items, Layer::Object, tag, BLACK, &obj.strokes, &obj.fills);
             for line in &obj.texts {
                 items.push(Item {
                     z: Layer::Object,
                     tag,
-                    prim: Prim::Glyphs {
-                        galley: &line.galley,
-                        origin: line.rect.min,
-                    },
+                    prim: Prim::Glyphs { galley: &line.galley, origin: line.rect.min },
                 });
             }
         }
@@ -231,11 +199,7 @@ impl<'a> DisplayList<'a> {
                         offset: s.offset,
                         blur: s.blur,
                         rgba: s.rgba,
-                        items: fills
-                            .copied()
-                            .chain(bonds.flat_map(Clone::clone))
-                            .chain(labels.copied())
-                            .collect(),
+                        items: fills.copied().chain(bonds.flat_map(Clone::clone)).chain(labels.copied()).collect(),
                     }
                 })
                 .collect()
@@ -243,11 +207,7 @@ impl<'a> DisplayList<'a> {
             Vec::new()
         };
 
-        DisplayList {
-            items,
-            cuts,
-            shadows,
-        }
+        DisplayList { items, cuts, shadows }
     }
 
     /// The items that cast `shadow`, in its order.
@@ -266,24 +226,10 @@ fn push_strokes_and_fills<'a>(
     fills: &'a [Vec<Pos2>],
 ) {
     for st in strokes {
-        items.push(Item {
-            z,
-            tag,
-            prim: Prim::Line {
-                a: st.a,
-                b: st.b,
-                width: st.width,
-                cap: Cap::Butt,
-                rgba,
-            },
-        });
+        items.push(Item { z, tag, prim: Prim::Line { a: st.a, b: st.b, width: st.width, cap: Cap::Butt, rgba } });
     }
     for fill in fills {
-        items.push(Item {
-            z,
-            tag,
-            prim: Prim::Polygon { points: fill, rgba },
-        });
+        items.push(Item { z, tag, prim: Prim::Polygon { points: fill, rgba } });
     }
 }
 
@@ -318,11 +264,7 @@ mod tests {
     }
 
     fn shadow(rgba: [u8; 4]) -> MolShadow {
-        MolShadow {
-            color: rgba,
-            offset: [0.2, 0.1],
-            blur: 0.1,
-        }
+        MolShadow { color: rgba, offset: [0.2, 0.1], blur: 0.1 }
     }
 
     #[test]
@@ -334,19 +276,11 @@ mod tests {
         let count = |z: Layer| list.items.iter().filter(|i| i.z == z).count();
         assert_eq!(count(Layer::RingFill), scene.ring_fills.len());
         assert_eq!(count(Layer::RingFill), 1);
-        let bond_prims: usize = scene
-            .bonds
-            .iter()
-            .map(|b| b.strokes.len() + b.fills.len())
-            .sum();
+        let bond_prims: usize = scene.bonds.iter().map(|b| b.strokes.len() + b.fills.len()).sum();
         assert_eq!(count(Layer::Bond), bond_prims);
         assert_eq!(count(Layer::Label), scene.labels.len());
         assert_eq!(count(Layer::Label), 3, "the O, N and Cl");
-        let object_prims: usize = scene
-            .objects
-            .iter()
-            .map(|o| o.strokes.len() + o.fills.len() + o.texts.len())
-            .sum();
+        let object_prims: usize = scene.objects.iter().map(|o| o.strokes.len() + o.fills.len() + o.texts.len()).sum();
         assert_eq!(count(Layer::Object), object_prims);
         // Each object's lines, then its shapes, then its text.
         let arrow = scene.objects[0].object_id;
@@ -360,10 +294,7 @@ mod tests {
                 Prim::Glyphs { .. } => 2,
             })
             .collect();
-        assert!(
-            kinds.contains(&0) && kinds.contains(&1) && kinds.is_sorted(),
-            "{kinds:?}"
-        );
+        assert!(kinds.contains(&0) && kinds.contains(&1) && kinds.is_sorted(), "{kinds:?}");
         assert!(Layer::RingFill.is_cut() && Layer::Bond.is_cut());
         assert!(!Layer::Label.is_cut() && !Layer::Object.is_cut());
     }
@@ -383,22 +314,12 @@ mod tests {
         );
         assert_eq!(list.cuts.len(), labels.len());
         for (item, cut) in labels.iter().zip(&list.cuts) {
-            let Tag::Atom(atom) = item.tag else {
-                unreachable!()
-            };
+            let Tag::Atom(atom) = item.tag else { unreachable!() };
             let label = &scene.labels[&atom];
             assert_eq!(*cut, label.mask.expand(scene.label_bg_pad));
-            assert!(
-                label.rect.contains_rect(label.mask)
-                    && *cut != label.rect.expand(scene.label_bg_pad)
-            );
-            let Prim::Glyphs { galley, origin } = item.prim else {
-                panic!("a label is text")
-            };
-            assert!(
-                std::ptr::eq(galley, &label.galley),
-                "the scene's own layout"
-            );
+            assert!(label.rect.contains_rect(label.mask) && *cut != label.rect.expand(scene.label_bg_pad));
+            let Prim::Glyphs { galley, origin } = item.prim else { panic!("a label is text") };
+            assert!(std::ptr::eq(galley, &label.galley), "the scene's own layout");
             assert_eq!(origin, label.rect.min);
         }
         // No labels, nothing cut.
@@ -407,11 +328,7 @@ mod tests {
         let b = bare.add_atom("C".to_string(), [1.5, 0.0], 0);
         bare.add_bond(a, b, BondOrder::Single);
         let (scene, _) = layout_scene(&bare, &StyleConfig::default()).unwrap();
-        assert!(
-            DisplayList::from_scene(&scene, &RenderOpts::default())
-                .cuts
-                .is_empty()
-        );
+        assert!(DisplayList::from_scene(&scene, &RenderOpts::default()).cuts.is_empty());
     }
 
     #[test]
@@ -425,11 +342,7 @@ mod tests {
                 (Layer::RingFill, Tag::None, Prim::Polygon { rgba, .. }) => {
                     assert_eq!(*rgba, [0, 200, 0, 128])
                 }
-                (
-                    Layer::Bond,
-                    Tag::Bond(id),
-                    Prim::Line { rgba, .. } | Prim::Polygon { rgba, .. },
-                ) => {
+                (Layer::Bond, Tag::Bond(id), Prim::Line { rgba, .. } | Prim::Polygon { rgba, .. }) => {
                     assert!(mol.bond_by_id(id).is_some());
                     let want = if id == red { [255, 0, 0, 255] } else { BLACK };
                     assert_eq!(*rgba, want, "bond {id}");
@@ -456,10 +369,7 @@ mod tests {
             })
             .collect();
         bonds.dedup();
-        assert_eq!(
-            bonds,
-            scene.bonds.iter().map(|b| b.bond_id).collect::<Vec<_>>()
-        );
+        assert_eq!(bonds, scene.bonds.iter().map(|b| b.bond_id).collect::<Vec<_>>());
     }
 
     #[test]
@@ -472,38 +382,16 @@ mod tests {
         let list = DisplayList::from_scene(&scene, &RenderOpts::default());
         assert_eq!(list.shadows.len(), 1);
         let s = &list.shadows[0];
-        assert_eq!(
-            (s.offset, s.blur, s.rgba),
-            (
-                scene.shadows[0].offset,
-                scene.shadows[0].blur,
-                [40, 50, 60, 128]
-            )
-        );
+        assert_eq!((s.offset, s.blur, s.rgba), (scene.shadows[0].offset, scene.shadows[0].blur, [40, 50, 60, 128]));
         // The ring fill, every item of every bond, and the O and N labels: not the Cl.
         let casting: Vec<&Item> = list.casting(s).collect();
         assert_eq!(casting.iter().filter(|i| i.z == Layer::RingFill).count(), 1);
         let bond_items = list.items.iter().filter(|i| i.z == Layer::Bond).count();
-        assert_eq!(
-            casting.iter().filter(|i| i.z == Layer::Bond).count(),
-            bond_items
-        );
-        let labels: Vec<Tag> = casting
-            .iter()
-            .filter(|i| i.z == Layer::Label)
-            .map(|i| i.tag)
-            .collect();
+        assert_eq!(casting.iter().filter(|i| i.z == Layer::Bond).count(), bond_items);
+        let labels: Vec<Tag> = casting.iter().filter(|i| i.z == Layer::Label).map(|i| i.tag).collect();
         assert_eq!(labels, [Tag::Atom(triangle[3]), Tag::Atom(triangle[4])]);
-        assert!(
-            casting
-                .iter()
-                .all(|i| i.z != Layer::Object && i.tag != Tag::Atom(cl))
-        );
-        assert!(
-            s.items.is_sorted(),
-            "ring fills, bonds, labels: {:?}",
-            s.items
-        );
+        assert!(casting.iter().all(|i| i.z != Layer::Object && i.tag != Tag::Atom(cl)));
+        assert!(s.items.is_sorted(), "ring fills, bonds, labels: {:?}", s.items);
 
         // Shadowing the Cl instead: its label alone.
         let (mut mol, _, cl) = sample();

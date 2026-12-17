@@ -22,16 +22,9 @@ use crate::molecule::{BondOrder, BondStereo, Molecule};
 /// hashed bond. A wedge's narrow end is at `from`.
 fn draw(atoms: &[(&str, f32, f32)], bonds: &[(usize, usize, char)]) -> Molecule {
     let mut mol = Molecule::default();
-    let ids: Vec<u32> = atoms
-        .iter()
-        .map(|&(el, x, y)| mol.add_atom(el.into(), [x * 1.5, -y * 1.5], 0))
-        .collect();
+    let ids: Vec<u32> = atoms.iter().map(|&(el, x, y)| mol.add_atom(el.into(), [x * 1.5, -y * 1.5], 0)).collect();
     for &(a, b, kind) in bonds {
-        let order = if kind == '=' {
-            BondOrder::Double
-        } else {
-            BondOrder::Single
-        };
+        let order = if kind == '=' { BondOrder::Double } else { BondOrder::Single };
         mol.add_bond(ids[a], ids[b], order);
         mol.bonds.last_mut().unwrap().stereo = match kind {
             '-' | '=' => BondStereo::None,
@@ -78,18 +71,12 @@ fn chain(n: usize, doubles: &[usize]) -> (Atoms, Bonds) {
             ("C", x, y)
         })
         .collect();
-    let bonds = (0..n - 1)
-        .map(|k| (k, k + 1, if doubles.contains(&k) { '=' } else { '-' }))
-        .collect();
+    let bonds = (0..n - 1).map(|k| (k, k + 1, if doubles.contains(&k) { '=' } else { '-' })).collect();
     (atoms, bonds)
 }
 
 /// `chain`, plus `extra` atoms bonded to chain atoms: (element, x, y, chain atom, bond kind).
-fn chain_with(
-    n: usize,
-    doubles: &[usize],
-    extra: &[(&'static str, f32, f32, usize, char)],
-) -> Molecule {
+fn chain_with(n: usize, doubles: &[usize], extra: &[(&'static str, f32, f32, usize, char)]) -> Molecule {
     let (mut atoms, mut bonds) = chain(n, doubles);
     for &(el, x, y, on, kind) in extra {
         bonds.push((on, atoms.len(), kind));
@@ -137,14 +124,7 @@ fn bromobutane() {
 #[test]
 fn drawn_hydrogen_on_a_wedge() {
     let (c2x, c2y) = zz(1);
-    let mol = chain_with(
-        4,
-        &[],
-        &[
-            ("O", c2x - 0.5, c2y + 0.866, 1, '-'),
-            ("H", c2x + 0.5, c2y + 0.866, 1, 'h'),
-        ],
-    );
+    let mol = chain_with(4, &[], &[("O", c2x - 0.5, c2y + 0.866, 1, '-'), ("H", c2x + 0.5, c2y + 0.866, 1, 'h')]);
     assert_eq!(name(&mol), "(2R)-butan-2-ol");
     assert_eq!(name(&mirrored(mol)), "(2S)-butan-2-ol");
 }
@@ -154,16 +134,8 @@ fn drawn_hydrogen_on_a_wedge() {
 fn reversed_wedges_invert_the_descriptor() {
     for (mol, r, s) in [
         (butan_2_x("O", 'w'), "(2R)-butan-2-ol", "(2S)-butan-2-ol"),
-        (
-            butan_2_x("Br", 'w'),
-            "(2R)-2-bromobutane",
-            "(2S)-2-bromobutane",
-        ),
-        (
-            alanine('h'),
-            "(2S)-2-aminopropanoic acid",
-            "(2R)-2-aminopropanoic acid",
-        ),
+        (butan_2_x("Br", 'w'), "(2R)-2-bromobutane", "(2S)-2-bromobutane"),
+        (alanine('h'), "(2S)-2-aminopropanoic acid", "(2R)-2-aminopropanoic acid"),
     ] {
         assert_eq!(name(&mol), r);
         assert_eq!(name(&mirrored(mol)), s);
@@ -176,26 +148,9 @@ fn reversed_wedges_invert_the_descriptor() {
 fn alanine(kind: char) -> Molecule {
     // C3 (methyl), C2, C1 (carboxy), with the oxygens on C1 and the nitrogen on C2.
     let (c1x, c1y) = zz(2);
-    let mut atoms = vec![
-        ("C", zz(0).0, zz(0).1),
-        ("C", zz(1).0, zz(1).1),
-        ("C", c1x, c1y),
-    ];
-    atoms.extend([
-        ("O", c1x, c1y - 1.0),
-        ("O", c1x + 0.866, c1y + 0.5),
-        ("N", zz(1).0, 1.5),
-    ]);
-    draw(
-        &atoms,
-        &[
-            (0, 1, '-'),
-            (1, 2, '-'),
-            (2, 3, '='),
-            (2, 4, '-'),
-            (1, 5, kind),
-        ],
-    )
+    let mut atoms = vec![("C", zz(0).0, zz(0).1), ("C", zz(1).0, zz(1).1), ("C", c1x, c1y)];
+    atoms.extend([("O", c1x, c1y - 1.0), ("O", c1x + 0.866, c1y + 0.5), ("N", zz(1).0, 1.5)]);
+    draw(&atoms, &[(0, 1, '-'), (1, 2, '-'), (2, 3, '='), (2, 4, '-'), (1, 5, kind)])
 }
 
 #[test]
@@ -220,15 +175,7 @@ fn ester() {
             ("C", c1x + 1.732, c1y),
             ("C", c1x + 2.598, c1y + 0.5),
         ],
-        &[
-            (0, 1, '-'),
-            (1, 2, '-'),
-            (2, 3, '='),
-            (2, 4, '-'),
-            (1, 5, 'h'),
-            (4, 6, '-'),
-            (6, 7, '-'),
-        ],
+        &[(0, 1, '-'), (1, 2, '-'), (2, 3, '='), (2, 4, '-'), (1, 5, 'h'), (4, 6, '-'), (6, 7, '-')],
     );
     assert_eq!(name(&mol), "ethyl (2S)-2-hydroxypropanoate");
 }
@@ -242,11 +189,7 @@ fn double_bond_geometry() {
     };
     // The cis isomers: C4 below C3, C5 continuing the zigzag from there.
     let cis = |n: usize| {
-        let mut atoms = vec![
-            ("C", zz(0).0, zz(0).1),
-            ("C", zz(1).0, zz(1).1),
-            ("C", zz(2).0, zz(2).1),
-        ];
+        let mut atoms = vec![("C", zz(0).0, zz(0).1), ("C", zz(1).0, zz(1).1), ("C", zz(2).0, zz(2).1)];
         atoms.push(("C", zz(2).0, zz(2).1 - 1.0));
         let mut bonds = vec![(0, 1, '-'), (1, 2, '='), (2, 3, '-')];
         if n == 5 {
@@ -272,12 +215,7 @@ fn drawn_annulenes() {
         let (a, b) = polygon(n, r, &doubles);
         let mol = draw(&a, &b);
         assert!(name(&mol).starts_with('('), "{n}: {}", name(&mol));
-        assert_eq!(
-            iupac_alternatives(&mol),
-            [(NameKind::Systematic, format!("[{n}]annulene"))],
-            "{n}: {}",
-            name(&mol)
-        );
+        assert_eq!(iupac_alternatives(&mol), [(NameKind::Systematic, format!("[{n}]annulene"))], "{n}: {}", name(&mol));
     }
 }
 
@@ -289,22 +227,14 @@ fn drawn_annulenes() {
 fn cis_trans_alternatives() {
     use super::{NameKind, iupac_alternatives};
     let alt = |mol: &Molecule| -> Vec<String> {
-        iupac_alternatives(mol)
-            .into_iter()
-            .filter(|(k, _)| *k == NameKind::Systematic)
-            .map(|(_, n)| n)
-            .collect()
+        iupac_alternatives(mol).into_iter().filter(|(k, _)| *k == NameKind::Systematic).map(|(_, n)| n).collect()
     };
     let trans = |n| {
         let (a, b) = chain(n, &[1]);
         draw(&a, &b)
     };
     let cis = |n: usize| {
-        let mut atoms = vec![
-            ("C", zz(0).0, zz(0).1),
-            ("C", zz(1).0, zz(1).1),
-            ("C", zz(2).0, zz(2).1),
-        ];
+        let mut atoms = vec![("C", zz(0).0, zz(0).1), ("C", zz(1).0, zz(1).1), ("C", zz(2).0, zz(2).1)];
         atoms.push(("C", zz(2).0, zz(2).1 - 1.0));
         let mut bonds = vec![(0, 1, '-'), (1, 2, '='), (2, 3, '-')];
         if n == 5 {
@@ -365,11 +295,7 @@ fn duplicate_atoms() {
 /// branches explored in order of their rank (P-92.1). Vinyl > isopropyl > methyl > H.
 #[test]
 fn duplicate_atoms_one_sphere_further() {
-    let mol = chain_with(
-        5,
-        &[0],
-        &[("C", zz(2).0, -1.0, 2, 'w'), ("C", zz(3).0, 1.5, 3, '-')],
-    );
+    let mol = chain_with(5, &[0], &[("C", zz(2).0, -1.0, 2, 'w'), ("C", zz(3).0, 1.5, 3, '-')]);
     assert_eq!(name(&mol), "(3R)-3,4-dimethylpent-1-ene");
 }
 
@@ -415,22 +341,10 @@ fn tartaric_acid() {
             ],
         )
     };
-    assert_eq!(
-        name(&tartaric('h', 'h')),
-        "(2R,3R)-2,3-dihydroxybutanedioic acid"
-    );
-    assert_eq!(
-        name(&tartaric('w', 'w')),
-        "(2S,3S)-2,3-dihydroxybutanedioic acid"
-    );
-    assert_eq!(
-        name(&tartaric('w', 'h')),
-        "(2R,3S)-2,3-dihydroxybutanedioic acid"
-    );
-    assert_eq!(
-        name(&tartaric('h', 'w')),
-        "(2R,3S)-2,3-dihydroxybutanedioic acid"
-    );
+    assert_eq!(name(&tartaric('h', 'h')), "(2R,3R)-2,3-dihydroxybutanedioic acid");
+    assert_eq!(name(&tartaric('w', 'w')), "(2S,3S)-2,3-dihydroxybutanedioic acid");
+    assert_eq!(name(&tartaric('w', 'h')), "(2R,3S)-2,3-dihydroxybutanedioic acid");
+    assert_eq!(name(&tartaric('h', 'w')), "(2R,3S)-2,3-dihydroxybutanedioic acid");
 }
 
 /// Penicillin G, drawn the usual way: the β-lactam on the left, the thiazolidine on the right,
@@ -503,15 +417,9 @@ fn penicillin_g_full_name() {
     let constitution = "3,3-dimethyl-7-oxo-6-(2-phenylacetamido)-4-thia-1-azabicyclo[3.2.0]heptane-2-carboxylic acid";
     let natural = penicillin_g('h', 'h', 'w');
     assert_eq!(name(&natural), format!("(2S,5R,6R)-{constitution}"));
-    assert_eq!(
-        name(&mirrored(natural)),
-        format!("(2R,5S,6S)-{constitution}")
-    );
+    assert_eq!(name(&mirrored(natural)), format!("(2R,5S,6S)-{constitution}"));
     // Only C6 inverted (the 6-epimer): the hydrogens trans.
-    assert_eq!(
-        name(&penicillin_g('h', 'h', 'h')),
-        format!("(2S,5R,6S)-{constitution}")
-    );
+    assert_eq!(name(&penicillin_g('h', 'h', 'h')), format!("(2S,5R,6S)-{constitution}"));
 }
 
 /// A drawing that does not fix a configuration gets no descriptor, and a note says why.
@@ -528,13 +436,7 @@ fn undetermined_configurations_get_no_descriptor() {
         // The wedge's narrow end is at the oxygen, so it describes the oxygen, not C2.
         (
             draw(
-                &[
-                    ("C", 0.0, 0.0),
-                    ("C", 0.866, 0.5),
-                    ("C", 1.732, 0.0),
-                    ("C", 2.598, 0.5),
-                    ("O", 0.866, 1.5),
-                ],
+                &[("C", 0.0, 0.0), ("C", 0.866, 0.5), ("C", 1.732, 0.0), ("C", 2.598, 0.5), ("O", 0.866, 1.5)],
                 &[(0, 1, '-'), (1, 2, '-'), (2, 3, '-'), (4, 1, 'w')],
             ),
             "butan-2-ol",
@@ -543,12 +445,7 @@ fn undetermined_configurations_get_no_descriptor() {
         // But-2-ene drawn straight: no side for the methyl groups.
         (
             draw(
-                &[
-                    ("C", 0.0, 0.0),
-                    ("C", 1.0, 0.0),
-                    ("C", 2.0, 0.0),
-                    ("C", 3.0, 0.0),
-                ],
+                &[("C", 0.0, 0.0), ("C", 1.0, 0.0), ("C", 2.0, 0.0), ("C", 3.0, 0.0)],
                 &[(0, 1, '-'), (1, 2, '='), (2, 3, '-')],
             ),
             "but-2-ene",
@@ -557,12 +454,7 @@ fn undetermined_configurations_get_no_descriptor() {
         // A wavy bond on a double bond's carbon: either isomer.
         (
             draw(
-                &[
-                    ("C", 0.0, 0.0),
-                    ("C", 0.866, 0.5),
-                    ("C", 1.732, 0.0),
-                    ("C", 2.598, 0.5),
-                ],
+                &[("C", 0.0, 0.0), ("C", 0.866, 0.5), ("C", 1.732, 0.0), ("C", 2.598, 0.5)],
                 &[(0, 1, '~'), (1, 2, '='), (2, 3, '-')],
             ),
             "but-2-ene",
@@ -572,10 +464,7 @@ fn undetermined_configurations_get_no_descriptor() {
     for (mol, expected, why) in cases {
         let (n, notes) = noted(&mol);
         assert_eq!(n, expected);
-        assert!(
-            notes.iter().any(|t| t.contains(why)),
-            "{expected}: notes {notes:?} lack {why:?}"
-        );
+        assert!(notes.iter().any(|t| t.contains(why)), "{expected}: notes {notes:?} lack {why:?}");
     }
 }
 
@@ -597,24 +486,10 @@ fn double_bond_end_with_ligands_alike_but_for_configuration() {
             ("C", zz(2).0, -1.0),
             ("C", zz(3).0, -1.5),
         ],
-        &[
-            (0, 1, '-'),
-            (1, 2, '-'),
-            (2, 3, '-'),
-            (3, 4, '-'),
-            (1, 5, 'w'),
-            (3, 6, 'h'),
-            (2, 7, '='),
-            (7, 8, '-'),
-        ],
+        &[(0, 1, '-'), (1, 2, '-'), (2, 3, '-'), (3, 4, '-'), (1, 5, 'w'), (3, 6, 'h'), (2, 7, '='), (7, 8, '-')],
     );
     let (_, notes) = noted(&mol);
-    assert!(
-        notes
-            .iter()
-            .any(|t| t.contains("double bond") && t.contains("own configuration")),
-        "{notes:?}"
-    );
+    assert!(notes.iter().any(|t| t.contains("double bond") && t.contains("own configuration")), "{notes:?}");
 }
 
 /// Where there is no stereogenic unit there is nothing to describe, and nothing to note: two
@@ -634,12 +509,8 @@ fn no_stereogenic_unit() {
             ("C", t.cos(), t.sin())
         })
         .collect();
-    let cyclohexene = draw(
-        &hexagon,
-        &(0..6)
-            .map(|k| (k, (k + 1) % 6, if k == 0 { '=' } else { '-' }))
-            .collect::<Vec<_>>(),
-    );
+    let cyclohexene =
+        draw(&hexagon, &(0..6).map(|k| (k, (k + 1) % 6, if k == 0 { '=' } else { '-' })).collect::<Vec<_>>());
     for (mol, expected) in [
         (pentan_3_ol, "pentan-3-ol"),
         (methylbutene, "2-methylbut-2-ene"),
@@ -659,9 +530,7 @@ fn polygon(n: usize, r: f32, doubles: &[usize]) -> (Atoms, Bonds) {
             ("C", r * t.cos(), r * t.sin())
         })
         .collect();
-    let bonds = (0..n)
-        .map(|k| (k, (k + 1) % n, if doubles.contains(&k) { '=' } else { '-' }))
-        .collect();
+    let bonds = (0..n).map(|k| (k, (k + 1) % n, if doubles.contains(&k) { '=' } else { '-' })).collect();
     (atoms, bonds)
 }
 
@@ -736,12 +605,7 @@ fn ring_centre_and_double_bond() {
 fn one_carbon_parent() {
     let methane = |x: &'static str, y: &'static str, z: &'static str| {
         draw(
-            &[
-                ("C", 0.0, 0.0),
-                (x, 0.0, 1.0),
-                (y, -0.866, -0.5),
-                (z, 0.866, -0.5),
-            ],
+            &[("C", 0.0, 0.0), (x, 0.0, 1.0), (y, -0.866, -0.5), (z, 0.866, -0.5)],
             &[(0, 1, 'w'), (0, 2, '-'), (0, 3, '-')],
         )
     };
@@ -766,12 +630,7 @@ fn one_carbon_parent() {
 fn ethene_double_bond() {
     let ethene = |cl2: (f32, f32)| {
         draw(
-            &[
-                ("Cl", zz(0).0, zz(0).1),
-                ("C", zz(1).0, zz(1).1),
-                ("C", zz(2).0, zz(2).1),
-                ("Cl", cl2.0, cl2.1),
-            ],
+            &[("Cl", zz(0).0, zz(0).1), ("C", zz(1).0, zz(1).1), ("C", zz(2).0, zz(2).1), ("Cl", cl2.0, cl2.1)],
             &[(0, 1, '-'), (1, 2, '='), (2, 3, '-')],
         )
     };
@@ -819,9 +678,7 @@ fn mancude_heterocycle_in_either_kekule_structure() {
             })
             .collect();
         let doubles: [usize; 3] = if c2_n { [0, 2, 4] } else { [1, 3, 5] };
-        let mut bonds: Bonds = (0..6)
-            .map(|k| (k, (k + 1) % 6, if doubles.contains(&k) { '=' } else { '-' }))
-            .collect();
+        let mut bonds: Bonds = (0..6).map(|k| (k, (k + 1) % 6, if doubles.contains(&k) { '=' } else { '-' })).collect();
         atoms.extend([
             ("C", 0.0, 0.0),     // 6: C1
             ("O", 0.0, 1.0),     // 7
@@ -849,11 +706,7 @@ fn mancude_heterocycle_in_either_kekule_structure() {
     let expected = "(1S)-2-(dimethylamino)-2-methyl-1-(pyridin-2-yl)propane-1,3-diol";
     for c2_n in [true, false] {
         assert_eq!(name(&mol(c2_n)), expected, "C2'=N1' drawn: {c2_n}");
-        assert_eq!(
-            name(&mirrored(mol(c2_n))),
-            expected.replace("(1S)", "(1R)"),
-            "C2'=N1' drawn: {c2_n}"
-        );
+        assert_eq!(name(&mirrored(mol(c2_n))), expected.replace("(1S)", "(1R)"), "C2'=N1' drawn: {c2_n}");
     }
 }
 
@@ -873,25 +726,13 @@ fn cumulated_ring_double_bonds_keep_their_duplicates() {
             ("C", 4.0, -0.866), // 12
             ("C", 2.5, -1.732), // 13
         ]);
-        b.extend([
-            (9, 0, '-'),
-            (9, 10, 'w'),
-            (9, 11, '-'),
-            (11, 12, '-'),
-            (11, 13, '-'),
-        ]);
+        b.extend([(9, 0, '-'), (9, 10, 'w'), (9, 11, '-'), (11, 12, '-'), (11, 13, '-')]);
         draw(&a, &b)
     };
-    for (doubles, ring) in [
-        (&[0][..], "cyclonon-1-en-1-yl"),
-        (&[0, 1][..], "cyclonona-1,2-dien-1-yl"),
-    ] {
+    for (doubles, ring) in [(&[0][..], "cyclonon-1-en-1-yl"), (&[0, 1][..], "cyclonona-1,2-dien-1-yl")] {
         let expected = format!("(1S)-1-({ring})-2-methylpropan-1-ol");
         assert_eq!(name(&mol(doubles)), expected);
-        assert_eq!(
-            name(&mirrored(mol(doubles))),
-            expected.replace("(1S)", "(1R)")
-        );
+        assert_eq!(name(&mirrored(mol(doubles))), expected.replace("(1S)", "(1R)"));
     }
 }
 
@@ -914,29 +755,14 @@ fn no_pseudoasymmetric_note_without_a_stereogenic_unit_in_the_ligands() {
     // 1,3-Diphenylpropan-2-ol: rings 0–5 and 6–11, the chain 12–14, O 15.
     let mut atoms = hexagon(-1.0, 1.0);
     atoms.extend(hexagon(4.5, 1.0));
-    atoms.extend([
-        ("C", zz(1).0, zz(1).1),
-        ("C", zz(2).0, zz(2).1),
-        ("C", zz(3).0, zz(3).1),
-        ("O", zz(2).0, -1.0),
-    ]);
+    atoms.extend([("C", zz(1).0, zz(1).1), ("C", zz(2).0, zz(2).1), ("C", zz(3).0, zz(3).1), ("O", zz(2).0, -1.0)]);
     let mut bonds: Bonds = Vec::new();
     for base in [0, 6] {
         for k in 0..6 {
-            bonds.push((
-                base + k,
-                base + (k + 1) % 6,
-                if k % 2 == 0 { '=' } else { '-' },
-            ));
+            bonds.push((base + k, base + (k + 1) % 6, if k % 2 == 0 { '=' } else { '-' }));
         }
     }
-    bonds.extend([
-        (12, 4, '-'),
-        (12, 13, '-'),
-        (13, 14, '-'),
-        (14, 9, '-'),
-        (13, 15, 'w'),
-    ]);
+    bonds.extend([(12, 4, '-'), (12, 13, '-'), (13, 14, '-'), (14, 9, '-'), (13, 15, 'w')]);
     let diphenyl = draw(&atoms, &bonds);
     // 4-Hydroxycyclohexan-1-one: the ring 0–5, =O on atom 0, OH on atom 3.
     let mut atoms = hexagon(0.0, 0.0);
@@ -946,15 +772,7 @@ fn no_pseudoasymmetric_note_without_a_stereogenic_unit_in_the_ligands() {
     let cyclohexanone = draw(&atoms, &bonds);
     // Pentane-2,3,4-triol, C2 and C4 up, their hydroxy groups above them, C3's below.
     let triol = |c4: char| {
-        chain_with(
-            5,
-            &[],
-            &[
-                ("O", zz(1).0, 1.5, 1, 'w'),
-                ("O", zz(2).0, -1.0, 2, '-'),
-                ("O", zz(3).0, 1.5, 3, c4),
-            ],
-        )
+        chain_with(5, &[], &[("O", zz(1).0, 1.5, 1, 'w'), ("O", zz(2).0, -1.0, 2, '-'), ("O", zz(3).0, 1.5, 3, c4)])
     };
     for (mol, expected) in [
         (diphenyl, "1,3-diphenylpropan-2-ol"),
@@ -965,12 +783,7 @@ fn no_pseudoasymmetric_note_without_a_stereogenic_unit_in_the_ligands() {
     }
     let (n, notes) = noted(&triol('w'));
     assert_eq!(n, "(2R,4S)-pentane-2,3,4-triol");
-    assert!(
-        notes
-            .iter()
-            .any(|t| t.contains("C3") && t.contains("own configuration")),
-        "{notes:?}"
-    );
+    assert!(notes.iter().any(|t| t.contains("C3") && t.contains("own configuration")), "{notes:?}");
 }
 
 /// Descriptors are given for the parent chain or ring only; a stereocentre in a substituent
@@ -988,11 +801,7 @@ fn stereocentre_in_a_substituent() {
     let base = atoms.len();
     atoms.extend(ring);
     for k in 0..6 {
-        bonds.push((
-            base + k,
-            base + (k + 1) % 6,
-            if k % 2 == 0 { '=' } else { '-' },
-        ));
+        bonds.push((base + k, base + (k + 1) % 6, if k % 2 == 0 { '=' } else { '-' }));
     }
     bonds.push((1, base, 'w'));
     let mol = draw(&atoms, &bonds);

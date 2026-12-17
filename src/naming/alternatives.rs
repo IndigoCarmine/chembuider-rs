@@ -77,9 +77,7 @@ fn radicofunctional(g: &Graph, p: &Perceived, namer: &Namer) -> Option<String> {
     }
     let group = |c: usize| namer.sub(c, x).ok();
     match (g.el[x], &g.adj[x][..]) {
-        (El::O, &[(c, _)]) if g.h[x] == 1 && saturated(g, c) => {
-            Some(format!("{} alcohol", group(c)?.text))
-        }
+        (El::O, &[(c, _)]) if g.h[x] == 1 && saturated(g, c) => Some(format!("{} alcohol", group(c)?.text)),
         (El::O, &[(c, _), (d, _)]) => {
             let (r, s) = (group(c)?, group(d)?);
             if r.text == s.text {
@@ -102,9 +100,7 @@ fn radicofunctional(g: &Graph, p: &Perceived, namer: &Namer) -> Option<String> {
             let r = group(c)?;
             (!r.needs_enclosure()).then(|| format!("{}amine", r.text))
         }
-        (e, &[(c, _)]) if e.is_halogen() && saturated(g, c) => {
-            Some(format!("{} {}", group(c)?.text, e.halide_word()))
-        }
+        (e, &[(c, _)]) if e.is_halogen() && saturated(g, c) => Some(format!("{} {}", group(c)?.text, e.halide_word())),
         _ => None,
     }
 }
@@ -156,23 +152,16 @@ fn lactone(g: &Graph, p: &Perceived, traditional: bool) -> Option<String> {
         _ => return None,
     };
     // One ring carbon, next to the heteroatom, is C=O; the others are CH2.
-    let oxo = |c: usize| {
-        g.adj[c]
-            .iter()
-            .any(|&(o, k)| k == 2 && g.el[o] == El::O && g.h[o] == 0 && g.adj[o].len() == 1)
-    };
+    let oxo =
+        |c: usize| g.adj[c].iter().any(|&(o, k)| k == 2 && g.el[o] == El::O && g.h[o] == 0 && g.adj[o].len() == 1);
     let carbonyls: Vec<usize> = ring.iter().copied().filter(|&c| oxo(c)).collect();
     let [c] = carbonyls[..] else {
         return None;
     };
-    let ring_bonds_single = ring
-        .iter()
-        .all(|&a| g.adj[a].iter().all(|&(b, k)| k == 1 || !ring.contains(&b)));
+    let ring_bonds_single = ring.iter().all(|&a| g.adj[a].iter().all(|&(b, k)| k == 1 || !ring.contains(&b)));
     if g.order(c, x) != 1
         || !ring_bonds_single
-        || !ring
-            .iter()
-            .all(|&a| a == x || a == c || (g.el[a] == El::C && g.h[a] == 2))
+        || !ring.iter().all(|&a| a == x || a == c || (g.el[a] == El::C && g.h[a] == 2))
     {
         return None;
     }
@@ -189,10 +178,7 @@ fn lactone(g: &Graph, p: &Perceived, traditional: bool) -> Option<String> {
 fn oxolane(g: &Graph, p: &Perceived) -> Option<String> {
     let ring = only_ring(g, p, 0)?;
     let oxygens = ring.iter().filter(|&&a| g.el[a] == El::O).count();
-    let ch2 = ring
-        .iter()
-        .filter(|&&a| g.el[a] == El::C && g.h[a] == 2 && saturated(g, a))
-        .count();
+    let ch2 = ring.iter().filter(|&&a| g.el[a] == El::C && g.h[a] == 2 && saturated(g, a)).count();
     (ring.len() == 5 && oxygens == 1 && ch2 == 4).then(|| "tetrahydrofuran".to_string())
 }
 
@@ -216,11 +202,7 @@ fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
         return None;
     };
     // The one ring atom with a neighbour outside the ring, and that neighbour.
-    let mut exits = ring.iter().flat_map(|&a| {
-        g.nbrs(a)
-            .filter(|&b| !p.in_ring[b])
-            .map(move |b| (a, b))
-    });
+    let mut exits = ring.iter().flat_map(|&a| g.nbrs(a).filter(|&b| !p.in_ring[b]).map(move |b| (a, b)));
     let (a, first) = exits.next()?;
     if exits.next().is_some() || g.el[first] != El::C {
         return None;
@@ -230,10 +212,7 @@ fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
     let mut prev = a;
     loop {
         let cur = *chain.last().unwrap();
-        let next: Vec<usize> = g
-            .nbrs(cur)
-            .filter(|&b| b != prev && g.el[b] == El::C)
-            .collect();
+        let next: Vec<usize> = g.nbrs(cur).filter(|&b| b != prev && g.el[b] == El::C).collect();
         match next[..] {
             [] => break,
             [n] if chain.len() < 3 => {
@@ -265,11 +244,8 @@ fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
 /// hydrocarbon; an N-substituted amine is left out.
 fn amino_prefix(g: &Graph, p: &Perceived) -> Option<String> {
     let hetero = heteroatoms(g);
-    let primary = |n: usize| {
-        g.el[n] == El::N && p.amine[n] && g.h[n] == 2 && matches!(g.adj[n][..], [(_, 1)])
-    };
-    if p.principal != Some(Class::Amine) || hetero.is_empty() || !hetero.iter().all(|&n| primary(n))
-    {
+    let primary = |n: usize| g.el[n] == El::N && p.amine[n] && g.h[n] == 2 && matches!(g.adj[n][..], [(_, 1)]);
+    if p.principal != Some(Class::Amine) || hetero.is_empty() || !hetero.iter().all(|&n| primary(n)) {
         return None;
     }
     let mut q = graph::perceive(g).ok()?;
@@ -284,9 +260,8 @@ fn amino_prefix(g: &Graph, p: &Perceived) -> Option<String> {
 fn annulene(g: &Graph, p: &Perceived) -> Option<String> {
     let ring = only_ring(g, p, 0)?;
     let n = ring.len();
-    let conjugated = ring.iter().all(|&a| {
-        g.el[a] == El::C && g.h[a] == 1 && g.adj[a].iter().filter(|&&(_, o)| o == 2).count() == 1
-    });
+    let conjugated =
+        ring.iter().all(|&a| g.el[a] == El::C && g.h[a] == 1 && g.adj[a].iter().filter(|&&(_, o)| o == 2).count() == 1);
     (n >= 8 && n % 2 == 0 && conjugated).then(|| format!("[{n}]annulene"))
 }
 
@@ -309,8 +284,7 @@ fn substituent_group(g: &Graph) -> Option<(NameKind, String)> {
     match g.len() {
         2 => Some((NameKind::Retained, "ethylene".into())),
         // The third carbon on one of the two: –CH(CH3)–CH2–.
-        3 => (g.adj[x].len() + g.adj[y].len() == 3)
-            .then(|| (NameKind::Traditional, "propylene".into())),
+        3 => (g.adj[x].len() + g.adj[y].len() == 3).then(|| (NameKind::Traditional, "propylene".into())),
         _ => None,
     }
 }

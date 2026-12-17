@@ -23,12 +23,7 @@ fn lasso_frame(path: &[egui::Pos2]) -> (Vec<egui::ClippedPrimitive>, Vec<egui::P
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();
     let run = |editor: &mut ChemStructEditor, events: Vec<egui::Event>| {
-        let raw = egui::RawInput {
-            screen_rect: Some(CANVAS),
-            events,
-            focused: true,
-            ..Default::default()
-        };
+        let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
         crate::testkit::run_ui(&ctx, raw, |ui| {
             editor.ui(ui);
         })
@@ -51,11 +46,7 @@ fn lasso_frame(path: &[egui::Pos2]) -> (Vec<egui::ClippedPrimitive>, Vec<egui::P
 
 fn distance_to_segment(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
     let ab = b - a;
-    let t = if ab.length_sq() > 0.0 {
-        ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
+    let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
     p.distance(a + t * ab)
 }
 
@@ -76,16 +67,12 @@ fn fill_coverage(prims: &[egui::ClippedPrimitive]) -> Vec<f32> {
         };
         for tri in mesh.indices.as_chunks::<3>().0 {
             let v = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
-            let is_fill = v
-                .iter()
-                .all(|v| v.color == fill || v.color == egui::Color32::TRANSPARENT)
+            let is_fill = v.iter().all(|v| v.color == fill || v.color == egui::Color32::TRANSPARENT)
                 && v.iter().any(|v| v.color == fill);
             if !is_fill {
                 continue;
             }
-            raster_triangle(&v, w, h, |i, rgba| {
-                cov[i] = (cov[i] + rgba[3] / fill.a() as f32).min(1.0)
-            });
+            raster_triangle(&v, w, h, |i, rgba| cov[i] = (cov[i] + rgba[3] / fill.a() as f32).min(1.0));
         }
     }
     cov
@@ -93,12 +80,7 @@ fn fill_coverage(prims: &[egui::ClippedPrimitive]) -> Vec<f32> {
 
 /// Call `plot(pixel index, interpolated premultiplied rgba)` for every pixel centre of
 /// [`CANVAS`] inside the triangle.
-fn raster_triangle(
-    v: &[egui::epaint::Vertex; 3],
-    w: usize,
-    h: usize,
-    mut plot: impl FnMut(usize, [f32; 4]),
-) {
+fn raster_triangle(v: &[egui::epaint::Vertex; 3], w: usize, h: usize, mut plot: impl FnMut(usize, [f32; 4])) {
     let p = v.map(|v| v.pos - CANVAS.min.to_vec2());
     if !p.iter().all(|p| p.x.is_finite() && p.y.is_finite()) {
         return;
@@ -107,41 +89,15 @@ fn raster_triangle(
     if area.abs() < 1e-6 {
         return;
     }
-    let x0 = p
-        .iter()
-        .map(|p| p.x)
-        .fold(f32::INFINITY, f32::min)
-        .floor()
-        .max(0.0) as usize;
-    let x1 = (p
-        .iter()
-        .map(|p| p.x)
-        .fold(f32::NEG_INFINITY, f32::max)
-        .ceil()
-        .max(0.0) as usize)
-        .min(w);
-    let y0 = p
-        .iter()
-        .map(|p| p.y)
-        .fold(f32::INFINITY, f32::min)
-        .floor()
-        .max(0.0) as usize;
-    let y1 = (p
-        .iter()
-        .map(|p| p.y)
-        .fold(f32::NEG_INFINITY, f32::max)
-        .ceil()
-        .max(0.0) as usize)
-        .min(h);
+    let x0 = p.iter().map(|p| p.x).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+    let x1 = (p.iter().map(|p| p.x).fold(f32::NEG_INFINITY, f32::max).ceil().max(0.0) as usize).min(w);
+    let y0 = p.iter().map(|p| p.y).fold(f32::INFINITY, f32::min).floor().max(0.0) as usize;
+    let y1 = (p.iter().map(|p| p.y).fold(f32::NEG_INFINITY, f32::max).ceil().max(0.0) as usize).min(h);
     for y in y0..y1 {
         for x in x0..x1 {
             let q = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
             let e = |a: egui::Pos2, b: egui::Pos2| (b - a).x * (q - a).y - (b - a).y * (q - a).x;
-            let (b0, b1, b2) = (
-                e(p[1], p[2]) / area,
-                e(p[2], p[0]) / area,
-                e(p[0], p[1]) / area,
-            );
+            let (b0, b1, b2) = (e(p[1], p[2]) / area, e(p[2], p[0]) / area, e(p[0], p[1]) / area);
             if b0 < 0.0 || b1 < 0.0 || b2 < 0.0 {
                 continue;
             }
@@ -181,24 +137,15 @@ fn fill_area(prims: &[egui::ClippedPrimitive]) -> f32 {
     let fill = fill_color();
     meshes(prims)
         .flat_map(|mesh| {
-            mesh.indices
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(move |tri| [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]))
+            mesh.indices.as_chunks::<3>().0.iter().map(move |tri| [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]))
         })
         .filter(|v| {
             v.iter().any(|v| v.color == fill)
-                && v.iter()
-                    .all(|v| v.color == fill || v.color == egui::Color32::TRANSPARENT)
+                && v.iter().all(|v| v.color == fill || v.color == egui::Color32::TRANSPARENT)
         })
         .map(|v| {
             let (a, b) = (v[1].pos - v[0].pos, v[2].pos - v[0].pos);
-            let opacity = v
-                .iter()
-                .map(|v| v.color.a() as f32 / fill.a() as f32)
-                .sum::<f32>()
-                / 3.0;
+            let opacity = v.iter().map(|v| v.color.a() as f32 / fill.a() as f32).sum::<f32>() / 3.0;
             0.5 * (a.x * b.y - a.y * b.x).abs() * opacity
         })
         .sum()
@@ -215,44 +162,30 @@ fn meshes(prims: &[egui::ClippedPrimitive]) -> impl Iterator<Item = &egui::Mesh>
 fn inside_area(lasso: &[egui::Pos2]) -> f32 {
     let (w, h) = (CANVAS.width() as usize, CANVAS.height() as usize);
     (0..w * h)
-        .filter(|i| {
-            is_point_in_polygon(
-                CANVAS.min + egui::vec2((i % w) as f32 + 0.5, (i / w) as f32 + 0.5),
-                lasso,
-            )
-        })
+        .filter(|i| is_point_in_polygon(CANVAS.min + egui::vec2((i % w) as f32 + 0.5, (i / w) as f32 + 0.5), lasso))
         .count() as f32
 }
 
 fn perimeter(lasso: &[egui::Pos2]) -> f32 {
-    (0..lasso.len())
-        .map(|i| lasso[i].distance(lasso[(i + 1) % lasso.len()]))
-        .sum()
+    (0..lasso.len()).map(|i| lasso[i].distance(lasso[(i + 1) % lasso.len()])).sum()
 }
 
 // ─── The drags ───────────────────────────────────────────────────────────────
 
 fn at(points: &[(f32, f32)]) -> Vec<egui::Pos2> {
     let origin = CANVAS.min + egui::vec2(150.0, 150.0);
-    points
-        .iter()
-        .map(|&(x, y)| origin + egui::vec2(x, y))
-        .collect()
+    points.iter().map(|&(x, y)| origin + egui::vec2(x, y)).collect()
 }
 
 /// A straight drag, one point every 15 px.
 fn straight_line() -> Vec<egui::Pos2> {
-    at(&(0..=20)
-        .map(|i| (15.0 * i as f32, 6.0 * i as f32))
-        .collect::<Vec<_>>())
+    at(&(0..=20).map(|i| (15.0 * i as f32, 6.0 * i as f32)).collect::<Vec<_>>())
 }
 
 /// A straight drag as a hand makes it: wobbling a pixel or two either side of the line.
 fn shaky_line() -> Vec<egui::Pos2> {
     let wobble = [0.0, 1.5, -1.0, 2.0, -2.0, 0.5, 1.0, -1.5, 2.0, -0.5];
-    at(&(0..=30)
-        .map(|i| (12.0 * i as f32, 3.0 * i as f32 + wobble[i % wobble.len()]))
-        .collect::<Vec<_>>())
+    at(&(0..=30).map(|i| (12.0 * i as f32, 3.0 * i as f32 + wobble[i % wobble.len()])).collect::<Vec<_>>())
 }
 
 /// A long, almost straight drag that bows gently one way and then the other.
@@ -260,10 +193,7 @@ fn gentle_s() -> Vec<egui::Pos2> {
     at(&(0..=40)
         .map(|i| {
             let t = i as f32 / 40.0;
-            (
-                450.0 * t,
-                120.0 * t + 14.0 * (std::f32::consts::TAU * t).sin(),
-            )
+            (450.0 * t, 120.0 * t + 14.0 * (std::f32::consts::TAU * t).sin())
         })
         .collect::<Vec<_>>())
 }
@@ -284,15 +214,8 @@ fn c_shape() -> Vec<egui::Pos2> {
 
 /// An "L" started at the tip of its short arm.
 fn l_shape() -> Vec<egui::Pos2> {
-    let corners = [
-        (300.0, 260.0),
-        (300.0, 320.0),
-        (0.0, 320.0),
-        (0.0, 0.0),
-        (60.0, 0.0),
-        (60.0, 260.0),
-        (300.0, 260.0),
-    ];
+    let corners =
+        [(300.0, 260.0), (300.0, 320.0), (0.0, 320.0), (0.0, 0.0), (60.0, 0.0), (60.0, 260.0), (300.0, 260.0)];
     let mut pts = vec![corners[0]];
     for pair in corners.windows(2) {
         let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
@@ -317,9 +240,7 @@ fn figure_eight() -> Vec<egui::Pos2> {
 /// A straight drag at a slant whose points fall between pixels, as on a scaled display:
 /// rounding bends it by a hair at each point.
 fn slanted_line() -> Vec<egui::Pos2> {
-    at(&(0..=25)
-        .map(|i| (11.37 * i as f32, 4.21 * i as f32))
-        .collect::<Vec<_>>())
+    at(&(0..=25).map(|i| (11.37 * i as f32, 4.21 * i as f32)).collect::<Vec<_>>())
 }
 
 fn cases() -> Vec<(&'static str, Vec<egui::Pos2>)> {
@@ -342,14 +263,8 @@ fn cases() -> Vec<(&'static str, Vec<egui::Pos2>)> {
 fn the_fill_covers_what_the_lasso_selects_and_nothing_else() {
     for (name, path) in cases() {
         let (outside, missing, inside) = fill_errors(&path);
-        assert!(
-            outside <= 10,
-            "{name}: the fill paints {outside} px outside the lasso"
-        );
-        assert!(
-            missing <= 10,
-            "{name}: the fill leaves {missing} of {inside} px inside the lasso bare"
-        );
+        assert!(outside <= 10, "{name}: the fill paints {outside} px outside the lasso");
+        assert!(missing <= 10, "{name}: the fill leaves {missing} of {inside} px inside the lasso bare");
     }
 }
 
@@ -360,23 +275,16 @@ fn the_fill_covers_what_the_lasso_selects_and_nothing_else() {
 fn the_fill_area_is_the_lasso_area() {
     for (name, path) in cases() {
         let (prims, lasso) = lasso_frame(&path);
-        let (painted, area, tolerance) =
-            (fill_area(&prims), inside_area(&lasso), perimeter(&lasso));
+        let (painted, area, tolerance) = (fill_area(&prims), inside_area(&lasso), perimeter(&lasso));
         assert!(
             (painted - area).abs() <= tolerance,
             "{name}: the fill paints {painted} px², the lasso encloses {area} px² (tolerance {tolerance})"
         );
     }
-    for (name, path) in [
-        ("straight_line", straight_line()),
-        ("slanted_line", slanted_line()),
-    ] {
+    for (name, path) in [("straight_line", straight_line()), ("slanted_line", slanted_line())] {
         let (prims, _) = lasso_frame(&path);
         let painted = fill_area(&prims);
-        assert!(
-            painted < 1.0,
-            "{name}: a straight drag encloses nothing, but the fill paints {painted} px²"
-        );
+        assert!(painted < 1.0, "{name}: a straight drag encloses nothing, but the fill paints {painted} px²");
     }
 }
 
@@ -389,15 +297,8 @@ fn the_lasso_is_painted_beside_its_path() {
         // A mitered corner reaches out at most four half-widths (0.75 px), and the fringe 0.5 px more.
         let near = egui::Rect::from_points(&lasso).expand(3.5);
         let fill = fill_color();
-        for v in meshes(&prims)
-            .flat_map(|m| &m.vertices)
-            .filter(|v| v.color == fill || v.color == OUTLINE)
-        {
-            assert!(
-                near.contains(v.pos),
-                "{name}: the lasso paints at {:?}, away from its path {near:?}",
-                v.pos
-            );
+        for v in meshes(&prims).flat_map(|m| &m.vertices).filter(|v| v.color == fill || v.color == OUTLINE) {
+            assert!(near.contains(v.pos), "{name}: the lasso paints at {:?}, away from its path {near:?}", v.pos);
         }
     }
 }

@@ -24,12 +24,15 @@ use egui::{Color32, Pos2, Rect, Vec2};
 
 use crate::config::StyleConfig;
 use crate::molecule::lookup::{AtomLookup, MolIndex};
-use crate::molecule::{ArrowKind, BondOrder, Bracket, BondStereo, CurlyArrow, CurlyKind, DoublePosition, Molecule, PageObject, PageText, ReactionTable, TextAlign};
+use crate::molecule::{
+    ArrowKind, BondOrder, BondStereo, Bracket, CurlyArrow, CurlyKind, DoublePosition, Molecule, PageObject, PageText,
+    ReactionTable, TextAlign,
+};
 use crate::reaction::edit::CellRef;
 use crate::widget::rich_text::{RichText, SpanStyle};
 
-use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 use super::rich_text::{RichGalley, RichTextStyle};
+use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 
 /// Arrowhead proportions, in line widths: what ChemDraw 25 writes for a new reaction arrow
 /// (`HeadSize="2250" ArrowheadCenterSize="1969" ArrowheadWidth="563"`, hundredths of the line
@@ -75,10 +78,7 @@ pub struct RenderTransform {
 
 impl RenderTransform {
     pub fn apply(&self, p: [f32; 2]) -> Pos2 {
-        Pos2::new(
-            p[0] * self.coord_scale + self.offset.x,
-            p[1] * self.coord_scale + self.offset.y,
-        )
+        Pos2::new(p[0] * self.coord_scale + self.offset.x, p[1] * self.coord_scale + self.offset.y)
     }
 }
 
@@ -429,7 +429,13 @@ pub fn build_object(
 pub fn build_curly(c: &CurlyArrow, mol: &Molecule, style: &StyleConfig, xf: RenderTransform) -> SceneObject {
     let width = style.bond_width * xf.visual_scale;
     let Some(path) = crate::molecule::curly::geometry(mol, c) else {
-        return SceneObject { object_id: c.id, strokes: Vec::new(), fills: Vec::new(), texts: Vec::new(), rect: Rect::NOTHING };
+        return SceneObject {
+            object_id: c.id,
+            strokes: Vec::new(),
+            fills: Vec::new(),
+            texts: Vec::new(),
+            rect: Rect::NOTHING,
+        };
     };
     let points: Vec<Pos2> = path.points.iter().map(|p| xf.apply(*p)).collect();
     let (strokes, mut fills) = curly_primitives(&points, c.kind, crate::molecule::curly::barb_left(&path), width);
@@ -461,7 +467,12 @@ fn dot(centre: Pos2, radius: f32) -> Vec<Pos2> {
 /// points the way the curve's last stretch runs (the chord of its last half head-length, close
 /// to the tangent at the tip yet still on the curve), and the shaft stops at its notch. A head
 /// never takes more than half the curve.
-pub fn curly_primitives(points: &[Pos2], kind: CurlyKind, barb_left: bool, width: f32) -> (Vec<SceneStroke>, Vec<Vec<Pos2>>) {
+pub fn curly_primitives(
+    points: &[Pos2],
+    kind: CurlyKind,
+    barb_left: bool,
+    width: f32,
+) -> (Vec<SceneStroke>, Vec<Vec<Pos2>>) {
     let mut strokes = Vec::new();
     let mut fills = Vec::new();
     let total: f32 = points.windows(2).map(|w| w[0].distance(w[1])).sum();
@@ -548,7 +559,8 @@ pub fn build_bracket(
         }
         let label = b.label.trim();
         if !label.is_empty() {
-            let text_style = RichTextStyle::new(style.label_size * BRACKET_LABEL_SCALE * xf.visual_scale, Color32::BLACK);
+            let text_style =
+                RichTextStyle::new(style.label_size * BRACKET_LABEL_SCALE * xf.visual_scale, Color32::BLACK);
             let galley = RichText::plain(label).layout_with(&text_style, &mut layout);
             let at = xf.apply(g.label_at);
             let r = Rect::from_min_size(Pos2::new(at.x, at.y - galley.baseline()), galley.size());
@@ -652,10 +664,7 @@ pub fn build_table(
         let label_w = labels.iter().map(|g| g.size().x).fold(0.0, f32::max);
         column_x.push(x0 + label_w + 2.0 * pad);
         for column in &values {
-            let w = column
-                .iter()
-                .map(|(v, u)| v.size().x + u.as_ref().map_or(0.0, |u| u.size().x))
-                .fold(0.0, f32::max);
+            let w = column.iter().map(|(v, u)| v.size().x + u.as_ref().map_or(0.0, |u| u.size().x)).fold(0.0, f32::max);
             let last = *column_x.last().expect("one edge at least");
             column_x.push(last + (w + 2.0 * pad).max(TABLE_MIN_COLUMN * pt));
         }
@@ -794,11 +803,7 @@ pub fn build_ring_fills(mol: &Molecule, xf: RenderTransform) -> Vec<ScenePolygon
                 points.push(xf.apply(index.atom_by_id(id)?.pos));
             }
             let [r, g, b, a] = rf.color;
-            Some(ScenePolygon {
-                points,
-                color: Color32::from_rgba_unmultiplied(r, g, b, a),
-                rgba: rf.color,
-            })
+            Some(ScenePolygon { points, color: Color32::from_rgba_unmultiplied(r, g, b, a), rgba: rf.color })
         })
         .collect()
 }
@@ -838,9 +843,7 @@ pub fn build_bonds(
         let p2 = xf.apply(b.pos);
 
         let trim_rect = |id: u32| labels.get(&id).map(|l| l.mask.expand(style.label_trim_pad * vs));
-        let Some((t1, t2)) =
-            trimmed_bond_params(p1, p2, trim_rect(bond.begin), trim_rect(bond.end))
-        else {
+        let Some((t1, t2)) = trimmed_bond_params(p1, p2, trim_rect(bond.begin), trim_rect(bond.end)) else {
             continue;
         };
         let (tp1, tp2) = (p1 + (p2 - p1) * t1, p1 + (p2 - p1) * t2);
@@ -888,9 +891,7 @@ pub fn build_bonds(
                 let placement = if matches!(bond.order, BondOrder::Double) {
                     // A side the user chose wins over the one the substituents suggest.
                     chosen_double_placement(bond.double_position).unwrap_or_else(|| match frame {
-                        Some((a3, b3, plane)) => {
-                            double_bond_placement_3d(a3, b3, plane, &neighbors_3d)
-                        }
+                        Some((a3, b3, plane)) => double_bond_placement_3d(a3, b3, plane, &neighbors_3d),
                         None => double_bond_placement(p1, p2, perp_normal(p1, p2), &neighbors),
                     })
                 } else {
@@ -923,13 +924,7 @@ pub fn build_bonds(
                 );
             }
             BondStereo::WedgeUp => push_wedge_solid(&mut fills, tp1, tp2, style.wedge_width * vs),
-            BondStereo::WedgeDown => push_wedge_hash(
-                &mut strokes,
-                (tp1, tp2),
-                (p1, p2),
-                style.wedge_width * vs,
-                width,
-            ),
+            BondStereo::WedgeDown => push_wedge_hash(&mut strokes, (tp1, tp2), (p1, p2), style.wedge_width * vs, width),
             BondStereo::Bold => strokes.push(SceneStroke { a: tp1, b: tp2, width: style.bold_width * vs }),
             BondStereo::Dashed => push_dashed(&mut strokes, tp1, tp2, width, style.dash_len * vs, style.dash_gap * vs),
             BondStereo::Wavy => push_wavy(&mut strokes, tp1, tp2, width, style.wavy_amplitude * vs),
@@ -996,12 +991,7 @@ pub(crate) fn segment_rect_exit(p: Pos2, q: Pos2, rect: Rect) -> Option<f32> {
 /// Trim a bond's endpoints at the (already padded) label rects of its endpoint atoms. `None`
 /// rect = unlabeled endpoint, no trim there. Returns `None` when the labels swallow the whole bond.
 #[cfg(test)]
-pub(crate) fn trimmed_bond_endpoints(
-    p1: Pos2,
-    p2: Pos2,
-    r1: Option<Rect>,
-    r2: Option<Rect>,
-) -> Option<(Pos2, Pos2)> {
+pub(crate) fn trimmed_bond_endpoints(p1: Pos2, p2: Pos2, r1: Option<Rect>, r2: Option<Rect>) -> Option<(Pos2, Pos2)> {
     let (t1, t2) = trimmed_bond_params(p1, p2, r1, r2)?;
     let at = |t: f32| p1 + (p2 - p1) * t;
     Some((at(t1), at(t2)))
@@ -1012,12 +1002,7 @@ pub(crate) fn trimmed_bond_endpoints(
 /// runs from `p1 + (p2 - p1) * t1` to `p1 + (p2 - p1) * t2`. `None` rect = unlabeled endpoint,
 /// no trim there. Returns `None` when the labels swallow the whole bond (or leave less than a
 /// pixel of it).
-pub(crate) fn trimmed_bond_params(
-    p1: Pos2,
-    p2: Pos2,
-    r1: Option<Rect>,
-    r2: Option<Rect>,
-) -> Option<(f32, f32)> {
+pub(crate) fn trimmed_bond_params(p1: Pos2, p2: Pos2, r1: Option<Rect>, r2: Option<Rect>) -> Option<(f32, f32)> {
     let t1 = match r1.map(|r| segment_rect_exit(p1, p2, r)) {
         None => 0.0,
         Some(Some(t)) => t,
@@ -1075,19 +1060,9 @@ fn push_bond_order(
     placement: DoubleBondPlacement,
     inset_ends: (bool, bool),
 ) {
-    let stroke = |a: [f32; 3], b: [f32; 3]| SceneStroke {
-        a: Pos2::new(a[0], a[1]),
-        b: Pos2::new(b[0], b[1]),
-        width,
-    };
+    let stroke = |a: [f32; 3], b: [f32; 3]| SceneStroke { a: Pos2::new(a[0], a[1]), b: Pos2::new(b[0], b[1]), width };
     // `p` moved by `off` along `normal`.
-    let beside = |p: [f32; 3], off: f32| {
-        [
-            p[0] + normal[0] * off,
-            p[1] + normal[1] * off,
-            p[2] + normal[2] * off,
-        ]
-    };
+    let beside = |p: [f32; 3], off: f32| [p[0] + normal[0] * off, p[1] + normal[1] * off, p[2] + normal[2] * off];
     match order {
         BondOrder::Single => strokes.push(stroke(p1, p2)),
         BondOrder::Double => match placement {
@@ -1274,18 +1249,9 @@ pub(crate) fn perp_normal(p1: Pos2, p2: Pos2) -> (f32, f32) {
 /// Decide the line placement for a plain double bond from where its neighboring atoms sit
 /// relative to the bond axis (ChemDraw convention: inset line toward the more-substituted side).
 /// Space-agnostic — works in whatever space `p1/p2`, `normal`, `neighbors` share.
-pub(crate) fn double_bond_placement(
-    p1: Pos2,
-    p2: Pos2,
-    normal: (f32, f32),
-    neighbors: &[Pos2],
-) -> DoubleBondPlacement {
+pub(crate) fn double_bond_placement(p1: Pos2, p2: Pos2, normal: (f32, f32), neighbors: &[Pos2]) -> DoubleBondPlacement {
     let mid = Pos2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
-    placement_by_sides(
-        neighbors
-            .iter()
-            .map(|n| (n.x - mid.x) * normal.0 + (n.y - mid.y) * normal.1),
-    )
+    placement_by_sides(neighbors.iter().map(|n| (n.x - mid.x) * normal.0 + (n.y - mid.y) * normal.1))
 }
 
 /// [`double_bond_placement`] in space, for a bond `p1 → p2` of a structure turned in 3D whose
@@ -1300,9 +1266,11 @@ pub(crate) fn double_bond_placement_3d(
 ) -> DoubleBondPlacement {
     let normal = cross3(plane, unit3(sub3(p2, p1)));
     let mid = [0, 1, 2].map(|i| (p1[i] + p2[i]) * 0.5);
-    placement_by_sides(neighbors.iter().map(|n| {
-        (n[0] - mid[0]) * normal[0] + (n[1] - mid[1]) * normal[1] + (n[2] - mid[2]) * normal[2]
-    }))
+    placement_by_sides(
+        neighbors
+            .iter()
+            .map(|n| (n[0] - mid[0]) * normal[0] + (n[1] - mid[1]) * normal[1] + (n[2] - mid[2]) * normal[2]),
+    )
 }
 
 /// The placement of a double bond whose neighbours are `dots` from its middle along a normal
@@ -1344,21 +1312,11 @@ pub(crate) fn plane_normal(p1: [f32; 3], p2: [f32; 3], neighbors: &[[f32; 3]]) -
     let mid = [0, 1, 2].map(|i| (p1[i] + p2[i]) * 0.5);
     // A neighbour less than about a degree off the bond's line, as seen from its middle, spans
     // no plane worth the name with it.
-    let normals: Vec<[f32; 3]> = neighbors
-        .iter()
-        .map(|&n| cross3(along, sub3(n, mid)))
-        .filter(|c| norm3(*c) > 0.02 * len)
-        .collect();
-    let reference = normals
-        .iter()
-        .copied()
-        .max_by(|a, b| norm3(*a).total_cmp(&norm3(*b)))?;
+    let normals: Vec<[f32; 3]> =
+        neighbors.iter().map(|&n| cross3(along, sub3(n, mid))).filter(|c| norm3(*c) > 0.02 * len).collect();
+    let reference = normals.iter().copied().max_by(|a, b| norm3(*a).total_cmp(&norm3(*b)))?;
     let sum = normals.iter().fold([0.0_f32; 3], |s, &c| {
-        let c = if dot3(c, reference) < 0.0 {
-            scale3(c, -1.0)
-        } else {
-            c
-        };
+        let c = if dot3(c, reference) < 0.0 { scale3(c, -1.0) } else { c };
         [s[0] + c[0], s[1] + c[1], s[2] + c[2]]
     });
     let size = norm3(sum);
@@ -1366,11 +1324,7 @@ pub(crate) fn plane_normal(p1: [f32; 3], p2: [f32; 3], neighbors: &[[f32; 3]]) -
         return None;
     }
     let normal = unit3(sum);
-    Some(if normal[2] < 0.0 {
-        scale3(normal, -1.0)
-    } else {
-        normal
-    })
+    Some(if normal[2] < 0.0 { scale3(normal, -1.0) } else { normal })
 }
 
 fn sub3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -1386,11 +1340,7 @@ fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 fn cross3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 fn norm3(a: [f32; 3]) -> f32 {
@@ -1413,10 +1363,7 @@ mod tests {
     /// A standalone egui font stack (no GPU), the same one the image exporter uses, so scene
     /// layout in a test matches what ships.
     fn fonts() -> egui::epaint::text::Fonts {
-        egui::epaint::text::Fonts::new(
-            egui::epaint::text::TextOptions::default(),
-            egui::FontDefinitions::default(),
-        )
+        egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), egui::FontDefinitions::default())
     }
 
     /// A small structure exercising a placed double bond, a stereo wedge and a labeled hetero-atom.
@@ -1443,7 +1390,8 @@ mod tests {
         let len = crate::widget::DEFAULT_BOND_LENGTH;
         let n = m.add_atom("N".to_string(), [0.0, 0.0], 0);
         let h = m.add_atom("H".to_string(), [len * 0.5, -len * 0.866], 0);
-        let ring = [m.add_atom("C".to_string(), [len, 0.0], 0), m.add_atom("C".to_string(), [-len * 0.5, len * 0.866], 0)];
+        let ring =
+            [m.add_atom("C".to_string(), [len, 0.0], 0), m.add_atom("C".to_string(), [-len * 0.5, len * 0.866], 0)];
         for c in ring {
             m.add_bond(n, c, BondOrder::Single);
         }

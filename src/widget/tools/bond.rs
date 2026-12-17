@@ -2,9 +2,9 @@
 //! order and style, or puts a new atom on empty canvas; a drag from an atom draws a bond to
 //! wherever it is let go. Everything else is the default.
 
-use super::{default, Cx, Gesture, Hit, ToolBehavior};
-use crate::widget::interact;
+use super::{Cx, Gesture, Hit, ToolBehavior, default};
 use crate::widget::ChemStructEditor;
+use crate::widget::interact;
 
 pub(crate) struct Bond;
 

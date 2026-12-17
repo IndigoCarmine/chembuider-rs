@@ -2,7 +2,7 @@
 //! own, and each later launch hands its arguments over and exits (with status 0, which tells
 //! ibisOffice to keep waiting for the connection the running window makes).
 
-use super::session::{socket_name, Args};
+use super::session::{Args, socket_name};
 use super::wire;
 use interprocess::local_socket::prelude::*;
 use interprocess::local_socket::{ListenerOptions, Stream};

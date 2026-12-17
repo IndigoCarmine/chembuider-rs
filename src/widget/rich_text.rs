@@ -499,10 +499,7 @@ impl RichText {
         }
 
         // Common main baseline: low enough that no raised part pokes above y = 0.
-        let main_baseline = placed
-            .iter()
-            .map(|p| p.baseline - p.shift)
-            .fold(f32::MIN, f32::max);
+        let main_baseline = placed.iter().map(|p| p.baseline - p.shift).fold(f32::MIN, f32::max);
         let mut height = 0.0_f32;
         for p in placed {
             let top = main_baseline + p.shift - p.baseline;
@@ -522,13 +519,7 @@ impl RichText {
 
     /// Lay out and paint in one call, anchored like [`egui::Painter::text`].
     /// Returns the rect the text occupies.
-    pub fn paint(
-        &self,
-        painter: &egui::Painter,
-        anchor: Pos2,
-        align: Align2,
-        style: &RichTextStyle,
-    ) -> Rect {
+    pub fn paint(&self, painter: &egui::Painter, anchor: Pos2, align: Align2, style: &RichTextStyle) -> Rect {
         let galley = self.layout_with(style, |job| painter.layout_job(job));
         galley.paint_anchored(painter, anchor, align)
     }
@@ -610,11 +601,7 @@ pub struct RichTextStyle {
 
 impl Default for RichTextStyle {
     fn default() -> Self {
-        Self {
-            size: 16.0,
-            color: Color32::BLACK,
-            family: FontFamily::Proportional,
-        }
+        Self { size: 16.0, color: Color32::BLACK, family: FontFamily::Proportional }
     }
 }
 
@@ -840,12 +827,7 @@ pub struct RichLabel {
 impl RichLabel {
     /// `text` can be a [`RichText`] built by hand, or a `&str` of markup.
     pub fn new(text: impl Into<RichText>) -> Self {
-        Self {
-            text: text.into(),
-            size: None,
-            color: None,
-            family: FontFamily::Proportional,
-        }
+        Self { text: text.into(), size: None, color: None, family: FontFamily::Proportional }
     }
 
     /// Base font size in points (default: the current body text size).
@@ -868,9 +850,7 @@ impl RichLabel {
 
 impl egui::Widget for RichLabel {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let size = self
-            .size
-            .unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size);
+        let size = self.size.unwrap_or_else(|| egui::TextStyle::Body.resolve(ui.style()).size);
         let color = self.color.unwrap_or_else(|| ui.visuals().text_color());
         let style = RichTextStyle { size, color, family: self.family };
         let galley = self.text.layout_with(&style, |job| ui.painter().layout_job(job));
@@ -889,11 +869,7 @@ mod tests {
     use super::*;
 
     fn spans(markup: &str) -> Vec<(String, SpanStyle)> {
-        RichText::parse(markup)
-            .spans
-            .into_iter()
-            .map(|s| (s.text, s.style))
-            .collect()
+        RichText::parse(markup).spans.into_iter().map(|s| (s.text, s.style)).collect()
     }
 
     fn normal() -> SpanStyle {
@@ -914,31 +890,15 @@ mod tests {
 
     #[test]
     fn parses_single_char_scripts() {
-        assert_eq!(
-            spans("CH_3"),
-            vec![("CH".into(), normal()), ("3".into(), sub())]
-        );
-        assert_eq!(
-            spans("Na^+"),
-            vec![("Na".into(), normal()), ("+".into(), sup())]
-        );
+        assert_eq!(spans("CH_3"), vec![("CH".into(), normal()), ("3".into(), sub())]);
+        assert_eq!(spans("Na^+"), vec![("Na".into(), normal()), ("+".into(), sup())]);
     }
 
     #[test]
     fn parses_braced_groups() {
-        assert_eq!(
-            spans("SO_4^{2-}"),
-            vec![
-                ("SO".into(), normal()),
-                ("4".into(), sub()),
-                ("2-".into(), sup()),
-            ]
-        );
+        assert_eq!(spans("SO_4^{2-}"), vec![("SO".into(), normal()), ("4".into(), sub()), ("2-".into(), sup()),]);
         // Nested: group content can itself contain script markers.
-        assert_eq!(
-            spans("^{a_b}c"),
-            vec![("a".into(), sup()), ("b".into(), sub()), ("c".into(), normal())]
-        );
+        assert_eq!(spans("^{a_b}c"), vec![("a".into(), sup()), ("b".into(), sub()), ("c".into(), normal())]);
     }
 
     /// [`RichText::to_markup`] is the parser's inverse: whatever the editing UI hands to a
@@ -946,23 +906,10 @@ mod tests {
     /// the text it was only meant to show.
     #[test]
     fn markup_round_trips_through_to_markup() {
-        for markup in [
-            "MeI",
-            "K_2CO_3",
-            "SO_4^{2-}",
-            "**bold** and //italic//",
-            "**b_2**",
-            "N/A",
-            "50 °C, 12 h",
-            "",
-        ] {
+        for markup in ["MeI", "K_2CO_3", "SO_4^{2-}", "**bold** and //italic//", "**b_2**", "N/A", "50 °C, 12 h", ""] {
             let parsed = RichText::parse(markup);
             let round = RichText::parse(&parsed.to_markup());
-            assert_eq!(
-                round.spans, parsed.spans,
-                "'{markup}' → '{}' did not survive re-parsing",
-                parsed.to_markup()
-            );
+            assert_eq!(round.spans, parsed.spans, "'{markup}' → '{}' did not survive re-parsing", parsed.to_markup());
         }
         // Scripts always come back braced, and the reserved characters are escaped.
         assert_eq!(RichText::parse("K_2CO_3").to_markup(), "K_{2}CO_{3}");
@@ -1056,17 +1003,11 @@ mod tests {
     fn parses_bold_and_italic_toggles() {
         assert_eq!(
             spans("**B**old"),
-            vec![
-                ("B".into(), SpanStyle { bold: true, ..Default::default() }),
-                ("old".into(), normal()),
-            ]
+            vec![("B".into(), SpanStyle { bold: true, ..Default::default() }), ("old".into(), normal()),]
         );
         assert_eq!(
             spans("//N//-methyl"),
-            vec![
-                ("N".into(), SpanStyle { italic: true, ..Default::default() }),
-                ("-methyl".into(), normal()),
-            ]
+            vec![("N".into(), SpanStyle { italic: true, ..Default::default() }), ("-methyl".into(), normal()),]
         );
         // Styles combine inside a script group.
         assert_eq!(
@@ -1095,10 +1036,7 @@ mod tests {
         let rt = RichText::new().text("C").text("H").subscript("3");
         assert_eq!(
             rt.spans,
-            vec![
-                RichSpan { text: "CH".into(), style: normal() },
-                RichSpan { text: "3".into(), style: sub() },
-            ]
+            vec![RichSpan { text: "CH".into(), style: normal() }, RichSpan { text: "3".into(), style: sub() },]
         );
     }
 
@@ -1129,10 +1067,7 @@ mod tests {
         // Subscript extends below the base span; superscript starts above the base top.
         let base_bottom = base.offset.y + base.galley.rect.height();
         let sub_bottom = sub.offset.y + sub.galley.rect.height();
-        assert!(
-            sub_bottom > base_bottom,
-            "subscript should hang below the base run ({sub_bottom} vs {base_bottom})"
-        );
+        assert!(sub_bottom > base_bottom, "subscript should hang below the base run ({sub_bottom} vs {base_bottom})");
         assert!(
             sup.offset.y < base.offset.y,
             "superscript should rise above the base run's top ({} vs {})",
@@ -1234,9 +1169,6 @@ mod tests {
             }
         }
         let text_shapes: usize = output.shapes.iter().map(|c| count_text(&c.shape)).sum();
-        assert!(
-            text_shapes >= 3,
-            "SO_4^{{2-}} should paint at least 3 galleys (SO / 4 / 2-), got {text_shapes}"
-        );
+        assert!(text_shapes >= 3, "SO_4^{{2-}} should paint at least 3 galleys (SO / 4 / 2-), got {text_shapes}");
     }
 }

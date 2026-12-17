@@ -34,12 +34,7 @@ pub fn paint(painter: &Painter, list: &DisplayList, tint: impl Fn(Tag) -> Option
 }
 
 /// Paint the items of `list` in layer `z`, in order.
-pub fn paint_layer(
-    painter: &Painter,
-    list: &DisplayList,
-    z: Layer,
-    tint: impl Fn(Tag) -> Option<Color32>,
-) {
+pub fn paint_layer(painter: &Painter, list: &DisplayList, z: Layer, tint: impl Fn(Tag) -> Option<Color32>) {
     for item in list.items.iter().filter(|i| i.z == z) {
         paint_item(painter, item, &tint);
     }
@@ -54,13 +49,7 @@ pub fn paint_item(painter: &Painter, item: &Item, tint: impl Fn(Tag) -> Option<C
             painter.add(polygon(points, color(rgba)));
         }
         // egui's line segments end square at their end points.
-        Prim::Line {
-            a,
-            b,
-            width,
-            cap: Cap::Butt,
-            rgba,
-        } => {
+        Prim::Line { a, b, width, cap: Cap::Butt, rgba } => {
             painter.line_segment([a, b], Stroke::new(width, color(rgba)));
         }
         Prim::Glyphs { galley, origin } => galley.paint(painter, origin),
@@ -133,11 +122,7 @@ pub fn shadow_extent(list: &DisplayList, shadow: &Shadow) -> Rect {
 
 /// The rect every shadow of `list` covers ([`shadow_extent`]), `None` when it casts none.
 pub fn shadow_bounds(list: &DisplayList) -> Option<Rect> {
-    list.shadows
-        .iter()
-        .map(|s| shadow_extent(list, s))
-        .filter(|r| r.min.x <= r.max.x)
-        .reduce(|a, b| a.union(b))
+    list.shadows.iter().map(|s| shadow_extent(list, s)).filter(|r| r.min.x <= r.max.x).reduce(|a, b| a.union(b))
 }
 
 /// Straight RGBA as egui's (premultiplied) colour.
@@ -233,12 +218,7 @@ pub fn fill_mesh(points: &[Pos2], color: Color32) -> Mesh {
         active.sort_by(|&e, &f| x_at(e, ym).total_cmp(&x_at(f, ym)));
         for &[l, r] in active.as_chunks::<2>().0 {
             let i = mesh.vertices.len() as u32;
-            for (x, y) in [
-                (x_at(l, y0), y0),
-                (x_at(r, y0), y0),
-                (x_at(r, y1), y1),
-                (x_at(l, y1), y1),
-            ] {
+            for (x, y) in [(x_at(l, y0), y0), (x_at(r, y0), y0), (x_at(r, y1), y1), (x_at(l, y1), y1)] {
                 mesh.colored_vertex(Pos2::new(x, y), color);
             }
             mesh.add_triangle(i, i + 1, i + 2);
@@ -311,9 +291,7 @@ mod tests {
         assert!(is_convex(&hexagon[..3]), "a triangle");
 
         let color = Color32::from_rgba_unmultiplied(0, 120, 200, 160);
-        let Shape::Path(path) = polygon(&hexagon, color) else {
-            panic!("a convex ring is filled as a path")
-        };
+        let Shape::Path(path) = polygon(&hexagon, color) else { panic!("a convex ring is filled as a path") };
         assert_eq!(path.points, hexagon);
         assert!(path.closed && path.fill == color && path.stroke == PathStroke::NONE);
 
@@ -326,9 +304,7 @@ mod tests {
             })
             .collect();
         assert!(!is_convex(&star));
-        let Shape::Mesh(mesh) = polygon(&u_shape(), color) else {
-            panic!("a concave ring is meshed")
-        };
+        let Shape::Mesh(mesh) = polygon(&u_shape(), color) else { panic!("a concave ring is meshed") };
         assert!(mesh.vertices.iter().all(|v| v.color == color));
     }
 
@@ -337,20 +313,10 @@ mod tests {
     #[test]
     fn a_concave_fill_leaves_its_notch_open() {
         let mesh = fill_mesh(&u_shape(), Color32::RED);
-        for inside in [
-            pos2(5.0, 5.0),
-            pos2(25.0, 5.0),
-            pos2(15.0, 25.0),
-            pos2(5.0, 28.0),
-        ] {
+        for inside in [pos2(5.0, 5.0), pos2(25.0, 5.0), pos2(15.0, 25.0), pos2(5.0, 28.0)] {
             assert!(covers(&mesh, inside), "{inside:?} is inside the U");
         }
-        for notch in [
-            pos2(15.0, 1.0),
-            pos2(15.0, 10.0),
-            pos2(11.0, 19.0),
-            pos2(19.0, 19.0),
-        ] {
+        for notch in [pos2(15.0, 1.0), pos2(15.0, 10.0), pos2(11.0, 19.0), pos2(19.0, 19.0)] {
             assert!(!covers(&mesh, notch), "{notch:?} is in the notch");
         }
     }

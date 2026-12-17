@@ -363,7 +363,14 @@ mod tests {
 
     #[test]
     fn text_lines_split_on_newlines() {
-        let t = PageText { id: 1, pos: [0.0, 0.0], text: "Pd(PPh_3)_4\nTHF, 60 °C".into(), align: TextAlign::Left, source: None, color: None };
+        let t = PageText {
+            id: 1,
+            pos: [0.0, 0.0],
+            text: "Pd(PPh_3)_4\nTHF, 60 °C".into(),
+            align: TextAlign::Left,
+            source: None,
+            color: None,
+        };
         let lines = t.lines();
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].spans.len(), 4, "Pd(PPh, 3, )_, 4");
@@ -373,7 +380,13 @@ mod tests {
 
     #[test]
     fn translate_and_rotate_move_the_reference_points() {
-        let mut a = PageObject::Arrow(PageArrow { id: 1, tail: [0.0, 0.0], head: [2.0, 0.0], kind: ArrowKind::Reaction, source: None });
+        let mut a = PageObject::Arrow(PageArrow {
+            id: 1,
+            tail: [0.0, 0.0],
+            head: [2.0, 0.0],
+            kind: ArrowKind::Reaction,
+            source: None,
+        });
         a.translate([1.0, 1.0]);
         assert_eq!(a.key_points(), vec![[1.0, 1.0], [3.0, 1.0]]);
         a.rotate_about([1.0, 1.0], std::f32::consts::FRAC_PI_2);

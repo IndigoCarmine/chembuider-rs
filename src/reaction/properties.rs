@@ -89,10 +89,8 @@ impl MolecularFormula {
 /// Add one atom with isotopes `iso` to the distribution `dist` (`(mass, probability)`, sorted
 /// by mass), merging coinciding masses and pruning negligible peaks.
 fn convolve(dist: &[(f64, f64)], iso: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut next: Vec<(f64, f64)> = dist
-        .iter()
-        .flat_map(|&(m, p)| iso.iter().map(move |&(im, ip)| (m + im, p * ip)))
-        .collect();
+    let mut next: Vec<(f64, f64)> =
+        dist.iter().flat_map(|&(m, p)| iso.iter().map(move |&(im, ip)| (m + im, p * ip))).collect();
     next.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut merged: Vec<(f64, f64)> = Vec::with_capacity(next.len());
@@ -148,9 +146,9 @@ impl FormulaAnalysis {
     pub fn of_formula_with_ion(formula: MolecularFormula, ion: Option<Ion>) -> Self {
         let isotope_pattern = match &ion {
             Some(ion) => formula.ion_pattern(ion, REPORT_MIN_RELATIVE),
-            None => formula.isotope_pattern(REPORT_MIN_RELATIVE).ok_or_else(|| {
-                IonError::UnknownElement(formula.unknown_elements().join(", "))
-            }),
+            None => formula
+                .isotope_pattern(REPORT_MIN_RELATIVE)
+                .ok_or_else(|| IonError::UnknownElement(formula.unknown_elements().join(", "))),
         };
         Self {
             exact_mass: formula.exact_mass(),
@@ -180,22 +178,11 @@ impl FormulaAnalysis {
         let mass = |m: Option<f64>| m.map_or_else(|| unknown.clone(), |m| format!("{m:.4}"));
         let mz = self.isotope_pattern.as_ref().map_or_else(
             |err| format!("— ({err})"),
-            |peaks| {
-                peaks
-                    .iter()
-                    .map(|p| format!("{:.4} ({:.1}%)", p.mz, p.relative))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            },
+            |peaks| peaks.iter().map(|p| format!("{:.4} ({:.1}%)", p.mz, p.relative)).collect::<Vec<_>>().join(", "),
         );
         let ea = self.elemental_analysis.as_ref().map_or_else(
             || unknown.clone(),
-            |ea| {
-                ea.iter()
-                    .map(|(el, pct)| format!("{el}, {pct:.2}"))
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            },
+            |ea| ea.iter().map(|(el, pct)| format!("{el}, {pct:.2}")).collect::<Vec<_>>().join("; "),
         );
         format!(
             "Chemical formula: {}\nExact mass: {}\nMolecular weight: {}\nm/z{}: {}\nElemental analysis: {}",
@@ -240,12 +227,7 @@ mod tests {
     fn phenol_exact_mass_and_elemental_analysis() {
         let a = FormulaAnalysis::of(&demo::phenol());
         assert_eq!(format!("{:.4}", a.exact_mass.unwrap()), "94.0419");
-        let ea: Vec<String> = a
-            .elemental_analysis
-            .unwrap()
-            .iter()
-            .map(|(el, pct)| format!("{el} {pct:.2}"))
-            .collect();
+        let ea: Vec<String> = a.elemental_analysis.unwrap().iter().map(|(el, pct)| format!("{el} {pct:.2}")).collect();
         assert_eq!(ea, ["C 76.57", "H 6.43", "O 17.00"]);
     }
 

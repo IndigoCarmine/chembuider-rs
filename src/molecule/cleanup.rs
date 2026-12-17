@@ -15,11 +15,11 @@ const MSD_THRESHOLD: f32 = 1e-6;
 
 // FIRE (Fast Inertial Relaxation Engine) hyperparameters — Bitzek et al. 2006
 // Using Velocity Verlet (VV) integration: energy-conserving, fewer spurious P<0 events.
-const N_MIN: usize = 5;      // consecutive positive-power steps before increasing dt
-const F_INC: f32 = 1.1;     // dt growth factor
-const F_DEC: f32 = 0.5;     // dt shrink factor on genuine overshoot
+const N_MIN: usize = 5; // consecutive positive-power steps before increasing dt
+const F_INC: f32 = 1.1; // dt growth factor
+const F_DEC: f32 = 0.5; // dt shrink factor on genuine overshoot
 const ALPHA_START: f32 = 0.1; // initial velocity-mixing weight
-const F_ALPHA: f32 = 0.99;    // alpha decay factor when making progress
+const F_ALPHA: f32 = 0.99; // alpha decay factor when making progress
 
 struct RelaxParams {
     k_bond: f32,
@@ -27,8 +27,8 @@ struct RelaxParams {
     k_rep: f32,
     dt_init: f32,
     dt_max: f32,
-    bond_cap: f32,  // max |deviation| for bond spring (min-potential soft cap)
-    rep_cap: f32,   // max repulsion force magnitude
+    bond_cap: f32, // max |deviation| for bond spring (min-potential soft cap)
+    rep_cap: f32,  // max repulsion force magnitude
     // Upper bound on the bend term's L/r moment-arm factor, so a neighbour collapsing onto
     // its centre cannot make the tangential force diverge.
     angle_amp_max: f32,
@@ -138,8 +138,7 @@ fn segments_cross(p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], p4: [f32; 2]) -> boo
     let d3 = cross2d(sub(p4, p3), sub(p1, p3));
     let d4 = cross2d(sub(p4, p3), sub(p2, p3));
     // Strictly opposite signs on both tests ⟹ proper intersection.
-    (d1 > 0.0 && d2 < 0.0 || d1 < 0.0 && d2 > 0.0)
-        && (d3 > 0.0 && d4 < 0.0 || d3 < 0.0 && d4 > 0.0)
+    (d1 > 0.0 && d2 < 0.0 || d1 < 0.0 && d2 > 0.0) && (d3 > 0.0 && d4 < 0.0 || d3 < 0.0 && d4 > 0.0)
 }
 
 /// True when at least one pair of non-adjacent ring bonds cross each other.
@@ -188,10 +187,13 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
         let (cx, cy) = (cx / n as f32, cy / n as f32);
 
         // Angle of each ring atom (in topological order) from centroid.
-        let angles: Vec<f32> = ring.iter().map(|&id| {
-            let p = pos[&id];
-            (p[1] - cy).atan2(p[0] - cx)
-        }).collect();
+        let angles: Vec<f32> = ring
+            .iter()
+            .map(|&id| {
+                let p = pos[&id];
+                (p[1] - cy).atan2(p[0] - cx)
+            })
+            .collect();
 
         // Sort indices by angle → CCW angular order.
         let mut sorted_idx: Vec<usize> = (0..n).collect();
@@ -213,11 +215,7 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
                 let mut cost = 0.0_f32;
                 let mut candidate: Vec<[f32; 2]> = Vec::with_capacity(n);
                 for i in 0..n {
-                    let slot = if direction {
-                        (2 * n - 1 - i + offset) % n
-                    } else {
-                        (i + offset) % n
-                    };
+                    let slot = if direction { (2 * n - 1 - i + offset) % n } else { (i + offset) % n };
                     let new_p = angular_pos[slot];
                     let old_p = current_pos[i];
                     let dx = new_p[0] - old_p[0];
@@ -267,9 +265,9 @@ pub struct CleanupState {
     on_origin: bool,
     // forces holds F(x_current) — used for the first half-kick of the next VV step.
     forces: HashMap<u32, [f32; 2]>,
-    bonds: Vec<(u32, u32)>,         // cached from mol (immutable during relaxation)
-    adj: HashMap<u32, Vec<u32>>,    // cached adjacency list
-    bonded: HashSet<(u32, u32)>,    // both orderings, for O(1) repulsion filter
+    bonds: Vec<(u32, u32)>,      // cached from mol (immutable during relaxation)
+    adj: HashMap<u32, Vec<u32>>, // cached adjacency list
+    bonded: HashSet<(u32, u32)>, // both orderings, for O(1) repulsion filter
     // The dative bonds, and the parts of the structure they join.
     dative: Dative,
     // sp-hybridized centers that want linear (180°) geometry: a degree-2 atom with a
@@ -322,11 +320,9 @@ impl CleanupState {
         let atom_ids: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
         let mut pos: HashMap<u32, [f32; 2]> = mol.atoms.iter().map(|a| (a.id, a.pos)).collect();
         // Before the dative spread below moves anything.
-        let drawn_centroid =
-            (selection.is_none() && !atom_ids.is_empty()).then(|| centroid_of(&atom_ids, &pos));
+        let drawn_centroid = (selection.is_none() && !atom_ids.is_empty()).then(|| centroid_of(&atom_ids, &pos));
         let vel: HashMap<u32, [f32; 2]> = atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
-        let mut forces: HashMap<u32, [f32; 2]> =
-            atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
+        let mut forces: HashMap<u32, [f32; 2]> = atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
 
         let bonds: Vec<(u32, u32)> = mol.bonds.iter().map(|b| (b.begin, b.end)).collect();
 
@@ -363,18 +359,13 @@ impl CleanupState {
             None => {
                 has_rings = any_cycle;
                 movable = atom_ids.clone();
-                free_groups = vec![FreeGroup {
-                    ids: atom_ids.clone(),
-                    centroid: [0.0, 0.0],
-                }];
+                free_groups = vec![FreeGroup { ids: atom_ids.clone(), centroid: [0.0, 0.0] }];
             }
             Some(sel) => {
                 // Friction damps the oscillation of any ring a moving atom sits in; the ring
                 // rescue only permutes rings whose atoms may all move.
                 has_rings = any_cycle
-                    && find_simple_cycles(&adj, &atom_ids)
-                        .iter()
-                        .any(|ring| ring.iter().any(|id| sel.contains(id)));
+                    && find_simple_cycles(&adj, &atom_ids).iter().any(|ring| ring.iter().any(|id| sel.contains(id)));
                 cycles.retain(|ring| ring.iter().all(|id| sel.contains(id)));
                 movable = atom_ids.iter().copied().filter(|id| sel.contains(id)).collect();
                 free_groups = free_groups_of(&adj, &movable, sel, &pos);
@@ -383,14 +374,21 @@ impl CleanupState {
         }
 
         // Pre-compute initial forces so the first VV half-kick uses real forces, not zeros.
-        compute_forces(
-            &pos, &bonds, &adj, &atom_ids, &bonded, &linear_atoms, &dative, &PARAMS, &mut forces,
-        );
+        compute_forces(&pos, &bonds, &adj, &atom_ids, &bonded, &linear_atoms, &dative, &PARAMS, &mut forces);
 
         let ref_pos: Vec<[f32; 2]> = movable.iter().map(|id| pos[id]).collect();
 
         CleanupState {
-            pos, vel, atom_ids, movable, free_groups, drawn_centroid, forces, bonds, adj, bonded,
+            pos,
+            vel,
+            atom_ids,
+            movable,
+            free_groups,
+            drawn_centroid,
+            forces,
+            bonds,
+            adj,
+            bonded,
             dative,
             linear_atoms,
             cycles,
@@ -415,10 +413,7 @@ impl CleanupState {
     /// Put the atoms back at a snapshot taken with `positions()` and restart from rest.
     pub fn restore(&mut self, snapshot: &[(u32, [f32; 2])]) {
         let relaxed: Vec<(u32, [f32; 2])> = match (self.on_origin, self.drawn_centroid) {
-            (true, Some(o)) => snapshot
-                .iter()
-                .map(|&(id, p)| (id, [p[0] - o[0], p[1] - o[1]]))
-                .collect(),
+            (true, Some(o)) => snapshot.iter().map(|&(id, p)| (id, [p[0] - o[0], p[1] - o[1]])).collect(),
             _ => snapshot.to_vec(),
         };
         self.restore_relaxed(&relaxed);
@@ -449,8 +444,15 @@ impl CleanupState {
         }
         self.steps_since_ref = 0;
         compute_forces(
-            &self.pos, &self.bonds, &self.adj, &self.atom_ids,
-            &self.bonded, &self.linear_atoms, &self.dative, &PARAMS, &mut self.forces,
+            &self.pos,
+            &self.bonds,
+            &self.adj,
+            &self.atom_ids,
+            &self.bonded,
+            &self.linear_atoms,
+            &self.dative,
+            &PARAMS,
+            &mut self.forces,
         );
     }
 
@@ -464,15 +466,16 @@ impl CleanupState {
     /// tangled rings and the rescue stopped running.  Asking about the actual defect is both
     /// correct and cheaper.
     pub fn ring_crossing_count(&self) -> usize {
-        self.cycles
-            .iter()
-            .filter(|ring| ring.len() >= 3 && ring_has_crossing(&self.pos, ring))
-            .count()
+        self.cycles.iter().filter(|ring| ring.len() >= 3 && ring_has_crossing(&self.pos, ring)).count()
     }
 
     pub fn max_force(&self) -> f32 {
-        self.movable.iter()
-            .map(|id| { let f = self.forces[id]; f[0] * f[0] + f[1] * f[1] })
+        self.movable
+            .iter()
+            .map(|id| {
+                let f = self.forces[id];
+                f[0] * f[0] + f[1] * f[1]
+            })
             .fold(0.0_f32, f32::max)
             .sqrt()
     }
@@ -517,8 +520,15 @@ impl CleanupState {
 
             // 3. Compute forces at the new positions (overwrites self.forces).
             compute_forces(
-                &self.pos, &self.bonds, &self.adj, &self.atom_ids,
-                &self.bonded, &self.linear_atoms, &self.dative, p, &mut self.forces,
+                &self.pos,
+                &self.bonds,
+                &self.adj,
+                &self.atom_ids,
+                &self.bonded,
+                &self.linear_atoms,
+                &self.dative,
+                p,
+                &mut self.forces,
             );
 
             // 4. Second half-kick — velocity is now the full VV velocity at the new position.
@@ -535,14 +545,18 @@ impl CleanupState {
             self.steps_since_ref += 1;
             if self.steps_since_ref >= MSD_WINDOW {
                 let n = self.movable.len().max(1) as f32;
-                let msd: f32 = self.movable.iter().enumerate()
+                let msd: f32 = self
+                    .movable
+                    .iter()
+                    .enumerate()
                     .map(|(k, id)| {
                         let np = self.pos[id];
                         let dx = np[0] - self.ref_pos[k][0];
                         let dy = np[1] - self.ref_pos[k][1];
                         dx * dx + dy * dy
                     })
-                    .sum::<f32>() / n;
+                    .sum::<f32>()
+                    / n;
                 if msd < MSD_THRESHOLD {
                     return true;
                 }
@@ -554,7 +568,9 @@ impl CleanupState {
             }
 
             // 6. Power P = F · v (full velocity, new forces).
-            let power: f32 = self.movable.iter()
+            let power: f32 = self
+                .movable
+                .iter()
                 .map(|id| {
                     let f = self.forces[id];
                     let v = self.vel[id];
@@ -583,12 +599,22 @@ impl CleanupState {
 
             // 8. FIRE: mix velocity toward force direction.
             //    v ← (1-α)v + α·(|v|/|F|)·F
-            let v_norm: f32 = self.movable.iter()
-                .map(|id| { let v = self.vel[id]; v[0] * v[0] + v[1] * v[1] })
+            let v_norm: f32 = self
+                .movable
+                .iter()
+                .map(|id| {
+                    let v = self.vel[id];
+                    v[0] * v[0] + v[1] * v[1]
+                })
                 .sum::<f32>()
                 .sqrt();
-            let f_norm: f32 = self.movable.iter()
-                .map(|id| { let f = self.forces[id]; f[0] * f[0] + f[1] * f[1] })
+            let f_norm: f32 = self
+                .movable
+                .iter()
+                .map(|id| {
+                    let f = self.forces[id];
+                    f[0] * f[0] + f[1] * f[1]
+                })
                 .sum::<f32>()
                 .sqrt()
                 .max(1e-10);
@@ -652,10 +678,7 @@ impl CleanupState {
     /// would snap it back to where it was when the run started — undoing, say, a drag of it
     /// made while the run goes on.
     pub fn positions(&self) -> Vec<(u32, [f32; 2])> {
-        self.movable
-            .iter()
-            .map(|&id| (id, self.on_page(self.pos[&id])))
-            .collect()
+        self.movable.iter().map(|&id| (id, self.on_page(self.pos[&id]))).collect()
     }
 
     /// `positions` in the frame the relaxation works in (see `drawn_centroid`), for
@@ -792,9 +815,7 @@ impl CleanupSchedule {
     /// A relaxation pass ended: score a rescue pass (keep it only if it strictly reduced the
     /// crossed rings), then start another rescue pass while rings are still crossed.
     fn finish_pass(&mut self) {
-        if self.stage == Stage::Rescue
-            && self.state.ring_crossing_count() >= self.crossings_before
-        {
+        if self.stage == Stage::Rescue && self.state.ring_crossing_count() >= self.crossings_before {
             self.state.restore_relaxed(&self.rescue_snapshot);
             self.stage = Stage::Done;
             return;
@@ -949,7 +970,7 @@ use job_wasm::PolledRun as DefaultRun;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod job_native {
-    use super::{run_cleanup_job, CleanupRun, CleanupSchedule, Molecule};
+    use super::{CleanupRun, CleanupSchedule, Molecule, run_cleanup_job};
     use std::collections::HashSet;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
@@ -1039,10 +1060,10 @@ mod job_native {
 // run to be `Sync`, and a `RefCell` is not.
 #[cfg(target_arch = "wasm32")]
 mod job_wasm {
-    use super::{CleanupRun, CleanupSchedule, Molecule, JOB_CHUNK};
+    use super::{CleanupRun, CleanupSchedule, JOB_CHUNK, Molecule};
     use std::collections::HashSet;
-    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     pub struct PolledRun {
         schedule: Mutex<CleanupSchedule>,
@@ -1057,10 +1078,7 @@ mod job_wasm {
                 None => CleanupSchedule::new(mol),
                 Some(movable) => CleanupSchedule::new_partial(mol, movable),
             };
-            PolledRun {
-                schedule: Mutex::new(schedule),
-                cancelled: AtomicBool::new(false),
-            }
+            PolledRun { schedule: Mutex::new(schedule), cancelled: AtomicBool::new(false) }
         }
     }
 
@@ -1092,9 +1110,9 @@ mod job_wasm {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Worker body: the same `CleanupSchedule` as `cleanup_2d` (or `cleanup_2d_partial`),
 /// advanced `JOB_CHUNK` steps at a time so the worker can check the cancel flag and publish
@@ -1149,8 +1167,7 @@ fn linear_centers(mol: &Molecule) -> HashSet<u32> {
         .map(|a| a.id)
         .filter(|id| {
             degree.get(id).copied().unwrap_or(0) == 2
-                && (triples.get(id).copied().unwrap_or(0) >= 1
-                    || doubles.get(id).copied().unwrap_or(0) >= 2)
+                && (triples.get(id).copied().unwrap_or(0) >= 1 || doubles.get(id).copied().unwrap_or(0) >= 2)
         })
         .collect()
 }
@@ -1180,8 +1197,7 @@ fn compute_forces(
     // zero, so this is the gradient of Σ ½k(d − mean)² + ½k'·n·(mean − L)².
     let mut dative_mean: HashMap<usize, f32> = HashMap::new();
     for group in &dative.groups {
-        let mean = group.iter().map(|&i| length(bonds[i].0, bonds[i].1)).sum::<f32>()
-            / group.len() as f32;
+        let mean = group.iter().map(|&i| length(bonds[i].0, bonds[i].1)).sum::<f32>() / group.len() as f32;
         for &i in group {
             dative_mean.insert(i, mean);
         }
@@ -1228,18 +1244,10 @@ fn compute_forces(
             bend(c_id, neighbors, linear, |_, _| 1.0, pos, p, forces);
             continue;
         }
-        let own: Vec<u32> = neighbors
-            .iter()
-            .copied()
-            .filter(|&n| !dative.pairs.contains(&(c_id, n)))
-            .collect();
+        let own: Vec<u32> = neighbors.iter().copied().filter(|&n| !dative.pairs.contains(&(c_id, n))).collect();
         bend(c_id, &own, linear, |_, _| 1.0, pos, p, forces);
         let at_arrow = |a: u32, b: u32| {
-            if dative.pairs.contains(&(c_id, a)) || dative.pairs.contains(&(c_id, b)) {
-                DATIVE_WEAKER
-            } else {
-                0.0
-            }
+            if dative.pairs.contains(&(c_id, a)) || dative.pairs.contains(&(c_id, b)) { DATIVE_WEAKER } else { 0.0 }
         };
         bend(c_id, neighbors, dative.linear.contains(&c_id), at_arrow, pos, p, forces);
     }
@@ -1327,11 +1335,7 @@ fn bend(
             // sp center (triple bond / allene): both gaps want 180°.
             std::f32::consts::PI
         } else if n == 2 {
-            if gap < std::f32::consts::PI {
-                std::f32::consts::TAU / 3.0
-            } else {
-                std::f32::consts::TAU * 2.0 / 3.0
-            }
+            if gap < std::f32::consts::PI { std::f32::consts::TAU / 3.0 } else { std::f32::consts::TAU * 2.0 / 3.0 }
         } else if n == 3 {
             std::f32::consts::TAU / 3.0
         } else {
@@ -1341,12 +1345,8 @@ fn bend(
         let err = gap - theta0;
         let na = pos[&id_a];
         let nb = pos[&id_b];
-        let ra = ((na[0] - cp[0]).powi(2) + (na[1] - cp[1]).powi(2))
-            .sqrt()
-            .max(0.001);
-        let rb = ((nb[0] - cp[0]).powi(2) + (nb[1] - cp[1]).powi(2))
-            .sqrt()
-            .max(0.001);
+        let ra = ((na[0] - cp[0]).powi(2) + (na[1] - cp[1]).powi(2)).sqrt().max(0.001);
+        let rb = ((nb[0] - cp[0]).powi(2) + (nb[1] - cp[1]).powi(2)).sqrt().max(0.001);
         let ta = [-(na[1] - cp[1]) / ra, (na[0] - cp[0]) / ra];
         let tb = [-(nb[1] - cp[1]) / rb, (nb[0] - cp[0]) / rb];
 
@@ -1428,8 +1428,7 @@ impl Dative {
         if !mol.bonds.iter().any(is) {
             return Self::default();
         }
-        let index: HashMap<u32, usize> =
-            atom_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        let index: HashMap<u32, usize> = atom_ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         let ends = |b: &crate::molecule::Bond| (index[&b.begin], index[&b.end]);
         let structure = components(atom_ids.len(), mol.bonds.iter().map(ends));
         let part = components(atom_ids.len(), mol.bonds.iter().filter(|b| !is(b)).map(ends));
@@ -1511,10 +1510,7 @@ impl Dative {
             for (ids, c) in &ligands {
                 let n = ids.len() as f32;
                 let (sx, sy) = ids.iter().fold((0.0, 0.0), |(x, y), id| (x + pos[id][0], y + pos[id][1]));
-                let shift = [
-                    (sx / n - c[0]) * (SPREAD_FACTOR - 1.0),
-                    (sy / n - c[1]) * (SPREAD_FACTOR - 1.0),
-                ];
+                let shift = [(sx / n - c[0]) * (SPREAD_FACTOR - 1.0), (sy / n - c[1]) * (SPREAD_FACTOR - 1.0)];
                 for id in ids {
                     let p = pos.get_mut(id).unwrap();
                     p[0] += shift[0];
@@ -1528,17 +1524,10 @@ impl Dative {
     /// crosses any bond.
     fn parts_cross(&self, pos: &HashMap<u32, [f32; 2]>, bonds: &[(u32, u32)]) -> bool {
         let part_of = |&(a, b): &(u32, u32)| {
-            if self.pairs.contains(&(a, b)) {
-                None
-            } else {
-                self.part.get(&a).copied()
-            }
+            if self.pairs.contains(&(a, b)) { None } else { self.part.get(&a).copied() }
         };
-        let in_complex: Vec<(&(u32, u32), Option<(usize, usize)>)> = bonds
-            .iter()
-            .filter(|(a, _)| self.part.contains_key(a))
-            .map(|b| (b, part_of(b)))
-            .collect();
+        let in_complex: Vec<(&(u32, u32), Option<(usize, usize)>)> =
+            bonds.iter().filter(|(a, _)| self.part.contains_key(a)).map(|b| (b, part_of(b))).collect();
         in_complex.iter().enumerate().any(|(k, &(&(a, b), pa))| {
             in_complex[k + 1..].iter().any(|&(&(c, d), pc)| {
                 let shared = a == c || a == d || b == c || b == d;
@@ -1555,9 +1544,7 @@ impl Dative {
     /// `adj` without the dative bonds.
     fn covalent_adj(&self, adj: &HashMap<u32, Vec<u32>>) -> HashMap<u32, Vec<u32>> {
         adj.iter()
-            .map(|(&a, ns)| {
-                (a, ns.iter().copied().filter(|&b| !self.pairs.contains(&(a, b))).collect())
-            })
+            .map(|(&a, ns)| (a, ns.iter().copied().filter(|&b| !self.pairs.contains(&(a, b))).collect()))
             .collect()
     }
 
@@ -1592,9 +1579,7 @@ fn components(n: usize, edges: impl Iterator<Item = (usize, usize)>) -> Vec<usiz
 /// The centroid of the atoms `ids` (at least one).
 fn centroid_of(ids: &[u32], pos: &HashMap<u32, [f32; 2]>) -> [f32; 2] {
     let n = ids.len() as f32;
-    let (sx, sy) = ids.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), id| {
-        (ax + pos[id][0], ay + pos[id][1])
-    });
+    let (sx, sy) = ids.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), id| (ax + pos[id][0], ay + pos[id][1]));
     [sx / n, sy / n]
 }
 
@@ -1679,9 +1664,10 @@ fn separate_coincident(
             continue;
         };
         let q = pos[&other];
-        let (sx, sy) = adj[&other].iter().filter(|&&nb| nb != id).fold((0.0_f32, 0.0_f32), |(x, y), nb| {
-            (x + pos[nb][0] - q[0], y + pos[nb][1] - q[1])
-        });
+        let (sx, sy) = adj[&other]
+            .iter()
+            .filter(|&&nb| nb != id)
+            .fold((0.0_f32, 0.0_f32), |(x, y), nb| (x + pos[nb][0] - q[0], y + pos[nb][1] - q[1]));
         let len = (sx * sx + sy * sy).sqrt();
         let dir = if len > COINCIDENT {
             [-sx / len, -sy / len]
@@ -1701,12 +1687,7 @@ fn separate_coincident(
 /// never settles.  Draining that net motion each step lets only the internal geometry relax,
 /// and keeps the result at the same orientation the user drew.  Assumes `ids` are centred on
 /// `center`.
-fn remove_rigid_motion(
-    pos: &HashMap<u32, [f32; 2]>,
-    vel: &mut HashMap<u32, [f32; 2]>,
-    ids: &[u32],
-    center: [f32; 2],
-) {
+fn remove_rigid_motion(pos: &HashMap<u32, [f32; 2]>, vel: &mut HashMap<u32, [f32; 2]>, ids: &[u32], center: [f32; 2]) {
     if ids.len() < 2 {
         return;
     }
@@ -1753,9 +1734,7 @@ mod tests {
     struct Lcg(u64);
     impl Lcg {
         fn next(&mut self) -> u64 {
-            self.0 = self.0
-                .wrapping_mul(6364136223846793005)
-                .wrapping_add(1442695040888963407);
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             self.0
         }
         fn f32_range(&mut self, lo: f32, hi: f32) -> f32 {
@@ -1796,7 +1775,10 @@ mod tests {
 
     /// Max per-atom displacement between two molecule snapshots (same atom order assumed).
     fn max_displacement(before: &Molecule, after: &Molecule) -> f32 {
-        before.atoms.iter().zip(after.atoms.iter())
+        before
+            .atoms
+            .iter()
+            .zip(after.atoms.iter())
             .map(|(a, b)| {
                 let dx = b.pos[0] - a.pos[0];
                 let dy = b.pos[1] - a.pos[1];
@@ -1834,9 +1816,9 @@ mod tests {
         let mut n_failed = 0usize;
 
         for trial in 0..50_usize {
-            let n_atoms     = rng.usize_range(2, 21);
+            let n_atoms = rng.usize_range(2, 21);
             let extra_bonds = rng.usize_range(0, n_atoms / 2 + 1);
-            let range       = rng.f32_range(5.0, 15.0);
+            let range = rng.f32_range(5.0, 15.0);
 
             let mol = random_molecule(&mut rng, n_atoms, extra_bonds, range);
 
@@ -1986,12 +1968,7 @@ mod tests {
             }
 
             let (net, torque, scale) = net_force_and_torque(&st);
-            let f_sum: f32 = st
-                .forces
-                .values()
-                .map(|f| (f[0] * f[0] + f[1] * f[1]).sqrt())
-                .sum::<f32>()
-                .max(1.0);
+            let f_sum: f32 = st.forces.values().map(|f| (f[0] * f[0] + f[1] * f[1]).sqrt()).sum::<f32>().max(1.0);
 
             let net_mag = (net[0] * net[0] + net[1] * net[1]).sqrt();
             assert!(
@@ -2017,9 +1994,9 @@ mod tests {
         let threshold = 0.05_f32;
 
         for trial in 0..50_usize {
-            let n_atoms     = rng.usize_range(2, 21);
+            let n_atoms = rng.usize_range(2, 21);
             let extra_bonds = rng.usize_range(0, n_atoms / 2 + 1);
-            let range       = rng.f32_range(5.0, 15.0);
+            let range = rng.f32_range(5.0, 15.0);
 
             let mut mol = random_molecule(&mut rng, n_atoms, extra_bonds, range);
 
@@ -2043,11 +2020,7 @@ mod tests {
         }
 
         if !failures.is_empty() {
-            panic!(
-                "\n{} / 50 structures did not converge:\n{}",
-                failures.len(),
-                failures.join("\n")
-            );
+            panic!("\n{} / 50 structures did not converge:\n{}", failures.len(), failures.join("\n"));
         }
     }
 
@@ -2159,15 +2132,55 @@ mod tests {
         vec![
             Fixture { name: "empty", mol: empty, rescue: Rescue::NotNeeded, fingerprint: 0xcbf2_9ce4_8422_2325 },
             Fixture { name: "single_atom", mol: single, rescue: Rescue::NotNeeded, fingerprint: 0x5f24_2d39_c242_2be4 },
-            Fixture { name: "propyne_bent", mol: propyne, rescue: Rescue::NotNeeded, fingerprint: 0x0dcf_aa10_fc30_b7e9 },
-            Fixture { name: "toluene_distorted", mol: toluene, rescue: Rescue::NotNeeded, fingerprint: 0x1d45_d142_bb29_38ca },
+            Fixture {
+                name: "propyne_bent",
+                mol: propyne,
+                rescue: Rescue::NotNeeded,
+                fingerprint: 0x0dcf_aa10_fc30_b7e9,
+            },
+            Fixture {
+                name: "toluene_distorted",
+                mol: toluene,
+                rescue: Rescue::NotNeeded,
+                fingerprint: 0x1d45_d142_bb29_38ca,
+            },
             // Random trials, chosen to cover every route through phase 2 (see `Rescue`).
-            Fixture { name: "random_trial_01", mol: next(), rescue: Rescue::NotNeeded, fingerprint: 0x7c68_05f3_d142_0581 },
-            Fixture { name: "random_trial_02", mol: next(), rescue: Rescue::NotNeeded, fingerprint: 0xf609_5d14_1c2e_9375 },
-            Fixture { name: "random_trial_05", mol: next(), rescue: Rescue::KeptOnePass, fingerprint: 0xa05e_aa4f_57dd_f0dd },
-            Fixture { name: "random_trial_10", mol: next(), rescue: Rescue::KeptSeveralPasses, fingerprint: 0xf461_4345_0557_b563 },
-            Fixture { name: "random_trial_22", mol: next(), rescue: Rescue::Rejected, fingerprint: 0x88b0_afef_6dfb_28b9 },
-            Fixture { name: "random_trial_42", mol: next(), rescue: Rescue::KeptOnePass, fingerprint: 0x2f8b_bd1c_9ab9_256a },
+            Fixture {
+                name: "random_trial_01",
+                mol: next(),
+                rescue: Rescue::NotNeeded,
+                fingerprint: 0x7c68_05f3_d142_0581,
+            },
+            Fixture {
+                name: "random_trial_02",
+                mol: next(),
+                rescue: Rescue::NotNeeded,
+                fingerprint: 0xf609_5d14_1c2e_9375,
+            },
+            Fixture {
+                name: "random_trial_05",
+                mol: next(),
+                rescue: Rescue::KeptOnePass,
+                fingerprint: 0xa05e_aa4f_57dd_f0dd,
+            },
+            Fixture {
+                name: "random_trial_10",
+                mol: next(),
+                rescue: Rescue::KeptSeveralPasses,
+                fingerprint: 0xf461_4345_0557_b563,
+            },
+            Fixture {
+                name: "random_trial_22",
+                mol: next(),
+                rescue: Rescue::Rejected,
+                fingerprint: 0x88b0_afef_6dfb_28b9,
+            },
+            Fixture {
+                name: "random_trial_42",
+                mol: next(),
+                rescue: Rescue::KeptOnePass,
+                fingerprint: 0x2f8b_bd1c_9ab9_256a,
+            },
         ]
     }
 
@@ -2242,16 +2255,9 @@ mod tests {
             let mut schedule = CleanupSchedule::new(&fx.mol);
             while !schedule.advance(JOB_PHASE_BUDGET) {}
             let relaxed = schedule.state.relaxed_positions();
-            let moved_back: Vec<(u32, [f32; 2])> = relaxed
-                .iter()
-                .map(|&(id, p)| (id, schedule.state.on_page(p)))
-                .collect();
-            assert_eq!(
-                got,
-                position_bits(&moved_back),
-                "{}: not the relaxation moved back",
-                fx.name
-            );
+            let moved_back: Vec<(u32, [f32; 2])> =
+                relaxed.iter().map(|&(id, p)| (id, schedule.state.on_page(p))).collect();
+            assert_eq!(got, position_bits(&moved_back), "{}: not the relaxation moved back", fx.name);
             if !fx.mol.atoms.is_empty() {
                 let (was, now) = (centroid_of_all(&fx.mol), centroid_of_all(&mol));
                 assert_same_point(now, was, 1e-5, &format!("{}: centroid", fx.name));
@@ -2330,8 +2336,8 @@ mod tests {
     /// `CleanupJob::from_run` wraps any run and forwards every call to it.
     #[test]
     fn from_run_forwards_to_the_run() {
-        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
         for done in [false, true] {
             let cancelled = Arc::new(AtomicBool::new(false));
             let joined = Arc::new(AtomicBool::new(false));
@@ -2452,8 +2458,7 @@ mod tests {
     #[test]
     fn undo_during_cleanup_cancels_it_and_restores_the_pre_cleanup_molecule() {
         use std::sync::atomic::Ordering;
-        let FakeEngineFixture { mut editor, before, positions, cancelled, joined } =
-            editor_with_fake_engine(false);
+        let FakeEngineFixture { mut editor, before, positions, cancelled, joined } = editor_with_fake_engine(false);
 
         editor.toggle_cleanup();
         let redo_at_start = editor.redo_stack.clone();
@@ -2466,7 +2471,11 @@ mod tests {
         assert!(!editor.is_cleaning());
         assert!(cancelled.load(Ordering::Relaxed), "the run was cancelled");
         assert!(!joined.load(Ordering::Relaxed), "the run was dropped, not joined");
-        assert_eq!(std::sync::Arc::strong_count(&cancelled), 2, "only the test and the engine hold the flag: the run was dropped");
+        assert_eq!(
+            std::sync::Arc::strong_count(&cancelled),
+            2,
+            "only the test and the engine hold the flag: the run was dropped"
+        );
         assert!(editor.undo_stack.is_empty(), "the pre-cleanup snapshot was consumed");
         assert_eq!(editor.redo_stack, redo_at_start, "no half-relaxed state on the redo stack");
 
@@ -2502,8 +2511,7 @@ mod tests {
     #[test]
     fn redo_during_cleanup_stops_it() {
         use std::sync::atomic::Ordering;
-        let FakeEngineFixture { mut editor, before, positions, cancelled, joined } =
-            editor_with_fake_engine(false);
+        let FakeEngineFixture { mut editor, before, positions, cancelled, joined } = editor_with_fake_engine(false);
 
         editor.toggle_cleanup();
         assert!(editor.poll_cleanup());
@@ -2511,7 +2519,11 @@ mod tests {
         assert!(editor.cleanup_job.is_none());
         assert!(cancelled.load(Ordering::Relaxed));
         assert!(!joined.load(Ordering::Relaxed));
-        assert_eq!(std::sync::Arc::strong_count(&cancelled), 2, "only the test and the engine hold the flag: the run was dropped");
+        assert_eq!(
+            std::sync::Arc::strong_count(&cancelled),
+            2,
+            "only the test and the engine hold the flag: the run was dropped"
+        );
         assert_eq!(atom_positions(&editor.molecule), positions);
 
         assert!(!editor.poll_cleanup());
@@ -2535,7 +2547,11 @@ mod tests {
         assert!(editor.cleanup_job.is_none());
         assert!(cancelled.load(Ordering::Relaxed));
         assert!(!joined.load(Ordering::Relaxed));
-        assert_eq!(std::sync::Arc::strong_count(&cancelled), 2, "only the test and the engine hold the flag: the run was dropped");
+        assert_eq!(
+            std::sync::Arc::strong_count(&cancelled),
+            2,
+            "only the test and the engine hold the flag: the run was dropped"
+        );
         let after_paste = editor.molecule.clone();
         assert!(!editor.poll_cleanup());
         assert_eq!(editor.molecule, after_paste);
@@ -2546,8 +2562,7 @@ mod tests {
     #[test]
     fn cancel_cleanup_stops_the_run_without_writing() {
         use std::sync::atomic::Ordering;
-        let FakeEngineFixture { mut editor, before, cancelled, joined, .. } =
-            editor_with_fake_engine(false);
+        let FakeEngineFixture { mut editor, before, cancelled, joined, .. } = editor_with_fake_engine(false);
 
         assert!(!editor.cancel_cleanup(), "nothing to cancel while idle");
         editor.toggle_cleanup();
@@ -2555,7 +2570,11 @@ mod tests {
         assert!(editor.cleanup_job.is_none());
         assert!(cancelled.load(Ordering::Relaxed));
         assert!(!joined.load(Ordering::Relaxed));
-        assert_eq!(std::sync::Arc::strong_count(&cancelled), 2, "only the test and the engine hold the flag: the run was dropped");
+        assert_eq!(
+            std::sync::Arc::strong_count(&cancelled),
+            2,
+            "only the test and the engine hold the flag: the run was dropped"
+        );
         assert_eq!(editor.molecule, before, "no preview was polled, so nothing moved");
         // A host replacing the molecule after cancelling keeps what it put there.
         editor.molecule = Molecule::default();
@@ -2751,7 +2770,11 @@ mod tests {
 
         assert_eq!(unselected_bits(&editor.molecule, &selected), unselected_bits(&mol, &selected));
         for &id in &selected {
-            assert_ne!(editor.molecule.atom_by_id(id).unwrap().pos, mol.atom_by_id(id).unwrap().pos, "atom {id} was cleaned");
+            assert_ne!(
+                editor.molecule.atom_by_id(id).unwrap().pos,
+                mol.atom_by_id(id).unwrap().pos,
+                "atom {id} was cleaned"
+            );
         }
         assert_eq!(editor.molecule.bonds, mol.bonds);
         assert!(chain.iter().all(|&id| editor.molecule.atom_by_id(id).is_some()));
@@ -2824,7 +2847,10 @@ mod tests {
         let m = &editor.molecule;
         assert_eq!(unselected_bits(m, &selected), unselected_bits(&mol, &selected));
         let (was, now) = (centroid(&mol, &fragment), centroid(m, &fragment));
-        assert!((was[0] - now[0]).abs() < 1e-3 && (was[1] - now[1]).abs() < 1e-3, "centroid moved from {was:?} to {now:?}");
+        assert!(
+            (was[0] - now[0]).abs() < 1e-3 && (was[1] - now[1]).abs() < 1e-3,
+            "centroid moved from {was:?} to {now:?}"
+        );
         for w in fragment.windows(2) {
             let d = bond_length(m, w[0], w[1]);
             assert!((d - L).abs() < 0.05, "bond {}-{} is {d}", w[0], w[1]);
@@ -2844,10 +2870,7 @@ mod tests {
             let p = m.atom_by_id(id).unwrap().pos;
             let q = alone.atom_by_id(aid).unwrap().pos;
             let (dx, dy) = (p[0] - q[0], p[1] - q[1]);
-            assert!(
-                dx.hypot(dy) < 0.02,
-                "atom {id} at {p:?}, plain cleanup puts it at {q:?}"
-            );
+            assert!(dx.hypot(dy) < 0.02, "atom {id} at {p:?}, plain cleanup puts it at {q:?}");
         }
     }
 
@@ -3022,11 +3045,21 @@ mod tests {
     impl CleanupEngine for RecordingEngine {
         fn start(&self, _mol: &Molecule) -> CleanupJob {
             self.calls.lock().unwrap().push(None);
-            CleanupJob::from_run(FakeRun { positions: vec![], done: true, cancelled: Default::default(), joined: Default::default() })
+            CleanupJob::from_run(FakeRun {
+                positions: vec![],
+                done: true,
+                cancelled: Default::default(),
+                joined: Default::default(),
+            })
         }
         fn start_partial(&self, _mol: &Molecule, movable: &HashSet<u32>) -> CleanupJob {
             self.calls.lock().unwrap().push(Some(movable.clone()));
-            CleanupJob::from_run(FakeRun { positions: vec![], done: true, cancelled: Default::default(), joined: Default::default() })
+            CleanupJob::from_run(FakeRun {
+                positions: vec![],
+                done: true,
+                cancelled: Default::default(),
+                joined: Default::default(),
+            })
         }
     }
 
@@ -3081,10 +3114,7 @@ mod tests {
     }
 
     fn assert_same_point(got: [f32; 2], want: [f32; 2], tol: f32, what: &str) {
-        assert!(
-            (got[0] - want[0]).abs() < tol && (got[1] - want[1]).abs() < tol,
-            "{what}: {got:?}, want {want:?}"
-        );
+        assert!((got[0] - want[0]).abs() < tol && (got[1] - want[1]).abs() < tol, "{what}: {got:?}, want {want:?}");
     }
 
     /// `mol` with every atom moved by `d`.
@@ -3114,12 +3144,7 @@ mod tests {
 
         cleanup_2d(&mut cleaned);
 
-        assert_same_point(
-            centroid_of_all(&cleaned),
-            was,
-            1e-3,
-            "centroid after cleanup_2d",
-        );
+        assert_same_point(centroid_of_all(&cleaned), was, 1e-3, "centroid after cleanup_2d");
         let mut at_origin = shifted(&mol, [-was[0], -was[1]]);
         cleanup_2d(&mut at_origin);
         for (a, b) in cleaned.atoms.iter().zip(&at_origin.atoms) {
@@ -3139,9 +3164,7 @@ mod tests {
         let was = centroid_of_all(&mol);
         let mean = |positions: &[(u32, [f32; 2])]| {
             let n = positions.len() as f32;
-            let (sx, sy) = positions
-                .iter()
-                .fold((0.0, 0.0), |(x, y), (_, p)| (x + p[0], y + p[1]));
+            let (sx, sy) = positions.iter().fold((0.0, 0.0), |(x, y), (_, p)| (x + p[0], y + p[1]));
             [sx / n, sy / n]
         };
 
@@ -3149,12 +3172,7 @@ mod tests {
         while !schedule.advance(JOB_CHUNK) {
             assert_same_point(mean(&schedule.positions()), was, 1e-3, "schedule mid-run");
         }
-        assert_same_point(
-            mean(&schedule.positions()),
-            was,
-            1e-3,
-            "schedule at the end",
-        );
+        assert_same_point(mean(&schedule.positions()), was, 1e-3, "schedule at the end");
 
         let from_job = run_polled(DefaultCleanupEngine.start(&mol));
         assert_same_point(mean(&from_job), was, 1e-3, "default engine job");
@@ -3163,10 +3181,7 @@ mod tests {
     /// Run the editor's Cleanup the way the UI does, checking `check` on the molecule after
     /// every frame of the live preview (and before the first).
     #[cfg(not(target_arch = "wasm32"))]
-    fn run_editor_cleanup_watching(
-        editor: &mut crate::widget::ChemStructEditor,
-        mut check: impl FnMut(&Molecule),
-    ) {
+    fn run_editor_cleanup_watching(editor: &mut crate::widget::ChemStructEditor, mut check: impl FnMut(&Molecule)) {
         editor.toggle_cleanup();
         check(&editor.molecule);
         while editor.poll_cleanup() {
@@ -3189,12 +3204,7 @@ mod tests {
 
         run_editor_cleanup_watching(&mut editor, |m| {
             frames += 1;
-            assert_same_point(
-                centroid_of_all(m),
-                was,
-                1e-3,
-                &format!("centroid in frame {frames}"),
-            );
+            assert_same_point(centroid_of_all(m), was, 1e-3, &format!("centroid in frame {frames}"));
         });
 
         let mut expected = mol;
@@ -3211,17 +3221,11 @@ mod tests {
         let chain = zigzag_chain(&mut mol, 5, [280.0, 190.0]);
         mol.atom_by_id_mut(chain[2]).unwrap().pos[1] += 0.8;
         mol.atom_by_id_mut(chain[4]).unwrap().pos[0] += 0.6;
-        let ring: Vec<u32> = [
-            [320.0, 214.0],
-            [321.6, 213.5],
-            [322.4, 215.2],
-            [321.2, 216.9],
-            [319.6, 216.4],
-            [319.1, 215.0],
-        ]
-        .iter()
-        .map(|&p| mol.add_atom("C".to_string(), p, 0))
-        .collect();
+        let ring: Vec<u32> =
+            [[320.0, 214.0], [321.6, 213.5], [322.4, 215.2], [321.2, 216.9], [319.6, 216.4], [319.1, 215.0]]
+                .iter()
+                .map(|&p| mol.add_atom("C".to_string(), p, 0))
+                .collect();
         for i in 0..6 {
             mol.add_bond(ring[i], ring[(i + 1) % 6], BondOrder::Single);
         }
@@ -3260,16 +3264,8 @@ mod tests {
         editor.selected_atoms = selected.clone();
 
         run_editor_cleanup_watching(&mut editor, |m| {
-            assert_same_point(
-                centroid(m, &toluene),
-                was,
-                1e-3,
-                "selected structure's centroid",
-            );
-            assert_eq!(
-                unselected_bits(m, &selected),
-                unselected_bits(&mol, &selected)
-            );
+            assert_same_point(centroid(m, &toluene), was, 1e-3, "selected structure's centroid");
+            assert_eq!(unselected_bits(m, &selected), unselected_bits(&mol, &selected));
         });
         assert_ne!(editor.molecule, mol, "the selection was cleaned up");
     }
@@ -3423,11 +3419,8 @@ mod tests {
 
                 // Build a molecule mirroring the fragment topology.
                 let mut mol = Molecule::default();
-                let ids: Vec<u32> = def
-                    .atoms
-                    .iter()
-                    .map(|a| mol.add_atom(a.element.clone(), a.pos, a.charge))
-                    .collect();
+                let ids: Vec<u32> =
+                    def.atoms.iter().map(|a| mol.add_atom(a.element.clone(), a.pos, a.charge)).collect();
                 for b in &def.bonds {
                     mol.add_bond(ids[b.begin], ids[b.end], b.order.clone());
                 }
@@ -3445,11 +3438,7 @@ mod tests {
 
                 let out = serde_json::to_string_pretty(&def).unwrap();
                 std::fs::write(&file, out + "\n").unwrap();
-                eprintln!(
-                    "cleaned {:?} ({} atoms)",
-                    file.file_name().unwrap(),
-                    def.atoms.len()
-                );
+                eprintln!("cleaned {:?} ({} atoms)", file.file_name().unwrap(), def.atoms.len());
                 count += 1;
             }
             count

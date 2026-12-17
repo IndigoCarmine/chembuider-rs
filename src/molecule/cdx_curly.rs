@@ -42,11 +42,11 @@
 
 use std::collections::HashMap;
 
-use super::cdx::{self, WrittenIds, OBJ_BOND, PROP_BOUNDING_BOX, PT, SCALE};
+use super::Molecule;
+use super::cdx::{self, OBJ_BOND, PROP_BOUNDING_BOX, PT, SCALE, WrittenIds};
 use super::cdx_appearance;
 use super::cdx_codec::CdxObject;
 use super::curly::{self, CurlyArrow, CurlyEnd, CurlyKind};
-use super::Molecule;
 use crate::widget::scene::{CURLY_HEAD_CENTER, CURLY_HEAD_HALF_WIDTH, CURLY_HEAD_LENGTH};
 
 pub(crate) const OBJ_GRAPHIC: u16 = 0x8007;
@@ -264,7 +264,8 @@ pub(crate) fn read_graphic(g: &CdxObject) -> Option<CurlyArrow> {
     // the tail is the head turned the other way.
     let a = dy.atan2(dx) + (angle as f64).to_radians();
     let tail = (center.0 + r * a.cos(), center.1 + r * a.sin());
-    let kind = if g.prop_i16(PROP_ARROW_TYPE) == Some(ARROW_TYPE_HALF_HEAD) { CurlyKind::Single } else { CurlyKind::Pair };
+    let kind =
+        if g.prop_i16(PROP_ARROW_TYPE) == Some(ARROW_TYPE_HALF_HEAD) { CurlyKind::Single } else { CurlyKind::Pair };
     free_arrow(&curly::arc_pieces(to_mol(tail), to_mol(head), angle), kind, g.id)
 }
 
@@ -372,7 +373,10 @@ fn from_tag(mol: &Molecule, ids: &ReadIds, arrow: &CurlyArrow, tag: &str) -> Opt
             .split(';')
             .map(|p| {
                 let (s, t) = p.split_once(',')?;
-                Some([s.parse::<f32>().ok().filter(|v| v.is_finite())?, t.parse::<f32>().ok().filter(|v| v.is_finite())?])
+                Some([
+                    s.parse::<f32>().ok().filter(|v| v.is_finite())?,
+                    t.parse::<f32>().ok().filter(|v| v.is_finite())?,
+                ])
             })
             .collect::<Option<Vec<_>>>()?,
         // An earlier arc, or an automatic arrow: drawn automatically.
@@ -527,7 +531,8 @@ fn head_value(arrow: &CurlyArrow, path: &curly::CurlyPath) -> i16 {
 /// ChemDraw's rounding of an arc graphic's angle: 90, 120, 180 or 270°, keeping the sign.
 fn graphic_angle(angle: f32) -> i16 {
     let a = angle.abs();
-    let nearest = [90.0f32, 120.0, 180.0, 270.0].into_iter().min_by(|x, y| (x - a).abs().total_cmp(&(y - a).abs())).unwrap();
+    let nearest =
+        [90.0f32, 120.0, 180.0, 270.0].into_iter().min_by(|x, y| (x - a).abs().total_cmp(&(y - a).abs())).unwrap();
     (nearest.copysign(angle) * 10.0) as i16
 }
 
@@ -562,7 +567,16 @@ fn set_head_and_tag(o: &mut CdxObject, arrow: &CurlyArrow, path: &curly::CurlyPa
 /// Write an arrow drawn as an arc onto `a` (a new `arrow` object or the one it was read from)
 /// and `g`, the graphic it supersedes.
 #[allow(clippy::too_many_arguments)]
-fn set_arc(a: &mut CdxObject, g: Option<&mut CdxObject>, arrow: &CurlyArrow, path: &curly::CurlyPath, arc: &Arc, shift: (f64, f64), ids: &WrittenIds, next: &mut u32) {
+fn set_arc(
+    a: &mut CdxObject,
+    g: Option<&mut CdxObject>,
+    arrow: &CurlyArrow,
+    path: &curly::CurlyPath,
+    arc: &Arc,
+    shift: (f64, f64),
+    ids: &WrittenIds,
+    next: &mut u32,
+) {
     a.set(PROP_BOUNDING_BOX, bbox(path, shift));
     set_head_and_tag(a, arrow, path, ids, next);
     a.set(PROP_ANGULAR_SIZE, i16_bytes((arc.angle * 10.0).round() as i16));
@@ -592,7 +606,14 @@ fn set_arc(a: &mut CdxObject, g: Option<&mut CdxObject>, arrow: &CurlyArrow, pat
 
 /// Write an arrow drawn as any other curve onto `c` (a new `curve` or the one it was read from):
 /// its cubic pieces as drawn, moved by `shift`.
-fn set_curve(c: &mut CdxObject, arrow: &CurlyArrow, path: &curly::CurlyPath, shift: (f64, f64), ids: &WrittenIds, next: &mut u32) {
+fn set_curve(
+    c: &mut CdxObject,
+    arrow: &CurlyArrow,
+    path: &curly::CurlyPath,
+    shift: (f64, f64),
+    ids: &WrittenIds,
+    next: &mut u32,
+) {
     let pieces = &path.pieces;
     // Each knot as (control in, knot, control out); the ends' outer controls are the ends.
     let mut knots: Vec<[[f32; 2]; 3]> = vec![[pieces[0][0], pieces[0][0], pieces[0][1]]];
@@ -611,7 +632,10 @@ fn set_curve(c: &mut CdxObject, arrow: &CurlyArrow, path: &curly::CurlyPath, shi
     c.set(PROP_CURVE_POINTS, points);
     // An open curve: what made the one read closed or headed at its start is dropped.
     if let Some(t) = c.prop_i16(PROP_CURVE_TYPE) {
-        c.set(PROP_CURVE_TYPE, i16_bytes(t & !(CURVE_CLOSED | CURVE_ARROWS_AT_START | CURVE_ARROW_AT_END | CURVE_HALF_ARROW_AT_END)));
+        c.set(
+            PROP_CURVE_TYPE,
+            i16_bytes(t & !(CURVE_CLOSED | CURVE_ARROWS_AT_START | CURVE_ARROW_AT_END | CURVE_HALF_ARROW_AT_END)),
+        );
     }
     c.props.retain(|(t, _)| *t != PROP_CLOSED);
     set_head_and_tag(c, arrow, path, ids, next);

@@ -81,7 +81,9 @@ impl CurlyEnd {
     fn loses_atom(&self, mol: &Molecule, atom: u32) -> bool {
         match *self {
             CurlyEnd::Atom(a) => a == atom,
-            CurlyEnd::Bond { bond, onto } => onto == atom || mol.bond_by_id(bond).is_none_or(|b| b.begin == atom || b.end == atom),
+            CurlyEnd::Bond { bond, onto } => {
+                onto == atom || mol.bond_by_id(bond).is_none_or(|b| b.begin == atom || b.end == atom)
+            }
             CurlyEnd::Between(a, b) => a == atom || b == atom,
             CurlyEnd::Point(_) => false,
         }
@@ -438,7 +440,11 @@ pub fn arc_pieces(p: [f32; 2], q: [f32; 2], angle: f32) -> Vec<[[f32; 2]; 4]> {
             let sweep = (angle / n as f32).abs().to_radians();
             let chord = len(sub(p1, p0));
             // A cubic through an arc of sweep φ: handles of 4/3 · tan(φ/4) · radius.
-            let h = if sweep < 1e-3 { chord / 3.0 } else { 4.0 / 3.0 * (sweep / 4.0).tan() * chord / (2.0 * (sweep / 2.0).sin()) };
+            let h = if sweep < 1e-3 {
+                chord / 3.0
+            } else {
+                4.0 / 3.0 * (sweep / 4.0).tan() * chord / (2.0 * (sweep / 2.0).sin())
+            };
             [p0, add_scaled(p0, dir(t0), h), add_scaled(p1, dir(t1), -h), p1]
         })
         .collect()
@@ -455,7 +461,13 @@ fn labelled(mol: &Molecule, id: u32) -> bool {
 /// for an atom that shows no label.
 pub fn label_reach(mol: &Molecule, id: u32, dir: [f32; 2]) -> Option<f32> {
     let (left, right) = label_extent(mol, id)?;
-    let reach_x = if dir[0] > 1e-6 { right / dir[0] } else if dir[0] < -1e-6 { left / -dir[0] } else { f32::INFINITY };
+    let reach_x = if dir[0] > 1e-6 {
+        right / dir[0]
+    } else if dir[0] < -1e-6 {
+        left / -dir[0]
+    } else {
+        f32::INFINITY
+    };
     let reach_y = if dir[1].abs() > 1e-6 { label_half_height(mol, id) / dir[1].abs() } else { f32::INFINITY };
     Some(reach_x.min(reach_y))
 }
@@ -522,7 +534,7 @@ fn bond_ends(mol: &Molecule, bond: u32, onto: u32) -> Option<([f32; 2], [f32; 2]
 /// they are drawn: a double bond's second line on its inner side, both of a centred one's, a
 /// triple bond's outer two.
 fn bond_reach(mol: &Molecule, bond: u32, n: [f32; 2]) -> f32 {
-    use crate::widget::scene::{chosen_double_placement, double_bond_placement, DoubleBondPlacement};
+    use crate::widget::scene::{DoubleBondPlacement, chosen_double_placement, double_bond_placement};
     let Some(b) = mol.bond_by_id(bond) else { return 0.0 };
     match b.order {
         super::BondOrder::Single => 0.0,
@@ -542,8 +554,9 @@ fn bond_reach(mol: &Molecule, bond: u32, n: [f32; 2]) -> f32 {
                 })
                 .map(|a| egui::pos2(a[0], a[1]))
                 .collect();
-            let placement = chosen_double_placement(b.double_position)
-                .unwrap_or_else(|| double_bond_placement(egui::pos2(p[0], p[1]), egui::pos2(q[0], q[1]), (right[0], right[1]), &neighbours));
+            let placement = chosen_double_placement(b.double_position).unwrap_or_else(|| {
+                double_bond_placement(egui::pos2(p[0], p[1]), egui::pos2(q[0], q[1]), (right[0], right[1]), &neighbours)
+            });
             match placement {
                 DoubleBondPlacement::Symmetric => BOND_LINE_SPACING / 2.0,
                 DoubleBondPlacement::Centered(side) if dot(n, right) * side > 0.0 => BOND_LINE_SPACING,
@@ -614,7 +627,8 @@ impl Obstacles {
             .iter()
             .filter(|a| near(a.pos) && !super::depict::folded_h(mol, a.id))
             .map(|a| {
-                let r = label_extent(mol, a.id).map_or(0.22, |(l, r)| l.max(r).max(label_half_height(mol, a.id)) + 0.08);
+                let r =
+                    label_extent(mol, a.id).map_or(0.22, |(l, r)| l.max(r).max(label_half_height(mol, a.id)) + 0.08);
                 (a.id, a.pos, r)
             })
             .collect();
@@ -628,7 +642,8 @@ impl Obstacles {
             .iter()
             .filter_map(|b| {
                 let (p, q) = (pos(mol, b.begin)?, pos(mol, b.end)?);
-                if super::depict::folded_h(mol, b.begin) || super::depict::folded_h(mol, b.end) || !(near(p) || near(q)) {
+                if super::depict::folded_h(mol, b.begin) || super::depict::folded_h(mol, b.end) || !(near(p) || near(q))
+                {
                     return None;
                 }
                 let d = sub(q, p);
@@ -686,7 +701,13 @@ struct Candidate {
 /// its label, a bond's tail just off it, a head short of its atom's label. A head on an atom
 /// right by the source (a bond's electrons going onto one of its own atoms) comes down beside
 /// that atom on the arc's outer side instead, so the arrow keeps an arc at all.
-fn arc_candidate(mol: &Molecule, arrow: &CurlyArrow, from_at: [f32; 2], to_at: [f32; 2], angle: f32) -> Option<CurlyPath> {
+fn arc_candidate(
+    mol: &Molecule,
+    arrow: &CurlyArrow,
+    from_at: [f32; 2],
+    to_at: [f32; 2],
+    angle: f32,
+) -> Option<CurlyPath> {
     let leave = unit(sub(curve_point(from_at, to_at, angle, 0.01), from_at))?;
     let arrive = unit(sub(to_at, curve_point(from_at, to_at, angle, 0.99)))?;
     let mut dots = None;
@@ -805,7 +826,9 @@ fn square_candidate(
     let mut head = arrive.map_or(to_at, |d| add_scaled(to_at, d, -gap(d)));
     // The way the free end goes: its arc's mirror of the square end's, or `bend` off the chord.
     let u = unit(sub(head, tail))?;
-    let free = |square: Option<[f32; 2]>| bend.map_or_else(|| square.map(|d| turned(u, -angle_to(u, d))), |b| Some(turned(u, b)));
+    let free = |square: Option<[f32; 2]>| {
+        bend.map_or_else(|| square.map(|d| turned(u, -angle_to(u, d))), |b| Some(turned(u, b)))
+    };
     let mut dots = None;
     if leave.is_none() {
         let d = free(arrive)?;
@@ -946,7 +969,8 @@ pub fn layout(mol: &Molecule, arrow: &CurlyArrow) -> Option<CurlyPath> {
                     }
                     if bent && (leave.is_none() || arrive.is_none()) {
                         for bend in [FLAT_BEND, -FLAT_BEND] {
-                            if let Some(path) = square_candidate(mol, arrow, from_at, to_at, leave, arrive, Some(bend)) {
+                            if let Some(path) = square_candidate(mol, arrow, from_at, to_at, leave, arrive, Some(bend))
+                            {
                                 candidates.push(Candidate { cost: weigh(&path), path, side });
                             }
                         }

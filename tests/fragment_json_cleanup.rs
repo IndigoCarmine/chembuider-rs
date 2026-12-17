@@ -8,9 +8,9 @@
 //!
 //! Run with `cargo test --test fragment_json_cleanup -- --nocapture`.
 
+use chembuider_rs::Config;
 use chembuider_rs::molecule::cleanup::cleanup_2d;
 use chembuider_rs::molecule::fragment::Fragment;
-use chembuider_rs::Config;
 
 /// Every `fragments/<name>.json` must also be embedded (`assets/fragments/` +
 /// `BUILTIN_FRAGMENT_STRS` in `src/config.rs`), or it silently disappears on the web build —
@@ -19,11 +19,8 @@ use chembuider_rs::Config;
 /// Fragment" button but never promoted to the embedded set.
 #[test]
 fn every_fragment_on_disk_is_embedded() {
-    let embedded_names: std::collections::HashSet<String> = Config::embedded()
-        .fragments
-        .into_iter()
-        .map(|f| f.name)
-        .collect();
+    let embedded_names: std::collections::HashSet<String> =
+        Config::embedded().fragments.into_iter().map(|f| f.name).collect();
 
     let mut missing = Vec::new();
     for entry in std::fs::read_dir("fragments").expect("run from the repo root; `fragments/` must exist") {
@@ -83,15 +80,21 @@ fn every_fragment_on_disk_matches_its_embedded_copy() {
                     && (a.pos[0] - b.pos[0]).abs() < 1e-4
                     && (a.pos[1] - b.pos[1]).abs() < 1e-4
             })
-            && got.bonds.iter().zip(&want.bonds).all(|(a, b)| {
-                a.begin == b.begin && a.end == b.end && a.order == b.order
-            });
+            && got
+                .bonds
+                .iter()
+                .zip(&want.bonds)
+                .all(|(a, b)| a.begin == b.begin && a.end == b.end && a.order == b.order);
         if !same {
             differ.push(format!(
                 "  {name}: fragments/ has {} atoms/{} bonds/attach {}, assets/ has {} atoms/{} \
                  bonds/attach {}",
-                got.atoms.len(), got.bonds.len(), got.attach_idx,
-                want.atoms.len(), want.bonds.len(), want.attach_idx,
+                got.atoms.len(),
+                got.bonds.len(),
+                got.attach_idx,
+                want.atoms.len(),
+                want.bonds.len(),
+                want.attach_idx,
             ));
         }
     }
@@ -130,7 +133,9 @@ fn fragment_bonds_use_the_standard_bond_length() {
             assert!(
                 (len - L).abs() <= tolerance,
                 "{}: bond {}–{} is {len:.4}, expected {L} ± {tolerance}",
-                def.name, b.begin, b.end,
+                def.name,
+                b.begin,
+                b.end,
             );
         }
     }
@@ -153,10 +158,7 @@ fn load_cleanup_save_roundtrip() {
         // ── Load ──────────────────────────────────────────────────────────────
         let frag = Fragment::load(&path).unwrap_or_else(|e| panic!("load {name}: {e}"));
         assert!(!frag.atoms.is_empty(), "{name}: fragment has atoms");
-        assert!(
-            frag.attach_idx < frag.atoms.len(),
-            "{name}: attach_idx in range"
-        );
+        assert!(frag.attach_idx < frag.atoms.len(), "{name}: attach_idx in range");
 
         // ── Cleanup (via Molecule) ────────────────────────────────────────────
         let mut mol = frag.to_molecule();
@@ -176,9 +178,7 @@ fn load_cleanup_save_roundtrip() {
         // the round trip goes through a file of this process's own, which then takes the name.
         let out_path = out_dir.join(format!("{name}.json"));
         let own_path = out_dir.join(format!("{name}.{}.tmp", std::process::id()));
-        cleaned
-            .save(&own_path)
-            .unwrap_or_else(|e| panic!("save {name}: {e}"));
+        cleaned.save(&own_path).unwrap_or_else(|e| panic!("save {name}: {e}"));
         let reloaded = Fragment::load(&own_path).expect("cleaned JSON reloads");
         assert_eq!(reloaded.atoms.len(), cleaned.atoms.len(), "{name}: saved JSON round-trips");
         if std::fs::rename(&own_path, &out_path).is_err() {

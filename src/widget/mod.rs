@@ -1,24 +1,24 @@
 pub mod analysis;
+#[cfg(test)]
+mod appearance_tests;
 pub mod bond_menu;
+#[cfg(test)]
+mod curly_tests;
 pub mod draw;
 pub mod fonts;
+#[cfg(test)]
+mod frame_timing_tests;
 pub mod interact;
 #[cfg(test)]
 mod keyboard_solver;
 #[cfg(test)]
-mod frame_timing_tests;
-#[cfg(test)]
 mod keyboard_tests;
-#[cfg(test)]
-mod page_tests;
-#[cfg(test)]
-mod curly_tests;
-#[cfg(test)]
-mod render_tests;
 #[cfg(test)]
 mod lasso_fill_tests;
 #[cfg(test)]
-mod appearance_tests;
+mod page_tests;
+#[cfg(test)]
+mod render_tests;
 pub mod rich_text;
 pub mod scene;
 pub mod text_format;
@@ -31,8 +31,8 @@ mod ring_fusion_tests;
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
-use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::molecule::reaction_cleanup::{Bounds, Extents};
+use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashSet, VecDeque};
@@ -532,21 +532,13 @@ impl ChemStructEditor {
     }
 
     pub(crate) fn keyboard_target(&self) -> KeyboardTarget {
-        KeyboardTarget {
-            atom: self.hotspot_atom,
-            bond: self.hotspot_bond,
-            ring_repeat: self.ring_repeat.clone(),
-        }
+        KeyboardTarget { atom: self.hotspot_atom, bond: self.hotspot_bond, ring_repeat: self.ring_repeat.clone() }
     }
 
     /// Aim the keyboard at `target`, or at as much of it as the drawing still has.
     fn aim_at(&mut self, target: KeyboardTarget) {
-        self.hotspot_atom = target
-            .atom
-            .filter(|&id| self.molecule.atom_by_id(id).is_some());
-        self.hotspot_bond = target
-            .bond
-            .filter(|&id| self.molecule.bond_by_id(id).is_some());
+        self.hotspot_atom = target.atom.filter(|&id| self.molecule.atom_by_id(id).is_some());
+        self.hotspot_bond = target.bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         self.ring_repeat = target.ring_repeat;
     }
 
@@ -838,20 +830,28 @@ impl ChemStructEditor {
         let attach_idx = ids.iter().position(|&i| i == attach_id).unwrap();
         let base = self.molecule.atom_by_id(attach_id).ok_or("attach atom missing")?.pos;
 
-        let atoms: Vec<FragAtomDef> = ids.iter().map(|&id| {
-            let a = self.molecule.atom_by_id(id).unwrap();
-            FragAtomDef {
-                element: a.element.clone(),
-                pos: [a.pos[0] - base[0], a.pos[1] - base[1]],
-                charge: a.charge,
-            }
-        }).collect();
+        let atoms: Vec<FragAtomDef> = ids
+            .iter()
+            .map(|&id| {
+                let a = self.molecule.atom_by_id(id).unwrap();
+                FragAtomDef {
+                    element: a.element.clone(),
+                    pos: [a.pos[0] - base[0], a.pos[1] - base[1]],
+                    charge: a.charge,
+                }
+            })
+            .collect();
 
-        let bonds: Vec<FragBondDef> = self.molecule.bonds.iter().filter_map(|b| {
-            let begin = ids.iter().position(|&i| i == b.begin)?;
-            let end   = ids.iter().position(|&i| i == b.end)?;
-            Some(FragBondDef { begin, end, order: b.order.clone() })
-        }).collect();
+        let bonds: Vec<FragBondDef> = self
+            .molecule
+            .bonds
+            .iter()
+            .filter_map(|b| {
+                let begin = ids.iter().position(|&i| i == b.begin)?;
+                let end = ids.iter().position(|&i| i == b.end)?;
+                Some(FragBondDef { begin, end, order: b.order.clone() })
+            })
+            .collect();
 
         let def = FragmentDef { name: name.to_string(), atoms, bonds, attach_idx };
 
@@ -863,7 +863,7 @@ impl ChemStructEditor {
         // Register in the live config (override by name) so it's usable without restart.
         match self.config.fragments.iter_mut().find(|f| f.name == name) {
             Some(slot) => *slot = def,
-            None        => self.config.fragments.push(def),
+            None => self.config.fragments.push(def),
         }
         Ok(ids.len())
     }
@@ -873,11 +873,17 @@ impl ChemStructEditor {
     /// selected page texts. Returns None if there is nothing to copy.
     pub fn copy_to_string(&self) -> Option<String> {
         let everything = self.selected_atoms.is_empty() && self.selected_objects.is_empty();
-        let ids: Vec<u32> = self.molecule.atoms.iter()
+        let ids: Vec<u32> = self
+            .molecule
+            .atoms
+            .iter()
             .map(|a| a.id)
             .filter(|id| everything || self.selected_atoms.contains(id))
             .collect();
-        let texts: Vec<ClipText> = self.molecule.objects.iter()
+        let texts: Vec<ClipText> = self
+            .molecule
+            .objects
+            .iter()
             .filter(|o| everything || self.selected_objects.contains(&o.id()))
             .filter_map(|o| match o {
                 crate::molecule::PageObject::Text(t) => {
@@ -886,11 +892,12 @@ impl ChemStructEditor {
                 _ => None,
             })
             .collect();
-        let index: std::collections::HashMap<u32, usize> =
-            ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+        let index: std::collections::HashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         // Curly arrows go when all the atoms they stand on go: chosen with them, or chosen
         // themselves (or everything is copied).
-        let curly: Vec<ClipCurly> = self.molecule.curly_arrows()
+        let curly: Vec<ClipCurly> = self
+            .molecule
+            .curly_arrows()
             .filter(|c| {
                 let atoms = c.atoms(&self.molecule);
                 atoms.iter().all(|a| index.contains_key(a))
@@ -930,28 +937,50 @@ impl ChemStructEditor {
             .into_iter()
             .flat_map(|(atoms, shadow)| atoms.into_iter().map(move |a| (a, shadow)))
             .collect();
-        let atoms = ids.iter().map(|&id| {
-            let a = self.molecule.atom_by_id(id).unwrap();
-            let shadow = shadows.get(&id).copied();
-            ClipAtom { element: a.element.clone(), pos: a.pos, z: a.z, charge: a.charge, group_h: a.group_h, color: a.color, shadow, label_style: a.label_style }
-        }).collect();
-        let bonds = self.molecule.bonds.iter().filter_map(|b| {
-            Some(ClipBond {
-                begin: *index.get(&b.begin)?,
-                end: *index.get(&b.end)?,
-                order: b.order.clone(),
-                stereo: b.stereo.clone(),
-                double_position: b.double_position,
-                color: b.color,
-                width: b.width,
+        let atoms = ids
+            .iter()
+            .map(|&id| {
+                let a = self.molecule.atom_by_id(id).unwrap();
+                let shadow = shadows.get(&id).copied();
+                ClipAtom {
+                    element: a.element.clone(),
+                    pos: a.pos,
+                    z: a.z,
+                    charge: a.charge,
+                    group_h: a.group_h,
+                    color: a.color,
+                    shadow,
+                    label_style: a.label_style,
+                }
             })
-        }).collect();
+            .collect();
+        let bonds = self
+            .molecule
+            .bonds
+            .iter()
+            .filter_map(|b| {
+                Some(ClipBond {
+                    begin: *index.get(&b.begin)?,
+                    end: *index.get(&b.end)?,
+                    order: b.order.clone(),
+                    stereo: b.stereo.clone(),
+                    double_position: b.double_position,
+                    color: b.color,
+                    width: b.width,
+                })
+            })
+            .collect();
 
         // Ring fills survive the copy only when every ring atom is in the copied set.
-        let ring_fills = self.molecule.ring_fills.iter().filter_map(|rf| {
-            let atoms: Option<Vec<usize>> = rf.atoms.iter().map(|id| index.get(id).copied()).collect();
-            Some(ClipRingFill { atoms: atoms?, color: rf.color })
-        }).collect();
+        let ring_fills = self
+            .molecule
+            .ring_fills
+            .iter()
+            .filter_map(|rf| {
+                let atoms: Option<Vec<usize>> = rf.atoms.iter().map(|id| index.get(id).copied()).collect();
+                Some(ClipRingFill { atoms: atoms?, color: rf.color })
+            })
+            .collect();
 
         serde_json::to_string(&ClipMol { atoms, bonds, ring_fills, texts, curly })
             .ok()
@@ -976,9 +1005,7 @@ impl ChemStructEditor {
         let dib = crate::molecule::image::molecule_to_dib_styled(&self.molecule, &self.config.style);
         let cdx = crate::molecule::cdx::molecule_to_cdx_bytes(&self.molecule);
         let embed = crate::molecule::ole::molecule_to_ole_embed(&self.molecule);
-        let descriptor = embed
-            .as_ref()
-            .map(|_| crate::molecule::ole::object_descriptor(&self.molecule));
+        let descriptor = embed.as_ref().map(|_| crate::molecule::ole::object_descriptor(&self.molecule));
         if crate::clipboard::set_clipboard(
             &text,
             emf,
@@ -1016,18 +1043,22 @@ impl ChemStructEditor {
         self.cancel_cleanup();
         self.push_undo();
         const OFFSET: [f32; 2] = [DEFAULT_BOND_LENGTH, DEFAULT_BOND_LENGTH];
-        let new_ids: Vec<u32> = clip.atoms.iter().map(|a| {
-            let id = self.molecule.add_atom(a.element.clone(),
-                [a.pos[0] + OFFSET[0], a.pos[1] + OFFSET[1]], a.charge);
-            if let Some(atom) = self.molecule.atom_by_id_mut(id) {
-                atom.group_h = a.group_h;
-                atom.z = a.z;
-                atom.color = a.color;
-                atom.shadow = a.shadow;
-                atom.label_style = a.label_style;
-            }
-            id
-        }).collect();
+        let new_ids: Vec<u32> = clip
+            .atoms
+            .iter()
+            .map(|a| {
+                let id =
+                    self.molecule.add_atom(a.element.clone(), [a.pos[0] + OFFSET[0], a.pos[1] + OFFSET[1]], a.charge);
+                if let Some(atom) = self.molecule.atom_by_id_mut(id) {
+                    atom.group_h = a.group_h;
+                    atom.z = a.z;
+                    atom.color = a.color;
+                    atom.shadow = a.shadow;
+                    atom.label_style = a.label_style;
+                }
+                id
+            })
+            .collect();
         for b in &clip.bonds {
             if let (Some(&begin), Some(&end)) = (new_ids.get(b.begin), new_ids.get(b.end)) {
                 let bid = self.molecule.add_bond(begin, end, b.order.clone());
@@ -1048,16 +1079,20 @@ impl ChemStructEditor {
                 self.molecule.set_ring_fill(ids, rf.color);
             }
         }
-        let new_texts: Vec<u32> = clip.texts.into_iter().map(|t| {
-            self.molecule.push_object(crate::molecule::PageObject::Text(crate::molecule::PageText {
-                id: 0,
-                pos: [t.pos[0] + OFFSET[0], t.pos[1] + OFFSET[1]],
-                text: t.text,
-                align: t.align,
-                source: None,
-                color: t.color,
-            }))
-        }).collect();
+        let new_texts: Vec<u32> = clip
+            .texts
+            .into_iter()
+            .map(|t| {
+                self.molecule.push_object(crate::molecule::PageObject::Text(crate::molecule::PageText {
+                    id: 0,
+                    pos: [t.pos[0] + OFFSET[0], t.pos[1] + OFFSET[1]],
+                    text: t.text,
+                    align: t.align,
+                    source: None,
+                    color: t.color,
+                }))
+            })
+            .collect();
         let mut new_objects = new_texts;
         for c in &clip.curly {
             let end = |e: &ClipCurlyEnd| -> Option<crate::molecule::CurlyEnd> {
@@ -1223,10 +1258,15 @@ impl ChemStructEditor {
                     .selected_atoms
                     .iter()
                     .copied()
-                    .chain(self.selected_bonds.iter().filter_map(|&id| {
-                        let b = self.molecule.bond_by_id(id)?;
-                        Some([b.begin, b.end])
-                    }).flatten())
+                    .chain(
+                        self.selected_bonds
+                            .iter()
+                            .filter_map(|&id| {
+                                let b = self.molecule.bond_by_id(id)?;
+                                Some([b.begin, b.end])
+                            })
+                            .flatten(),
+                    )
                     .filter(|&id| self.molecule.atom_by_id(id).is_some())
                     .collect();
                 let whole = movable.is_empty() || movable.len() == self.molecule.atoms.len();
@@ -1286,11 +1326,19 @@ impl ChemStructEditor {
             let xf = scene::RenderTransform { coord_scale: SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
             let built = scene::MoleculeScene::build(mol, style, xf, |job| view.layout_job(job));
             let to_mol = |r: egui::Rect| {
-                Bounds::new([r.min.x / SCALE_FACTOR, r.min.y / SCALE_FACTOR], [r.max.x / SCALE_FACTOR, r.max.y / SCALE_FACTOR])
+                Bounds::new(
+                    [r.min.x / SCALE_FACTOR, r.min.y / SCALE_FACTOR],
+                    [r.max.x / SCALE_FACTOR, r.max.y / SCALE_FACTOR],
+                )
             };
             Extents {
                 atoms: built.labels.iter().map(|(&id, l)| (id, to_mol(l.rect))).collect(),
-                objects: built.objects.iter().filter(|o| o.rect.is_finite()).map(|o| (o.object_id, to_mol(o.rect))).collect(),
+                objects: built
+                    .objects
+                    .iter()
+                    .filter(|o| o.rect.is_finite())
+                    .map(|o| (o.object_id, to_mol(o.rect)))
+                    .collect(),
             }
         });
         if !changed || cleaned == self.molecule {
@@ -1303,10 +1351,7 @@ impl ChemStructEditor {
 
     /// Replace the engine that [`toggle_cleanup`](Self::toggle_cleanup) starts runs from.
     /// A cleanup already running is unaffected; the next one uses `engine`.
-    pub fn set_cleanup_engine(
-        &mut self,
-        engine: impl crate::molecule::cleanup::CleanupEngine + Send + Sync + 'static,
-    ) {
+    pub fn set_cleanup_engine(&mut self, engine: impl crate::molecule::cleanup::CleanupEngine + Send + Sync + 'static) {
         self.cleanup_engine = Box::new(engine);
     }
 
@@ -1539,11 +1584,8 @@ impl ChemStructEditor {
                                 state.store(ui.ctx(), box_id);
                                 ui.memory_mut(|m| m.request_focus(box_id));
                             }
-                            let response = egui::TextEdit::singleline(text)
-                                .id(box_id)
-                                .desired_width(52.0)
-                                .show(ui)
-                                .response;
+                            let response =
+                                egui::TextEdit::singleline(text).id(box_id).desired_width(52.0).show(ui).response;
                             ui.label("°");
                             // egui lays a new `Area` out in an invisible sizing pass, where
                             // the box lets go of the focus it was just given (see the label
@@ -1560,8 +1602,7 @@ impl ChemStructEditor {
             })
             .inner;
 
-        let (enter, escape) =
-            ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
         if enter && !escape {
             return match parse_angle(&edit.text) {
                 Some(degrees) => {
@@ -1593,10 +1634,7 @@ impl ChemStructEditor {
     /// Delete everything selected, atoms, bonds and page objects, in one undo step. Returns
     /// false when nothing is selected.
     pub fn delete_selection(&mut self) -> bool {
-        if self.selected_atoms.is_empty()
-            && self.selected_bonds.is_empty()
-            && self.selected_objects.is_empty()
-        {
+        if self.selected_atoms.is_empty() && self.selected_bonds.is_empty() && self.selected_objects.is_empty() {
             return false;
         }
         self.push_undo();
@@ -1632,13 +1670,19 @@ impl ChemStructEditor {
     pub fn edit_text(&mut self, id: u32) -> bool {
         match self.molecule.object_by_id(id) {
             Some(PageObject::Text(t)) => {
-                self.text_edit = Some(TextEditState { id: Some(id), align: t.align, text: t.text.clone(), ..TextEditState::new(t.pos) });
+                self.text_edit = Some(TextEditState {
+                    id: Some(id),
+                    align: t.align,
+                    text: t.text.clone(),
+                    ..TextEditState::new(t.pos)
+                });
                 true
             }
             // A bracket's label is edited in the same box.
             Some(PageObject::Bracket(b)) => {
                 let Some(g) = crate::molecule::bracket::geometry(&self.molecule, b) else { return false };
-                self.text_edit = Some(TextEditState { id: Some(id), text: b.label.clone(), ..TextEditState::new(g.label_at) });
+                self.text_edit =
+                    Some(TextEditState { id: Some(id), text: b.label.clone(), ..TextEditState::new(g.label_at) });
                 true
             }
             _ => false,
@@ -1831,7 +1875,7 @@ impl ChemStructEditor {
     /// Edit `cell` of table `id`, as a double-click on it does: `Limiting?` toggles at once (one
     /// undo step), an entered quantity opens the edit box. Returns whether the molecule changed.
     pub fn edit_table_cell(&mut self, id: u32, cell: crate::reaction::edit::CellRef) -> bool {
-        use crate::molecule::reaction_table::{cell_action, edit_cell, CellAction};
+        use crate::molecule::reaction_table::{CellAction, cell_action, edit_cell};
         let Some(PageObject::Table(table)) = self.molecule.object_by_id(id) else { return false };
         match cell_action(&self.molecule, table, cell) {
             CellAction::ReadOnly => false,
@@ -1907,16 +1951,24 @@ impl ChemStructEditor {
                 // Near its curve, or on its lone pair.
                 PageObject::Curly(c) => crate::molecule::curly::geometry(&self.molecule, c).is_some_and(|path| {
                     let near_curve = path.points.windows(2).any(|w| {
-                        point_to_segment_dist(screen, view.mol_to_screen(w[0]), view.mol_to_screen(w[1])) <= BOND_HIT_THRESHOLD_PX
+                        point_to_segment_dist(screen, view.mol_to_screen(w[0]), view.mol_to_screen(w[1]))
+                            <= BOND_HIT_THRESHOLD_PX
                     });
-                    near_curve || path.dots.is_some_and(|(m, _)| view.mol_to_screen(m).distance(screen) <= BOND_HIT_THRESHOLD_PX)
+                    near_curve
+                        || path
+                            .dots
+                            .is_some_and(|(m, _)| view.mol_to_screen(m).distance(screen) <= BOND_HIT_THRESHOLD_PX)
                 }),
                 // On a bracket mark, or on its label.
                 PageObject::Bracket(b) => {
                     self.last_object_rects.get(&b.id).is_some_and(|r| r.expand(2.0).contains(screen))
                         || crate::molecule::bracket::geometry(&self.molecule, b).is_some_and(|g| {
                             g.sides.iter().any(|s| {
-                                let d = point_to_segment_dist(screen, view.mol_to_screen(s.start), view.mol_to_screen(s.end));
+                                let d = point_to_segment_dist(
+                                    screen,
+                                    view.mol_to_screen(s.start),
+                                    view.mol_to_screen(s.end),
+                                );
                                 d <= BOND_HIT_THRESHOLD_PX
                             })
                         })
@@ -1998,15 +2050,14 @@ impl ChemStructEditor {
         let mut best: Option<(u32, f32)> = None;
         for atom in &self.molecule.atoms {
             // Folded terminal H atoms are invisible; don't let them capture hover/clicks.
-            if draw::is_folded_h(&self.molecule, atom.id) { continue; }
+            if draw::is_folded_h(&self.molecule, atom.id) {
+                continue;
+            }
             let sp = self.mol_to_screen(atom.pos, center);
             let d = sp.distance(screen);
             // Hit within the base radius, or anywhere on the label text painted last
             // frame (wide labels like "CO2Et" stay clickable over their whole extent).
-            let in_label = self
-                .last_label_rects
-                .get(&atom.id)
-                .is_some_and(|r| r.contains(screen));
+            let in_label = self.last_label_rects.get(&atom.id).is_some_and(|r| r.contains(screen));
             if d <= NODE_HIT_RADIUS_PX || in_label {
                 if best.map_or(true, |(_, bd)| d < bd) {
                     best = Some((atom.id, d));
@@ -2067,11 +2118,8 @@ impl ChemStructEditor {
     ///
     /// [`expand_all_labels`]: Self::expand_all_labels
     pub fn to_cdxml_expanded(&self) -> String {
-        let mut copy = ChemStructEditor {
-            config: self.config.clone(),
-            molecule: self.molecule.clone(),
-            ..Default::default()
-        };
+        let mut copy =
+            ChemStructEditor { config: self.config.clone(), molecule: self.molecule.clone(), ..Default::default() };
         copy.expand_all_labels();
         crate::molecule::cdx::molecule_to_cdxml(&copy.molecule)
     }
@@ -2109,11 +2157,7 @@ impl ChemStructEditor {
     /// ±120° off *its own* axis — so one branch points straight back down the existing bond and
     /// lands exactly where the neighbour already sits, one bond-length out. The snap then
     /// merged the two and the group quietly arrived short: `c 1 S` drew SiH₂.
-    pub fn best_fragment_placement(
-        &self,
-        atom_id: u32,
-        frag: &crate::molecule::fragment::Fragment,
-    ) -> (f32, bool) {
+    pub fn best_fragment_placement(&self, atom_id: u32, frag: &crate::molecule::fragment::Fragment) -> (f32, bool) {
         let (angle, flip) = self.preferred_fragment_placement(atom_id, frag);
         if self.molecule.fragment_atoms_lost_to_snap(frag, atom_id, angle, flip) == 0 {
             return (angle, flip);
@@ -2127,8 +2171,7 @@ impl ChemStructEditor {
         for turns in [0.0, 1.0, -1.0, 2.0, -2.0, 3.0] {
             let candidate = normalize_angle(angle + turns * STEP);
             for mirrored in [flip, !flip] {
-                let lost =
-                    self.molecule.fragment_atoms_lost_to_snap(frag, atom_id, candidate, mirrored);
+                let lost = self.molecule.fragment_atoms_lost_to_snap(frag, atom_id, candidate, mirrored);
                 if lost == 0 {
                     return (candidate, mirrored);
                 }
@@ -2145,11 +2188,7 @@ impl ChemStructEditor {
     /// The orientation [`best_fragment_placement`](Self::best_fragment_placement) would like,
     /// before it checks whether the fragment actually fits there: the standard bond angle, plus
     /// the mirroring that keeps the fragment's bulk clear of the atom's existing neighbours.
-    fn preferred_fragment_placement(
-        &self,
-        atom_id: u32,
-        frag: &crate::molecule::fragment::Fragment,
-    ) -> (f32, bool) {
+    fn preferred_fragment_placement(&self, atom_id: u32, frag: &crate::molecule::fragment::Fragment) -> (f32, bool) {
         let base_angle = self.best_new_bond_angle(atom_id);
 
         // Linear or trivial fragments: no flip needed.
@@ -2158,17 +2197,17 @@ impl ChemStructEditor {
         }
 
         let attach_raw = frag.atoms[frag.attach_idx].pos;
-        let next_idx   = (frag.attach_idx + 1) % frag.atoms.len();
-        let next_raw   = frag.atoms[next_idx].pos;
-        let raw_angle  = (next_raw[1] - attach_raw[1]).atan2(next_raw[0] - attach_raw[0]);
+        let next_idx = (frag.attach_idx + 1) % frag.atoms.len();
+        let next_raw = frag.atoms[next_idx].pos;
+        let raw_angle = (next_raw[1] - attach_raw[1]).atan2(next_raw[0] - attach_raw[0]);
 
         // Centroid of the fragment in canonical frame (raw_angle = 0).
         let n = frag.atoms.len() as f32;
         let sum_dx: f32 = frag.atoms.iter().map(|a| a.pos[0] - attach_raw[0]).sum::<f32>() / n;
         let sum_dy: f32 = frag.atoms.iter().map(|a| a.pos[1] - attach_raw[1]).sum::<f32>() / n;
         let (sin_neg, cos_neg) = (-raw_angle).sin_cos();
-        let dx_c =  sum_dx * cos_neg - sum_dy * sin_neg;
-        let dy_c =  sum_dx * sin_neg + sum_dy * cos_neg;
+        let dx_c = sum_dx * cos_neg - sum_dy * sin_neg;
+        let dy_c = sum_dx * sin_neg + sum_dy * cos_neg;
 
         // If the centroid is nearly on-axis, flipping has no effect.
         if dy_c.abs() < 0.05 {
@@ -2177,17 +2216,14 @@ impl ChemStructEditor {
 
         let src_pos = match self.molecule.atom_by_id(atom_id) {
             Some(a) => a.pos,
-            None    => return (base_angle, false),
+            None => return (base_angle, false),
         };
         let (sin_a, cos_a) = base_angle.sin_cos();
 
         // World position of centroid for normal and flipped orientations.
-        let center_normal = [
-            src_pos[0] + dx_c * cos_a - dy_c * sin_a,
-            src_pos[1] + dx_c * sin_a + dy_c * cos_a,
-        ];
+        let center_normal = [src_pos[0] + dx_c * cos_a - dy_c * sin_a, src_pos[1] + dx_c * sin_a + dy_c * cos_a];
         let center_flip = [
-            src_pos[0] + dx_c * cos_a + dy_c * sin_a,  // dy_c negated
+            src_pos[0] + dx_c * cos_a + dy_c * sin_a, // dy_c negated
             src_pos[1] + dx_c * sin_a - dy_c * cos_a,
         ];
 
@@ -2199,7 +2235,8 @@ impl ChemStructEditor {
         }
 
         let min_dist_sq = |cx: f32, cy: f32| -> f32 {
-            neighbors.iter()
+            neighbors
+                .iter()
                 .filter_map(|&nid| self.molecule.atom_by_id(nid))
                 .map(|nb| {
                     let ddx = nb.pos[0] - cx;
@@ -2210,7 +2247,7 @@ impl ChemStructEditor {
         };
 
         let score_normal = min_dist_sq(center_normal[0], center_normal[1]);
-        let score_flip   = min_dist_sq(center_flip[0],   center_flip[1]);
+        let score_flip = min_dist_sq(center_flip[0], center_flip[1]);
 
         (base_angle, score_flip > score_normal)
     }
@@ -2226,11 +2263,7 @@ impl ChemStructEditor {
             let existing = angles[0];
             let opt1 = existing + std::f32::consts::PI * 2.0 / 3.0;
             let opt2 = existing - std::f32::consts::PI * 2.0 / 3.0;
-            return if opt1.sin() <= opt2.sin() {
-                normalize_angle(opt1)
-            } else {
-                normalize_angle(opt2)
-            };
+            return if opt1.sin() <= opt2.sin() { normalize_angle(opt1) } else { normalize_angle(opt2) };
         }
 
         angles.sort_by(|a, b| a.partial_cmp(b).unwrap());
@@ -2239,11 +2272,7 @@ impl ChemStructEditor {
         let n = angles.len();
         for i in 0..n {
             let cur = angles[i];
-            let next = if i + 1 < n {
-                angles[i + 1]
-            } else {
-                angles[0] + std::f32::consts::TAU
-            };
+            let next = if i + 1 < n { angles[i + 1] } else { angles[0] + std::f32::consts::TAU };
             let gap = next - cur;
             if gap > max_gap {
                 max_gap = gap;
@@ -2293,9 +2322,8 @@ impl ChemStructEditor {
         }
         let before = edit.text.clone();
         let symbol = edit.symbol;
-        let area = egui::Area::new(egui::Id::unique("chembuilder_page_text_edit"))
-            .fixed_pos(top_left)
-            .show(ui.ctx(), |ui| {
+        let area =
+            egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
                 let output = egui::TextEdit::multiline(&mut edit.text)
                     .id(box_id)
                     .desired_width((size * 12.0).max(120.0))
@@ -2309,7 +2337,9 @@ impl ChemStructEditor {
                     edit.selection = Some(usize::from(a.index)..usize::from(b.index));
                 }
                 if symbol {
-                    ui.label(egui::RichText::new("Symbol (Ctrl+G)").small().color(egui::Color32::from_rgb(40, 90, 200)));
+                    ui.label(
+                        egui::RichText::new("Symbol (Ctrl+G)").small().color(egui::Color32::from_rgb(40, 90, 200)),
+                    );
                 }
                 for line in &preview {
                     ui.add(rich_text::RichLabel::new(line.clone()).size(size));
@@ -2326,15 +2356,15 @@ impl ChemStructEditor {
         if symbol && self.text_edit.as_ref().is_some_and(|e| e.text != before) {
             self.symbol_typed(&before);
         }
-        let (enter, escape) = ui.input(|i| {
-            (i.key_pressed(egui::Key::Enter) && !i.modifiers.shift, i.key_pressed(egui::Key::Escape))
-        });
+        let (enter, escape) =
+            ui.input(|i| (i.key_pressed(egui::Key::Enter) && !i.modifiers.shift, i.key_pressed(egui::Key::Escape)));
         let (enter, escape) = (enter && !popup, escape && !popup);
         // A press on the host's format bar, or in a popup (its font list), is part of editing.
         let keep = std::mem::take(&mut self.text_ui_rects);
         let clicked_elsewhere = ui.input(|i| i.pointer.any_pressed())
             && !popup
-            && ui.input(|i| i.pointer.interact_pos())
+            && ui
+                .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| !area.response.rect.contains(p) && !keep.iter().any(|r| r.contains(p)));
         if escape {
             self.text_edit = None;
@@ -2353,7 +2383,11 @@ impl ChemStructEditor {
     /// commit changed the molecule.
     fn show_table_edit(&mut self, ui: &mut egui::Ui) -> bool {
         let Some(edit) = self.table_edit.as_ref() else { return false };
-        let cell_rect = self.last_table_cells.get(&edit.id).and_then(|cells| cells.iter().find(|(c, _)| *c == edit.cell)).map(|(_, r)| *r);
+        let cell_rect = self
+            .last_table_cells
+            .get(&edit.id)
+            .and_then(|cells| cells.iter().find(|(c, _)| *c == edit.cell))
+            .map(|(_, r)| *r);
         let (Some(rect), true) = (cell_rect, self.molecule.object_by_id(edit.id).is_some()) else {
             self.table_edit = None;
             return false;
@@ -2407,11 +2441,8 @@ impl ChemStructEditor {
             self.hovered_atom = self.hit_test_atom(mouse_pos, center);
             // An atom beats a page object, and a page object a bond (a label or condition
             // text sitting over a bond is what the pointer is meant to be on).
-            self.hovered_object = if self.hovered_atom.is_none() {
-                self.hit_test_object(mouse_pos, center)
-            } else {
-                None
-            };
+            self.hovered_object =
+                if self.hovered_atom.is_none() { self.hit_test_object(mouse_pos, center) } else { None };
             self.hovered_bond = if self.hovered_atom.is_none() && self.hovered_object.is_none() {
                 self.hit_test_bond(mouse_pos, center)
             } else {
@@ -2434,18 +2465,20 @@ impl ChemStructEditor {
     ///
     /// [`carried_keys`]: Self::carried_keys
     fn take_undo_chord(&mut self, ui: &egui::Ui) -> (bool, bool) {
-        let undo = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-            if modifiers.ctrl && !modifiers.shift);
-        let redo = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Y, pressed: true, modifiers, .. }
+        let undo = |e: &egui::Event| {
+            matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
+            if modifiers.ctrl && !modifiers.shift)
+        };
+        let redo = |e: &egui::Event| {
+            matches!(e, egui::Event::Key { key: egui::Key::Y, pressed: true, modifiers, .. }
             if modifiers.ctrl)
-            || matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-                if modifiers.ctrl && modifiers.shift);
+                || matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
+                if modifiers.ctrl && modifiers.shift)
+        };
         let carried_before = self.carried_keys.len();
         let chord = ui.ctx().input_mut(|i| {
             let first_key = i.events.iter().position(|e| matches!(e, egui::Event::Key { pressed: true, .. }));
-            let mut chords = i.events.iter().enumerate()
-                .filter(|(_, e)| undo(e) || redo(e))
-                .map(|(k, _)| k);
+            let mut chords = i.events.iter().enumerate().filter(|(_, e)| undo(e) || redo(e)).map(|(k, _)| k);
             let Some(first) = chords.next() else { return (false, false) };
             let (now, wait_from) = if Some(first) == first_key {
                 (Some((undo(&i.events[first]), redo(&i.events[first]))), chords.next())
@@ -2483,10 +2516,7 @@ impl ChemStructEditor {
     pub fn show(&mut self, ui: &mut egui::Ui) -> EditorResponse {
         // Named fonts in texts are drawn with the system's fonts.
         fonts::install(ui.ctx());
-        let (rect, response) = ui.allocate_exact_size(
-            ui.available_size(),
-            egui::Sense::click_and_drag(),
-        );
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let center = rect.center();
         let painter = ui.painter_at(rect);
 
@@ -2520,8 +2550,10 @@ impl ChemStructEditor {
         }
         // Ctrl+Shift+F: flip the selection over the one bond that leaves it. The key is spent
         // here, so that it is not also read by the tools.
-        let flip_chord = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. }
-            if modifiers.ctrl && modifiers.shift && !modifiers.alt);
+        let flip_chord = |e: &egui::Event| {
+            matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. }
+            if modifiers.ctrl && modifiers.shift && !modifiers.alt)
+        };
         let flipped = !text_input && ui.input(|i| i.events.iter().any(flip_chord)) && {
             ui.ctx().input_mut(|i| i.events.retain(|e| !flip_chord(e)));
             self.flip_selection()
@@ -2619,10 +2651,11 @@ impl ChemStructEditor {
         // Copy (Ctrl/Cmd+C): egui converts the shortcut into Event::Copy/Cut — `key_pressed(C)`
         // does NOT fire — so we listen for those events (with a raw-key fallback). On Windows
         // we publish text + CDX (+ image + Embed Source); elsewhere just text.
-        let do_copy = !editing_text && ui.input(|i| {
-            i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
-                || (i.modifiers.command && i.key_pressed(egui::Key::C))
-        });
+        let do_copy = !editing_text
+            && ui.input(|i| {
+                i.events.iter().any(|e| matches!(e, egui::Event::Copy | egui::Event::Cut))
+                    || (i.modifiers.command && i.key_pressed(egui::Key::C))
+            });
         if do_copy {
             self.copy(ui.ctx());
         }
@@ -2641,10 +2674,12 @@ impl ChemStructEditor {
         }
         #[cfg(not(windows))]
         if !editing_text {
-            let pasted = ui.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::Paste(t) => Some(t.clone()),
-                _ => None,
-            }));
+            let pasted = ui.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Paste(t) => Some(t.clone()),
+                    _ => None,
+                })
+            });
             if let Some(text) = pasted {
                 self.paste_from_string(&text);
             }
@@ -2653,8 +2688,10 @@ impl ChemStructEditor {
         // Ctrl+K: toggle background clean-up (start, or stop if already running).
         // Ctrl+Shift+K: clean up the reaction scheme around its arrows.
         let (cleanup_toggle, reaction_cleanup) = ui.input(|i| {
-            (chord_pressed(i, egui::Key::K, |m| m.ctrl && !m.shift),
-             chord_pressed(i, egui::Key::K, |m| m.ctrl && m.shift))
+            (
+                chord_pressed(i, egui::Key::K, |m| m.ctrl && !m.shift),
+                chord_pressed(i, egui::Key::K, |m| m.ctrl && m.shift),
+            )
         });
         if cleanup_toggle {
             self.toggle_cleanup();
@@ -2689,9 +2726,7 @@ impl ChemStructEditor {
             Some((*atom_id, self.mol_to_screen(pos, center)))
         });
 
-        if let (Some((edit_id, screen_pos)), Some((_, text))) =
-            (label_state, self.label_edit.as_mut())
-        {
+        if let (Some((edit_id, screen_pos)), Some((_, text))) = (label_state, self.label_edit.as_mut()) {
             let box_id = response.id.with("label_edit_box");
             let area_resp = egui::Area::new(egui::Id::unique("label_edit_area"))
                 .fixed_pos(screen_pos + egui::vec2(12.0, -12.0))
@@ -2733,7 +2768,7 @@ impl ChemStructEditor {
             // took it straight back from a click elsewhere, so clicking away never committed the
             // label (`lost_focus()` could not fire) and the box stayed open, swallowing every key.
 
-            let enter  = ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
             let lost_focus = area_resp.inner.lost_focus();
             if enter || lost_focus {
@@ -2755,7 +2790,9 @@ impl ChemStructEditor {
                 }
                 label_confirmed = true;
             }
-            if escape { label_confirmed = true; }
+            if escape {
+                label_confirmed = true;
+            }
             // A click elsewhere that closes the box (focus lost other than by Enter or Escape) is
             // spent closing it. Otherwise the same click also reached the canvas below, adding a
             // stray atom where the user only meant to finish typing (or a bond off the atom just
@@ -2782,13 +2819,14 @@ impl ChemStructEditor {
                 ui.ctx().input_mut(|i| {
                     let closed_at = if label_focus_lost {
                         // egui moves focus on the click, which completes on the release.
-                        i.events.iter().position(|e| matches!(e, egui::Event::PointerButton {
-                            pressed: false, ..
-                        }))
+                        i.events.iter().position(|e| matches!(e, egui::Event::PointerButton { pressed: false, .. }))
                     } else {
-                        i.events.iter().position(|e| matches!(e, egui::Event::Key {
-                            key: egui::Key::Enter | egui::Key::Escape, pressed: true, ..
-                        }))
+                        i.events.iter().position(|e| {
+                            matches!(
+                                e,
+                                egui::Event::Key { key: egui::Key::Enter | egui::Key::Escape, pressed: true, .. }
+                            )
+                        })
                     };
                     let end = closed_at.map_or(i.events.len(), |k| k + 1);
                     let mut k = 0;
@@ -2811,7 +2849,9 @@ impl ChemStructEditor {
         } else if self.label_edit.is_some() {
             label_confirmed = true; // atom no longer exists
         }
-        if label_confirmed { self.label_edit = None; }
+        if label_confirmed {
+            self.label_edit = None;
+        }
         let label_editing = self.label_edit.is_some();
 
         // ── Page text box ────────────────────────────────────────────────────
@@ -2848,17 +2888,21 @@ impl ChemStructEditor {
         if pointer_input && ui.input(|i| i.pointer.middle_down()) {
             self.pan += ui.input(|i| i.pointer.delta());
         }
-        let modified = cleanup_toggle | label_confirmed | text_committed | rotate_committed | flipped | tool_modified | cleaning | did_undo | did_redo;
+        let modified = cleanup_toggle
+            | label_confirmed
+            | text_committed
+            | rotate_committed
+            | flipped
+            | tool_modified
+            | cleaning
+            | did_undo
+            | did_redo;
 
         // Build the structures' parts once: labels first (bonds trim at the label rects, the
         // labels cut what crosses under them, and paint the cached galleys), then the bonds,
         // ring fills and shadows. Keep the label rects for next frame's hit testing.
         let structures = draw::structure_scene(self, &painter, center, true);
-        self.last_label_rects = structures
-            .labels
-            .iter()
-            .map(|(id, l)| (*id, l.rect))
-            .collect();
+        self.last_label_rects = structures.labels.iter().map(|(id, l)| (*id, l.rect)).collect();
         // Painted from the display list the exported pictures are drawn from, so the canvas
         // and the copied picture look the same: the drop shadows under everything, the ring
         // fills (ChemDraw-style shading) behind the bonds, the label cuts, the labels.
@@ -2908,11 +2952,7 @@ pub(crate) fn parse_angle(text: &str) -> Option<f32> {
 /// state at the *end* of the frame, so a quick Ctrl+Z whose Ctrl comes up in the same frame read
 /// as a plain `z` (and was dropped), and a plain key followed in the same frame by a Ctrl press
 /// read as a chord.
-pub(crate) fn chord_pressed(
-    i: &egui::InputState,
-    key: egui::Key,
-    with: impl Fn(egui::Modifiers) -> bool,
-) -> bool {
+pub(crate) fn chord_pressed(i: &egui::InputState, key: egui::Key, with: impl Fn(egui::Modifiers) -> bool) -> bool {
     i.events.iter().any(|e| {
         matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. }
             if *k == key && with(*modifiers))
@@ -3140,9 +3180,8 @@ mod clipboard_tests {
         let mut all = c.clone();
         for k in [0usize, 2, 4] {
             // Outer ring: c[k]—o0—o1—o2—o3—c[k+1].
-            let o: Vec<u32> = (0..4)
-                .map(|j| e.molecule.add_atom("C".to_string(), [10.0 + k as f32, j as f32], 0))
-                .collect();
+            let o: Vec<u32> =
+                (0..4).map(|j| e.molecule.add_atom("C".to_string(), [10.0 + k as f32, j as f32], 0)).collect();
             e.molecule.add_bond(c[k], o[0], BondOrder::Single);
             for j in 0..3 {
                 e.molecule.add_bond(o[j], o[j + 1], BondOrder::Single);
@@ -3154,11 +3193,12 @@ mod clipboard_tests {
         assert!(e.fill_selected_ring([0, 200, 0, 255]));
         assert_eq!(e.molecule.ring_fills.len(), 4, "three outer rings plus the central one");
         let central: std::collections::HashSet<u32> = c.iter().copied().collect();
-        assert!(e
-            .molecule
-            .ring_fills
-            .iter()
-            .any(|rf| rf.atoms.iter().copied().collect::<std::collections::HashSet<_>>() == central));
+        assert!(
+            e.molecule
+                .ring_fills
+                .iter()
+                .any(|rf| rf.atoms.iter().copied().collect::<std::collections::HashSet<_>>() == central)
+        );
     }
 
     #[test]
@@ -3186,8 +3226,10 @@ mod clipboard_tests {
         let n = e.molecule.atoms.len() as f32;
         let cx = e.molecule.atoms.iter().map(|a| a.pos[0]).sum::<f32>() / n;
         let cy = e.molecule.atoms.iter().map(|a| a.pos[1]).sum::<f32>() / n;
-        assert!((cx - 5.0).abs() < 0.01 && (cy - 7.0).abs() < 0.01,
-            "pasted centroid should land on the cursor, got ({cx},{cy})");
+        assert!(
+            (cx - 5.0).abs() < 0.01 && (cy - 7.0).abs() < 0.01,
+            "pasted centroid should land on the cursor, got ({cx},{cy})"
+        );
     }
 }
 
@@ -3237,12 +3279,28 @@ mod undo_redo_tests {
 
         for p in [p1, p2] {
             run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p)]);
-            run_frame(&ctx, screen_rect, &mut editor, vec![
-                egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
-            ]);
-            run_frame(&ctx, screen_rect, &mut editor, vec![
-                egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
-            ]);
+            run_frame(
+                &ctx,
+                screen_rect,
+                &mut editor,
+                vec![egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                }],
+            );
+            run_frame(
+                &ctx,
+                screen_rect,
+                &mut editor,
+                vec![egui::Event::PointerButton {
+                    pos: p,
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                }],
+            );
         }
         assert_eq!(editor.molecule.atoms.len(), 2, "two clicks on empty canvas should place two atoms");
 
@@ -3271,10 +3329,7 @@ mod view_tests {
     }
 
     fn assert_close(a: egui::Pos2, b: egui::Pos2, what: &str) {
-        assert!(
-            (a.x - b.x).abs() <= 1e-3 && (a.y - b.y).abs() <= 1e-3,
-            "{what}: {a:?} != {b:?}"
-        );
+        assert!((a.x - b.x).abs() <= 1e-3 && (a.y - b.y).abs() <= 1e-3, "{what}: {a:?} != {b:?}");
     }
 
     #[test]
@@ -3316,11 +3371,7 @@ mod view_tests {
             let t = draw::editor_transform_for_tests(&e, center);
             assert_eq!(t.visual_scale, zoom, "visual sizes scale by zoom alone");
             for p in [[0.0, 0.0], [1.5, -2.25], [-7.0, 3.0]] {
-                assert_close(
-                    t.apply(p),
-                    e.mol_to_screen(p, center),
-                    &format!("zoom {zoom} pan {pan:?} point {p:?}"),
-                );
+                assert_close(t.apply(p), e.mol_to_screen(p, center), &format!("zoom {zoom} pan {pan:?} point {p:?}"));
             }
         }
     }
@@ -3328,8 +3379,7 @@ mod view_tests {
     #[test]
     fn scroll_zoom_keeps_the_point_under_the_cursor_fixed() {
         let ctx = egui::Context::default();
-        let mut editor =
-            ChemStructEditor { zoom: 1.3, pan: egui::vec2(25.0, -15.0), ..Default::default() };
+        let mut editor = ChemStructEditor { zoom: 1.3, pan: egui::vec2(25.0, -15.0), ..Default::default() };
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
         // Off-center, so a zoom about the canvas center (rather than the cursor) would move it.
         let cursor = egui::pos2(500.0, 120.0);
@@ -3344,13 +3394,18 @@ mod view_tests {
         let zoom_before = editor.zoom;
 
         for (i, dy) in [120.0_f32, -40.0].into_iter().enumerate() {
-            run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, dy),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: Default::default(),
-            }]);
+            run_frame(
+                &ctx,
+                screen_rect,
+                &mut editor,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, dy),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Default::default(),
+                }],
+            );
             // egui spreads one wheel event over several frames; let it play out.
             for _ in 0..30 {
                 run_frame(&ctx, screen_rect, &mut editor, vec![]);
@@ -3373,8 +3428,7 @@ mod view_tests {
     #[test]
     fn pinch_zoom_keeps_the_point_under_the_cursor_fixed_and_is_clamped() {
         let ctx = egui::Context::default();
-        let mut editor =
-            ChemStructEditor { zoom: 1.3, pan: egui::vec2(25.0, -15.0), ..Default::default() };
+        let mut editor = ChemStructEditor { zoom: 1.3, pan: egui::vec2(25.0, -15.0), ..Default::default() };
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
         let cursor = egui::pos2(500.0, 120.0);
         for _ in 0..2 {
@@ -3402,24 +3456,25 @@ mod view_tests {
     #[test]
     fn select_drag_moves_the_atom_by_the_pointer_delta_in_molecule_units() {
         let ctx = egui::Context::default();
-        let mut editor = ChemStructEditor {
-            tool: Tool::Select,
-            zoom: 1.7,
-            pan: egui::vec2(-20.0, 30.0),
-            ..Default::default()
-        };
+        let mut editor =
+            ChemStructEditor { tool: Tool::Select, zoom: 1.7, pan: egui::vec2(-20.0, 30.0), ..Default::default() };
         let id = editor.molecule.add_atom("C".to_string(), [0.5, -0.25], 0);
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
         let center = screen_rect.center();
         let p0 = editor.mol_to_screen([0.5, -0.25], center);
 
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p0)]);
-        run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerButton {
-            pos: p0,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: Default::default(),
-        }]);
+        run_frame(
+            &ctx,
+            screen_rect,
+            &mut editor,
+            vec![egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+        );
         // The first 5 px step stays under egui's drag threshold, so it is not a drag yet and
         // does not move the atom; the drag (and the atom) follows from the next step on.
         let step = egui::vec2(4.0, -3.0);
@@ -3430,18 +3485,22 @@ mod view_tests {
             p += step;
             run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p)]);
         }
-        run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerButton {
-            pos: p,
-            button: egui::PointerButton::Primary,
-            pressed: false,
-            modifiers: Default::default(),
-        }]);
+        run_frame(
+            &ctx,
+            screen_rect,
+            &mut editor,
+            vec![egui::Event::PointerButton {
+                pos: p,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
         let moved = p - drag_from;
         let s = 1.7 * SCALE_FACTOR;
         let pos = editor.molecule.atom_by_id(id).unwrap().pos;
         assert!(
-            (pos[0] - (0.5 + moved.x / s)).abs() <= 1e-4
-                && (pos[1] - (-0.25 + moved.y / s)).abs() <= 1e-4,
+            (pos[0] - (0.5 + moved.x / s)).abs() <= 1e-4 && (pos[1] - (-0.25 + moved.y / s)).abs() <= 1e-4,
             "atom ended at {pos:?} after a {moved:?} drag"
         );
     }
@@ -3454,13 +3513,18 @@ mod view_tests {
         for (dy, bound) in [(1.0e5_f32, 20.0_f32), (-1.0e5, 0.1)] {
             let mut editor = ChemStructEditor::default();
             run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(cursor)]);
-            run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, dy),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: Default::default(),
-            }]);
+            run_frame(
+                &ctx,
+                screen_rect,
+                &mut editor,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, dy),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: Default::default(),
+                }],
+            );
             for _ in 0..60 {
                 run_frame(&ctx, screen_rect, &mut editor, vec![]);
             }
@@ -3497,24 +3561,23 @@ mod view_tests {
             let p0 = egui::pos2(300.0, 200.0);
             let p1 = egui::pos2(340.0, 170.0);
             let frame = |editor: &mut ChemStructEditor, events: Vec<egui::Event>| {
-                let raw = egui::RawInput {
-                    screen_rect: Some(screen_rect),
-                    events,
-                    focused: true,
-                    ..Default::default()
-                };
+                let raw =
+                    egui::RawInput { screen_rect: Some(screen_rect), events, focused: true, ..Default::default() };
                 let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
                     ui.memory_mut(|m| m.request_focus(field));
                     editor.ui(ui);
                 });
             };
             frame(&mut editor, vec![egui::Event::PointerMoved(p0)]);
-            frame(&mut editor, vec![egui::Event::PointerButton {
-                pos: p0,
-                button: egui::PointerButton::Middle,
-                pressed: true,
-                modifiers: Default::default(),
-            }]);
+            frame(
+                &mut editor,
+                vec![egui::Event::PointerButton {
+                    pos: p0,
+                    button: egui::PointerButton::Middle,
+                    pressed: true,
+                    modifiers: Default::default(),
+                }],
+            );
             let pan_start = editor.pan;
             frame(&mut editor, vec![egui::Event::PointerMoved(p1)]);
             assert_ne!(editor.pan, pan_start, "{tool:?}: the middle drag pans");
@@ -3530,23 +3593,33 @@ mod view_tests {
         let p2 = egui::pos2(360.0, 230.0);
 
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p0)]);
-        run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerButton {
-            pos: p0,
-            button: egui::PointerButton::Middle,
-            pressed: true,
-            modifiers: Default::default(),
-        }]);
+        run_frame(
+            &ctx,
+            screen_rect,
+            &mut editor,
+            vec![egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Middle,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+        );
         let pan_start = editor.pan;
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p1)]);
         assert_eq!(editor.pan, pan_start + (p1 - p0), "{tool:?}: pan follows the middle-drag delta");
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p2)]);
         assert_eq!(editor.pan, pan_start + (p2 - p0), "{tool:?}: pan accumulates over the drag");
-        run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerButton {
-            pos: p2,
-            button: egui::PointerButton::Middle,
-            pressed: false,
-            modifiers: Default::default(),
-        }]);
+        run_frame(
+            &ctx,
+            screen_rect,
+            &mut editor,
+            vec![egui::Event::PointerButton {
+                pos: p2,
+                button: egui::PointerButton::Middle,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+        );
         let pan_end = editor.pan;
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p0)]);
         assert_eq!(editor.pan, pan_end, "{tool:?}: moving after the release does not pan");
@@ -3563,12 +3636,7 @@ mod view_tests {
         let ctx = egui::Context::default();
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
         let frame = |editor: &mut ChemStructEditor, events: Vec<egui::Event>| {
-            let raw = egui::RawInput {
-                screen_rect: Some(screen_rect),
-                events,
-                focused: true,
-                ..Default::default()
-            };
+            let raw = egui::RawInput { screen_rect: Some(screen_rect), events, focused: true, ..Default::default() };
             let mut modified = false;
             let _ = crate::testkit::run_ui(&ctx, raw, |ui| modified = editor.ui(ui));
             modified
@@ -3653,12 +3721,17 @@ mod view_tests {
         let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
         let p0 = MID + egui::vec2(-150.0, 0.0);
         run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p0)]);
-        run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerButton {
-            pos: p0,
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: Default::default(),
-        }]);
+        run_frame(
+            &ctx,
+            screen_rect,
+            &mut editor,
+            vec![egui::Event::PointerButton {
+                pos: p0,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+        );
         for p in [p0 + egui::vec2(40.0, -40.0), p0 + egui::vec2(80.0, -60.0)] {
             run_frame(&ctx, screen_rect, &mut editor, vec![egui::Event::PointerMoved(p)]);
         }
@@ -3698,10 +3771,9 @@ mod fit_tests {
     fn labeled_editor() -> ChemStructEditor {
         let mut editor = ChemStructEditor::default();
         let m = &mut editor.molecule;
-        for [(e1, p1), (e2, p2)] in [
-            [("N", [-20.0, 3.0]), ("C", [-18.5, 3.0])],
-            [("CO2Et", [25.0, 4.0]), ("C", [23.5, 4.0])],
-        ] {
+        for [(e1, p1), (e2, p2)] in
+            [[("N", [-20.0, 3.0]), ("C", [-18.5, 3.0])], [("CO2Et", [25.0, 4.0]), ("C", [23.5, 4.0])]]
+        {
             let a = m.add_atom(e1.to_string(), p1, 0);
             let b = m.add_atom(e2.to_string(), p2, 0);
             m.add_bond(a, b, BondOrder::Single);
@@ -3756,8 +3828,7 @@ mod fit_tests {
         assert_eq!(editor.zoom, zoom, "keep_zoom keeps the zoom");
         assert!((editor.pan - pan).length() < 1e-3, "an already fitted view stays put");
 
-        let mut empty =
-            ChemStructEditor { zoom: 2.0, pan: egui::vec2(5.0, 6.0), ..Default::default() };
+        let mut empty = ChemStructEditor { zoom: 2.0, pan: egui::vec2(5.0, 6.0), ..Default::default() };
         empty.fit_view(&ctx, canvas);
         assert_eq!((empty.zoom, empty.pan), (2.0, egui::vec2(5.0, 6.0)), "nothing to fit");
     }
@@ -3790,12 +3861,7 @@ mod fit_tests {
         let screen = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(640.0, 480.0));
         let (events, modifiers) = crate::testkit::chord(spec);
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
-        let raw = egui::RawInput {
-            screen_rect: Some(screen),
-            events,
-            focused: true,
-            ..Default::default()
-        };
+        let raw = egui::RawInput { screen_rect: Some(screen), events, focused: true, ..Default::default() };
         let mut canvas = egui::Rect::NOTHING;
         let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
             if let Some(text) = text_field.as_deref_mut() {

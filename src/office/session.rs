@@ -51,7 +51,11 @@ impl Args {
 /// A socket name as ibisOffice makes them: a path when it has a separator, else a name in the
 /// system's namespace (a named pipe on Windows).
 pub fn socket_name(name: &str) -> io::Result<Name<'_>> {
-    if name.contains(['/', '\\']) { name.to_fs_name::<GenericFilePath>() } else { name.to_ns_name::<GenericNamespaced>() }
+    if name.contains(['/', '\\']) {
+        name.to_fs_name::<GenericFilePath>()
+    } else {
+        name.to_ns_name::<GenericNamespaced>()
+    }
 }
 
 /// The receiving half of a connection.

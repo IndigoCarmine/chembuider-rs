@@ -13,9 +13,8 @@ use std::io::{Cursor, Write};
 
 /// ChemDraw's OLE class id, in raw CFBF directory-entry byte order
 /// ({41BA6D21-A02E-11CE-8FD9-0020AFD1F20C}, captured from ChemDraw's clipboard).
-pub const CHEMDRAW_CLSID: [u8; 16] = [
-    0x21, 0x6d, 0xba, 0x41, 0x2e, 0xa0, 0xce, 0x11, 0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c,
-];
+pub const CHEMDRAW_CLSID: [u8; 16] =
+    [0x21, 0x6d, 0xba, 0x41, 0x2e, 0xa0, 0xce, 0x11, 0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c];
 pub const CHEMDRAW_USER_TYPE: &str = "CS ChemDraw 64-bit Drawing";
 /// ChemDraw's ProgID (64-bit ChemDraw, as Office writes it into documents).
 pub const CHEMDRAW_PROG_ID: &str = "ChemDraw_x64.Document.6.0";
@@ -28,10 +27,7 @@ const CHEMDRAW_COMPOBJ_HEX: &str = "0100feff030a0000ffffffff216dba412ea0ce118fd9
 const HIMETRIC_PER_MOL: f32 = 338.7;
 
 fn hex_to_bytes(hex: &str) -> Vec<u8> {
-    (0..hex.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
-        .collect()
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect()
 }
 
 /// Build the compound-document ("Embed Source") bytes for `mol`, matching ChemDraw's layout:
@@ -43,9 +39,7 @@ pub fn molecule_to_ole_embed(mol: &Molecule) -> Option<Vec<u8>> {
     // cfb writes the CLSID as a GUID (Data1/2/3 little-endian), so build it from the GUID
     // fields of {41BA6D21-A02E-11CE-8FD9-0020AFD1F20C} — passing raw bytes byte-swaps Data1
     // and ChemDraw can't bind the server on double-click.
-    let clsid = uuid::Uuid::from_fields(
-        0x41BA_6D21, 0xA02E, 0x11CE, &[0x8F, 0xD9, 0x00, 0x20, 0xAF, 0xD1, 0xF2, 0x0C],
-    );
+    let clsid = uuid::Uuid::from_fields(0x41BA_6D21, 0xA02E, 0x11CE, &[0x8F, 0xD9, 0x00, 0x20, 0xAF, 0xD1, 0xF2, 0x0C]);
     comp.set_storage_clsid("/", clsid).ok()?;
     comp.create_stream("/\u{1}CompObj").ok()?.write_all(&hex_to_bytes(CHEMDRAW_COMPOBJ_HEX)).ok()?;
     comp.create_stream("/CONTENTS").ok()?.write_all(&cdx).ok()?;
@@ -71,9 +65,7 @@ pub fn object_descriptor(mol: &Molecule) -> Vec<u8> {
     let cx = (((max_x - min_x) + 1.5) * HIMETRIC_PER_MOL).max(100.0) as i32;
     let cy = (((max_y - min_y) + 1.5) * HIMETRIC_PER_MOL).max(100.0) as i32;
 
-    let utf16z = |s: &str| -> Vec<u8> {
-        s.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect()
-    };
+    let utf16z = |s: &str| -> Vec<u8> { s.encode_utf16().chain([0]).flat_map(|u| u.to_le_bytes()).collect() };
     let full = utf16z(CHEMDRAW_USER_TYPE);
     let src = utf16z(CHEMDRAW_USER_TYPE);
     const FIXED: u32 = 52; // cbSize+clsid+aspect+sizel+pointl+status+offFull+offSrc
@@ -128,9 +120,8 @@ mod tests {
         let mut comp = cfb::CompoundFile::open(Cursor::new(bytes)).expect("valid CFBF");
 
         // Root storage CLSID = ChemDraw's, written in correct GUID byte order.
-        let expected = uuid::Uuid::from_fields(
-            0x41BA_6D21, 0xA02E, 0x11CE, &[0x8F, 0xD9, 0x00, 0x20, 0xAF, 0xD1, 0xF2, 0x0C],
-        );
+        let expected =
+            uuid::Uuid::from_fields(0x41BA_6D21, 0xA02E, 0x11CE, &[0x8F, 0xD9, 0x00, 0x20, 0xAF, 0xD1, 0xF2, 0x0C]);
         assert_eq!(comp.root_entry().clsid(), &expected);
 
         // CONTENTS holds the CDX; \x01CompObj is present.
@@ -149,9 +140,9 @@ mod tests {
         let bytes = molecule_to_ole_embed(&mol).unwrap();
         // ChemDraw's CLSID (raw CFBF byte order) must appear verbatim in the directory entry.
         let raw = CHEMDRAW_CLSID;
-        let reordered = [ // what we'd get if cfb wrote a field-swapped GUID
-            0x41, 0xba, 0x6d, 0x21, 0xa0, 0x2e, 0x11, 0xce,
-            0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c,
+        let reordered = [
+            // what we'd get if cfb wrote a field-swapped GUID
+            0x41, 0xba, 0x6d, 0x21, 0xa0, 0x2e, 0x11, 0xce, 0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c,
         ];
         let has_raw = bytes.windows(16).any(|w| w == raw);
         let has_reordered = bytes.windows(16).any(|w| w == reordered);

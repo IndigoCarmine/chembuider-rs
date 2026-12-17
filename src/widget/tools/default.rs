@@ -2,8 +2,8 @@
 //! is all the Select tool does.
 
 use super::{Cx, Gesture, Hit, KeyFlow, PressedKey, ToolBehavior};
-use crate::widget::interact::{self, Aim, KeyOutcome, ObjectDrag};
 use crate::widget::ChemStructEditor;
+use crate::widget::interact::{self, Aim, KeyOutcome, ObjectDrag};
 
 /// The Select tool: the default behaviour, nothing changed.
 pub(crate) struct Select;
@@ -83,10 +83,9 @@ pub(crate) fn on_drag_start(
     }
     Some(match hit {
         Hit::Atom(atom) => Gesture::MoveAtom { atom },
-        Hit::Object(id) => Gesture::Object(ObjectDrag::Move {
-            with_selection: editor.selected_objects.contains(&id),
-            id,
-        }),
+        Hit::Object(id) => {
+            Gesture::Object(ObjectDrag::Move { with_selection: editor.selected_objects.contains(&id), id })
+        }
         Hit::Bond(_) | Hit::Empty => Gesture::Lasso { path: vec![origin] },
     })
 }
@@ -112,7 +111,10 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
 
     // The selection shortcuts (Ctrl, Alt or Shift with an arrow) act on a selection.
     if (ctrl || alt || shift) && !editor.selected_atoms.is_empty() {
-        let actions: Vec<_> = editor.config.selection_shortcuts.iter()
+        let actions: Vec<_> = editor
+            .config
+            .selection_shortcuts
+            .iter()
             .filter(|s| s.key == key && s.ctrl == ctrl && s.alt == alt && s.shift == shift)
             .map(|s| s.action.clone())
             .collect();

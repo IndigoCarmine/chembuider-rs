@@ -3,7 +3,7 @@
 //! click on a curly arrow makes it the selection, showing its handles (which shape it, here as
 //! with every tool). Everything else is the default.
 
-use super::{default, Cx, Gesture, Hit, ToolBehavior};
+use super::{Cx, Gesture, Hit, ToolBehavior, default};
 use crate::molecule::{CurlyEnd, CurlyKind, PageObject};
 use crate::widget::interact::{self, CurlyDrag, ObjectDrag};
 use crate::widget::{ChemStructEditor, Tool};
@@ -62,6 +62,10 @@ impl ToolBehavior for Curly {
             (Hit::Object(_), None) => return default::on_drag_start(editor, cx, origin, at, hit),
             _ => CurlyEnd::Point(from),
         };
-        Some(Gesture::Object(ObjectDrag::NewCurly(CurlyDrag { from: source, to: CurlyEnd::Point(from), kind: kind(editor) })))
+        Some(Gesture::Object(ObjectDrag::NewCurly(CurlyDrag {
+            from: source,
+            to: CurlyEnd::Point(from),
+            kind: kind(editor),
+        })))
     }
 }

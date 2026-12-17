@@ -108,14 +108,13 @@ fn generate(mol: &Molecule) -> Generated {
 /// element. A label the periodic table does not contain ("Ph", "Xx", a group abbreviation)
 /// has no SMILES spelling and is written as the wildcard `[*]`.
 const ELEMENT_SYMBOLS: [&str; 118] = [
-    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S",
-    "Cl", "Ar", "K", "Ca", "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga",
-    "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y", "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd",
-    "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce", "Pr", "Nd", "Pm",
-    "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os",
-    "Ir", "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa",
-    "U", "Np", "Pu", "Am", "Cm", "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg",
-    "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc", "Lv", "Ts", "Og",
+    "H", "He", "Li", "Be", "B", "C", "N", "O", "F", "Ne", "Na", "Mg", "Al", "Si", "P", "S", "Cl", "Ar", "K", "Ca",
+    "Sc", "Ti", "V", "Cr", "Mn", "Fe", "Co", "Ni", "Cu", "Zn", "Ga", "Ge", "As", "Se", "Br", "Kr", "Rb", "Sr", "Y",
+    "Zr", "Nb", "Mo", "Tc", "Ru", "Rh", "Pd", "Ag", "Cd", "In", "Sn", "Sb", "Te", "I", "Xe", "Cs", "Ba", "La", "Ce",
+    "Pr", "Nd", "Pm", "Sm", "Eu", "Gd", "Tb", "Dy", "Ho", "Er", "Tm", "Yb", "Lu", "Hf", "Ta", "W", "Re", "Os", "Ir",
+    "Pt", "Au", "Hg", "Tl", "Pb", "Bi", "Po", "At", "Rn", "Fr", "Ra", "Ac", "Th", "Pa", "U", "Np", "Pu", "Am", "Cm",
+    "Bk", "Cf", "Es", "Fm", "Md", "No", "Lr", "Rf", "Db", "Sg", "Bh", "Hs", "Mt", "Ds", "Rg", "Cn", "Nh", "Fl", "Mc",
+    "Lv", "Ts", "Og",
 ];
 
 /// The SMILES "organic subset": the only elements that may be written without brackets, and
@@ -162,11 +161,7 @@ fn smiles_implicit_h(symbol: &str, bond_sum: i16) -> u32 {
         "F" | "Cl" | "Br" | "I" => &[1],
         _ => return 0,
     };
-    valences
-        .iter()
-        .find(|&&v| v >= bond_sum)
-        .map(|&v| (v - bond_sum) as u32)
-        .unwrap_or(0)
+    valences.iter().find(|&&v| v >= bond_sum).map(|&v| (v - bond_sum) as u32).unwrap_or(0)
 }
 
 /// One atom's SMILES spelling, brackets and all.
@@ -176,10 +171,7 @@ fn smiles_implicit_h(symbol: &str, bond_sum: i16) -> u32 {
 /// from `bond_sum`. Anything else is bracketed, where the hydrogen count is stated explicitly
 /// and nothing is left to inference.
 fn atom_token(symbol: &str, isotope: Option<u16>, charge: i8, h: u32, bond_sum: i16) -> String {
-    if isotope.is_none()
-        && charge == 0
-        && ORGANIC_SUBSET.contains(&symbol)
-        && smiles_implicit_h(symbol, bond_sum) == h
+    if isotope.is_none() && charge == 0 && ORGANIC_SUBSET.contains(&symbol) && smiles_implicit_h(symbol, bond_sum) == h
     {
         return symbol.to_string();
     }
@@ -286,10 +278,8 @@ struct Skeleton {
 impl Skeleton {
     fn build(mol: &Molecule) -> Self {
         let folded = folded_hydrogens(mol);
-        let kept: Vec<&super::Atom> =
-            mol.atoms.iter().filter(|a| !folded.contains(&a.id)).collect();
-        let index_of: HashMap<u32, usize> =
-            kept.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+        let kept: Vec<&super::Atom> = mol.atoms.iter().filter(|a| !folded.contains(&a.id)).collect();
+        let index_of: HashMap<u32, usize> = kept.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
 
         let mut bonds = Vec::new();
         let mut adj = vec![Vec::new(); kept.len()];
@@ -323,20 +313,14 @@ impl Skeleton {
             // only the written bonds would hand an O–H drawn with its hydrogen visible a second,
             // imaginary one.
             let bond_sum_all = mol.bond_order_sum(a.id);
-            let folded_count = mol
-                .neighbor_atom_ids(a.id)
-                .into_iter()
-                .filter(|n| folded.contains(n))
-                .count() as u32;
+            let folded_count = mol.neighbor_atom_ids(a.id).into_iter().filter(|n| folded.contains(n)).count() as u32;
             let bond_sum_written = bond_sum_all - folded_count as i16;
 
             let implicit = if is_hydrogenic(&a.element) {
                 0
             } else {
                 // The label's own rule for what a charge does to the valence, so the two agree.
-                super::charged_valence(&a.element, a.charge)
-                    .map(|v| (v - bond_sum_all).max(0) as u32)
-                    .unwrap_or(0)
+                super::charged_valence(&a.element, a.charge).map(|v| (v - bond_sum_all).max(0) as u32).unwrap_or(0)
             };
             let total_h = folded_count + implicit;
 
@@ -715,8 +699,8 @@ pub(crate) mod parser;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::parser::parse;
+    use super::*;
     use crate::molecule::canonical::is_isomorphic;
     use crate::molecule::{BondOrder, BondStereo};
     use crate::testkit::all_fixtures;
@@ -726,11 +710,8 @@ mod tests {
 
     fn mol(atoms: &[(&str, i8)], bonds: &[(usize, usize, BondOrder)]) -> Molecule {
         let mut m = Molecule::default();
-        let ids: Vec<u32> = atoms
-            .iter()
-            .enumerate()
-            .map(|(k, (e, q))| m.add_atom((*e).to_string(), [k as f32, 0.0], *q))
-            .collect();
+        let ids: Vec<u32> =
+            atoms.iter().enumerate().map(|(k, (e, q))| m.add_atom((*e).to_string(), [k as f32, 0.0], *q)).collect();
         for (i, j, o) in bonds {
             m.add_bond(ids[*i], ids[*j], o.clone());
         }
@@ -757,11 +738,7 @@ mod tests {
             *f.entry(a.element.clone()).or_default() += 1;
         }
         for (k, &id) in sk.ids.iter().enumerate() {
-            let folded_here = m
-                .neighbor_atom_ids(id)
-                .into_iter()
-                .filter(|n| folded.contains(n))
-                .count() as u32;
+            let folded_here = m.neighbor_atom_ids(id).into_iter().filter(|n| folded.contains(n)).count() as u32;
             *f.entry("H".to_string()).or_default() += sk.h[k] - folded_here;
         }
         f.retain(|_, v| *v > 0);
@@ -854,11 +831,7 @@ mod tests {
 
             for seed in [1u64, 7, 2024, 99991] {
                 let perm = shuffled_indices(n, seed);
-                assert_eq!(
-                    to_smiles(&rebuild(&m, &perm)),
-                    want,
-                    "{name}: shuffled with seed {seed}",
-                );
+                assert_eq!(to_smiles(&rebuild(&m, &perm)), want, "{name}: shuffled with seed {seed}",);
             }
         }
     }
@@ -952,10 +925,7 @@ mod tests {
         // then carries the two hydrogens its own valence implies, which `B` already says.
         // (Two bonds is over-valence for hydrogen and the editor draws its warning ring on it;
         // the writer's job is to say so faithfully, not to quietly fold the bridge away.)
-        let bridge = mol(
-            &[("B", 0), ("H", 0), ("B", 0)],
-            &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Single)],
-        );
+        let bridge = mol(&[("B", 0), ("H", 0), ("B", 0)], &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Single)]);
         assert_eq!(to_smiles(&bridge), "B[H]B");
     }
 
@@ -1020,10 +990,7 @@ mod tests {
         let ch = mol(&[("C", 0), ("H", 0)], &[(0, 1, BondOrder::Single)]);
         assert_eq!(to_smiles(&ch), "C", "an ordinary hydrogen does not");
 
-        assert_eq!(
-            to_smiles(&mol(&[("C", 0), ("T", 0)], &[(0, 1, BondOrder::Single)])),
-            "C[3H]",
-        );
+        assert_eq!(to_smiles(&mol(&[("C", 0), ("T", 0)], &[(0, 1, BondOrder::Single)])), "C[3H]",);
 
         // CD₃ is CD₃, not CH₃: the deuteriums neither fold nor turn into hydrogen count.
         let cd3 = mol(
@@ -1037,16 +1004,12 @@ mod tests {
     /// spell out both itself and its hydrogens.
     #[test]
     fn elements_outside_the_organic_subset_are_bracketed() {
-        let sih3 = mol(
-            &[("C", 0), ("Si", 0)],
-            &[(0, 1, BondOrder::Single)],
-        );
+        let sih3 = mol(&[("C", 0), ("Si", 0)], &[(0, 1, BondOrder::Single)]);
         assert_eq!(to_smiles(&sih3), "C[SiH3]");
 
         assert_eq!(to_smiles(&mol(&[("Li", 0)], &[])), "[Li]", "no valence, so no hydrogens");
         assert_eq!(
-            to_smiles(&mol(&[("C", 0), ("Mg", 0), ("Br", 0)],
-                &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Single)])),
+            to_smiles(&mol(&[("C", 0), ("Mg", 0), ("Br", 0)], &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Single)])),
             "Br[Mg]C",
         );
     }
@@ -1072,10 +1035,7 @@ mod tests {
         assert_eq!(to_smiles(&dmso), "CS(=O)C");
 
         // A sulfanyl radical has three bond-orders, where SMILES would read a bare `S` as SH.
-        let radical = mol(
-            &[("C", 0), ("S", 0), ("O", 0)],
-            &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Double)],
-        );
+        let radical = mol(&[("C", 0), ("S", 0), ("O", 0)], &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Double)]);
         assert_eq!(to_smiles(&radical), "C[S]=O", "bare `S` here would grow a hydrogen");
 
         // Thiol: one bond, one hydrogen, and both tables agree.
@@ -1108,8 +1068,7 @@ mod tests {
     fn ring_closure_numbers_are_recycled_and_survive_going_past_nine() {
         let n = 8;
         let mut m = Molecule::default();
-        let ids: Vec<u32> =
-            (0..n).map(|k| m.add_atom("C".to_string(), [k as f32, 0.0], 0)).collect();
+        let ids: Vec<u32> = (0..n).map(|k| m.add_atom("C".to_string(), [k as f32, 0.0], 0)).collect();
         for i in 0..n {
             for j in (i + 1)..n {
                 m.add_bond(ids[i], ids[j], BondOrder::Single);
@@ -1187,10 +1146,8 @@ mod tests {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (state >> 33) % n
         };
-        const ELEMENTS: [&str; 20] = [
-            "C", "C", "C", "C", "C", "C", "N", "N", "O", "O", "S", "P", "F", "Cl", "Br", "Si",
-            "B", "H", "D", "Xx",
-        ];
+        const ELEMENTS: [&str; 20] =
+            ["C", "C", "C", "C", "C", "C", "N", "N", "O", "O", "S", "P", "F", "Cl", "Br", "Si", "B", "H", "D", "Xx"];
         const STEREO: [BondStereo; 6] = [
             BondStereo::None,
             BondStereo::WedgeUp,
@@ -1246,8 +1203,7 @@ mod tests {
 
     /// `n` carbons, bonded `i`–`i+1`, and back to the first when `ring`.
     fn carbon_path(n: usize, ring: bool) -> Molecule {
-        let mut bonds: Vec<(usize, usize, BondOrder)> =
-            (1..n).map(|k| (k - 1, k, BondOrder::Single)).collect();
+        let mut bonds: Vec<(usize, usize, BondOrder)> = (1..n).map(|k| (k - 1, k, BondOrder::Single)).collect();
         if ring && n > 2 {
             bonds.push((n - 1, 0, BondOrder::Single));
         }
@@ -1256,10 +1212,8 @@ mod tests {
 
     /// Every structure whose output [`output_is_pinned`] holds fixed.
     fn characterization_cases() -> Vec<(String, Molecule)> {
-        let mut cases: Vec<(String, Molecule)> = all_fixtures()
-            .into_iter()
-            .map(|(name, m)| (format!("fixture:{name}"), m))
-            .collect();
+        let mut cases: Vec<(String, Molecule)> =
+            all_fixtures().into_iter().map(|(name, m)| (format!("fixture:{name}"), m)).collect();
         for n in [1, 2, 3, 5, 8, 13, 40, 200] {
             cases.push((format!("chain:{n}"), carbon_path(n, false)));
         }
@@ -1275,9 +1229,7 @@ mod tests {
         // and K8 keep more than nine rings open at once. Where the budget cuts the search off
         // is pinned by `random:81`, which runs out of it.
         for n in 4..=8 {
-            let bonds: Vec<_> = (0..n)
-                .flat_map(|i| ((i + 1)..n).map(move |j| (i, j, BondOrder::Single)))
-                .collect();
+            let bonds: Vec<_> = (0..n).flat_map(|i| ((i + 1)..n).map(move |j| (i, j, BondOrder::Single))).collect();
             cases.push((format!("complete:{n}"), mol(&vec![("C", 0); n], &bonds)));
         }
         for seed in 0..150u64 {
@@ -1350,11 +1302,7 @@ mod tests {
                 .join()
                 .expect("to_smiles panicked");
 
-            let want = if ring {
-                format!("C1{}C1", "C".repeat(N - 2))
-            } else {
-                "C".repeat(N)
-            };
+            let want = if ring { format!("C1{}C1", "C".repeat(N - 2)) } else { "C".repeat(N) };
             assert_eq!(s, want, "ring: {ring}");
             let (parsed, _) = parse(&s);
             assert_eq!(parsed.atoms.len(), N, "ring: {ring}");

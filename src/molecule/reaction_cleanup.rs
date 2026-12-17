@@ -21,10 +21,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::Molecule;
 use super::cleanup::cleanup_2d;
 use super::page::{PageArrow, PageObject};
 use super::reaction_table::structures;
-use super::Molecule;
 use crate::widget::DEFAULT_BOND_LENGTH;
 
 /// Arrows across the page whose shafts are at most this far apart in height (molecule units,
@@ -383,9 +383,8 @@ impl Molecule {
     ///
     /// Returns `false`, changing nothing, when the page has no arrow to line things up on.
     pub fn cleanup_reaction_scheme(&mut self, mut measure: impl FnMut(&Molecule) -> Extents) -> bool {
-        let arrows: Vec<usize> = (0..self.objects.len())
-            .filter(|&i| self.objects[i].as_arrow().and_then(arrow_frame).is_some())
-            .collect();
+        let arrows: Vec<usize> =
+            (0..self.objects.len()).filter(|&i| self.objects[i].as_arrow().and_then(arrow_frame).is_some()).collect();
         if arrows.is_empty() {
             return false;
         }
@@ -726,10 +725,10 @@ mod tests {
     /// A → B → C with the second arrow `dy` lower than the first.
     fn two_steps_at(dy: f32) -> [LineItem; 5] {
         [
-            item(0.0, 2.0, 0.5, 2.0, false),  // A
-            item(3.0, 6.0, 0.0, 0.4, true),   // arrow 1
-            item(7.0, 9.0, 0.5, 2.0, false),  // B
-            item(10.0, 13.0, dy, 0.4, true),  // arrow 2
+            item(0.0, 2.0, 0.5, 2.0, false),   // A
+            item(3.0, 6.0, 0.0, 0.4, true),    // arrow 1
+            item(7.0, 9.0, 0.5, 2.0, false),   // B
+            item(10.0, 13.0, dy, 0.4, true),   // arrow 2
             item(14.0, 16.0, 0.5, 2.0, false), // C
         ]
     }
@@ -952,11 +951,7 @@ mod tests {
     /// before them goes on the nearer one's shaft, not on the first one's.
     #[test]
     fn arrows_one_over_the_other_are_never_one_line() {
-        let items = [
-            item(0.0, 3.0, 0.0, 0.4, true),
-            item(0.5, 3.5, 0.5, 0.4, true),
-            item(-3.0, -1.0, 0.6, 1.0, false),
-        ];
+        let items = [item(0.0, 3.0, 0.0, 0.4, true), item(0.5, 3.5, 0.5, 0.4, true), item(-3.0, -1.0, 0.6, 1.0, false)];
         let moves = arrange_reaction(&items);
         let after = moved(&items, &moves);
         assert!((after[2].center_y - 0.5).abs() < EPS, "on the nearest shaft: {after:?}");
@@ -1211,7 +1206,8 @@ mod tests {
 
     /// Whether segments `p` and `q` cross (touching at an end does not count).
     fn cross(p: Segment, q: Segment) -> bool {
-        let side = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+        let side =
+            |a: [f32; 2], b: [f32; 2], c: [f32; 2]| (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
         let (d1, d2) = (side(q[0], q[1], p[0]), side(q[0], q[1], p[1]));
         let (d3, d4) = (side(p[0], p[1], q[0]), side(p[0], p[1], q[1]));
         d1 * d2 < 0.0 && d3 * d4 < 0.0
@@ -1316,8 +1312,9 @@ mod tests {
     fn with_only_an_arrow_down_the_page_nothing_is_cleaned_up_onto_it() {
         let mut mol = Molecule::default();
         mol.add_arrow([10.0, -2.0], [10.0, 2.0], ArrowKind::Reaction);
-        let chain: Vec<u32> =
-            (0..8).map(|k| mol.add_atom("C".into(), [4.5 + 0.3 * k as f32, if k % 2 == 0 { 0.0 } else { 0.15 }], 0)).collect();
+        let chain: Vec<u32> = (0..8)
+            .map(|k| mol.add_atom("C".into(), [4.5 + 0.3 * k as f32, if k % 2 == 0 { 0.0 } else { 0.15 }], 0))
+            .collect();
         for w in chain.windows(2) {
             mol.add_bond(w[0], w[1], BondOrder::Single);
         }
@@ -1342,7 +1339,9 @@ mod tests {
         mol.add_arrow([0.0, 0.0], [3.0, 0.0], ArrowKind::Reaction);
         mol.add_arrow([10.0, 0.9], [13.0, 0.9], ArrowKind::Reaction);
         mol.add_arrow([8.5, -1.0], [8.5, 1.0], ArrowKind::Reaction);
-        for (p, q) in [([5.806, 2.787], [13.306, 1.491]), ([5.190, 1.473], [11.482, -0.711]), ([15.494, 0.519], [23.450, 0.441])] {
+        for (p, q) in
+            [([5.806, 2.787], [13.306, 1.491]), ([5.190, 1.473], [11.482, -0.711]), ([15.494, 0.519], [23.450, 0.441])]
+        {
             let a = mol.add_atom("C".into(), p, 0);
             let b = mol.add_atom("C".into(), q, 0);
             mol.add_bond(a, b, BondOrder::Single);

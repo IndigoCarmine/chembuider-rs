@@ -85,13 +85,7 @@ struct Anion {
 }
 
 const fn anion(atoms: &'static [(&'static str, u8)], charge: i8, name: &'static str) -> Anion {
-    Anion {
-        atoms,
-        order: 1,
-        charge,
-        name,
-        compound: false,
-    }
+    Anion { atoms, order: 1, charge, name, compound: false }
 }
 
 /// The monoatomic anions (IR-5.3.3.2, with the charges their elements take in salts), the
@@ -110,20 +104,10 @@ const ANIONS: &[Anion] = &[
     anion(&[("P", 0)], -3, "phosphide"),
     anion(&[("As", 0)], -3, "arsenide"),
     anion(&[("O", 1)], -1, "hydroxide"),
-    Anion {
-        order: 3,
-        ..anion(&[("C", 0), ("N", 0)], -1, "cyanide")
-    },
-    Anion {
-        compound: true,
-        ..anion(&[("O", 0), ("O", 0)], -2, "peroxide")
-    },
+    Anion { order: 3, ..anion(&[("C", 0), ("N", 0)], -1, "cyanide") },
+    Anion { compound: true, ..anion(&[("O", 0), ("O", 0)], -2, "peroxide") },
     // N=N⁺=N⁻ or N⁻–N⁺≡N: the central nitrogen bonded to both ends, bond orders as drawn.
-    Anion {
-        order: 0,
-        compound: true,
-        ..anion(&[("N", 0), ("N", 0), ("N", 0)], -1, "azide")
-    },
+    Anion { order: 0, compound: true, ..anion(&[("N", 0), ("N", 0), ("N", 0)], -1, "azide") },
 ];
 
 /// An oxoanion (Table IR-8.1; the hydrogen names of IR-8.5): a central atom bonded to
@@ -136,20 +120,8 @@ struct Oxoanion {
     name: &'static str,
 }
 
-const fn oxo(
-    central: &'static str,
-    oxygens: u8,
-    hydrogens: u8,
-    charge: i8,
-    name: &'static str,
-) -> Oxoanion {
-    Oxoanion {
-        central,
-        oxygens,
-        hydrogens,
-        charge,
-        name,
-    }
+const fn oxo(central: &'static str, oxygens: u8, hydrogens: u8, charge: i8, name: &'static str) -> Oxoanion {
+    Oxoanion { central, oxygens, hydrogens, charge, name }
 }
 
 const OXOANIONS: &[Oxoanion] = &[
@@ -203,11 +175,7 @@ impl Element {
         if self.atoms > MAX_NUMERAL {
             return Err(format!("element molecule of more than {MAX_NUMERAL} atoms"));
         }
-        Ok(format!(
-            "{}{}",
-            super::words::multiplier(self.atoms),
-            self.name
-        ))
+        Ok(format!("{}{}", super::words::multiplier(self.atoms), self.name))
     }
 }
 
@@ -234,11 +202,7 @@ impl<'a> Atoms<'a> {
                 (charged_valence(&raw.label[i], raw.charge[i]).unwrap_or(0) - bonds).max(0) as u8
             })
             .collect();
-        Atoms {
-            raw,
-            implicit,
-            nbrs,
-        }
+        Atoms { raw, implicit, nbrs }
     }
 
     fn el(&self, i: usize) -> &str {
@@ -251,11 +215,7 @@ impl<'a> Atoms<'a> {
 
     /// The hydrogens on atom `i`: its implicit ones and the hydrogen atoms bonded to it.
     fn hydrogens(&self, i: usize, part: &[usize]) -> usize {
-        self.implicit[i] as usize
-            + self.nbrs[i]
-                .iter()
-                .filter(|&&(j, _)| part.contains(&j) && self.is_h(j))
-                .count()
+        self.implicit[i] as usize + self.nbrs[i].iter().filter(|&&(j, _)| part.contains(&j) && self.is_h(j)).count()
     }
 }
 
@@ -291,36 +251,25 @@ fn without_metals(atoms: &Atoms, all: &[usize], charge: i32) -> Result<Inorganic
         return match charge {
             -1 => Ok(Inorganic::Ions(vec![table_anion(atoms, all, -1).unwrap()])),
             1 => Err("hydron (H\u{207a}): acids drawn as ions are not supported".into()),
-            _ => Err(
-                "a lone hydrogen atom (by its valence H\u{2082}: draw dihydrogen as H\u{2013}H)"
-                    .into(),
-            ),
+            _ => Err("a lone hydrogen atom (by its valence H\u{2082}: draw dihydrogen as H\u{2013}H)".into()),
         };
     }
     if charge != 0 {
         return match table_anion(atoms, all, charge) {
             Some(ion) => Ok(Inorganic::Ions(vec![ion])),
-            None => Err(format!(
-                "{} not in the table of inorganic ions",
-                if charge > 0 { "cation" } else { "anion" }
-            )),
+            None => Err(format!("{} not in the table of inorganic ions", if charge > 0 { "cation" } else { "anion" })),
         };
     }
     let first = atoms.el(0);
     let hydrogens: usize = all.iter().map(|&i| atoms.implicit[i] as usize).sum();
     if hydrogens == 0 && all.iter().all(|&i| atoms.el(i) == first) {
         let name = element_name(first).expect("an element label");
-        return Ok(Inorganic::Element(Element {
-            name,
-            atoms: all.len(),
-        }));
+        return Ok(Inorganic::Element(Element { name, atoms: all.len() }));
     }
-    Err(
-        "no carbon atom, and molecular compounds other than elements (hydrides such as water, \
+    Err("no carbon atom, and molecular compounds other than elements (hydrides such as water, \
          ammonia and hydrogen chloride, oxoacids, binary compounds of nonmetals) are not \
          supported"
-            .into(),
-    )
+        .into())
 }
 
 /// A structure with a metal: a lone atom of it, or a cation-table metal bonded to the anions of
@@ -335,10 +284,7 @@ fn with_metals(atoms: &Atoms) -> Result<Inorganic, String> {
         }
         // A cation of the table was recognised before.
         return Err(match ions::fixed_charge(el) {
-            Some(c) => format!(
-                "{el} with the charge {q:+}: its ion is {el}{}",
-                charge_text(c)
-            ),
+            Some(c) => format!("{el} with the charge {q:+}: its ion is {el}{}", charge_text(c)),
             None => outside_fixed_charge_set(el),
         });
     }
@@ -348,9 +294,7 @@ fn with_metals(atoms: &Atoms) -> Result<Inorganic, String> {
         let el = atoms.el(m);
         let Some(charge) = ions::fixed_charge(el) else {
             let ligand = atoms.raw.charge[m] != 0
-                || atoms.nbrs[m]
-                    .iter()
-                    .any(|&(j, _)| atoms.nbrs[j].iter().any(|&(k, _)| k != m && !atoms.is_h(k)));
+                || atoms.nbrs[m].iter().any(|&(j, _)| atoms.nbrs[j].iter().any(|&(k, _)| k != m && !atoms.is_h(k)));
             return Err(if ligand {
                 format!(
                     "coordination compound of {} (IR-9: ligands, and an oxidation number), not \
@@ -373,10 +317,7 @@ fn with_metals(atoms: &Atoms) -> Result<Inorganic, String> {
             ));
         }
         ions.push(Ion {
-            name: IonName::Table {
-                name: ions::cation_name(el, charge),
-                compound: false,
-            },
+            name: IonName::Table { name: ions::cation_name(el, charge), compound: false },
             charge: charge as i32,
         });
     }
@@ -402,29 +343,17 @@ fn with_metals(atoms: &Atoms) -> Result<Inorganic, String> {
             }
             k += 1;
         }
-        let cut = part
-            .iter()
-            .map(|&i| {
-                atoms.nbrs[i]
-                    .iter()
-                    .filter(|&&(j, _)| is_metal(atoms.el(j)))
-                    .count()
-            })
-            .sum::<usize>() as i32;
-        let charge = part
-            .iter()
-            .map(|&i| atoms.raw.charge[i] as i32)
-            .sum::<i32>()
-            - cut;
+        let cut =
+            part.iter().map(|&i| atoms.nbrs[i].iter().filter(|&&(j, _)| is_metal(atoms.el(j))).count()).sum::<usize>()
+                as i32;
+        let charge = part.iter().map(|&i| atoms.raw.charge[i] as i32).sum::<i32>() - cut;
         match table_anion(atoms, &part, charge) {
             Some(ion) if charge < 0 => ions.push(ion),
             _ => {
-                return Err(
-                    "metal bonded to a structure other than an inorganic anion of the \
+                return Err("metal bonded to a structure other than an inorganic anion of the \
                             tables (an organometallic compound, or a salt: draw a salt as \
                             separate ions)"
-                        .into(),
-                );
+                    .into());
             }
         }
     }
@@ -449,55 +378,30 @@ fn charge_text(q: i8) -> String {
     let digits = if n == 1 {
         String::new()
     } else {
-        n.to_string()
-            .chars()
-            .map(|d| DIGITS[d.to_digit(10).unwrap() as usize])
-            .collect()
+        n.to_string().chars().map(|d| DIGITS[d.to_digit(10).unwrap() as usize]).collect()
     };
     format!("{digits}{}", if q > 0 { '⁺' } else { '⁻' })
 }
 
 /// The anion of the tables that the atoms `part` with the net charge `charge` are, if any.
 fn table_anion(atoms: &Atoms, part: &[usize], charge: i32) -> Option<Ion> {
-    let heavy: Vec<usize> = part
-        .iter()
-        .copied()
-        .filter(|&i| !atoms.is_h(i) || part.len() == 1)
-        .collect();
+    let heavy: Vec<usize> = part.iter().copied().filter(|&i| !atoms.is_h(i) || part.len() == 1).collect();
     // Every hydrogen atom bonded to one heavy atom of the part, by a single bond.
     let h_ok = part.iter().all(|&i| {
         !atoms.is_h(i)
             || part.len() == 1
-            || atoms.nbrs[i]
-                .iter()
-                .filter(|&&(j, _)| part.contains(&j))
-                .count()
-                == 1
-                && atoms.nbrs[i]
-                    .iter()
-                    .all(|&(j, o)| !part.contains(&j) || (o == 1 && !atoms.is_h(j)))
+            || atoms.nbrs[i].iter().filter(|&&(j, _)| part.contains(&j)).count() == 1
+                && atoms.nbrs[i].iter().all(|&(j, o)| !part.contains(&j) || (o == 1 && !atoms.is_h(j)))
     });
     if !h_ok {
         return None;
     }
-    let bonds_in = |i: usize| -> Vec<(usize, u8)> {
-        atoms.nbrs[i]
-            .iter()
-            .copied()
-            .filter(|&(j, _)| heavy.contains(&j))
-            .collect()
-    };
+    let bonds_in =
+        |i: usize| -> Vec<(usize, u8)> { atoms.nbrs[i].iter().copied().filter(|&(j, _)| heavy.contains(&j)).collect() };
     let hydrogens = |i: usize| {
-        if atoms.is_h(i) {
-            0
-        } else {
-            atoms.hydrogens(i, part)
-        }
+        if atoms.is_h(i) { 0 } else { atoms.hydrogens(i, part) }
     };
-    let table = |name: &'static str, compound: bool| Ion {
-        name: IonName::Table { name, compound },
-        charge,
-    };
+    let table = |name: &'static str, compound: bool| Ion { name: IonName::Table { name, compound }, charge };
     for a in ANIONS {
         if a.charge as i32 != charge || a.atoms.len() != heavy.len() {
             continue;
@@ -517,10 +421,7 @@ fn table_anion(atoms: &Atoms, part: &[usize], charge: i32) -> Option<Ion> {
                 return false;
             }
             a.atoms[1..].iter().all(|&(el, h)| {
-                match rest
-                    .iter()
-                    .position(|&i| atoms.el(i) == el && hydrogens(i) == h as usize)
-                {
+                match rest.iter().position(|&i| atoms.el(i) == el && hydrogens(i) == h as usize) {
                     Some(k) => {
                         rest.swap_remove(k);
                         true
@@ -534,17 +435,14 @@ fn table_anion(atoms: &Atoms, part: &[usize], charge: i32) -> Option<Ion> {
         }
     }
     // An oxoanion: one central atom, every other heavy atom an oxygen bonded to it alone.
-    let (central, oxygens): (Vec<usize>, Vec<usize>) = heavy
-        .iter()
-        .partition(|&&i| atoms.el(i) != "O" || heavy.len() == 1);
+    let (central, oxygens): (Vec<usize>, Vec<usize>) =
+        heavy.iter().partition(|&&i| atoms.el(i) != "O" || heavy.len() == 1);
     let &[c] = central.as_slice() else {
         return None;
     };
     if hydrogens(c) != 0
         || bonds_in(c).len() != oxygens.len()
-        || oxygens
-            .iter()
-            .any(|&o| bonds_in(o).len() != 1 || bonds_in(o)[0].0 != c || hydrogens(o) > 1)
+        || oxygens.iter().any(|&o| bonds_in(o).len() != 1 || bonds_in(o)[0].0 != c || hydrogens(o) > 1)
     {
         return None;
     }

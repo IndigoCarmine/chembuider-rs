@@ -136,7 +136,7 @@ const CASES: &[(&str, &str)] = &[
     ("CN(C)C1=CC=CC=C1", "N,N-dimethylaniline"),
     ("NC1CCCCC1", "cyclohexanamine"),
     ("NCCN", "ethane-1,2-diamine"),
-    ("NCCO", "2-aminoethan-1-ol"), // PubChem: "2-aminoethanol"
+    ("NCCO", "2-aminoethan-1-ol"),               // PubChem: "2-aminoethanol"
     ("CN(C)CCO", "2-(dimethylamino)ethan-1-ol"), // PubChem: "2-(dimethylamino)ethanol"
     ("CC1=CC=C(N)C=C1", "4-methylaniline"),
     ("CC(C)NC(C)C", "N-(propan-2-yl)propan-2-amine"), // PubChem: "N-propan-2-ylpropan-2-amine"
@@ -177,8 +177,8 @@ const CASES: &[(&str, &str)] = &[
     ("OC(=O)CCC(O)=O", "butanedioic acid"),
     ("OC(=O)C1=CC=CC=C1", "benzoic acid"),
     ("OC(=O)C1CCCCC1", "cyclohexanecarboxylic acid"),
-    ("ClCC(O)=O", "chloroacetic acid"), // PubChem: "2-chloroacetic acid"
-    ("OC(=O)C(F)(F)F", "trifluoroacetic acid"), // PubChem: "2,2,2-trifluoroacetic acid"
+    ("ClCC(O)=O", "chloroacetic acid"),          // PubChem: "2-chloroacetic acid"
+    ("OC(=O)C(F)(F)F", "trifluoroacetic acid"),  // PubChem: "2,2,2-trifluoroacetic acid"
     ("OC(=O)CC1=CC=CC=C1", "phenylacetic acid"), // PubChem: "2-phenylacetic acid"
     ("CC(O)C(O)=O", "2-hydroxypropanoic acid"),
     ("OC(=O)CCC=O", "4-oxobutanoic acid"),
@@ -188,10 +188,7 @@ const CASES: &[(&str, &str)] = &[
     ("CC(=O)C(O)=O", "2-oxopropanoic acid"),
     ("OC(=O)CC#N", "cyanoacetic acid"), // PubChem: "2-cyanoacetic acid"
     ("OC(=O)C1=CC=CC=C1CC(O)=O", "2-(carboxymethyl)benzoic acid"),
-    (
-        "OC(=O)C1CCC(CC1)C=O",
-        "4-formylcyclohexane-1-carboxylic acid",
-    ),
+    ("OC(=O)C1CCC(CC1)C=O", "4-formylcyclohexane-1-carboxylic acid"),
     ("CC(=O)C1=CC=C(C=C1)C(O)=O", "4-acetylbenzoic acid"),
     ("OC(=O)CC(=O)C1=CC=CC=C1", "3-oxo-3-phenylpropanoic acid"),
     ("NC=O", "formamide"),
@@ -226,19 +223,13 @@ const CASES: &[(&str, &str)] = &[
     ("OCC=O", "hydroxyacetaldehyde"), // PubChem: "2-hydroxyacetaldehyde"
     ("CC(=O)CC(O)=O", "3-oxobutanoic acid"),
     ("CCC(=O)C1=CC=CC=C1", "1-phenylpropan-1-one"),
-    (
-        "CC(C)CC1=CC=C(C=C1)C(C)C(O)=O",
-        "2-[4-(2-methylpropyl)phenyl]propanoic acid",
-    ),
+    ("CC(C)CC1=CC=C(C=C1)C(C)C(O)=O", "2-[4-(2-methylpropyl)phenyl]propanoic acid"),
     ("CCOC(=O)C(C)Br", "ethyl 2-bromopropanoate"),
     ("CCN(CC)CC", "N,N-diethylethanamine"),
     ("CC(C)N(C(C)C)CC", "N-ethyl-N-(propan-2-yl)propan-2-amine"), // PubChem: "N-ethyl-N-propan-2-ylpropan-2-amine"
     ("NCC1=CC=CC=C1", "phenylmethanamine"),
     ("OCCN(CCO)CCO", "2-[bis(2-hydroxyethyl)amino]ethan-1-ol"), // PubChem: "2-[bis(2-hydroxyethyl)amino]ethanol"
-    (
-        "ClCCN(CCCl)C",
-        "2-chloro-N-(2-chloroethyl)-N-methylethan-1-amine",
-    ), // PubChem: "2-chloro-N-(2-chloroethyl)-N-methylethanamine"
+    ("ClCCN(CCCl)C", "2-chloro-N-(2-chloroethyl)-N-methylethan-1-amine"), // PubChem: "2-chloro-N-(2-chloroethyl)-N-methylethanamine"
     ("CC(C)(C)C1=CC=C(O)C=C1", "4-tert-butylphenol"),
     ("CCCCC=O", "pentanal"),
     ("CC=CC=O", "but-2-enal"),
@@ -347,8 +338,8 @@ const CASES: &[(&str, &str)] = &[
     ("CC(=O)N(C)C", "N,N-dimethylacetamide"),
     ("O=C(O)C1=CC=CC(C=O)=C1", "3-formylbenzoic acid"),
     ("CCC(C)(C)O", "2-methylbutan-2-ol"),
-    ("C=CC(C)(C)O", "2-methylbut-3-en-2-ol"), // PubChem: (no name)
-    ("OC(C1=CC=CC=C1)C", "1-phenylethan-1-ol"), // PubChem: "1-phenylethanol"
+    ("C=CC(C)(C)O", "2-methylbut-3-en-2-ol"),      // PubChem: (no name)
+    ("OC(C1=CC=CC=C1)C", "1-phenylethan-1-ol"),    // PubChem: "1-phenylethanol"
     ("NC(C)C1=CC=CC=C1", "1-phenylethan-1-amine"), // PubChem: "1-phenylethanamine"
     ("OC(=O)C(O)C1=CC=CC=C1", "hydroxy(phenyl)acetic acid"), // PubChem: "2-hydroxy-2-phenylacetic acid"
     ("COC(=O)C(C)=C", "methyl 2-methylprop-2-enoate"),
@@ -366,11 +357,8 @@ const CASES: &[(&str, &str)] = &[
     ("CC(C)C1=CC=CC=C1C(C)C", "1,2-di(propan-2-yl)benzene"),
     ("ClCCC1=CC=CC=C1", "(2-chloroethyl)benzene"), // PubChem: "2-chloroethylbenzene"
     ("C1=CC=C(C=C1)CCCC(=O)O", "4-phenylbutanoic acid"),
-    (
-        "CC(C)(C)C1=CC(C)=CC(C(C)(C)C)=C1O",
-        "2,6-di-tert-butyl-4-methylphenol",
-    ), // PubChem: "2,6-ditert-butyl-4-methylphenol"
-    ("OCC(Cl)(Cl)Cl", "2,2,2-trichloroethan-1-ol"), // PubChem: "2,2,2-trichloroethanol"
+    ("CC(C)(C)C1=CC(C)=CC(C(C)(C)C)=C1O", "2,6-di-tert-butyl-4-methylphenol"), // PubChem: "2,6-ditert-butyl-4-methylphenol"
+    ("OCC(Cl)(Cl)Cl", "2,2,2-trichloroethan-1-ol"),                            // PubChem: "2,2,2-trichloroethanol"
     ("OC(C(F)(F)F)C(F)(F)F", "1,1,1,3,3,3-hexafluoropropan-2-ol"),
     ("CC(O)(C)C1=CC=CC=C1", "2-phenylpropan-2-ol"),
     ("NC(=O)C1=CC=C(Cl)C=C1", "4-chlorobenzamide"),
@@ -394,7 +382,7 @@ const CASES: &[(&str, &str)] = &[
     ("CC(=CC(=O)O)C", "3-methylbut-2-enoic acid"),
     ("OC1=CC=CC=C1C(=O)C", "1-(2-hydroxyphenyl)ethan-1-one"), // PubChem: "1-(2-hydroxyphenyl)ethanone"
     ("CC1=CC=C(C=C1)C(C)=O", "1-(4-methylphenyl)ethan-1-one"), // PubChem: "1-(4-methylphenyl)ethanone"
-    ("NCCC1=CC=CC=C1", "2-phenylethan-1-amine"),               // PubChem: "2-phenylethanamine"
+    ("NCCC1=CC=CC=C1", "2-phenylethan-1-amine"),              // PubChem: "2-phenylethanamine"
     ("CN(C)CC1=CC=CC=C1", "N,N-dimethyl-1-phenylmethanamine"),
     ("OCC(O)=O", "hydroxyacetic acid"), // PubChem: "2-hydroxyacetic acid"
     ("CC(C)(CO)CO", "2,2-dimethylpropane-1,3-diol"),
@@ -445,13 +433,7 @@ fn table_of_names() {
             other => failures.push(format!("{smiles}: expected {expected:?}, got {other:?}")),
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} of {} names wrong:\n{}",
-        failures.len(),
-        CASES.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} of {} names wrong:\n{}", failures.len(), CASES.len(), failures.join("\n"));
 }
 
 /// Structures outside the supported classes are refused, never misnamed.
@@ -473,10 +455,7 @@ const UNSUPPORTED: &[(&str, &str)] = &[
     ("OC(=O)CCC(N)=O", "carbamoyl on a chain"),
     ("NCCNC", "N,N′"),
     ("O", "no carbon"),
-    (
-        "CC(=O)OC1=CC=CC=C1C(O)=O",
-        "ester together with a carboxylic acid",
-    ),
+    ("CC(=O)OC1=CC=CC=C1C(O)=O", "ester together with a carboxylic acid"),
     ("CCOC(=O)CC(=O)OCC", "more than one ester"),
 ];
 
@@ -484,10 +463,7 @@ const UNSUPPORTED: &[(&str, &str)] = &[
 fn unsupported_structures_say_why() {
     for (smiles, reason) in UNSUPPORTED {
         match name_of(smiles) {
-            NameResult::Unsupported(r) => assert!(
-                r.contains(reason),
-                "{smiles}: reason {r:?} lacks {reason:?}"
-            ),
+            NameResult::Unsupported(r) => assert!(r.contains(reason), "{smiles}: reason {r:?} lacks {reason:?}"),
             other => panic!("{smiles}: expected unsupported ({reason}), got {other:?}"),
         }
     }
@@ -499,13 +475,8 @@ fn several_structures_are_named_each() {
     let names = iupac_names(&parse("CCO.C1=COCC1").0);
     assert_eq!(names[0], NameResult::Ok("ethanol".into()));
     assert!(matches!(&names[1], NameResult::Unsupported(r) if r.contains("heterocycle")));
-    assert!(
-        matches!(name_of("CCO.C1=COCC1"), NameResult::Unsupported(r) if r.starts_with("structure 2: "))
-    );
-    assert!(matches!(
-        iupac_name(&Molecule::default()),
-        NameResult::Unsupported(_)
-    ));
+    assert!(matches!(name_of("CCO.C1=COCC1"), NameResult::Unsupported(r) if r.starts_with("structure 2: ")));
+    assert!(matches!(iupac_name(&Molecule::default()), NameResult::Unsupported(_)));
 }
 
 /// A drawing's abbreviations are expanded before naming, and drawn hydrogens are counted.
@@ -542,46 +513,22 @@ fn labels_and_explicit_hydrogens() {
 fn substituent_edge_cases() {
     let cases = [
         // Lowest locants for all prefixes tie; then the first-cited prefix (fluoro) decides.
-        (
-            "CC(C(F)(F)F)(F)C(F)(F)C(F)(F)F",
-            "1,1,1,2,2,3,4,4,4-nonafluoro-3-methylbutane",
-        ),
+        ("CC(C(F)(F)F)(F)C(F)(F)C(F)(F)F", "1,1,1,2,2,3,4,4,4-nonafluoro-3-methylbutane"),
         // A fully fluorinated substituent keeps its free-valence locant.
-        (
-            "OC(=O)C1=CC=C(C=C1)C(F)(C(F)(F)F)C(F)(F)F",
-            "4-(heptafluoropropan-2-yl)benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(C=C1)C(F)(F)C(F)(F)F",
-            "4-(pentafluoroethyl)benzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(C=C1)C(F)(C(F)(F)F)C(F)(F)F", "4-(heptafluoropropan-2-yl)benzoic acid"),
+        ("OC(=O)C1=CC=C(C=C1)C(F)(F)C(F)(F)F", "4-(pentafluoroethyl)benzoic acid"),
         // Longest chain first (2013): a methylidene branch rather than a shorter unsaturated chain.
         ("C=C(CC)CCC", "3-methylidenehexane"),
         ("CCC(C)(C)C(C)(C)C", "2,2,3,3-tetramethylpentane"),
         // Nested enclosing marks.
-        (
-            "OC(=O)C1=CC=C(C=C1)N(CCCl)CCCl",
-            "4-[bis(2-chloroethyl)amino]benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(C=C1)OC(C)C",
-            "4-[(propan-2-yl)oxy]benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(C=C1)C(=O)CCl",
-            "4-(chloroacetyl)benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(C=C1)C(=O)C(C)C",
-            "4-(2-methylpropanoyl)benzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(C=C1)N(CCCl)CCCl", "4-[bis(2-chloroethyl)amino]benzoic acid"),
+        ("OC(=O)C1=CC=C(C=C1)OC(C)C", "4-[(propan-2-yl)oxy]benzoic acid"),
+        ("OC(=O)C1=CC=C(C=C1)C(=O)CCl", "4-(chloroacetyl)benzoic acid"),
+        ("OC(=O)C1=CC=C(C=C1)C(=O)C(C)C", "4-(2-methylpropanoyl)benzoic acid"),
         ("OC(=O)C1=CC=C(C=C1)C=O", "4-formylbenzoic acid"),
         ("OC(=O)C1=CC=C(C=C1)CC=O", "4-(2-oxoethyl)benzoic acid"),
         ("CC(C)(C)OC1=CC=CC=C1", "tert-butoxybenzene"),
-        (
-            "OC(=O)C1CCC(CC1)=C",
-            "4-methylidenecyclohexane-1-carboxylic acid",
-        ),
+        ("OC(=O)C1CCC(CC1)=C", "4-methylidenecyclohexane-1-carboxylic acid"),
         ("C1CCC(=CC)CC1", "ethylidenecyclohexane"),
         ("CCC(C)C1=CC=CC=C1", "(butan-2-yl)benzene"),
         ("CC(C)CC1=CC=C(O)C=C1", "4-(2-methylpropyl)phenol"),
@@ -603,15 +550,8 @@ fn large_branched_structure() {
     let smiles = format!("C{}", "C(C)".repeat(40));
     let started = std::time::Instant::now();
     let name = name_of(&smiles);
-    assert!(
-        name.name().is_some_and(|n| n.ends_with("dotetracontane")),
-        "{name:?}"
-    );
-    assert!(
-        started.elapsed().as_secs() < 20,
-        "took {:?}",
-        started.elapsed()
-    );
+    assert!(name.name().is_some_and(|n| n.ends_with("dotetracontane")), "{name:?}");
+    assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
 }
 
 /// Ring assemblies (P-28) and rings as substituents of rings (P-44.2, P-44.4.1.1).
@@ -621,78 +561,33 @@ fn ring_assemblies_and_rings_on_rings() {
         ("C1=CC=C(C=C1)C1=CC=CC=C1", "1,1'-biphenyl"),
         ("CC1=CC=C(C=C1)C1=CC=CC=C1", "4-methyl-1,1'-biphenyl"),
         ("CC1=CC(=CC=C1)C1=CC=CC=C1", "3-methyl-1,1'-biphenyl"),
-        (
-            "ClC1=CC=C(C=C1)C1=CC=C(Cl)C=C1",
-            "4,4'-dichloro-1,1'-biphenyl",
-        ),
-        (
-            "ClC1=CC=CC=C1C1=CC=C(Cl)C=C1",
-            "2,4'-dichloro-1,1'-biphenyl",
-        ),
+        ("ClC1=CC=C(C=C1)C1=CC=C(Cl)C=C1", "4,4'-dichloro-1,1'-biphenyl"),
+        ("ClC1=CC=CC=C1C1=CC=C(Cl)C=C1", "2,4'-dichloro-1,1'-biphenyl"),
         ("CC1=CC=CC=C1C1=CC=CC=C1C", "2,2'-dimethyl-1,1'-biphenyl"),
-        (
-            "CC1=CC=C(C=C1)C1=CC=C(Cl)C=C1",
-            "4-chloro-4'-methyl-1,1'-biphenyl",
-        ),
+        ("CC1=CC=C(C=C1)C1=CC=C(Cl)C=C1", "4-chloro-4'-methyl-1,1'-biphenyl"),
         (
             "ClC1=C(Cl)C(Cl)=C(C(Cl)=C1Cl)C1=C(Cl)C(Cl)=C(Cl)C(Cl)=C1Cl",
             "2,2',3,3',4,4',5,5',6,6'-decachloro-1,1'-biphenyl",
         ),
-        (
-            "C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "1,1':4',1''-terphenyl",
-        ),
-        (
-            "C1=CC=C(C=C1)C1=CC(=CC=C1)C1=CC=CC=C1",
-            "1,1':3',1''-terphenyl",
-        ),
-        (
-            "C1=CC=C(C=C1)C1=CC=CC=C1C1=CC=CC=C1",
-            "1,1':2',1''-terphenyl",
-        ),
-        (
-            "C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "1,1':4',1'':4'',1'''-quaterphenyl",
-        ),
-        (
-            "CC1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "4-methyl-1,1':4',1''-terphenyl",
-        ),
+        ("C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1", "1,1':4',1''-terphenyl"),
+        ("C1=CC=C(C=C1)C1=CC(=CC=C1)C1=CC=CC=C1", "1,1':3',1''-terphenyl"),
+        ("C1=CC=C(C=C1)C1=CC=CC=C1C1=CC=CC=C1", "1,1':2',1''-terphenyl"),
+        ("C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1", "1,1':4',1'':4'',1'''-quaterphenyl"),
+        ("CC1=CC=C(C=C1)C1=CC=C(C=C1)C1=CC=CC=C1", "4-methyl-1,1':4',1''-terphenyl"),
         ("C1CCC(CC1)C1CCCCC1", "1,1'-bi(cyclohexane)"),
         ("C1CC1C1CC1", "1,1'-bi(cyclopropane)"),
         ("CC1CCC(CC1)C1CCCCC1", "4-methyl-1,1'-bi(cyclohexane)"),
-        (
-            "OC(=O)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "[1,1'-biphenyl]-4-carboxylic acid",
-        ),
+        ("OC(=O)C1=CC=C(C=C1)C1=CC=CC=C1", "[1,1'-biphenyl]-4-carboxylic acid"),
         ("OC1=CC=C(C=C1)C1=CC=CC=C1", "[1,1'-biphenyl]-4-ol"),
         ("OC1=CC=C(C=C1)C1=CC=C(O)C=C1", "[1,1'-biphenyl]-4,4'-diol"),
         ("NC1=CC=C(C=C1)C1=CC=CC=C1", "[1,1'-biphenyl]-4-amine"),
-        (
-            "CNC1=CC=C(C=C1)C1=CC=CC=C1",
-            "N-methyl[1,1'-biphenyl]-4-amine",
-        ),
-        (
-            "COC(=O)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "methyl [1,1'-biphenyl]-4-carboxylate",
-        ),
-        (
-            "CC1=CC=C(C=C1)C1=CC=C(C=C1)C(O)=O",
-            "4'-methyl[1,1'-biphenyl]-4-carboxylic acid",
-        ),
-        (
-            "CC(C(O)=O)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "2-([1,1'-biphenyl]-4-yl)propanoic acid",
-        ),
-        (
-            "CC(=O)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "1-([1,1'-biphenyl]-4-yl)ethan-1-one",
-        ),
+        ("CNC1=CC=C(C=C1)C1=CC=CC=C1", "N-methyl[1,1'-biphenyl]-4-amine"),
+        ("COC(=O)C1=CC=C(C=C1)C1=CC=CC=C1", "methyl [1,1'-biphenyl]-4-carboxylate"),
+        ("CC1=CC=C(C=C1)C1=CC=C(C=C1)C(O)=O", "4'-methyl[1,1'-biphenyl]-4-carboxylic acid"),
+        ("CC(C(O)=O)C1=CC=C(C=C1)C1=CC=CC=C1", "2-([1,1'-biphenyl]-4-yl)propanoic acid"),
+        ("CC(=O)C1=CC=C(C=C1)C1=CC=CC=C1", "1-([1,1'-biphenyl]-4-yl)ethan-1-one"),
         ("O=C(C1=CC=CC=C1)C1=CC=CC=C1", "diphenylmethanone"),
-        (
-            "OCC1=CC=C(C=C1)C1=CC=CC=C1",
-            "([1,1'-biphenyl]-4-yl)methanol",
-        ),
+        ("OCC1=CC=C(C=C1)C1=CC=CC=C1", "([1,1'-biphenyl]-4-yl)methanol"),
         ("C1CCC(CC1)C1=CC=CC=C1", "cyclohexylbenzene"),
         ("C1CCC(C1)C1=CC=CC=C1", "cyclopentylbenzene"),
         ("C1CCCC(CC1)C1=CC=CC=C1", "phenylcycloheptane"),
@@ -705,18 +600,9 @@ fn ring_assemblies_and_rings_on_rings() {
         ("OC1CCC(CC1)C1=CC=CC=C1", "4-phenylcyclohexan-1-ol"),
         ("C(C1=CC=CC=C1)C1=CC=CC=C1", "benzylbenzene"),
         ("O(C1=CC=CC=C1)C1=CC=CC=C1", "phenoxybenzene"),
-        (
-            "C1=CC=C(C=C1)C1CCCCC1C1=CC=CC=C1",
-            "(2-phenylcyclohexyl)benzene",
-        ),
-        (
-            "OC(=O)CCC1=CC=C(C=C1)C1=CC=CC=C1",
-            "3-([1,1'-biphenyl]-4-yl)propanoic acid",
-        ),
-        (
-            "C1=CC=C(C=C1)C1=CC=C(C=C1)OC1=CC=CC=C1",
-            "4-phenoxy-1,1'-biphenyl",
-        ),
+        ("C1=CC=C(C=C1)C1CCCCC1C1=CC=CC=C1", "(2-phenylcyclohexyl)benzene"),
+        ("OC(=O)CCC1=CC=C(C=C1)C1=CC=CC=C1", "3-([1,1'-biphenyl]-4-yl)propanoic acid"),
+        ("C1=CC=C(C=C1)C1=CC=C(C=C1)OC1=CC=CC=C1", "4-phenoxy-1,1'-biphenyl"),
     ];
     let mut failures = Vec::new();
     for (smiles, expected) in cases {
@@ -733,35 +619,20 @@ fn ring_assemblies_and_rings_on_rings() {
 fn unsupported_ring_combinations_say_why() {
     let cases = [
         // Suffixes on an assembly of rings other than benzene.
-        (
-            "OC1CCC(CC1)C1CCCCC1",
-            "ring assembly of rings other than benzene",
-        ),
+        ("OC1CCC(CC1)C1CCCCC1", "ring assembly of rings other than benzene"),
         // 1,3,5-triphenylbenzene.
-        (
-            "C1=CC=C(C=C1)C1=CC(=CC(=C1)C1=CC=CC=C1)C1=CC=CC=C1",
-            "branched ring assembly",
-        ),
+        ("C1=CC=C(C=C1)C1=CC(=CC(=C1)C1=CC=CC=C1)C1=CC=CC=C1", "branched ring assembly"),
         // Cyclohexenylbenzene: a hydrogenated biphenyl, or substitutive?
         ("C1CCC(=CC1)C1=CC=CC=C1", "partly unsaturated"),
         ("C1CCC(CC1)C1=CCCCC1", "partly unsaturated"),
         // Biphenyl against a larger ring.
-        (
-            "C1CCCC(CC1)C1=CC=C(C=C1)C1=CC=CC=C1",
-            "seniority of a ring assembly",
-        ),
+        ("C1CCCC(CC1)C1=CC=C(C=C1)C1=CC=CC=C1", "seniority of a ring assembly"),
         // Bi(cyclohexane) against benzene.
-        (
-            "C1CCC(CC1)C1CCCCC1C1=CC=CC=C1",
-            "seniority of a ring assembly",
-        ),
+        ("C1CCC(CC1)C1CCCCC1C1=CC=CC=C1", "seniority of a ring assembly"),
     ];
     for (smiles, reason) in cases {
         match name_of(smiles) {
-            NameResult::Unsupported(r) => assert!(
-                r.contains(reason),
-                "{smiles}: reason {r:?} lacks {reason:?}"
-            ),
+            NameResult::Unsupported(r) => assert!(r.contains(reason), "{smiles}: reason {r:?} lacks {reason:?}"),
             other => panic!("{smiles}: expected unsupported ({reason}), got {other:?}"),
         }
     }
@@ -784,14 +655,8 @@ const HETEROCYCLES: &[(&str, &str)] = &[
     ("COC(=O)C1=CN=CC=C1", "methyl pyridine-3-carboxylate"),
     ("N#CC1=CC=NC=C1", "pyridine-4-carbonitrile"),
     ("O=CC1=CC=CC=N1", "pyridine-2-carbaldehyde"),
-    (
-        "OC(=O)C1=CC=CC(=N1)C(O)=O",
-        "pyridine-2,6-dicarboxylic acid",
-    ),
-    (
-        "ClC1=CC=C(C=N1)C(O)=O",
-        "6-chloropyridine-3-carboxylic acid",
-    ),
+    ("OC(=O)C1=CC=CC(=N1)C(O)=O", "pyridine-2,6-dicarboxylic acid"),
+    ("ClC1=CC=C(C=N1)C(O)=O", "6-chloropyridine-3-carboxylic acid"),
     ("ClC1=CC=CC=N1", "2-chloropyridine"),
     ("C1=CC=NN=C1", "pyridazine"),
     ("C1=CN=CN=C1", "pyrimidine"),
@@ -856,27 +721,12 @@ const HETEROCYCLES: &[(&str, &str)] = &[
     ("CC(=O)C1=CC=CC=N1", "1-(pyridin-2-yl)ethan-1-one"),
     ("CC(=O)NC1=CC=NC=C1", "N-(pyridin-4-yl)acetamide"),
     ("CC(=O)OC1=CN=CC=C1", "pyridin-3-yl acetate"),
-    (
-        "OC(=O)C1=CC=C(C=C1)N1CCCCC1",
-        "4-(piperidin-1-yl)benzoic acid",
-    ),
+    ("OC(=O)C1=CC=C(C=C1)N1CCCCC1", "4-(piperidin-1-yl)benzoic acid"),
     ("OC(=O)C1=CC=C(C=C1)C1=CC=CO1", "4-(furan-2-yl)benzoic acid"),
-    (
-        "OC(=O)C1=CC=C(C=C1)N1C=CN=C1",
-        "4-(1H-imidazol-1-yl)benzoic acid",
-    ),
-    (
-        "OC(=O)C1=CC=C(C=C1)N1CCOCC1",
-        "4-(morpholin-4-yl)benzoic acid",
-    ),
-    (
-        "OC(=O)C1=CC=C(C=C1)C1=CC=CS1",
-        "4-(thiophen-2-yl)benzoic acid",
-    ),
-    (
-        "COC1=CC=C(C=C1)C1=NC=CS1",
-        "2-(4-methoxyphenyl)-1,3-thiazole",
-    ),
+    ("OC(=O)C1=CC=C(C=C1)N1C=CN=C1", "4-(1H-imidazol-1-yl)benzoic acid"),
+    ("OC(=O)C1=CC=C(C=C1)N1CCOCC1", "4-(morpholin-4-yl)benzoic acid"),
+    ("OC(=O)C1=CC=C(C=C1)C1=CC=CS1", "4-(thiophen-2-yl)benzoic acid"),
+    ("COC1=CC=C(C=C1)C1=NC=CS1", "2-(4-methoxyphenyl)-1,3-thiazole"),
     ("NC1=CC=C(C=C1)N1CCNCC1", "4-(piperazin-1-yl)aniline"),
     // Seniority: a heterocycle before a carbocycle, nitrogen first, then O before S, then
     // the larger ring, then the less hydrogenated one.
@@ -899,14 +749,8 @@ const HETEROCYCLES: &[(&str, &str)] = &[
     ("C1=CN=CC=C1C1=CC=NC=C1", "4,4'-bipyridine"),
     ("C1=CC(=CN=C1)C1=CC=CC=N1", "2,3'-bipyridine"),
     ("C1=CSC(=C1)C1=CC=CS1", "2,2'-bithiophene"),
-    (
-        "CC1=CC=NC(=C1)C1=NC=CC(C)=C1",
-        "4,4'-dimethyl-2,2'-bipyridine",
-    ),
-    (
-        "C1=CC=NC(=C1)C1=CC=CC(=N1)C1=CC=CC=N1",
-        "2,2':6',2''-terpyridine",
-    ),
+    ("CC1=CC=NC(=C1)C1=NC=CC(C)=C1", "4,4'-dimethyl-2,2'-bipyridine"),
+    ("C1=CC=NC(=C1)C1=CC=CC(=N1)C1=CC=CC=N1", "2,2':6',2''-terpyridine"),
 ];
 
 #[test]
@@ -918,13 +762,7 @@ fn heterocycles() {
             other => failures.push(format!("{smiles}: expected {expected:?}, got {other:?}")),
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} of {} names wrong:\n{}",
-        failures.len(),
-        HETEROCYCLES.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} of {} names wrong:\n{}", failures.len(), HETEROCYCLES.len(), failures.join("\n"));
 }
 
 /// Heterocycles outside the supported ones are refused with a reason, never misnamed.
@@ -958,23 +796,14 @@ fn unsupported_heterocycles_say_why() {
         // Sulfur outside a ring other than a thiol.
         ("CSC1=CC=CC=N1", "sulfide"),
         // Assemblies of saturated heterocycles or of rings with indicated hydrogen.
-        (
-            "C1CCNC(C1)C1CCCCN1",
-            "ring assembly of saturated heterocycles",
-        ),
+        ("C1CCNC(C1)C1CCCCN1", "ring assembly of saturated heterocycles"),
         ("C1=CNC(=C1)C1=CC=CN1", "indicated hydrogen"),
         // Suffixes on a heterocyclic assembly.
-        (
-            "OC(=O)C1=CC=NC(=C1)C1=CC=CC=N1",
-            "ring assembly of rings other than benzene",
-        ),
+        ("OC(=O)C1=CC=NC(=C1)C1=CC=CC=N1", "ring assembly of rings other than benzene"),
     ];
     for (smiles, reason) in cases {
         match name_of(smiles) {
-            NameResult::Unsupported(r) => assert!(
-                r.contains(reason),
-                "{smiles}: reason {r:?} lacks {reason:?}"
-            ),
+            NameResult::Unsupported(r) => assert!(r.contains(reason), "{smiles}: reason {r:?} lacks {reason:?}"),
             other => panic!("{smiles}: expected unsupported ({reason}), got {other:?}"),
         }
     }
@@ -989,23 +818,14 @@ fn check_names(cases: &[(&str, &str)]) {
             other => failures.push(format!("{smiles}: expected {expected:?}, got {other:?}")),
         }
     }
-    assert!(
-        failures.is_empty(),
-        "{} of {} names wrong:\n{}",
-        failures.len(),
-        cases.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} of {} names wrong:\n{}", failures.len(), cases.len(), failures.join("\n"));
 }
 
 /// Check that every structure of `cases` is refused with a reason containing the given text.
 fn check_refused(cases: &[(&str, &str)]) {
     for (smiles, reason) in cases {
         match name_of(smiles) {
-            NameResult::Unsupported(r) => assert!(
-                r.contains(reason),
-                "{smiles}: reason {r:?} lacks {reason:?}"
-            ),
+            NameResult::Unsupported(r) => assert!(r.contains(reason), "{smiles}: reason {r:?} lacks {reason:?}"),
             other => panic!("{smiles}: expected unsupported ({reason}), got {other:?}"),
         }
     }
@@ -1036,17 +856,11 @@ const WIKIPEDIA_ACYCLIC: &[(&str, &str)] = &[
     ("OC(=O)CCC(O)=O", "butanedioic acid"),
     // Wikipedia: "benzenecarboxylic acid"; benzoic acid is the retained PIN (P-65.1.1.1).
     ("OC(=O)C1=CC=CC=C1", "benzoic acid"),
-    (
-        "OC(=O)CC(CC(O)=O)C(O)=O",
-        "propane-1,2,3-tricarboxylic acid",
-    ),
+    ("OC(=O)CC(CC(O)=O)C(O)=O", "propane-1,2,3-tricarboxylic acid"),
     // Wikipedia: "2-(carboxymethyl)heptanedioic acid" for HOOC–(CH2)2–CH(CH2COOH)–(CH2)2–COOH;
     // the branch is on C-4 of that heptanedioic acid from either end. (IUPAC 2013's example
     // 3-(carboxymethyl)heptanedioic acid is in `polycarboxylic_acids`.)
-    (
-        "OC(=O)CCC(CC(O)=O)CCC(O)=O",
-        "4-(carboxymethyl)heptanedioic acid",
-    ),
+    ("OC(=O)CCC(CC(O)=O)CCC(O)=O", "4-(carboxymethyl)heptanedioic acid"),
     ("CCC(=O)[O-].[K+]", "potassium propanoate"),
     ("CCC(=O)OCC", "ethyl propanoate"),
     // Wikipedia: "ethanoyl chloride"; acetyl is the retained preferred prefix (P-65.5.1).
@@ -1110,19 +924,10 @@ fn wikipedia_seniority_of_groups() {
     // Pairs whose junior group would need a prefix the namer does not build, and imines:
     // refused, never misnamed.
     check_refused(&[
-        (
-            "OC(=O)C1=CC=C(C(=O)OC(C)=O)C=C1",
-            "anhydride group as a substituent",
-        ),
-        (
-            "OC(=O)C1=CC=C(C(=O)OC)C=C1",
-            "ester together with a carboxylic acid",
-        ),
+        ("OC(=O)C1=CC=C(C(=O)OC(C)=O)C=C1", "anhydride group as a substituent"),
+        ("OC(=O)C1=CC=C(C(=O)OC)C=C1", "ester together with a carboxylic acid"),
         ("CC(=O)OC(=O)CC(=O)OC", "anhydride together with an ester"),
-        (
-            "COC(=O)C1=CC=C(C(Cl)=O)C=C1",
-            "acid halide group as a prefix",
-        ),
+        ("COC(=O)C1=CC=C(C(Cl)=O)C=C1", "acid halide group as a prefix"),
         ("CC(=N)C", "nitrogen group other than amine"),
         // Amine and imine together: 4-iminopentan-1-amine.
         ("NCCCC(=N)C", "nitrogen group other than amine"),
@@ -1197,11 +1002,7 @@ fn alkane_names_up_to_9999() {
         (9999, "nonanonacontanonactanonaliane"),
     ];
     for (n, expected) in table {
-        assert_eq!(
-            name_of(&"C".repeat(n)),
-            NameResult::Ok(expected.into()),
-            "C{n}"
-        );
+        assert_eq!(name_of(&"C".repeat(n)), NameResult::Ok(expected.into()), "C{n}");
     }
     assert!(matches!(
         name_of(&"C".repeat(10000)),
@@ -1252,9 +1053,9 @@ fn acyl_halides() {
         ("CC(I)=O", "acetyl iodide"),
         ("O=CBr", "formyl bromide"), // P-65.5.1
         ("CCC(Cl)=O", "propanoyl chloride"),
-        ("CCCCCC(F)=O", "hexanoyl fluoride"), // P-65.5.1
-        ("ClC(=O)CC(Cl)=O", "propanedioyl dichloride"), // P-65.5.1
-        ("ClC(=O)C(Cl)=O", "oxalyl dichloride"), // P-65.5.1
+        ("CCCCCC(F)=O", "hexanoyl fluoride"),                 // P-65.5.1
+        ("ClC(=O)CC(Cl)=O", "propanedioyl dichloride"),       // P-65.5.1
+        ("ClC(=O)C(Cl)=O", "oxalyl dichloride"),              // P-65.5.1
         ("BrC(=O)CCC(Cl)=O", "butanedioyl bromide chloride"), // P-65.5.1
         (
             "ClC(=O)C1=CC=C(C=C1)C(Cl)=O",
@@ -1268,10 +1069,7 @@ fn acyl_halides() {
         ("OCCC(Cl)=O", "3-hydroxypropanoyl chloride"),
         ("N#CCC(Cl)=O", "cyanoacetyl chloride"),
         ("NC(=O)C1=CC=C(C=C1)C(Cl)=O", "4-carbamoylbenzoyl chloride"),
-        (
-            "ClC(=O)C1=CC=C(C=C1)[N+]([O-])=O",
-            "4-nitrobenzoyl chloride",
-        ),
+        ("ClC(=O)C1=CC=C(C=C1)[N+]([O-])=O", "4-nitrobenzoyl chloride"),
     ]);
     check_refused(&[
         ("OC(=O)CCC(Cl)=O", "acid halide group as a prefix"),
@@ -1292,14 +1090,11 @@ fn anhydrides() {
         ("CCCCCC(=O)OC(=O)CCCCC", "hexanoic anhydride"), // P-65.7.1
         ("ClCC(=O)OC(=O)CCl", "chloroacetic anhydride"), // P-65.7.1
         ("O=C(OC(=O)C1=CC=CC=C1)C1=CC=CC=C1", "benzoic anhydride"),
-        ("CC(=O)OC(=O)CC", "acetic propanoic anhydride"), // P-65.7.2
+        ("CC(=O)OC(=O)CC", "acetic propanoic anhydride"),     // P-65.7.2
         ("CC(=O)OC(=O)CCl", "acetic chloroacetic anhydride"), // P-65.7.2
         ("CC(=O)OC(=O)C1=CC=CC=C1", "acetic benzoic anhydride"),
         ("O=COC(C)=O", "acetic formic anhydride"),
-        (
-            "CC(O)C(=O)OC(=O)CC",
-            "2-hydroxypropanoic propanoic anhydride",
-        ),
+        ("CC(O)C(=O)OC(=O)CC", "2-hydroxypropanoic propanoic anhydride"),
     ]);
     check_refused(&[
         ("CC(=O)OC(=O)CC(O)=O", "anhydride group as a substituent"),
@@ -1335,10 +1130,7 @@ fn carboxylate_salts() {
         ("[K+].OC(=O)CCCCCC([O-])=O", "potassium 6-carboxyhexanoate"), // P-65.6.2.3.1
         ("[Na+].[O-]C(=O)C1=CC=CC=C1O", "sodium 2-hydroxybenzoate"),
         ("[Na+].[O-]C(=O)C1CCCCC1", "sodium cyclohexanecarboxylate"),
-        (
-            "[O-]C(=O)CC(CC([O-])=O)C([O-])=O.[Na+].[Na+].[Na+]",
-            "trisodium propane-1,2,3-tricarboxylate",
-        ),
+        ("[O-]C(=O)CC(CC([O-])=O)C([O-])=O.[Na+].[Na+].[Na+]", "trisodium propane-1,2,3-tricarboxylate"),
         // Two formula units drawn.
         ("[Na+].CC([O-])=O.[Na+].CC([O-])=O", "sodium acetate"),
         // A neutral compound beside the salt keeps its own name.
@@ -1351,10 +1143,7 @@ fn carboxylate_salts() {
         ("CC([O-])=O", "charges do not balance"),
         ("[Na+]", "charges do not balance"),
         ("[Na+].CC([O-])=O.[Na+]", "charges do not balance"),
-        (
-            "[Na+].[Na+].CC([O-])=O.[O-]C=O",
-            "more than one kind of anion",
-        ),
+        ("[Na+].[Na+].CC([O-])=O.[O-]C=O", "more than one kind of anion"),
         ("CC(=O)O[Na]", "draw a salt as separate ions"),
         ("C[NH3+].CC([O-])=O", "charged"),
         ("CC(=O)OCC(=O)[O-].[Na+]", "ester group as a substituent"),
@@ -1367,14 +1156,8 @@ fn carboxylate_salts() {
 #[test]
 fn polycarboxylic_acids() {
     check_names(&[
-        (
-            "OC(=O)CC(CC(O)=O)C(O)=O",
-            "propane-1,2,3-tricarboxylic acid",
-        ),
-        (
-            "OC(=O)CCC(CCC(O)=O)C(O)=O",
-            "pentane-1,3,5-tricarboxylic acid",
-        ), // P-65.1.2.2.1
+        ("OC(=O)CC(CC(O)=O)C(O)=O", "propane-1,2,3-tricarboxylic acid"),
+        ("OC(=O)CCC(CCC(O)=O)C(O)=O", "pentane-1,3,5-tricarboxylic acid"), // P-65.1.2.2.1
         (
             "OC(=O)C(C(O)=O)C(C(O)=O)C(O)=O",
             "ethane-1,1,2,2-tetracarboxylic acid", // P-65.1.2.2.1
@@ -1389,22 +1172,10 @@ fn polycarboxylic_acids() {
         ),
         ("OC(=O)C(C(O)=O)C(O)=O", "methanetricarboxylic acid"),
         // P-65.1.2.2.3 (the structure is drawn in the source; this is the one its name fits).
-        (
-            "OC(=O)CC(CC(O)=O)CCCC(O)=O",
-            "3-(carboxymethyl)heptanedioic acid",
-        ),
-        (
-            "OC(=O)CCC(CC(O)=O)CCC(O)=O",
-            "4-(carboxymethyl)heptanedioic acid",
-        ),
-        (
-            "OC(=O)C(CC(O)=O)CCCCC(O)=O",
-            "hexane-1,2,6-tricarboxylic acid",
-        ),
-        (
-            "OC(=O)CC(C(O)=O)CCCC(O)=O",
-            "pentane-1,2,5-tricarboxylic acid",
-        ),
+        ("OC(=O)CC(CC(O)=O)CCCC(O)=O", "3-(carboxymethyl)heptanedioic acid"),
+        ("OC(=O)CCC(CC(O)=O)CCC(O)=O", "4-(carboxymethyl)heptanedioic acid"),
+        ("OC(=O)C(CC(O)=O)CCCCC(O)=O", "hexane-1,2,6-tricarboxylic acid"),
+        ("OC(=O)CC(C(O)=O)CCCC(O)=O", "pentane-1,2,5-tricarboxylic acid"),
         ("N#CCC(CC#N)C#N", "propane-1,2,3-tricarbonitrile"),
         ("O=CCC(CC=O)C=O", "propane-1,2,3-tricarbaldehyde"),
         ("OC(=O)CCC(O)=O", "butanedioic acid"),
@@ -1469,10 +1240,7 @@ fn substituent_groups() {
     check_refused(&[
         ("*OC(=O)C", "acyloxy"),
         ("*SC", "free valence on sulfur"),
-        (
-            "*CCO*",
-            "several free valences other than single bonds on carbon",
-        ),
+        ("*CCO*", "several free valences other than single bonds on carbon"),
         ("*C(=O)OC", "ester group as a substituent"),
         ("*Cl", "no carbon"),
     ]);
@@ -1530,14 +1298,8 @@ fn diacyl_groups() {
         ("*C(=O)CC(CC(=O)*)C(=O)*", "propane-1,2,3-tricarbonyl"),
     ]);
     check_refused(&[
-        (
-            "*C(=O)CC*",
-            "free valences both on C=O carbons and on other atoms",
-        ),
-        (
-            "*C(=O)C1=CC=C(C*)C=C1",
-            "free valences both on C=O carbons and on other atoms",
-        ),
+        ("*C(=O)CC*", "free valences both on C=O carbons and on other atoms"),
+        ("*C(=O)C1=CC=C(C*)C=C1", "free valences both on C=O carbons and on other atoms"),
     ]);
 }
 
@@ -1549,31 +1311,13 @@ fn mixed_acyl_halides() {
     check_names(&[
         ("BrC(=O)CCC(Cl)=O", "butanedioyl bromide chloride"),
         ("ClC(=O)CCC(Br)=O", "butanedioyl bromide chloride"),
-        (
-            "BrC(=O)C1=CC=CC(C(Cl)=O)=C1",
-            "benzene-1,3-dicarbonyl bromide chloride",
-        ),
-        (
-            "BrC(=O)CC(Cl)CC(Cl)=O",
-            "3-chloropentanedioyl bromide chloride",
-        ),
-        (
-            "BrC(=O)C1=CC(=CC(=C1)C(Cl)=O)C(Cl)=O",
-            "benzene-1,3,5-tricarbonyl bromide dichloride",
-        ),
-        (
-            "ClC(=O)CC(CC(Cl)=O)C(Cl)=O",
-            "propane-1,2,3-tricarbonyl trichloride",
-        ),
+        ("BrC(=O)C1=CC=CC(C(Cl)=O)=C1", "benzene-1,3-dicarbonyl bromide chloride"),
+        ("BrC(=O)CC(Cl)CC(Cl)=O", "3-chloropentanedioyl bromide chloride"),
+        ("BrC(=O)C1=CC(=CC(=C1)C(Cl)=O)C(Cl)=O", "benzene-1,3,5-tricarbonyl bromide dichloride"),
+        ("ClC(=O)CC(CC(Cl)=O)C(Cl)=O", "propane-1,2,3-tricarbonyl trichloride"),
         // Kekulé rings: the symmetry ignores where the double bonds are drawn.
-        (
-            "BrC(=O)C1=CC=CC(=N1)C(Cl)=O",
-            "pyridine-2,6-dicarbonyl bromide chloride",
-        ),
-        (
-            "BrC(=O)C1=CC=C(C=C1)C1=CC=C(C=C1)C(Cl)=O",
-            "[1,1'-biphenyl]-4,4'-dicarbonyl bromide chloride",
-        ),
+        ("BrC(=O)C1=CC=CC(=N1)C(Cl)=O", "pyridine-2,6-dicarbonyl bromide chloride"),
+        ("BrC(=O)C1=CC=C(C=C1)C1=CC=C(C=C1)C(Cl)=O", "[1,1'-biphenyl]-4,4'-dicarbonyl bromide chloride"),
     ]);
     let reason = "different halides on acyl groups that are not interchangeable";
     check_refused(&[
@@ -1599,10 +1343,7 @@ fn substituted_formic_acid_and_hydrogen_salts_are_refused() {
         ("[O-]C(=O)C(=O)O.[Na+]", "one-carbon"),
         ("OC(=O)C#N", "one-carbon"),
         ("*C(=O)C#N", "one-carbon"),
-        (
-            "OC(=O)CC(CC([O-])=O)C([O-])=O.[K+].[Na+]",
-            "partial salt of an acid with more than two acid groups",
-        ),
+        ("OC(=O)CC(CC([O-])=O)C([O-])=O.[K+].[Na+]", "partial salt of an acid with more than two acid groups"),
     ]);
 }
 
@@ -1659,10 +1400,7 @@ fn mixed_acyl_halides_on_long_chains_refine_few_rounds() {
     };
     let stem = acid.strip_suffix("dioic acid").expect("a dioic acid");
     let (result, n) = rounds(&format!("BrC(=O){chain}C(Cl)=O"));
-    assert_eq!(
-        result,
-        NameResult::Ok(format!("{stem}dioyl bromide chloride"))
-    );
+    assert_eq!(result, NameResult::Ok(format!("{stem}dioyl bromide chloride")));
     assert!(n <= MAX_REFINEMENT_ROUNDS, "{n} rounds");
 }
 
@@ -1682,10 +1420,7 @@ fn spiro_compounds() {
         ("O=C1CCCC12CCCCC2", "spiro[4.5]decan-1-one"),
         ("O=C1CCC2(CC1)CCCC2", "spiro[4.5]decan-8-one"),
         ("O=C1CCCCC11CCCC1", "spiro[4.5]decan-6-one"),
-        (
-            "OC(=O)C1CCC2(CCCC2)CC1",
-            "spiro[4.5]decane-8-carboxylic acid",
-        ),
+        ("OC(=O)C1CCC2(CCCC2)CC1", "spiro[4.5]decane-8-carboxylic acid"),
         ("C1CC2(C=C1)CCCCC2", "spiro[4.5]dec-1-ene"),
         ("C1CCC2(C1)C=CCCC2", "spiro[4.5]dec-6-ene"),
         ("O=C1CCC2(CCCC2)C=C1", "spiro[4.5]dec-6-en-8-one"),
@@ -1693,7 +1428,7 @@ fn spiro_compounds() {
         ("CC1CCCC2(C1)CCC2", "6-methylspiro[3.5]nonane"),
         ("OCC1CCC2(CC1)CCCC2", "(spiro[4.5]decan-8-yl)methanol"),
         // Heteroatoms (replacement names, P-24.2.4.1).
-        ("C1CCC2(C1)CCCCO2", "6-oxaspiro[4.5]decane"), // P-24.2.4.1.1
+        ("C1CCC2(C1)CCCCO2", "6-oxaspiro[4.5]decane"),       // P-24.2.4.1.1
         ("C1CCC2(C1)NCCOC2", "9-oxa-6-azaspiro[4.5]decane"), // P-24.2.4.1.2
         ("C1CCC2(C1)CSCNC2", "7-thia-9-azaspiro[4.5]decane"), // P-24.2.4.1.2
         ("C1COC2(O1)CCCCC2", "1,4-dioxaspiro[4.5]decane"),
@@ -1718,15 +1453,9 @@ fn von_baeyer_bicycles() {
         ("C1CCC2CC2C1", "bicyclo[4.1.0]heptane"),
         ("C1CCC2CCC2C1", "bicyclo[4.2.0]octane"),
         // Camphor (constitution only).
-        (
-            "CC1(C)C2CCC1(C)C(=O)C2",
-            "1,7,7-trimethylbicyclo[2.2.1]heptan-2-one",
-        ),
+        ("CC1(C)C2CCC1(C)C(=O)C2", "1,7,7-trimethylbicyclo[2.2.1]heptan-2-one"),
         ("OC1CC2CCC1C2", "bicyclo[2.2.1]heptan-2-ol"),
-        (
-            "OC(=O)C1CC2CCC1CC2",
-            "bicyclo[2.2.2]octane-2-carboxylic acid",
-        ),
+        ("OC(=O)C1CC2CCC1CC2", "bicyclo[2.2.2]octane-2-carboxylic acid"),
         ("CC12CCC(CC1)CC2", "1-methylbicyclo[2.2.2]octane"),
         ("NC12CCC(CC1)CC2", "bicyclo[2.2.2]octan-1-amine"),
         ("C1CC2CC1C=C2", "bicyclo[2.2.1]hept-2-ene"),
@@ -1747,15 +1476,9 @@ fn von_baeyer_bicycles() {
         ("C1=CC=C2CCC2=C1", "bicyclo[4.2.0]octa-1,3,5-triene"),
         // As substituents.
         ("OCC1CC2CCC1C2", "(bicyclo[2.2.1]heptan-2-yl)methanol"),
-        (
-            "OC(=O)C1=CC=C(C=C1)C12CCC(CC1)CC2",
-            "4-(bicyclo[2.2.2]octan-1-yl)benzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(C=C1)C12CCC(CC1)CC2", "4-(bicyclo[2.2.2]octan-1-yl)benzoic acid"),
         // More rings before more ring atoms (P-44.2.1.5): the bicycle is the parent.
-        (
-            "C(C1CCCCCCC1)C1CC2CCC1C2",
-            "2-(cyclooctylmethyl)bicyclo[2.2.1]heptane",
-        ),
+        ("C(C1CCCCCCC1)C1CC2CCC1C2", "2-(cyclooctylmethyl)bicyclo[2.2.1]heptane"),
     ]);
 }
 
@@ -1774,10 +1497,7 @@ fn replacement_names() {
         ("C12COCC(OC1)CO2", "3,6,8-trioxabicyclo[3.2.2]nonane"), // P-23.3.2.1
         ("C12OCSC(CC1)C2", "2-oxa-4-thiabicyclo[3.2.1]octane"),  // P-23.3.2.2
         // The cephalosporin skeleton.
-        (
-            "C1C=CN2C(S1)CC2=O",
-            "5-thia-1-azabicyclo[4.2.0]oct-2-en-8-one",
-        ),
+        ("C1C=CN2C(S1)CC2=O", "5-thia-1-azabicyclo[4.2.0]oct-2-en-8-one"),
     ]);
 }
 
@@ -1788,14 +1508,8 @@ fn annulenes() {
     check_names(&[
         ("C1=CC=CC=CC=CC=C1", "cyclodeca-1,3,5,7,9-pentaene"),
         ("C1=CC=CC=CC=CC=CC=C1", "cyclododeca-1,3,5,7,9,11-hexaene"), // P-22.1.2
-        (
-            "C1=CC=CC=CC=CC=CC=CC=C1",
-            "cyclotetradeca-1,3,5,7,9,11,13-heptaene",
-        ),
-        (
-            "C1=CC=CC=CC=CC=CC=CC=CC=CC=C1",
-            "cyclooctadeca-1,3,5,7,9,11,13,15,17-nonaene",
-        ),
+        ("C1=CC=CC=CC=CC=CC=CC=C1", "cyclotetradeca-1,3,5,7,9,11,13-heptaene"),
+        ("C1=CC=CC=CC=CC=CC=CC=CC=CC=C1", "cyclooctadeca-1,3,5,7,9,11,13,15,17-nonaene"),
     ]);
 }
 
@@ -1843,18 +1557,9 @@ fn acylamino_prefixes() {
         ("OC(=O)C1=CC=C(NC(C)=O)C=C1", "4-acetamidobenzoic acid"),
         ("CC(=O)NCC(O)=O", "acetamidoacetic acid"),
         ("CCC(=O)NCCC(O)=O", "3-propanamidopropanoic acid"),
-        (
-            "OC(=O)C1=CC=C(N(C)C(C)=O)C=C1",
-            "4-(N-methylacetamido)benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(NC(=O)C2=CC=CC=C2)C=C1",
-            "4-benzamidobenzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(NC(=O)CC2=CC=CC=C2)C=C1",
-            "4-(2-phenylacetamido)benzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(N(C)C(C)=O)C=C1", "4-(N-methylacetamido)benzoic acid"),
+        ("OC(=O)C1=CC=C(NC(=O)C2=CC=CC=C2)C=C1", "4-benzamidobenzoic acid"),
+        ("OC(=O)C1=CC=C(NC(=O)CC2=CC=CC=C2)C=C1", "4-(2-phenylacetamido)benzoic acid"),
     ]);
 }
 
@@ -1867,33 +1572,15 @@ fn acylamino_prefixes() {
 #[test]
 fn prefixes_with_a_parent_hydride_name_are_enclosed() {
     check_names(&[
-        (
-            "OC(=O)C1=CC=C(NC(=O)C2CCCCC2)C=C1",
-            "4-(cyclohexanecarboxamido)benzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(NC(=O)C2CC2)C=C1",
-            "4-(cyclopropanecarboxamido)benzoic acid",
-        ),
-        (
-            "OC(=O)CCNC(=O)C1CCCCC1",
-            "3-(cyclohexanecarboxamido)propanoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(C=C1)C(=O)C1CCCCC1",
-            "4-(cyclohexanecarbonyl)benzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(NC(=O)C2CCCCC2)C=C1", "4-(cyclohexanecarboxamido)benzoic acid"),
+        ("OC(=O)C1=CC=C(NC(=O)C2CC2)C=C1", "4-(cyclopropanecarboxamido)benzoic acid"),
+        ("OC(=O)CCNC(=O)C1CCCCC1", "3-(cyclohexanecarboxamido)propanoic acid"),
+        ("OC(=O)C1=CC=C(C=C1)C(=O)C1CCCCC1", "4-(cyclohexanecarbonyl)benzoic acid"),
         // Built on a chain or retained: unenclosed.
         ("OC(=O)C1=CC=C(C=C1)C(=O)CC", "4-propanoylbenzoic acid"),
         ("CCC(=O)NCCC(O)=O", "3-propanamidopropanoic acid"),
-        (
-            "OC(=O)C1=CC=C(C=C1)C(=O)C1=CC=CC=C1",
-            "4-benzoylbenzoic acid",
-        ),
-        (
-            "OC(=O)C1=CC=C(NC(=O)C2=CC=CC=C2)C=C1",
-            "4-benzamidobenzoic acid",
-        ),
+        ("OC(=O)C1=CC=C(C=C1)C(=O)C1=CC=CC=C1", "4-benzoylbenzoic acid"),
+        ("OC(=O)C1=CC=C(NC(=O)C2=CC=CC=C2)C=C1", "4-benzamidobenzoic acid"),
     ]);
 }
 
@@ -1906,10 +1593,7 @@ fn wikipedia_ring_examples() {
     check_names(&[
         ("C1CCC2(C1)CCCCC2", "spiro[4.5]decane"),
         // Wikipedia: "[14]annulene"; the PIN is the cycloalkapolyene name (P-22.1.2).
-        (
-            "C1=CC=CC=CC=CC=CC=CC=C1",
-            "cyclotetradeca-1,3,5,7,9,11,13-heptaene",
-        ),
+        ("C1=CC=CC=CC=CC=CC=CC=C1", "cyclotetradeca-1,3,5,7,9,11,13-heptaene"),
         // Wikipedia: "6-hexanelactone" (ε-caprolactone) and "oxepane-2-one"; the PIN is the
         // pseudoketone name (P-65.6.3.5.1), the "e" elided before "one" (P-16.7.1).
         ("O=C1CCCCCO1", "oxepan-2-one"),
@@ -1968,10 +1652,7 @@ fn unsupported_ring_systems_say_why() {
         ("C1C2CC3CC1CC(C2)C3", "more than two rings"),
         ("C1CC11CCC2(CC1)CC2", "more than two rings"),
         // An assembly of identical bicycles.
-        (
-            "C1CC2CC1CC2C1CC2CCC1C2",
-            "ring assembly of bicyclic or spiro",
-        ),
+        ("C1CC2CC1CC2C1CC2CCC1C2", "ring assembly of bicyclic or spiro"),
         // A spiro atom other than carbon would be charged (spiro ammonium): refused as such.
         ("C1CC[N+]2(C1)CCCC2", "charged"),
         // A benzene ring bridged at its 1,4-positions by a chain ([n]paracyclophanes): the
@@ -1989,10 +1670,7 @@ fn unsupported_ring_systems_say_why() {
 #[test]
 fn meta_bridged_benzene_keeps_its_von_baeyer_name() {
     check_names(&[
-        (
-            "C1CCCCCCCCCCCCCCCC2=CC=CC1=C2",
-            "bicyclo[16.3.1]docosa-1(22),18,20-triene",
-        ),
+        ("C1CCCCCCCCCCCCCCCC2=CC=CC1=C2", "bicyclo[16.3.1]docosa-1(22),18,20-triene"),
         // Two-atom bridges whose six-membered cycles are not mancude (barrelene): not refused.
         ("C1=CC2C=CC1C=C2", "bicyclo[2.2.2]octa-2,5,7-triene"),
     ]);

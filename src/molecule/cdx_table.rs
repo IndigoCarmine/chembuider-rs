@@ -26,12 +26,12 @@
 
 use std::collections::HashMap;
 
+use super::Molecule;
 use super::cdx::{self, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE};
 use super::cdx_codec::CdxObject;
 use super::page::{ReactionTable, TableEntry};
 use super::reaction_table::TableState;
-use super::Molecule;
-use crate::reaction::stoich::{format_moles, format_number, format_percent, AnalysisResult, Formatted, Quantity};
+use crate::reaction::stoich::{AnalysisResult, Formatted, Quantity, format_moles, format_number, format_percent};
 use crate::reaction::table::Cell;
 use crate::widget::scene::{
     TABLE_BASELINE, TABLE_BLOCK_GAP, TABLE_CELL_PAD, TABLE_FRAME_TOP, TABLE_MIN_COLUMN, TABLE_ROW_HEIGHT,
@@ -291,7 +291,8 @@ fn rewrite_component_widths(xml: &str, f: impl Fn(&str) -> Option<String>) -> Op
             i = at + end;
             continue;
         }
-        let name_end = markup[1..].find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').map_or(markup.len(), |n| 1 + n);
+        let name_end =
+            markup[1..].find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').map_or(markup.len(), |n| 1 + n);
         let is_component = &markup[1..name_end] == COMPONENT_ELEMENT;
         let end = start_tag_attributes(markup, name_end, |name, value| {
             if !is_component || name != WIDTH_ATTRIBUTE {
@@ -316,7 +317,9 @@ fn rewrite_component_widths(xml: &str, f: impl Fn(&str) -> Option<String>) -> Op
 /// CDATA section, a processing instruction or a declaration (`<!DOCTYPE …>`, its internal
 /// subset in brackets among it). `None` for a tag.
 fn non_element_end(markup: &str) -> Option<usize> {
-    let to = |open: &str, close: &str| markup.strip_prefix(open).map(|r| r.find(close).map_or(markup.len(), |n| open.len() + n + close.len()));
+    let to = |open: &str, close: &str| {
+        markup.strip_prefix(open).map(|r| r.find(close).map_or(markup.len(), |n| open.len() + n + close.len()))
+    };
     if let Some(end) = to("<!--", "-->").or_else(|| to("<![CDATA[", "]]>")).or_else(|| to("<?", "?>")) {
         return Some(end);
     }
@@ -333,7 +336,7 @@ fn non_element_end(markup: &str) -> Option<usize> {
             continue;
         }
         match rest.as_bytes()[0] {
-            q @ (b'"' | b'\'') => i +=1 + rest[1..].find(q as char).map_or(rest.len() - 1, |n| n + 1),
+            q @ (b'"' | b'\'') => i += 1 + rest[1..].find(q as char).map_or(rest.len() - 1, |n| n + 1),
             b'[' => {
                 depth += 1;
                 i += 1;
@@ -369,7 +372,9 @@ fn start_tag_attributes(markup: &str, from: usize, mut visit: impl FnMut(&str, s
             i = skip_space((close + 1).min(markup.len()));
             continue;
         }
-        let name_end = markup[i..].find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/' | '"' | '\'')).map_or(markup.len(), |n| i + n);
+        let name_end = markup[i..]
+            .find(|c: char| c.is_ascii_whitespace() || matches!(c, '=' | '>' | '/' | '"' | '\''))
+            .map_or(markup.len(), |n| i + n);
         if name_end == i {
             // A `/` or a stray `=`.
             i = skip_space(i + 1);
@@ -468,7 +473,11 @@ fn shown_label(label: &str) -> Shown {
 }
 
 fn shown_formula(formula: &str) -> Shown {
-    Shown { text: formula.to_string(), runs: vec![(0, FACE_PLAIN | FACE_BOLD, SIZE)], width: text_width(formula, true, 1.0) }
+    Shown {
+        text: formula.to_string(),
+        runs: vec![(0, FACE_PLAIN | FACE_BOLD, SIZE)],
+        width: text_width(formula, true, 1.0),
+    }
 }
 
 fn shown_cell(cell: &Cell) -> Shown {
@@ -807,7 +816,8 @@ pub(crate) fn translate_grid(grid: &mut CdxObject, delta: (f64, f64)) {
 pub(crate) fn relink_grid(grid: &mut CdxObject, entries: &[&TableEntry], fragment_of: &HashMap<u32, u32>) {
     for c in grid.children.iter_mut().filter(|c| c.tag == OBJ_SG_COMPONENT) {
         let Some(old) = c.prop_int(PROP_COMPONENT_REFERENCE_ID).map(|v| v as u32) else { continue };
-        let new = entries.iter().find(|e| e.fragment == Some(old)).and_then(|e| e.atom).and_then(|a| fragment_of.get(&a));
+        let new =
+            entries.iter().find(|e| e.fragment == Some(old)).and_then(|e| e.atom).and_then(|a| fragment_of.get(&a));
         if let Some(&new) = new
             && new != old
         {
@@ -819,12 +829,14 @@ pub(crate) fn relink_grid(grid: &mut CdxObject, entries: &[&TableEntry], fragmen
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::molecule::cdx::{cdxml_of_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml, CdxImport};
+    use crate::molecule::cdx::{
+        CdxImport, cdxml_of_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
+    };
     use crate::molecule::cdx_codec;
     use crate::molecule::reaction_table::{edit_cell, new_table};
     use crate::molecule::{ArrowKind, BondOrder, PageObject};
-    use crate::reaction::edit::CellRef;
     use crate::reaction::BlockKind;
+    use crate::reaction::edit::CellRef;
 
     fn fixture(name: &str) -> Vec<u8> {
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
@@ -984,7 +996,12 @@ mod tests {
         assert_eq!(grid.children.len(), 4, "two headers and two columns");
         // ChemDraw's units: grams, and a fraction for percent.
         let datum = |component: usize, prop: i16| {
-            grid.children[component].children.iter().find(|d| d.prop_i16(PROP_SG_PROPERTY_TYPE) == Some(prop)).unwrap().clone()
+            grid.children[component]
+                .children
+                .iter()
+                .find(|d| d.prop_i16(PROP_SG_PROPERTY_TYPE) == Some(prop))
+                .unwrap()
+                .clone()
         };
         let sample = datum(2, 7);
         assert!((number(&sample).unwrap() - 0.2163).abs() < 1e-9 && flag(&sample, PROP_IS_EDITED));
@@ -1090,7 +1107,10 @@ mod tests {
 
     /// The `Width` attribute of every `sgcomponent` in a CDXML text, as written.
     fn cdxml_widths(xml: &str) -> Vec<String> {
-        xml.split("<sgcomponent").skip(1).map(|s| s.split("Width=\"").nth(1).unwrap().split('"').next().unwrap().to_string()).collect()
+        xml.split("<sgcomponent")
+            .skip(1)
+            .map(|s| s.split("Width=\"").nth(1).unwrap().split('"').next().unwrap().to_string())
+            .collect()
     }
 
     #[test]
@@ -1282,13 +1302,22 @@ mod tests {
     #[test]
     fn a_components_width_reads_however_the_xml_spells_the_attribute() {
         let chemdraw = [5534515, 5639372, 3968204, 3968204];
-        for spelling in ["Width = \"5534515\"", "Width= '5534515'", "Width\t=\n\"5534515\"", "Width='5534515'", "Width=\" 5534515 \""] {
+        for spelling in [
+            "Width = \"5534515\"",
+            "Width= '5534515'",
+            "Width\t=\n\"5534515\"",
+            "Width='5534515'",
+            "Width=\" 5534515 \"",
+        ] {
             let grid = grid_of(&cdx::cdxml_document(&analysis_with_first_width(spelling)).unwrap());
             assert_eq!(widths(&grid), chemdraw, "{spelling:?}");
         }
         // Width first, before the id.
         let xml = analysis_with_first_width("").replacen("<sgcomponent", "<sgcomponent Width = '5534515'", 1);
-        assert!(xml.contains("<sgcomponent Width = '5534515'\n id=\"1\"") || xml.contains("<sgcomponent Width = '5534515'\r\n id=\"1\""));
+        assert!(
+            xml.contains("<sgcomponent Width = '5534515'\n id=\"1\"")
+                || xml.contains("<sgcomponent Width = '5534515'\r\n id=\"1\"")
+        );
         assert_eq!(widths(&grid_of(&cdx::cdxml_document(&xml).unwrap())), chemdraw, "attribute order");
         // An earlier version's whole-point width, however spelled.
         for spelling in ["Width = \"40\"", "Width='40'", "Width =\t'40.0'"] {
@@ -1317,7 +1346,8 @@ mod tests {
     /// [`TABLE_BLOCK_GAP`] apart.
     fn column_ranges(xml: &str, grid: &CdxObject) -> Vec<(f64, f64)> {
         let widths: Vec<f64> = cdxml_widths(xml).iter().map(|w| w.parse::<f64>().unwrap().trunc() / PT).collect();
-        let by_id: HashMap<u32, f64> = grid.children.iter().filter(|c| c.tag == OBJ_SG_COMPONENT).map(|c| c.id).zip(widths).collect();
+        let by_id: HashMap<u32, f64> =
+            grid.children.iter().filter(|c| c.tag == OBJ_SG_COMPONENT).map(|c| c.id).zip(widths).collect();
         let (x0, _) = point_2d(grid).unwrap();
         let mut x = x0 / PT;
         let mut out = Vec::new();
@@ -1358,7 +1388,10 @@ mod tests {
                 let b = cdx::bounding_box(t).unwrap().map(|v| v / PT);
                 let top = frame_top + row as f64 * TABLE_ROW_HEIGHT as f64;
                 let bottom = top + TABLE_ROW_HEIGHT as f64;
-                assert!(b[0] >= left + TABLE_CELL_PAD as f64 - 0.01 && b[2] <= right + 0.01, "{b:?} in {left}..{right}");
+                assert!(
+                    b[0] >= left + TABLE_CELL_PAD as f64 - 0.01 && b[2] <= right + 0.01,
+                    "{b:?} in {left}..{right}"
+                );
                 assert!(b[1] >= top - 0.01 && b[3] <= bottom + 0.01, "{b:?} in row {top}..{bottom}");
                 assert!(b[1] >= last_bottom - 0.01, "rows do not overlap");
                 last_bottom = b[3];

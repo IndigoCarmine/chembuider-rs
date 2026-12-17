@@ -27,11 +27,7 @@ pub(crate) fn build_scene(
     style: &StyleConfig,
     layout: impl FnMut(egui::text::LayoutJob) -> Arc<egui::Galley>,
 ) -> Option<(MoleculeScene, egui::Rect)> {
-    let xf = RenderTransform {
-        coord_scale: SCALE_FACTOR,
-        offset: Vec2::ZERO,
-        visual_scale: 1.0,
-    };
+    let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
     let scene = MoleculeScene::build(mol, style, xf, layout);
     let bounds = scene.bounds(mol, xf)?;
     Some((scene, bounds))
@@ -40,10 +36,7 @@ pub(crate) fn build_scene(
 /// The shared scene of `mol` in `style`, laid out with a standalone egui font stack: the same
 /// layout egui does on-screen, so label geometry matches (named fonts included: they are laid
 /// out with the system font the SVG names). With its bounds, as [`build_scene`].
-pub(crate) fn layout_scene(
-    mol: &Molecule,
-    style: &StyleConfig,
-) -> Option<(MoleculeScene, egui::Rect)> {
+pub(crate) fn layout_scene(mol: &Molecule, style: &StyleConfig) -> Option<(MoleculeScene, egui::Rect)> {
     let mut fonts = crate::widget::fonts::standalone_fonts();
     let mut view = fonts.with_pixels_per_point(1.0);
     build_scene(mol, style, |job| view.layout_job(job))
@@ -61,18 +54,9 @@ pub(super) fn molecule_to_svg_styled(mol: &Molecule, style: &StyleConfig) -> Opt
 /// fills and bonds (with a hole cut under each label), each label glyph at egui's own layout
 /// position, then the page objects (arrows, texts). The background stays transparent, with a
 /// margin all round; the picture is in pixels at [`SCALE_FACTOR`] per unit. `None` when there is nothing to draw.
-pub fn molecule_to_svg_with(
-    mol: &Molecule,
-    style: &StyleConfig,
-    opts: &SvgOptions,
-) -> Option<String> {
+pub fn molecule_to_svg_with(mol: &Molecule, style: &StyleConfig, opts: &SvgOptions) -> Option<String> {
     let (scene, bounds) = layout_scene(mol, style)?;
-    let list = DisplayList::from_scene(
-        &scene,
-        &RenderOpts {
-            shadows: opts.shadows,
-        },
-    );
+    let list = DisplayList::from_scene(&scene, &RenderOpts { shadows: opts.shadows });
     Some(to_svg(&list, bounds, opts.font))
 }
 
@@ -92,11 +76,7 @@ mod tests {
         mol.add_bond(c2, o, BondOrder::Single);
         mol.add_text([0.0, 3.0], "{@Times New Roman:x}y");
         for atom in &mut mol.atoms {
-            atom.shadow = Some(Shadow {
-                color: [40, 50, 60, 128],
-                offset: [0.2, 0.1],
-                blur: 0.1,
-            });
+            atom.shadow = Some(Shadow { color: [40, 50, 60, 128], offset: [0.2, 0.1], blur: 0.1 });
         }
         mol
     }
@@ -109,13 +89,7 @@ mod tests {
     #[test]
     fn the_default_options_are_the_exported_pictures() {
         let default = SvgOptions::default();
-        assert_eq!(
-            default,
-            SvgOptions {
-                font: SvgFont::EguiBundled,
-                shadows: true
-            }
-        );
+        assert_eq!(default, SvgOptions { font: SvgFont::EguiBundled, shadows: true });
         let styled = molecule_to_svg_styled(&sample(), &StyleConfig::default());
         assert_eq!(styled, Some(with(SvgFont::EguiBundled, true)));
     }
@@ -124,47 +98,25 @@ mod tests {
     fn text_is_written_in_the_font_asked_for() {
         let egui = egui_font().1;
         let bundled = with(SvgFont::EguiBundled, true);
-        assert!(
-            bundled.contains(&format!(r#"font-family="{egui}""#)),
-            "{bundled}"
-        );
-        assert!(
-            bundled.contains(&format!(r#"font-family="'Times New Roman', {egui}""#)),
-            "{bundled}"
-        );
+        assert!(bundled.contains(&format!(r#"font-family="{egui}""#)), "{bundled}");
+        assert!(bundled.contains(&format!(r#"font-family="'Times New Roman', {egui}""#)), "{bundled}");
 
         let host = with(SvgFont::HostSansSerif, true);
         assert!(host.contains(r#"font-family="sans-serif""#), "{host}");
-        assert!(
-            host.contains(r#"font-family="'Times New Roman', sans-serif""#),
-            "{host}"
-        );
+        assert!(host.contains(r#"font-family="'Times New Roman', sans-serif""#), "{host}");
         // Only the font differs: the glyphs are laid out (and placed) alike.
-        assert_eq!(
-            host.replace("sans-serif", &egui).len(),
-            bundled.len(),
-            "{host}\n{bundled}"
-        );
+        assert_eq!(host.replace("sans-serif", &egui).len(), bundled.len(), "{host}\n{bundled}");
     }
 
     #[test]
     fn shadows_off_leaves_out_the_shadow_filter() {
         for font in [SvgFont::EguiBundled, SvgFont::HostSansSerif] {
             let shadowed = with(font, true);
-            assert!(
-                shadowed.contains(r#"<g filter="url(#shadow0)">"#),
-                "{shadowed}"
-            );
+            assert!(shadowed.contains(r#"<g filter="url(#shadow0)">"#), "{shadowed}");
             let plain = with(font, false);
-            assert!(
-                !plain.contains("filter") && !plain.contains("shadow"),
-                "{plain}"
-            );
+            assert!(!plain.contains("filter") && !plain.contains("shadow"), "{plain}");
             // The structure itself is drawn as with the shadow.
-            assert_eq!(
-                plain.matches("<line").count() * 2,
-                shadowed.matches("<line").count()
-            );
+            assert_eq!(plain.matches("<line").count() * 2, shadowed.matches("<line").count());
             assert!(plain.contains(">O</text>") && plain.contains(">x</text>"));
         }
     }
@@ -181,8 +133,7 @@ mod tests {
     fn svgs_of_every_kind_of_item_are_pinned() {
         use crate::molecule::reaction_table::{edit_cell, new_table};
         use crate::molecule::{
-            ArrowKind, BondStereo, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageObject,
-            PageText, TextAlign,
+            ArrowKind, BondStereo, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageObject, PageText, TextAlign,
         };
         use crate::reaction::BlockKind;
         use crate::reaction::edit::CellRef;
@@ -193,9 +144,7 @@ mod tests {
             }
         }
         fn fnv(svg: &str) -> u64 {
-            svg.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
-                (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
-            })
+            svg.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
         }
 
         let three_shadows = {
@@ -212,19 +161,13 @@ mod tests {
                 t.color = Some([0, 128, 0, 128]);
             }
             let n = m.add_atom("N".to_string(), [6.0, 0.0], 0);
-            let tri: Vec<u32> = [[0.0, 4.0], [1.5, 4.0], [0.75, 5.3]]
-                .into_iter()
-                .map(|p| m.add_atom("C".into(), p, 0))
-                .collect();
+            let tri: Vec<u32> =
+                [[0.0, 4.0], [1.5, 4.0], [0.75, 5.3]].into_iter().map(|p| m.add_atom("C".into(), p, 0)).collect();
             for k in 0..3 {
                 m.add_bond(tri[k], tri[(k + 1) % 3], BondOrder::Single);
             }
             m.set_ring_fill(tri.clone(), [0, 200, 0, 255]);
-            let s = |color| Shadow {
-                color,
-                offset: [0.15, 0.2],
-                blur: 0.12,
-            };
+            let s = |color| Shadow { color, offset: [0.15, 0.2], blur: 0.12 };
             shadow(&mut m, &[c1, c2, o], s([1, 2, 3, 255]));
             shadow(&mut m, &tri, s([4, 5, 6, 200]));
             shadow(&mut m, &[n], s([7, 8, 9, 0]));
@@ -242,11 +185,7 @@ mod tests {
             m.add_bond(o, h, BondOrder::Single);
             m.add_bracket(&[c, c2].into(), BracketUsage::Sru);
             m.add_bracket(&[o].into(), BracketUsage::MultipleGroup);
-            let onto_h = CurlyArrow::new(
-                CurlyEnd::Bond { bond: co, onto: o },
-                CurlyEnd::Atom(h),
-                CurlyKind::Single,
-            );
+            let onto_h = CurlyArrow::new(CurlyEnd::Bond { bond: co, onto: o }, CurlyEnd::Atom(h), CurlyKind::Single);
             m.add_curly_arrow(onto_h);
             let onto_c = CurlyArrow::new(CurlyEnd::Atom(o), CurlyEnd::Atom(c2), CurlyKind::Pair);
             m.add_curly_arrow(onto_c);
@@ -257,10 +196,7 @@ mod tests {
         let reaction_with_a_table = {
             let mut m = Molecule::default();
             let atoms = |m: &mut Molecule, atoms: &[(&str, [f32; 2])]| -> Vec<u32> {
-                atoms
-                    .iter()
-                    .map(|&(el, p)| m.add_atom(el.into(), p, 0))
-                    .collect()
+                atoms.iter().map(|&(el, p)| m.add_atom(el.into(), p, 0)).collect()
             };
             let bonds = |m: &mut Molecule, pairs: &[(u32, u32)]| {
                 for &(a, b) in pairs {
@@ -269,18 +205,9 @@ mod tests {
             };
             let r = atoms(
                 &mut m,
-                &[
-                    ("Cl", [2.0, 5.0]),
-                    ("C", [3.3, 4.25]),
-                    ("C", [4.6, 5.0]),
-                    ("C", [5.9, 4.25]),
-                    ("O", [4.6, 6.5]),
-                ],
+                &[("Cl", [2.0, 5.0]), ("C", [3.3, 4.25]), ("C", [4.6, 5.0]), ("C", [5.9, 4.25]), ("O", [4.6, 6.5])],
             );
-            bonds(
-                &mut m,
-                &[(r[0], r[1]), (r[1], r[2]), (r[2], r[3]), (r[2], r[4])],
-            );
+            bonds(&mut m, &[(r[0], r[1]), (r[1], r[2]), (r[2], r[3]), (r[2], r[4])]);
             m.add_arrow([8.0, 5.0], [12.0, 5.0], ArrowKind::Reaction);
             m.push_object(PageObject::Text(PageText {
                 id: 0,
@@ -290,29 +217,14 @@ mod tests {
                 source: None,
                 color: None,
             }));
-            let p = atoms(
-                &mut m,
-                &[
-                    ("C", [14.0, 5.0]),
-                    ("C", [15.5, 5.0]),
-                    ("O", [14.75, 3.7]),
-                    ("C", [16.25, 6.3]),
-                ],
-            );
-            bonds(
-                &mut m,
-                &[(p[0], p[1]), (p[1], p[2]), (p[2], p[0]), (p[1], p[3])],
-            );
+            let p = atoms(&mut m, &[("C", [14.0, 5.0]), ("C", [15.5, 5.0]), ("O", [14.75, 3.7]), ("C", [16.25, 6.3])]);
+            bonds(&mut m, &[(p[0], p[1]), (p[1], p[2]), (p[2], p[0]), (p[1], p[3])]);
             let t = new_table(&m, None).unwrap();
             let mass = CellRef::new(BlockKind::Reactants, 0, 4);
             let t = edit_cell(&m, &t, mass, "4.00 g").unwrap().unwrap();
             m.push_object(PageObject::Table(t));
             let all: Vec<u32> = m.atoms.iter().map(|a| a.id).collect();
-            let flat = Shadow {
-                color: [0, 0, 0, 100],
-                offset: [0.1, 0.1],
-                blur: 0.0,
-            };
+            let flat = Shadow { color: [0, 0, 0, 100], offset: [0.1, 0.1], blur: 0.0 };
             shadow(&mut m, &all, flat);
             m
         };

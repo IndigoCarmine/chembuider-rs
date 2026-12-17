@@ -30,9 +30,7 @@ use std::collections::{HashMap, HashSet};
 use super::graph::{self, Class, El, Graph, Perceived, RingParent, Unsupported};
 use super::hetero::HeteroRing;
 use super::stereo::{Descriptor, Site, Unit};
-use super::words::{
-    MAX_NUMERAL, alpha_key, enclose, multiplier, multiplier_complex, starts_with_vowel, stem,
-};
+use super::words::{MAX_NUMERAL, alpha_key, enclose, multiplier, multiplier_complex, starts_with_vowel, stem};
 
 /// The atom a substituent named on its own is attached to: none (its attachment point "*" is
 /// not an atom of the graph).
@@ -57,13 +55,7 @@ pub(crate) struct Prefix {
 
 impl Prefix {
     fn simple(text: &str) -> Self {
-        Prefix {
-            text: text.into(),
-            compound: false,
-            depth: 0,
-            hydride: false,
-            oxy: false,
-        }
+        Prefix { text: text.into(), compound: false, depth: 0, hydride: false, oxy: false }
     }
 
     pub(crate) fn needs_enclosure(&self) -> bool {
@@ -95,10 +87,7 @@ fn loc_text(l: u32) -> String {
 }
 
 fn loc_list(locs: &[u32]) -> String {
-    locs.iter()
-        .map(|&l| loc_text(l))
-        .collect::<Vec<_>>()
-        .join(",")
+    locs.iter().map(|&l| loc_text(l)).collect::<Vec<_>>().join(",")
 }
 
 /// A locant: the nitrogen of an amine or amide, or a numbered skeletal atom.
@@ -182,10 +171,7 @@ enum Pg {
     InChain(usize),
     /// A group on a skeletal atom: on whichever of `anchors` is in the parent; `group` is the
     /// atom that makes up the group (the O of an OH, the N of an amine, the O of a ketone).
-    OnAtom {
-        anchors: Vec<usize>,
-        group: Option<usize>,
-    },
+    OnAtom { anchors: Vec<usize>, group: Option<usize> },
 }
 
 /// The suffix the parent takes.
@@ -197,17 +183,8 @@ enum Suffix {
     Acyl,
 }
 
-type Key = (
-    Reverse<usize>,
-    Reverse<usize>,
-    Reverse<usize>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<u32>,
-    Vec<u32>,
-    Reverse<usize>,
-    Vec<u32>,
-);
+type Key =
+    (Reverse<usize>, Reverse<usize>, Reverse<usize>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Reverse<usize>, Vec<u32>);
 
 /// Which locants of its parent a name leaves out, and so the stereodescriptors there
 /// (P-93.4.1.1: "When no locant is required in the name …, no locant is necessary before the
@@ -291,10 +268,7 @@ impl<'a> Namer<'a> {
 
     /// The namer citing the descriptors of `units` (P-93).
     pub(crate) fn with_stereo(self, units: &'a [Unit]) -> Self {
-        Namer {
-            stereo: units,
-            ..self
-        }
+        Namer { stereo: units, ..self }
     }
 
     /// The stereogenic units the name left without a descriptor, and why (after [`name`]).
@@ -312,9 +286,7 @@ impl<'a> Namer<'a> {
                 Ok(_) => format!("stereodescriptors are not generated for {how}"),
                 Err(r) => r.clone(),
             };
-            self.notes
-                .borrow_mut()
-                .push(format!("{}: {why}", site_text(u.site, None)));
+            self.notes.borrow_mut().push(format!("{}: {why}", site_text(u.site, None)));
         }
     }
 
@@ -385,13 +357,8 @@ impl<'a> Namer<'a> {
     fn anhydride(&self) -> Result<String, Unsupported> {
         let (g, p) = (self.g, self.p);
         let internal = || "internal error: anhydride".to_string();
-        let c = (0..g.len())
-            .find(|&c| p.ctype[c] == Some(Class::Anhydride))
-            .ok_or_else(internal)?;
-        let o = g
-            .nbrs(c)
-            .find(|&m| g.el[m] == El::O && g.order(c, m) == 1)
-            .ok_or_else(internal)?;
+        let c = (0..g.len()).find(|&c| p.ctype[c] == Some(Class::Anhydride)).ok_or_else(internal)?;
+        let o = g.nbrs(c).find(|&m| g.el[m] == El::O && g.order(c, m) == 1).ok_or_else(internal)?;
         let d = g.nbrs(o).find(|&m| m != c).ok_or_else(internal)?;
         let mut acids = Vec::new();
         for half in [g.acid_half(c, o), g.acid_half(d, o)] {
@@ -409,10 +376,7 @@ impl<'a> Namer<'a> {
     }
 
     fn has_carbonyl(&self, c: usize) -> Option<usize> {
-        self.g.adj[c]
-            .iter()
-            .find(|&&(m, o)| o == 2 && self.g.el[m] == El::O)
-            .map(|&(m, _)| m)
+        self.g.adj[c].iter().find(|&&(m, o)| o == 2 && self.g.el[m] == El::O).map(|&(m, _)| m)
     }
 
     /// Whether `a` may be part of a chain or ring parent in `mode`.
@@ -420,10 +384,7 @@ impl<'a> Namer<'a> {
         self.g.el[a] == El::C
             && match self.p.ctype[a] {
                 None | Some(Class::Aldehyde) => true,
-                Some(c) => {
-                    (mode == Mode::Molecule && Some(c) == self.p.principal)
-                        || mode == Mode::Amido { atom: a }
-                }
+                Some(c) => (mode == Mode::Molecule && Some(c) == self.p.principal) || mode == Mode::Amido { atom: a },
             }
     }
 
@@ -431,53 +392,28 @@ impl<'a> Namer<'a> {
         let (g, p) = (self.g, self.p);
         let atoms = (0..g.len()).filter(|&a| region[a]);
         match mode {
-            Mode::FreeValence { atom, .. } => vec![Pg::OnAtom {
-                anchors: vec![atom],
-                group: None,
-            }],
-            Mode::Valences => g
-                .free
-                .iter()
-                .map(|&(a, _)| Pg::OnAtom {
-                    anchors: vec![a],
-                    group: None,
-                })
-                .collect(),
+            Mode::FreeValence { atom, .. } => vec![Pg::OnAtom { anchors: vec![atom], group: None }],
+            Mode::Valences => g.free.iter().map(|&(a, _)| Pg::OnAtom { anchors: vec![a], group: None }).collect(),
             Mode::Acyls => g.free.iter().map(|&(a, _)| Pg::InChain(a)).collect(),
             Mode::Acyl { atom } | Mode::Amido { atom } => vec![Pg::InChain(atom)],
             Mode::Molecule => match p.principal {
                 None => vec![],
-                Some(c) if c.has_carbon() => atoms
-                    .filter(|&a| p.ctype[a] == Some(c))
-                    .map(Pg::InChain)
-                    .collect(),
+                Some(c) if c.has_carbon() => atoms.filter(|&a| p.ctype[a] == Some(c)).map(Pg::InChain).collect(),
                 Some(Class::Ketone) => atoms
                     .filter(|&a| p.ketone[a])
-                    .map(|a| Pg::OnAtom {
-                        anchors: vec![a],
-                        group: self.has_carbonyl(a),
-                    })
+                    .map(|a| Pg::OnAtom { anchors: vec![a], group: self.has_carbonyl(a) })
                     .collect(),
                 Some(Class::Alcohol) => atoms
                     .filter(|&a| p.hydroxyl[a])
-                    .map(|o| Pg::OnAtom {
-                        anchors: vec![g.adj[o][0].0],
-                        group: Some(o),
-                    })
+                    .map(|o| Pg::OnAtom { anchors: vec![g.adj[o][0].0], group: Some(o) })
                     .collect(),
                 Some(Class::Thiol) => atoms
                     .filter(|&a| p.thiol[a])
-                    .map(|s| Pg::OnAtom {
-                        anchors: vec![g.adj[s][0].0],
-                        group: Some(s),
-                    })
+                    .map(|s| Pg::OnAtom { anchors: vec![g.adj[s][0].0], group: Some(s) })
                     .collect(),
                 Some(Class::Amine) => atoms
                     .filter(|&a| p.amine[a])
-                    .map(|n| Pg::OnAtom {
-                        anchors: g.nbrs(n).collect(),
-                        group: Some(n),
-                    })
+                    .map(|n| Pg::OnAtom { anchors: g.nbrs(n).collect(), group: Some(n) })
                     .collect(),
                 // Anhydrides are named by functional class (`anhydride`), never as a suffix.
                 Some(_) => unreachable!("every class is handled above"),
@@ -493,10 +429,7 @@ impl<'a> Namer<'a> {
         let n = g.len();
         let ok: Vec<bool> = (0..n)
             .map(|a| {
-                region[a]
-                    && !p.in_ring[a]
-                    && self.is_skeletal(a, mode)
-                    && !(attached && self.is_group_carbon(a, mode))
+                region[a] && !p.in_ring[a] && self.is_skeletal(a, mode) && !(attached && self.is_group_carbon(a, mode))
             })
             .collect();
         let nb = |a: usize| g.nbrs(a).filter(|&m| ok[m]).collect::<Vec<_>>();
@@ -586,16 +519,8 @@ impl<'a> Namer<'a> {
         let pgs = self.principal_groups(mode, region);
         // A substituent whose free valence is on a ring is named from that ring (or assembly).
         let rings: Vec<&RingParent> = match mode {
-            Mode::FreeValence { atom, .. } => p
-                .parents
-                .iter()
-                .filter(|r| r.atoms.contains(&atom))
-                .collect(),
-            _ => p
-                .parents
-                .iter()
-                .filter(|r| r.atoms.iter().all(|&a| region[a]))
-                .collect(),
+            Mode::FreeValence { atom, .. } => p.parents.iter().filter(|r| r.atoms.contains(&atom)).collect(),
+            _ => p.parents.iter().filter(|r| r.atoms.iter().all(|&a| region[a])).collect(),
         };
         let mut chains = match mode {
             Mode::FreeValence { atom, .. } if p.in_ring[atom] => vec![],
@@ -619,10 +544,7 @@ impl<'a> Namer<'a> {
                 (chains, chain_max, attached) = (alt, alt_max, true);
             }
         }
-        let ring_max = rings
-            .iter()
-            .map(|r| self.counts(&pgs, &r.atoms, true))
-            .max();
+        let ring_max = rings.iter().map(|r| self.counts(&pgs, &r.atoms, true)).max();
         let pick_ring = match mode {
             Mode::FreeValence { atom, .. } => p.in_ring[atom],
             _ => match (ring_max, chain_max) {
@@ -643,14 +565,9 @@ impl<'a> Namer<'a> {
         }
         let numberings: Vec<Numbering> = if pick_ring {
             let best = ring_max.ok_or("internal error: ring parent outside the region")?;
-            let rings: Vec<&RingParent> = rings
-                .into_iter()
-                .filter(|r| self.counts(&pgs, &r.atoms, true) == best)
-                .collect();
-            self.senior_rings(rings)?
-                .into_iter()
-                .flat_map(|r| self.ring_numberings(r))
-                .collect()
+            let rings: Vec<&RingParent> =
+                rings.into_iter().filter(|r| self.counts(&pgs, &r.atoms, true) == best).collect();
+            self.senior_rings(rings)?.into_iter().flat_map(|r| self.ring_numberings(r)).collect()
         } else {
             let best = chain_max.ok_or("internal error: no parent chain")?;
             chains
@@ -667,23 +584,13 @@ impl<'a> Namer<'a> {
                 .collect()
         };
 
-        let evals: Vec<Eval> = numberings
-            .into_iter()
-            .map(|num| self.evaluate(num, &pgs, region))
-            .collect();
-        let best = evals
-            .iter()
-            .map(|e| &e.key)
-            .min()
-            .ok_or("internal error: no numbering")?
-            .clone();
+        let evals: Vec<Eval> = numberings.into_iter().map(|num| self.evaluate(num, &pgs, region)).collect();
+        let best = evals.iter().map(|e| &e.key).min().ok_or("internal error: no numbering")?.clone();
         // The candidates that tie on everything but their stereodescriptors.
         let mut chosen: Vec<(&Eval, Vec<Loc>, Prefix, Uncited)> = Vec::new();
         for e in evals.iter().filter(|e| e.key == best) {
             let (order, named, uncited) = self.render(e, mode, region, "")?;
-            let rank = chosen
-                .first()
-                .map(|(_, o, n, _)| (&order, &named.text).cmp(&(o, &n.text)));
+            let rank = chosen.first().map(|(_, o, n, _)| (&order, &named.text).cmp(&(o, &n.text)));
             match rank {
                 Some(std::cmp::Ordering::Greater) => {}
                 Some(std::cmp::Ordering::Equal) => chosen.push((e, order, named, uncited)),
@@ -701,11 +608,7 @@ impl<'a> Namer<'a> {
         let pick = (0..cited.len())
             .min_by_key(|&i| {
                 let c = &cited[i].0;
-                (
-                    Reverse(c.len()),
-                    locants_of(c, Descriptor::Z),
-                    locants_of(c, Descriptor::R),
-                )
+                (Reverse(c.len()), locants_of(c, Descriptor::Z), locants_of(c, Descriptor::R))
             })
             .expect("at least one candidate");
         let (descriptors, notes) = &cited[pick];
@@ -721,16 +624,10 @@ impl<'a> Namer<'a> {
                     Descriptor::R | Descriptor::S => uncited.atoms,
                     Descriptor::E | Descriptor::Z => uncited.bonds,
                 };
-                if bare {
-                    d.to_string()
-                } else {
-                    format!("{}{d}", loc_text(l))
-                }
+                if bare { d.to_string() } else { format!("{}{d}", loc_text(l)) }
             })
             .collect();
-        Ok(self
-            .render(e, mode, region, &format!("({})-", list.join(",")))?
-            .1)
+        Ok(self.render(e, mode, region, &format!("({})-", list.join(",")))?.1)
     }
 
     /// The descriptors of the stereogenic units on the parent of `e`, with their locants, in
@@ -755,9 +652,9 @@ impl<'a> Namer<'a> {
             let at = site_text(u.site, Some(&pos));
             match (&u.descriptor, locant) {
                 (Ok(d), Ok(l)) => cited.push((l, *d)),
-                (Ok(_), Err(why)) => notes.push(format!(
-                    "{at}: {why}: descriptors are only given for the parent chain or ring"
-                )),
+                (Ok(_), Err(why)) => {
+                    notes.push(format!("{at}: {why}: descriptors are only given for the parent chain or ring"))
+                }
                 (Err(why), _) => notes.push(format!("{at}: {why}")),
             }
         }
@@ -795,38 +692,19 @@ impl<'a> Namer<'a> {
     /// The senior of ring parents that tie on principal groups: the most ring atoms, then the
     /// most multiple bonds (`Ring::rank`), then the most rings. Whether an assembly of junior
     /// rings beats a senior single ring is not decided (that is refused).
-    fn senior_rings<'r>(
-        &self,
-        rings: Vec<&'r RingParent>,
-    ) -> Result<Vec<&'r RingParent>, Unsupported> {
+    fn senior_rings<'r>(&self, rings: Vec<&'r RingParent>) -> Result<Vec<&'r RingParent>, Unsupported> {
         let rank = |r: &RingParent| &self.p.rings[r.rings[0]].rank;
         let top = rings.iter().map(|r| rank(r)).max();
-        let most = rings
-            .iter()
-            .filter(|r| Some(rank(r)) == top)
-            .map(|r| r.rings.len())
-            .max();
+        let most = rings.iter().filter(|r| Some(rank(r)) == top).map(|r| r.rings.len()).max();
         if rings.iter().any(|r| Some(r.rings.len()) > most) {
-            return Err(
-                "seniority of a ring assembly against a larger or less saturated ring".into(),
-            );
+            return Err("seniority of a ring assembly against a larger or less saturated ring".into());
         }
-        let senior: Vec<&RingParent> = rings
-            .into_iter()
-            .filter(|r| Some(rank(r)) == top && Some(r.rings.len()) == most)
-            .collect();
+        let senior: Vec<&RingParent> =
+            rings.into_iter().filter(|r| Some(rank(r)) == top && Some(r.rings.len()) == most).collect();
         // Different von Baeyer systems of one rank (spiro[4.5]decane, bicyclo[4.2.2]decane):
         // the further criteria of P-44.2 are not implemented.
-        let descriptor = |r: &RingParent| {
-            self.p.rings[r.rings[0]]
-                .poly
-                .as_ref()
-                .map(|p| p.descriptor.as_str())
-        };
-        if senior
-            .iter()
-            .any(|r| descriptor(r) != descriptor(senior[0]))
-        {
+        let descriptor = |r: &RingParent| self.p.rings[r.rings[0]].poly.as_ref().map(|p| p.descriptor.as_str());
+        if senior.iter().any(|r| descriptor(r) != descriptor(senior[0])) {
             return Err("seniority between different bicyclic or spiro ring systems".into());
         }
         Ok(senior)
@@ -844,13 +722,8 @@ impl<'a> Namer<'a> {
         let walks = |ring: usize, start: usize| -> Vec<Vec<usize>> {
             let r = &rings[ring].atoms;
             let n = r.len();
-            let s = r
-                .iter()
-                .position(|&a| a == start)
-                .expect("atom of the ring");
-            [1, n - 1]
-                .map(|step| (0..n).map(|k| r[(s + k * step) % n]).collect())
-                .into()
+            let s = r.iter().position(|&a| a == start).expect("atom of the ring");
+            [1, n - 1].map(|step| (0..n).map(|k| r[(s + k * step) % n]).collect()).into()
         };
         let first = &rings[rp.rings[0]];
         // A von Baeyer system: each of its numberings, with each of its Kekulé forms.
@@ -873,17 +746,10 @@ impl<'a> Namer<'a> {
         }
         let hetero = first.hetero.as_ref().map(|h| h.kind);
         if rp.rings.len() == 1 {
-            let shape = Shape::Ring {
-                benzene: first.benzene,
-                hetero,
-            };
+            let shape = Shape::Ring { benzene: first.benzene, hetero };
             let all: Vec<Vec<usize>> = match &first.hetero {
                 Some(h) => h.numberings.clone(),
-                None => first
-                    .atoms
-                    .iter()
-                    .flat_map(|&s| walks(rp.rings[0], s))
-                    .collect(),
+                None => first.atoms.iter().flat_map(|&s| walks(rp.rings[0], s)).collect(),
             };
             return all
                 .into_iter()
@@ -897,18 +763,11 @@ impl<'a> Namer<'a> {
                 })
                 .collect();
         }
-        let shape = Shape::Assembly {
-            rings: rp.rings.len(),
-            benzene: first.benzene,
-            hetero,
-        };
+        let shape = Shape::Assembly { rings: rp.rings.len(), benzene: first.benzene, hetero };
         let mut out = Vec::new();
         for reverse in [false, true] {
             let (order, joins): (Vec<usize>, Vec<(usize, usize)>) = if reverse {
-                (
-                    rp.rings.iter().rev().copied().collect(),
-                    rp.joins.iter().rev().map(|&(a, b)| (b, a)).collect(),
-                )
+                (rp.rings.iter().rev().copied().collect(), rp.joins.iter().rev().map(|&(a, b)| (b, a)).collect())
             } else {
                 (rp.rings.clone(), rp.joins.clone())
             };
@@ -979,14 +838,7 @@ impl<'a> Namer<'a> {
 
     fn evaluate(&self, num: Numbering, pgs: &[Pg], region: &[bool]) -> Eval {
         let g = self.g;
-        let Numbering {
-            atoms,
-            locs,
-            shape,
-            joins,
-            attached,
-            form,
-        } = num;
+        let Numbering { atoms, locs, shape, joins, attached, form } = num;
         let ring = shape != Shape::Chain;
         let mut pos = vec![0u32; g.len()];
         for (&a, &l) in atoms.iter().zip(&locs) {
@@ -1047,10 +899,7 @@ impl<'a> Namer<'a> {
         };
         let mut poly_keys = None;
         if let Shape::Poly { ring } = shape {
-            let poly = self.p.rings[ring]
-                .poly
-                .as_ref()
-                .expect("a von Baeyer system");
+            let poly = self.p.rings[ring].poly.as_ref().expect("a von Baeyer system");
             for el in [None, Some(El::O), Some(El::S), Some(El::N)] {
                 hetero.extend(
                     atoms
@@ -1073,14 +922,7 @@ impl<'a> Namer<'a> {
             poly_keys = Some((poly_mult_key(&all), poly_mult_key(&doubles)));
         }
         // Benzene rings have no "ene" endings; an assembly's rings are benzene or saturated.
-        if matches!(
-            shape,
-            Shape::Chain
-                | Shape::Ring {
-                    benzene: false,
-                    hetero: None
-                }
-        ) {
+        if matches!(shape, Shape::Chain | Shape::Ring { benzene: false, hetero: None }) {
             let n = atoms.len();
             let bonds = if ring { n } else { n.saturating_sub(1) };
             for i in 0..bonds {
@@ -1113,10 +955,7 @@ impl<'a> Namer<'a> {
 
         let doubles = mults.iter().filter(|m| m.1 == 2).count();
         let (mult_locs, double_locs) = poly_keys.unwrap_or_else(|| {
-            (
-                mults.iter().map(|m| m.0).collect(),
-                mults.iter().filter(|m| m.1 == 2).map(|m| m.0).collect(),
-            )
+            (mults.iter().map(|m| m.0).collect(), mults.iter().filter(|m| m.1 == 2).map(|m| m.0).collect())
         });
         let key = (
             Reverse(atoms.len()),
@@ -1129,19 +968,7 @@ impl<'a> Namer<'a> {
             Reverse(nprefixes),
             prefix_locs,
         );
-        Eval {
-            atoms,
-            locs,
-            shape,
-            joins,
-            attached,
-            suffix,
-            mults,
-            mult_ends,
-            prefixes,
-            rprime,
-            key,
-        }
+        Eval { atoms, locs, shape, joins, attached, suffix, mults, mult_ends, prefixes, rprime, key }
     }
 
     /// The name of an evaluated candidate, with the locants in the order its prefixes are
@@ -1174,10 +1001,7 @@ impl<'a> Namer<'a> {
         // and "benzamido" do not.
         let acyl_or_amido = matches!(mode, Mode::Acyl { .. } | Mode::Amido { .. });
         let has_n_prefix = e.prefixes.iter().any(|(l, _, _)| *l == Loc::N);
-        if e.suffix.len() > 1
-            && has_n_prefix
-            && matches!(suffix, Suffix::Class(Class::Amine | Class::Amide))
-        {
+        if e.suffix.len() > 1 && has_n_prefix && matches!(suffix, Suffix::Class(Class::Amine | Class::Amide)) {
             return Err("N-substituted diamines/diamides (N,N′ locants)".into());
         }
         let mut named: Vec<(Loc, Prefix)> = Vec::new();
@@ -1186,14 +1010,9 @@ impl<'a> Namer<'a> {
         }
         let groups = group_prefixes(named);
         let special = match e.shape {
-            Shape::Ring {
-                hetero: Some(h), ..
-            } => Some(hetero_name(e, h, suffix, &groups)),
+            Shape::Ring { hetero: Some(h), .. } => Some(hetero_name(e, h, suffix, &groups)),
             Shape::Poly { ring } => {
-                let poly = self.p.rings[ring]
-                    .poly
-                    .as_ref()
-                    .expect("a von Baeyer system");
+                let poly = self.p.rings[ring].poly.as_ref().expect("a von Baeyer system");
                 Some(poly_name(g, e, poly, suffix, &groups)?)
             }
             _ => None,
@@ -1204,36 +1023,18 @@ impl<'a> Namer<'a> {
             }
             return Ok((
                 order,
-                Prefix {
-                    text,
-                    compound: !groups.is_empty(),
-                    depth,
-                    hydride: acyl_or_amido,
-                    oxy: false,
-                },
+                Prefix { text, compound: !groups.is_empty(), depth, hydride: acyl_or_amido, oxy: false },
                 Uncited::default(),
             ));
         }
-        if let Shape::Assembly {
-            rings,
-            benzene,
-            hetero,
-        } = e.shape
-        {
-            let (mut text, depth, order) =
-                assembly_name(e, rings, benzene, hetero, suffix, &groups)?;
+        if let Shape::Assembly { rings, benzene, hetero } = e.shape {
+            let (mut text, depth, order) = assembly_name(e, rings, benzene, hetero, suffix, &groups)?;
             if mode == Mode::Molecule {
                 text = self.with_ester(e, region, format!("{stereo}{text}"))?;
             }
             return Ok((
                 order,
-                Prefix {
-                    text,
-                    compound: !groups.is_empty(),
-                    depth,
-                    hydride: acyl_or_amido,
-                    oxy: false,
-                },
+                Prefix { text, compound: !groups.is_empty(), depth, hydride: acyl_or_amido, oxy: false },
                 Uncited::default(),
             ));
         }
@@ -1245,9 +1046,8 @@ impl<'a> Namer<'a> {
         let nsuf = e.suffix.len();
         let n_c_prefix = e.prefixes.iter().filter(|(l, _, _)| *l != Loc::N).count();
         let n_feat = nsuf + n_c_prefix;
-        let terminal = !e.attached
-            && (matches!(suffix, Suffix::Acyl)
-                || matches!(suffix, Suffix::Class(c) if c.has_carbon()));
+        let terminal =
+            !e.attached && (matches!(suffix, Suffix::Acyl) || matches!(suffix, Suffix::Class(c) if c.has_carbon()));
         // Formic acid, formate, formyl… take no prefix on their carbon (P-65.1.8): carboxy- and
         // cyanoformic acid are a hydrogen oxalate and carbonocyanidic acid.
         if chain && len == 1 && terminal && n_c_prefix > 0 {
@@ -1256,12 +1056,8 @@ impl<'a> Namer<'a> {
                 .into());
         }
         let systematic = self.style == Style::Systematic;
-        let retained_two = chain
-            && len == 2
-            && nsuf == 1
-            && terminal
-            && suffix != Suffix::Class(Class::Amide)
-            && !systematic;
+        let retained_two =
+            chain && len == 2 && nsuf == 1 && terminal && suffix != Suffix::Class(Class::Amide) && !systematic;
         // Every hydrogen of the parent replaced by one and the same prefix: hexachloroethane.
         let fully = matches!(suffix, Suffix::None | Suffix::Yl(_))
             && groups.len() == 1
@@ -1272,14 +1068,11 @@ impl<'a> Namer<'a> {
             || (chain && len == 2 && n_feat <= 1)
             || (ring && !benzene && n_feat + e.mults.len() <= 1)
             || (benzene && n_feat <= 1);
-        let contracted =
-            matches!(suffix, Suffix::Yl(_)) && e.suffix == [loc(1)] && e.mults.is_empty();
+        let contracted = matches!(suffix, Suffix::Yl(_)) && e.suffix == [loc(1)] && e.mults.is_empty();
         // Benzene's retained names (phenol, benzoic acid…) cite no locant; "4-methylbenzene-1-
         // thiol" does.
-        let retained_benzene_suffix =
-            benzene && nsuf == 1 && suffix != Suffix::Class(Class::Thiol) && !systematic;
-        let cite_suffix =
-            !omit_c && !(chain && terminal) && !contracted && !retained_benzene_suffix;
+        let retained_benzene_suffix = benzene && nsuf == 1 && suffix != Suffix::Class(Class::Thiol) && !systematic;
+        let cite_suffix = !omit_c && !(chain && terminal) && !contracted && !retained_benzene_suffix;
         let cite_unsat = !(chain && len <= 2) && !(ring && n_feat + e.mults.len() <= 1);
 
         // The retained names for general nomenclature, of the unsubstituted acids only.
@@ -1317,11 +1110,7 @@ impl<'a> Namer<'a> {
         // N,N-dimethyl-1-phenylmethanamine.
         let (prefix_text, depth, order) = compose(&groups, (omit_c || fully) && !has_n_prefix);
 
-        let hyphen = if !prefix_text.is_empty() && core.starts_with(|c: char| c.is_ascii_digit()) {
-            "-"
-        } else {
-            ""
-        };
+        let hyphen = if !prefix_text.is_empty() && core.starts_with(|c: char| c.is_ascii_digit()) { "-" } else { "" };
         let mut text = format!("{prefix_text}{hyphen}{core}");
         if self.style == Style::Per
             && mode == Mode::Molecule
@@ -1334,8 +1123,8 @@ impl<'a> Namer<'a> {
             text = format!("per{}{core}", halo.text);
         }
         let mut compound = !groups.is_empty();
-        let mut oxy = (contracted && chain && len <= 4 && suffix == Suffix::Yl(1))
-            || (benzene && suffix == Suffix::Yl(1));
+        let mut oxy =
+            (contracted && chain && len <= 4 && suffix == Suffix::Yl(1)) || (benzene && suffix == Suffix::Yl(1));
         if mode == Mode::Molecule {
             if benzene
                 && suffix == Suffix::None
@@ -1355,17 +1144,8 @@ impl<'a> Namer<'a> {
         }
         Ok((
             order,
-            Prefix {
-                text,
-                compound,
-                depth,
-                hydride: acyl_or_amido && ring && (!benzene || systematic),
-                oxy,
-            },
-            Uncited {
-                atoms: (omit_c || fully) && !has_n_prefix,
-                bonds: !cite_unsat,
-            },
+            Prefix { text, compound, depth, hydride: acyl_or_amido && ring && (!benzene || systematic), oxy },
+            Uncited { atoms: (omit_c || fully) && !has_n_prefix, bonds: !cite_unsat },
         ))
     }
 
@@ -1381,14 +1161,9 @@ impl<'a> Namer<'a> {
             (Some(Class::AcidHalide), _) if !e.suffix.is_empty() => {
                 let groups: Vec<(usize, usize)> = (0..g.len())
                     .filter(|&c| region[c] && p.ctype[c] == Some(Class::AcidHalide))
-                    .flat_map(|c| {
-                        g.nbrs(c)
-                            .filter(|&x| g.el[x].is_halogen())
-                            .map(move |x| (c, x))
-                    })
+                    .flat_map(|c| g.nbrs(c).filter(|&x| g.el[x].is_halogen()).map(move |x| (c, x)))
                     .collect();
-                let mut halides: Vec<&str> =
-                    groups.iter().map(|&(_, x)| g.el[x].halide_word()).collect();
+                let mut halides: Vec<&str> = groups.iter().map(|&(_, x)| g.el[x].halide_word()).collect();
                 halides.sort_unstable();
                 self.halides_interchangeable(&groups, &halides)?;
                 let mut words = Vec::new();
@@ -1398,10 +1173,7 @@ impl<'a> Namer<'a> {
                         words.push((*w, k));
                     }
                 }
-                let words: Vec<String> = words
-                    .into_iter()
-                    .map(|(w, k)| format!("{}{w}", multiplier(k)))
-                    .collect();
+                let words: Vec<String> = words.into_iter().map(|(w, k)| format!("{}{w}", multiplier(k))).collect();
                 format!("{text} {}", words.join(" "))
             }
             _ => text,
@@ -1413,30 +1185,17 @@ impl<'a> Namer<'a> {
     /// halogen) is the same compound: here, when there are two kinds, one of them once, and a
     /// symmetry of the structure maps each group onto every other ("butanedioyl bromide
     /// chloride", "benzene-1,3,5-tricarbonyl bromide dichloride"). `halides` is sorted.
-    fn halides_interchangeable(
-        &self,
-        groups: &[(usize, usize)],
-        halides: &[&str],
-    ) -> Result<(), Unsupported> {
+    fn halides_interchangeable(&self, groups: &[(usize, usize)], halides: &[&str]) -> Result<(), Unsupported> {
         let g = self.g;
         let mut kinds = halides.to_vec();
         kinds.dedup();
         if kinds.len() < 2 {
             return Ok(());
         }
-        let once = kinds
-            .iter()
-            .any(|k| halides.iter().filter(|h| *h == k).count() == 1);
+        let once = kinds.iter().any(|k| halides.iter().filter(|h| *h == k).count() == 1);
         // Atoms by element, the halogens of the groups all alike.
-        let kind: Vec<u8> = (0..g.len())
-            .map(|a| {
-                if groups.iter().any(|&(_, x)| x == a) {
-                    u8::MAX
-                } else {
-                    g.el[a] as u8
-                }
-            })
-            .collect();
+        let kind: Vec<u8> =
+            (0..g.len()).map(|a| if groups.iter().any(|&(_, x)| x == a) { u8::MAX } else { g.el[a] as u8 }).collect();
         // The bonds of a benzene ring or of a fully unsaturated heterocycle, drawn in one of its
         // Kekulé forms, are all alike.
         let mut kekule = HashSet::new();
@@ -1470,11 +1229,9 @@ impl<'a> Namer<'a> {
             }
         }
         if undecided {
-            return Err(
-                "different halides on acyl groups whose symmetry is too costly to check \
+            return Err("different halides on acyl groups whose symmetry is too costly to check \
                  (P-65.5.1 cites no locants for them)"
-                    .into(),
-            );
+                .into());
         }
         Ok(())
     }
@@ -1516,16 +1273,8 @@ impl<'a> Namer<'a> {
                 (Suffix::Class(c), _) => {
                     let word = multiplied(count, suffix_word(Suffix::Class(c), true));
                     // The final "e" elided before a vowel: "benzenol", "benzen-1-amine".
-                    let base = if starts_with_vowel(&word) {
-                        "benzen"
-                    } else {
-                        "benzene"
-                    };
-                    if cite_suffix {
-                        format!("{base}-{}-{word}", loc_list())
-                    } else {
-                        format!("{base}{word}")
-                    }
+                    let base = if starts_with_vowel(&word) { "benzen" } else { "benzene" };
+                    if cite_suffix { format!("{base}-{}-{word}", loc_list()) } else { format!("{base}{word}") }
                 }
                 (Suffix::Yl(1), 1) => "phenyl".into(),
                 // P-29.6.1: the retained 1,2-, 1,3- and 1,4-phenylene.
@@ -1536,8 +1285,7 @@ impl<'a> Namer<'a> {
                 (Suffix::Yl(_), _) => return Err("internal error: ylidene on benzene".into()),
             });
         }
-        let stem =
-            stem(len).ok_or_else(|| format!("chain or ring longer than {MAX_NUMERAL} atoms"))?;
+        let stem = stem(len).ok_or_else(|| format!("chain or ring longer than {MAX_NUMERAL} atoms"))?;
         let base = if ring { format!("cyclo{stem}") } else { stem };
         if !ring && count == 1 && (len == 1 || len == 2) && !systematic {
             let retained = match (len, suffix) {
@@ -1575,13 +1323,8 @@ impl<'a> Namer<'a> {
             return Ok("methylene".into());
         }
         if contracted {
-            let Suffix::Yl(order) = suffix else {
-                unreachable!()
-            };
-            return Ok(format!(
-                "{base}{}",
-                ["yl", "ylidene", "ylidyne"][order as usize - 1]
-            ));
+            let Suffix::Yl(order) = suffix else { unreachable!() };
+            return Ok(format!("{base}{}", ["yl", "ylidene", "ylidyne"][order as usize - 1]));
         }
         let mut hydride = unsaturation(&base, mults, cite_unsat);
         if suffix == Suffix::None {
@@ -1591,11 +1334,7 @@ impl<'a> Namer<'a> {
         if starts_with_vowel(&word) {
             hydride.pop();
         }
-        Ok(if cite_suffix {
-            format!("{hydride}-{}-{word}", loc_list())
-        } else {
-            format!("{hydride}{word}")
-        })
+        Ok(if cite_suffix { format!("{hydride}-{}-{word}", loc_list()) } else { format!("{hydride}{word}") })
     }
 
     /// The region of a substituent: everything reachable from `q` without passing `from`.
@@ -1641,30 +1380,17 @@ impl<'a> Namer<'a> {
                         let alkyl = self.sub(*r, q)?;
                         Ok(if alkyl.oxy {
                             let stem = alkyl.text.strip_suffix("yl").unwrap_or(&alkyl.text);
-                            Prefix {
-                                text: format!("{stem}oxy"),
-                                oxy: false,
-                                ..alkyl
-                            }
+                            Prefix { text: format!("{stem}oxy"), oxy: false, ..alkyl }
                         } else {
                             let (t, d) = alkyl.cited();
-                            Prefix {
-                                text: format!("{t}oxy"),
-                                compound: true,
-                                depth: d,
-                                hydride: false,
-                                oxy: false,
-                            }
+                            Prefix { text: format!("{t}oxy"), compound: true, depth: d, hydride: false, oxy: false }
                         })
                     }
                     _ => Err("internal error: oxygen with three bonds".into()),
                 }
             }
             // A ring nitrogen: the free valence of its ring (piperidin-1-yl).
-            El::N if p.in_ring[q] => self.unit(
-                Mode::FreeValence { atom: q, order },
-                &self.region_from(q, from),
-            ),
+            El::N if p.in_ring[q] => self.unit(Mode::FreeValence { atom: q, order }, &self.region_from(q, from)),
             El::N => {
                 if p.nitro[q] {
                     return Ok(Prefix::simple("nitro"));
@@ -1673,14 +1399,8 @@ impl<'a> Namer<'a> {
                 // imides, so there is one acyl group).
                 if let Some(&c) = others.iter().find(|&&r| p.ctype[r] == Some(Class::Amide)) {
                     let amide = self.unit(Mode::Amido { atom: c }, &self.region_from(q, from))?;
-                    let stem = amide
-                        .text
-                        .strip_suffix("amide")
-                        .ok_or("internal error: amide name")?;
-                    return Ok(Prefix {
-                        text: format!("{stem}amido"),
-                        ..amide
-                    });
+                    let stem = amide.text.strip_suffix("amide").ok_or("internal error: amide name")?;
+                    return Ok(Prefix { text: format!("{stem}amido"), ..amide });
                 }
                 self.amino_like(q, &others, "amino")
             }
@@ -1697,22 +1417,16 @@ impl<'a> Namer<'a> {
                     let subs: Vec<usize> = g.nbrs(n).filter(|&m| m != q).collect();
                     self.amino_like(n, &subs, "carbamoyl")
                 }
-                Some(Class::Ester) => {
-                    Err("ester group as a substituent (alkoxycarbonyl, acyloxy)".into())
-                }
+                Some(Class::Ester) => Err("ester group as a substituent (alkoxycarbonyl, acyloxy)".into()),
                 // P-65.5.4: "carbonochloridoyl" on a ring, "chloro…oxo" at the end of a chain;
                 // not decided here.
-                Some(Class::AcidHalide) => {
-                    Err("acid halide group as a prefix (carbonochloridoyl, chloro…oxo)".into())
-                }
-                Some(Class::Anhydride) => Err(
-                    "anhydride group as a substituent (acyloxycarbonyl), or one together with \
+                Some(Class::AcidHalide) => Err("acid halide group as a prefix (carbonochloridoyl, chloro…oxo)".into()),
+                Some(Class::Anhydride) => {
+                    Err("anhydride group as a substituent (acyloxycarbonyl), or one together with \
                      a carboxylic acid"
-                        .into(),
-                ),
-                Some(Class::Carboxylate) => {
-                    Err("carboxylate group as a prefix (carboxylato)".into())
+                        .into())
                 }
+                Some(Class::Carboxylate) => Err("carboxylate group as a prefix (carboxylato)".into()),
                 _ => {
                     let region = self.region_from(q, from);
                     let mode = if !p.in_ring[q] && order == 1 && self.has_carbonyl(q).is_some() {
@@ -1737,13 +1451,7 @@ impl<'a> Namer<'a> {
         }
         let groups = group_prefixes(named);
         let (text, depth, _) = compose(&groups, true);
-        Ok(Prefix {
-            text: format!("{text}{word}"),
-            compound: !subs.is_empty(),
-            depth,
-            hydride: false,
-            oxy: false,
-        })
+        Ok(Prefix { text: format!("{text}{word}"), compound: !subs.is_empty(), depth, hydride: false, oxy: false })
     }
 }
 
@@ -1759,9 +1467,7 @@ fn group_prefixes(named: Vec<(Loc, Prefix)>) -> Vec<(Prefix, Vec<Loc>)> {
     for (_, locs) in &mut groups {
         locs.sort();
     }
-    groups.sort_by(|(a, la), (b, lb)| {
-        (alpha_key(&a.text), &a.text, la).cmp(&(alpha_key(&b.text), &b.text, lb))
-    });
+    groups.sort_by(|(a, la), (b, lb)| (alpha_key(&a.text), &a.text, la).cmp(&(alpha_key(&b.text), &b.text, lb)));
     groups
 }
 
@@ -1778,19 +1484,9 @@ fn compose(groups: &[(Prefix, Vec<Loc>)], omit_c: bool) -> (String, usize, Vec<L
         let (mut body, mut d) = if n == 1 {
             prefix.cited()
         } else if prefix.compound {
-            (
-                format!(
-                    "{}{}",
-                    multiplier_complex(n),
-                    enclose(&prefix.text, prefix.depth)
-                ),
-                prefix.depth + 1,
-            )
+            (format!("{}{}", multiplier_complex(n), enclose(&prefix.text, prefix.depth)), prefix.depth + 1)
         } else if prefix.needs_enclosure() {
-            (
-                format!("{}{}", multiplier(n), enclose(&prefix.text, prefix.depth)),
-                prefix.depth + 1,
-            )
+            (format!("{}{}", multiplier(n), enclose(&prefix.text, prefix.depth)), prefix.depth + 1)
         } else if prefix.text.starts_with("tert-") {
             (format!("{}-{}", multiplier(n), prefix.text), prefix.depth)
         } else {
@@ -1804,11 +1500,7 @@ fn compose(groups: &[(Prefix, Vec<Loc>)], omit_c: bool) -> (String, usize, Vec<L
             if i > 0 {
                 out.push('-');
             }
-            out += &locs
-                .iter()
-                .map(Loc::to_string)
-                .collect::<Vec<_>>()
-                .join(",");
+            out += &locs.iter().map(Loc::to_string).collect::<Vec<_>>().join(",");
             out.push('-');
         }
         out += &body;
@@ -1823,13 +1515,9 @@ fn compose(groups: &[(Prefix, Vec<Loc>)], omit_c: bool) -> (String, usize, Vec<L
 fn retained_benzene(groups: &[(Prefix, Vec<Loc>)]) -> Option<String> {
     match groups {
         [(p, locs)] if p.text == "methyl" && locs.len() == 1 => Some("toluene".into()),
-        [(p, locs)] if p.text == "methyl" && locs.len() == 2 => Some(format!(
-            "{}-xylene",
-            locs.iter()
-                .map(Loc::to_string)
-                .collect::<Vec<_>>()
-                .join(",")
-        )),
+        [(p, locs)] if p.text == "methyl" && locs.len() == 2 => {
+            Some(format!("{}-xylene", locs.iter().map(Loc::to_string).collect::<Vec<_>>().join(",")))
+        }
         [(p, locs)] if p.text == "methoxy" && locs.len() == 1 => Some("anisole".into()),
         _ => None,
     }
@@ -1848,28 +1536,16 @@ fn assembly_name(
     suffix: Suffix,
     groups: &[(Prefix, Vec<Loc>)],
 ) -> Result<(String, usize, Vec<Loc>), Unsupported> {
-    const MULT: [&str; 9] = [
-        "bi", "ter", "quater", "quinque", "sexi", "septi", "octi", "novi", "deci",
-    ];
-    let joins = e
-        .joins
-        .iter()
-        .map(|&(a, b)| format!("{},{}", loc_text(a), loc_text(b)))
-        .collect::<Vec<_>>()
-        .join(":");
-    let mult = MULT
-        .get(rings.wrapping_sub(2))
-        .ok_or("internal error: ring assembly size")?;
+    const MULT: [&str; 9] = ["bi", "ter", "quater", "quinque", "sexi", "septi", "octi", "novi", "deci"];
+    let joins = e.joins.iter().map(|&(a, b)| format!("{},{}", loc_text(a), loc_text(b))).collect::<Vec<_>>().join(":");
+    let mult = MULT.get(rings.wrapping_sub(2)).ok_or("internal error: ring assembly size")?;
     let ring = if benzene {
         "phenyl".to_string()
     } else if let Some(h) = hetero {
         h.name.to_string()
     } else {
         let size = e.atoms.len() / rings;
-        format!(
-            "(cyclo{}ane)",
-            stem(size).ok_or_else(|| format!("ring larger than {MAX_NUMERAL} atoms"))?
-        )
+        format!("(cyclo{}ane)", stem(size).ok_or_else(|| format!("ring larger than {MAX_NUMERAL} atoms"))?)
     };
     let hydride = format!("{joins}-{mult}{ring}");
     let (prefixes, depth, order) = compose(groups, false);
@@ -1879,21 +1555,15 @@ fn assembly_name(
         Suffix::None => format!("{prefixes}-{hydride}"),
         // "[1,1'-bi(cyclohexan)]-4-ol"? The elision and enclosing marks are not settled here.
         _ if !benzene => {
-            return Err(
-                "suffix or free valence on a ring assembly of rings other than benzene".into(),
-            );
+            return Err("suffix or free valence on a ring assembly of rings other than benzene".into());
         }
         Suffix::Class(Class::Ketone) | Suffix::Yl(2..) => {
             return Err("internal error: ketone or ylidene on benzene".into());
         }
-        Suffix::Class(_) | Suffix::Acyl => format!(
-            "{prefixes}[{hydride}]-{locs}-{}",
-            multiplied(e.suffix.len(), suffix_word(suffix, true))
-        ),
-        Suffix::Yl(_) => format!(
-            "{prefixes}[{hydride}]-{locs}-{}",
-            multiplied(e.suffix.len(), "yl")
-        ),
+        Suffix::Class(_) | Suffix::Acyl => {
+            format!("{prefixes}[{hydride}]-{locs}-{}", multiplied(e.suffix.len(), suffix_word(suffix, true)))
+        }
+        Suffix::Yl(_) => format!("{prefixes}[{hydride}]-{locs}-{}", multiplied(e.suffix.len(), "yl")),
     };
     Ok((text, depth, order))
 }
@@ -1902,12 +1572,7 @@ fn assembly_name(
 /// "2-methylpyridine", "1-methyl-1H-pyrrole", "pyridin-3-ol", "pyridine-3-carboxylic acid",
 /// "piperidin-1-yl". Every locant is cited, even for a single prefix: the ring is not
 /// homogeneous. The final "e" of the ring name is elided before a vowel.
-fn hetero_name(
-    e: &Eval,
-    h: &HeteroRing,
-    suffix: Suffix,
-    groups: &[(Prefix, Vec<Loc>)],
-) -> (String, usize, Vec<Loc>) {
+fn hetero_name(e: &Eval, h: &HeteroRing, suffix: Suffix, groups: &[(Prefix, Vec<Loc>)]) -> (String, usize, Vec<Loc>) {
     let indicated = if h.indicated { "1H-" } else { "" };
     let core = match suffix {
         Suffix::None => format!("{indicated}{}", h.name),
@@ -1945,33 +1610,23 @@ fn poly_name(
 ) -> Result<(String, usize, Vec<Loc>), Unsupported> {
     let mut replacement = Vec::new();
     for (el, word) in [(El::O, "oxa"), (El::S, "thia"), (El::N, "aza")] {
-        let locs: Vec<u32> = (0..e.atoms.len())
-            .filter(|&i| g.el[e.atoms[i]] == el)
-            .map(|i| loc(i + 1))
-            .collect();
+        let locs: Vec<u32> = (0..e.atoms.len()).filter(|&i| g.el[e.atoms[i]] == el).map(|i| loc(i + 1)).collect();
         if !locs.is_empty() {
-            replacement.push(format!(
-                "{}-{}{word}",
-                loc_list(&locs),
-                multiplier(locs.len())
-            ));
+            replacement.push(format!("{}-{}{word}", loc_list(&locs), multiplier(locs.len())));
         }
     }
-    let stem = stem(e.atoms.len())
-        .ok_or_else(|| format!("ring system larger than {MAX_NUMERAL} atoms"))?;
+    let stem = stem(e.atoms.len()).ok_or_else(|| format!("ring system larger than {MAX_NUMERAL} atoms"))?;
     let base = format!("{}{}{stem}", replacement.join("-"), poly.descriptor);
     let cited = |order: u8| -> Vec<String> {
         e.mults
             .iter()
             .zip(&e.mult_ends)
             .filter(|((_, o), _)| *o == order)
-            .map(|(&(l, _), &end)| {
-                if end == l + loc(1) {
-                    loc_text(l)
-                } else {
-                    format!("{}({})", loc_text(l), loc_text(end))
-                }
-            })
+            .map(
+                |(&(l, _), &end)| {
+                    if end == l + loc(1) { loc_text(l) } else { format!("{}({})", loc_text(l), loc_text(end)) }
+                },
+            )
             .collect()
     };
     let mut hydride = unsaturation_cited(&base, &cited(2), &cited(3), true);
@@ -2000,13 +1655,7 @@ fn poly_name(
 /// The hydride name with its unsaturation: "butane", "but-2-ene", "buta-1,3-diene",
 /// "but-1-en-3-yne", "cyclohexene".
 fn unsaturation(base: &str, mults: &[(u32, u8)], cite: bool) -> String {
-    let locs = |order: u8| -> Vec<String> {
-        mults
-            .iter()
-            .filter(|m| m.1 == order)
-            .map(|m| loc_text(m.0))
-            .collect()
-    };
+    let locs = |order: u8| -> Vec<String> { mults.iter().filter(|m| m.1 == order).map(|m| loc_text(m.0)).collect() };
     unsaturation_cited(base, &locs(2), &locs(3), cite)
 }
 

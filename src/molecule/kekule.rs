@@ -53,12 +53,7 @@ impl Molecule {
     /// C=N, and the carbon of it is simply spoken for.
     ///
     /// What the press leaves over goes in [`press_leftovers`](Self::press_leftovers).
-    pub(crate) fn rekekulize(
-        &mut self,
-        ring: &[u32],
-        new_bonds: &[(u32, u32)],
-        saturated: &HashSet<u32>,
-    ) -> Vec<u32> {
+    pub(crate) fn rekekulize(&mut self, ring: &[u32], new_bonds: &[(u32, u32)], saturated: &HashSet<u32>) -> Vec<u32> {
         let Some(&seed) = ring.first() else {
             return Vec::new();
         };
@@ -74,10 +69,7 @@ impl Molecule {
             let (Some(&i), Some(&j)) = (pattern.index.get(&u), pattern.index.get(&v)) else {
                 continue;
             };
-            if pattern.mate[i] == NONE
-                && pattern.mate[j] == NONE
-                && pattern.adjacent[i].contains(&j)
-            {
+            if pattern.mate[i] == NONE && pattern.mate[j] == NONE && pattern.adjacent[i].contains(&j) {
                 pattern.mate[i] = j;
                 pattern.mate[j] = i;
             }
@@ -93,11 +85,7 @@ impl Molecule {
 
         let mut changed = Vec::new();
         for &(id, i, j) in &pattern.edges {
-            let order = if pattern.mate[i] == j {
-                BondOrder::Double
-            } else {
-                BondOrder::Single
-            };
+            let order = if pattern.mate[i] == j { BondOrder::Double } else { BondOrder::Single };
             if let Some(bond) = self.bond_by_id_mut(id)
                 && bond.order != order
             {
@@ -117,11 +105,7 @@ impl Molecule {
         for (i, &id) in pattern.atoms.iter().enumerate() {
             if pattern.mate[i] != NONE {
                 self.press_leftovers.remove(&id);
-            } else if self
-                .bonds_for_atom(id)
-                .iter()
-                .all(|b| is_new(new_bonds, b.begin, b.end))
-            {
+            } else if self.bonds_for_atom(id).iter().all(|b| is_new(new_bonds, b.begin, b.end)) {
                 self.press_leftovers.insert(id);
             }
         }
@@ -133,21 +117,13 @@ impl Molecule {
     /// drawn along a chain is that chain's benzene.
     ///
     /// Call this with the old bonds back at the orders they had before the press.
-    pub(crate) fn saturated_ring_atoms(
-        &self,
-        ring: &[u32],
-        new_bonds: &[(u32, u32)],
-    ) -> HashSet<u32> {
+    pub(crate) fn saturated_ring_atoms(&self, ring: &[u32], new_bonds: &[(u32, u32)]) -> HashSet<u32> {
         let Some(&seed) = ring.first() else {
             return HashSet::new();
         };
         let (before, rings) = self.before_press(seed, new_bonds);
         let conjugated = before.conjugated_atoms();
-        rings
-            .into_iter()
-            .flatten()
-            .filter(|id| !conjugated.contains(id))
-            .collect()
+        rings.into_iter().flatten().filter(|id| !conjugated.contains(id)).collect()
     }
 
     /// The drawing as it stood before `new_bonds` were added, and the rings it had around `seed`.
@@ -167,10 +143,7 @@ impl Molecule {
     fn aromatic_system(&self, ring: &[u32], seed: u32, new_bonds: &[(u32, u32)]) -> HashSet<u32> {
         let (before, mut rings) = self.before_press(seed, new_bonds);
         let conjugated = before.conjugated_atoms();
-        rings.retain(|r| {
-            r.iter()
-                .all(|&id| conjugated.contains(&id) || !self.is_carbon(id))
-        });
+        rings.retain(|r| r.iter().all(|&id| conjugated.contains(&id) || !self.is_carbon(id)));
 
         let mut system: HashSet<u32> = ring.iter().copied().collect();
         loop {
@@ -192,16 +165,8 @@ impl Molecule {
     /// The atoms with a double bond, and those a press [left over](Self::press_leftovers). A wedge
     /// put on a leftover since then takes it out: the wedge says it is sp³.
     fn conjugated_atoms(&self) -> HashSet<u32> {
-        let doubly_bonded = self
-            .bonds
-            .iter()
-            .filter(|b| b.order == BondOrder::Double)
-            .flat_map(|b| [b.begin, b.end]);
-        let left_over = self
-            .press_leftovers
-            .iter()
-            .copied()
-            .filter(|&id| !self.has_stereo_bond(id));
+        let doubly_bonded = self.bonds.iter().filter(|b| b.order == BondOrder::Double).flat_map(|b| [b.begin, b.end]);
+        let left_over = self.press_leftovers.iter().copied().filter(|&id| !self.has_stereo_bond(id));
         doubly_bonded.chain(left_over).collect()
     }
 
@@ -232,9 +197,7 @@ impl Molecule {
             let (Some(&i), Some(&j)) = (index.get(&b.begin), index.get(&b.end)) else {
                 continue;
             };
-            if b.stereo != BondStereo::None
-                || !matches!(b.order, BondOrder::Single | BondOrder::Double)
-            {
+            if b.stereo != BondStereo::None || !matches!(b.order, BondOrder::Single | BondOrder::Double) {
                 continue;
             }
             adjacent[i].push(j);
@@ -245,19 +208,11 @@ impl Molecule {
                 mate[j] = i;
             }
         }
-        Pattern {
-            atoms,
-            index,
-            adjacent,
-            mate,
-            edges,
-        }
+        Pattern { atoms, index, adjacent, mate, edges }
     }
 
     fn has_stereo_bond(&self, id: u32) -> bool {
-        self.bonds_for_atom(id)
-            .iter()
-            .any(|b| b.stereo != BondStereo::None)
+        self.bonds_for_atom(id).iter().any(|b| b.stereo != BondStereo::None)
     }
 
     fn is_carbon(&self, id: u32) -> bool {
@@ -282,10 +237,7 @@ impl Molecule {
             return false;
         };
         let bonds = self.bonds_for_atom(id);
-        if bonds
-            .iter()
-            .any(|b| matches!(b.order, BondOrder::Triple | BondOrder::Quadruple))
-        {
+        if bonds.iter().any(|b| matches!(b.order, BondOrder::Triple | BondOrder::Quadruple)) {
             return false;
         }
         let sigma = bonds
@@ -413,34 +365,21 @@ mod tests {
     /// An all-carbon molecule from its bonds, `true` for a double one. Positions do not matter.
     fn skeleton(n: usize, bonds: &[(usize, usize, bool)]) -> (Molecule, Vec<u32>) {
         let mut m = Molecule::default();
-        let ids: Vec<u32> = (0..n)
-            .map(|i| m.add_atom("C".into(), [i as f32, 0.0], 0))
-            .collect();
+        let ids: Vec<u32> = (0..n).map(|i| m.add_atom("C".into(), [i as f32, 0.0], 0)).collect();
         for &(a, b, double) in bonds {
-            let order = if double {
-                BondOrder::Double
-            } else {
-                BondOrder::Single
-            };
+            let order = if double { BondOrder::Double } else { BondOrder::Single };
             m.add_bond(ids[a], ids[b], order);
         }
         (m, ids)
     }
 
     fn doubles(m: &Molecule) -> usize {
-        m.bonds
-            .iter()
-            .filter(|b| b.order == BondOrder::Double)
-            .count()
+        m.bonds.iter().filter(|b| b.order == BondOrder::Double).count()
     }
 
     fn assert_at_most_one_double_each(m: &Molecule) {
         for a in &m.atoms {
-            let n = m
-                .bonds_for_atom(a.id)
-                .iter()
-                .filter(|b| b.order == BondOrder::Double)
-                .count();
+            let n = m.bonds_for_atom(a.id).iter().filter(|b| b.order == BondOrder::Double).count();
             assert!(n <= 1, "atom {} carries {n} double bonds", a.id);
         }
     }
@@ -449,18 +388,12 @@ mod tests {
     /// changes along the alternating path, and nowhere else.
     #[test]
     fn a_pattern_shifts_along_an_alternating_path() {
-        let (mut m, ids) = skeleton(
-            5,
-            &[(0, 1, false), (1, 2, true), (2, 3, false), (3, 4, false)],
-        );
+        let (mut m, ids) = skeleton(5, &[(0, 1, false), (1, 2, true), (2, 3, false), (3, 4, false)]);
         let moved = m.bond_between(ids[1], ids[2]).unwrap().id;
         m.rekekulize(&ids[..4], &[], &HashSet::new());
         assert_eq!(doubles(&m), 2, "0–1=2–3 becomes 0=1–2=3");
         assert_eq!(m.bond_by_id(moved).unwrap().order, BondOrder::Single);
-        assert_eq!(
-            m.bond_between(ids[3], ids[4]).unwrap().order,
-            BondOrder::Single
-        );
+        assert_eq!(m.bond_between(ids[3], ids[4]).unwrap().order, BondOrder::Single);
         assert_at_most_one_double_each(&m);
     }
 
@@ -469,24 +402,12 @@ mod tests {
     /// are free, and pairing them means going round the odd ring to reach 0 from the far side.
     #[test]
     fn an_odd_ring_is_searched_through() {
-        let (mut m, ids) = skeleton(
-            6,
-            &[
-                (0, 1, true),
-                (1, 2, false),
-                (2, 3, true),
-                (3, 4, false),
-                (4, 0, false),
-                (5, 0, false),
-            ],
-        );
+        let (mut m, ids) =
+            skeleton(6, &[(0, 1, true), (1, 2, false), (2, 3, true), (3, 4, false), (4, 0, false), (5, 0, false)]);
         m.rekekulize(&ids, &[], &HashSet::new());
         assert_eq!(doubles(&m), 3, "5=0, 1=2, 3=4 pairs all six");
         assert_at_most_one_double_each(&m);
-        assert_eq!(
-            m.bond_between(ids[5], ids[0]).unwrap().order,
-            BondOrder::Double
-        );
+        assert_eq!(m.bond_between(ids[5], ids[0]).unwrap().order, BondOrder::Double);
     }
 
     /// With an odd number of carbons one atom is left with single bonds and nothing is corrupted.
@@ -494,15 +415,7 @@ mod tests {
     fn an_odd_system_leaves_one_atom_over() {
         let (mut m, ids) = skeleton(
             7,
-            &[
-                (0, 1, false),
-                (1, 2, false),
-                (2, 3, false),
-                (3, 4, false),
-                (4, 5, false),
-                (5, 6, false),
-                (6, 0, false),
-            ],
+            &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 4, false), (4, 5, false), (5, 6, false), (6, 0, false)],
         );
         m.rekekulize(&ids, &[], &HashSet::new());
         assert_eq!(doubles(&m), 3);
@@ -530,11 +443,7 @@ mod tests {
         for b in m.bonds_for_atom(ids[0]) {
             assert_eq!(b.order, BondOrder::Single, "atom 0 has four neighbours");
         }
-        assert_eq!(
-            doubles(&m),
-            2,
-            "of the five left in the ring, four pair off"
-        );
+        assert_eq!(doubles(&m), 2, "of the five left in the ring, four pair off");
     }
 
     /// Stereo marks a bond the user chose; a matching does not get to reuse it.
@@ -571,11 +480,7 @@ mod tests {
         let kept = m.bond_between(ids[2], ids[3]).unwrap().id;
         m.rekekulize(&ring, &[], &HashSet::new());
         assert_eq!(m.bond_by_id(kept).unwrap().order, BondOrder::Double);
-        assert_eq!(
-            doubles(&m),
-            4,
-            "the new ring's six pair off among themselves"
-        );
+        assert_eq!(doubles(&m), 4, "the new ring's six pair off among themselves");
     }
 
     /// A cyclohexadiene is not aromatic, for all that only two of its atoms lack a double bond:
@@ -600,22 +505,13 @@ mod tests {
             ],
         );
         let ring = [ids[0], ids[6], ids[7], ids[8], ids[9], ids[1]];
-        let new_bonds: Vec<(u32, u32)> = [(0, 6), (6, 7), (7, 8), (8, 9), (9, 1)]
-            .iter()
-            .map(|&(a, b)| (ids[a], ids[b]))
-            .collect();
+        let new_bonds: Vec<(u32, u32)> =
+            [(0, 6), (6, 7), (7, 8), (8, 9), (9, 1)].iter().map(|&(a, b)| (ids[a], ids[b])).collect();
         m.rekekulize(&ring, &new_bonds, &HashSet::new());
-        for (a, b, order) in [
-            (5, 0, BondOrder::Single),
-            (4, 5, BondOrder::Single),
-            (1, 2, BondOrder::Double),
-            (3, 4, BondOrder::Double),
-        ] {
-            assert_eq!(
-                m.bond_between(ids[a], ids[b]).unwrap().order,
-                order,
-                "bond {a}–{b}"
-            );
+        for (a, b, order) in
+            [(5, 0, BondOrder::Single), (4, 5, BondOrder::Single), (1, 2, BondOrder::Double), (3, 4, BondOrder::Double)]
+        {
+            assert_eq!(m.bond_between(ids[a], ids[b]).unwrap().order, order, "bond {a}–{b}");
         }
         assert_at_most_one_double_each(&m);
     }
@@ -623,18 +519,9 @@ mod tests {
     /// `first` decides between patterns that are otherwise equally good.
     #[test]
     fn the_preferred_bonds_go_first() {
-        let (mut m, ids) = skeleton(
-            4,
-            &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 0, false)],
-        );
+        let (mut m, ids) = skeleton(4, &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 0, false)]);
         m.rekekulize(&ids, &[(ids[1], ids[2])], &HashSet::new());
-        assert_eq!(
-            m.bond_between(ids[1], ids[2]).unwrap().order,
-            BondOrder::Double
-        );
-        assert_eq!(
-            m.bond_between(ids[3], ids[0]).unwrap().order,
-            BondOrder::Double
-        );
+        assert_eq!(m.bond_between(ids[1], ids[2]).unwrap().order, BondOrder::Double);
+        assert_eq!(m.bond_between(ids[3], ids[0]).unwrap().order, BondOrder::Double);
     }
 }

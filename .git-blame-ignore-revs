@@ -1,0 +1,4 @@
+# Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` to skip these in git blame.
+
+# Format the whole crate with rustfmt
+29a00c6a058054d5245d2a976ea581e527dbfff5

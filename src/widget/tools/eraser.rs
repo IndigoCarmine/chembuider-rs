@@ -2,8 +2,8 @@
 //! lassoes, and Delete then removes what it took).
 
 use super::{Cx, Hit, ToolBehavior};
-use crate::widget::interact;
 use crate::widget::ChemStructEditor;
+use crate::widget::interact;
 
 pub(crate) struct Eraser;
 

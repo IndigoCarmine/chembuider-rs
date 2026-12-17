@@ -12,11 +12,7 @@ fn the_language_setting() {
     assert_eq!(i18n::language(), Language::En);
     assert_eq!(i18n::tr(Msg::ExactMass), "Exact mass");
     let mut panel = AnalysisPanel::default();
-    assert_eq!(
-        panel.language(),
-        Language::En,
-        "the panel's default is unchanged"
-    );
+    assert_eq!(panel.language(), Language::En, "the panel's default is unchanged");
     panel.ja = true;
     assert_eq!(panel.language(), Language::Ja);
 

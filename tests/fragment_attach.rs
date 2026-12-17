@@ -29,11 +29,7 @@ use chembuider_rs::{BondOrder, Config, Molecule};
 fn fragment_to_molecule(frag: &Fragment) -> Molecule {
     let mut mol = Molecule::default();
     mol.name = frag.name.clone();
-    let ids: Vec<u32> = frag
-        .atoms
-        .iter()
-        .map(|a| mol.add_atom(a.element.clone(), a.pos, a.charge))
-        .collect();
+    let ids: Vec<u32> = frag.atoms.iter().map(|a| mol.add_atom(a.element.clone(), a.pos, a.charge)).collect();
     for b in &frag.bonds {
         mol.add_bond(ids[b.begin], ids[b.end], b.order.clone());
     }
@@ -43,10 +39,7 @@ fn fragment_to_molecule(frag: &Fragment) -> Molecule {
 /// Centroid of all atoms.
 fn centroid(mol: &Molecule) -> [f32; 2] {
     let n = mol.atoms.len().max(1) as f32;
-    let (sx, sy) = mol
-        .atoms
-        .iter()
-        .fold((0.0, 0.0), |(sx, sy), a| (sx + a.pos[0], sy + a.pos[1]));
+    let (sx, sy) = mol.atoms.iter().fold((0.0, 0.0), |(sx, sy), a| (sx + a.pos[0], sy + a.pos[1]));
     [sx / n, sy / n]
 }
 
@@ -118,23 +111,14 @@ fn all_fragments() -> Vec<(String, Fragment)> {
         ("chain3".into(), Fragment::chain(3)),
         ("zigzag3".into(), Fragment::zigzag(3)),
     ];
-    out.extend(
-        Config::embedded()
-            .fragments
-            .iter()
-            .map(|def| (def.name.clone(), def.to_fragment())),
-    );
+    out.extend(Config::embedded().fragments.iter().map(|def| (def.name.clone(), def.to_fragment())));
     out
 }
 
 #[test]
 fn attaches_every_fragment_to_benzene() {
     let frags = all_fragments();
-    assert!(
-        frags.len() > 40,
-        "the gallery should cover the whole shipped fragment set, got {}",
-        frags.len(),
-    );
+    assert!(frags.len() > 40, "the gallery should cover the whole shipped fragment set, got {}", frags.len(),);
 
     for (name, frag) in &frags {
         let before = 6; // bare benzene
@@ -149,11 +133,8 @@ fn attaches_every_fragment_to_benzene() {
             frag.atoms.len()
         );
         // Benzene's three aromatic double bonds must survive (ring atom ids are 1..=6).
-        let ring_doubles = mol
-            .bonds
-            .iter()
-            .filter(|b| b.order == BondOrder::Double && b.begin <= 6 && b.end <= 6)
-            .count();
+        let ring_doubles =
+            mol.bonds.iter().filter(|b| b.order == BondOrder::Double && b.begin <= 6 && b.end <= 6).count();
         assert_eq!(ring_doubles, 3, "{name}: aromatic ring keeps three double bonds");
 
         render_png(name, &mol);
@@ -166,11 +147,7 @@ fn render_png(name: &str, mol: &Molecule) {
     use chembuider_rs::molecule::image::molecule_to_png;
 
     let png = molecule_to_png(mol).expect("PNG rendering should succeed for a non-empty molecule");
-    assert_eq!(
-        &png[0..8],
-        &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
-        "{name}: valid PNG signature"
-    );
+    assert_eq!(&png[0..8], &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A], "{name}: valid PNG signature");
 
     let dir = std::path::Path::new("target/fragment_test");
     std::fs::create_dir_all(dir).unwrap();

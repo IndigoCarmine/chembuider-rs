@@ -111,7 +111,11 @@ pub struct Preview {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum HostMsg {
-    Open { content: OleContent, title: String, locale: String },
+    Open {
+        content: OleContent,
+        title: String,
+        locale: String,
+    },
     Close,
     Ping,
     New,
@@ -120,8 +124,13 @@ pub enum HostMsg {
         #[serde(with = "b64")]
         data: Vec<u8>,
     },
-    Export { content: OleContent, extension: String },
-    Render { content: OleContent },
+    Export {
+        content: OleContent,
+        extension: String,
+    },
+    Render {
+        content: OleContent,
+    },
 }
 
 impl HostMsg {
@@ -141,7 +150,10 @@ impl HostMsg {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum EditorMsg {
-    Hello { token: String, protocol: u32 },
+    Hello {
+        token: String,
+        protocol: u32,
+    },
     Update {
         content: OleContent,
         preview: Preview,
@@ -164,7 +176,9 @@ pub enum EditorMsg {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size_emu: Option<(i64, i64)>,
     },
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 #[cfg(test)]
@@ -185,7 +199,8 @@ mod tests {
             "title": "sample.pptx",
             "locale": "ja"
         });
-        let Some(HostMsg::Open { content, title, locale }) = HostMsg::from_json(open.to_string().as_bytes()).unwrap() else {
+        let Some(HostMsg::Open { content, title, locale }) = HostMsg::from_json(open.to_string().as_bytes()).unwrap()
+        else {
             panic!("an Open")
         };
         assert_eq!(content.clsid.0[..4], [0x21, 0x6d, 0xba, 0x41]);
@@ -193,7 +208,10 @@ mod tests {
         assert_eq!((title.as_str(), locale.as_str()), ("sample.pptx", "ja"));
 
         let import = br#"{"type":"Import","extension":"cdx","data":"AAH/"}"#;
-        assert_eq!(HostMsg::from_json(import).unwrap(), Some(HostMsg::Import { extension: "cdx".into(), data: vec![0, 1, 255] }));
+        assert_eq!(
+            HostMsg::from_json(import).unwrap(),
+            Some(HostMsg::Import { extension: "cdx".into(), data: vec![0, 1, 255] })
+        );
         assert_eq!(HostMsg::from_json(br#"{"type":"Close"}"#).unwrap(), Some(HostMsg::Close));
         assert_eq!(HostMsg::from_json(br#"{"type":"SomethingNewer","x":1}"#).unwrap(), None);
         assert!(HostMsg::from_json(br#"{"type":"Open"}"#).is_err());
@@ -203,12 +221,17 @@ mod tests {
     fn editor_messages_have_the_wire_shape() {
         let hello = serde_json::to_value(EditorMsg::Hello { token: "ab".into(), protocol: PROTOCOL }).unwrap();
         assert_eq!(hello, json!({"type": "Hello", "token": "ab", "protocol": 1}));
-        let rendered = serde_json::to_value(EditorMsg::Rendered { preview: Preview { png: Some(vec![1, 2]), svg: None }, size_emu: Some((10, 20)) }).unwrap();
+        let rendered = serde_json::to_value(EditorMsg::Rendered {
+            preview: Preview { png: Some(vec![1, 2]), svg: None },
+            size_emu: Some((10, 20)),
+        })
+        .unwrap();
         assert_eq!(rendered, json!({"type": "Rendered", "preview": {"png": "AQI="}, "size_emu": [10, 20]}));
         let closed = serde_json::to_value(EditorMsg::Closed).unwrap();
         assert_eq!(closed, json!({"type": "Closed"}));
         let content = OleContent { clsid: Clsid([0xab; 16]), ..Default::default() };
-        let created = serde_json::to_value(EditorMsg::Created { content, preview: Preview::default(), size_emu: None }).unwrap();
+        let created =
+            serde_json::to_value(EditorMsg::Created { content, preview: Preview::default(), size_emu: None }).unwrap();
         assert_eq!(created["content"]["clsid"], json!("abababababababababababababababab"));
         assert!(created.get("size_emu").is_none());
     }
