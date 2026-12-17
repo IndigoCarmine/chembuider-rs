@@ -368,6 +368,7 @@ pub struct ChemStructEditor {
     cleanup_engine: Box<dyn crate::molecule::cleanup::CleanupEngine + Send + Sync>,
 
     /// Previous-frame state of the "V" key (Windows OS-level Ctrl+V edge detection).
+    #[cfg(windows)]
     last_v_down: bool,
 
     /// Whether this editor saw the press of the pointer button now down (or just released) on
@@ -460,6 +461,7 @@ impl Default for ChemStructEditor {
             pointer_screen: None,
             cleanup_job: None,
             cleanup_engine: Box::new(crate::molecule::cleanup::DefaultCleanupEngine),
+            #[cfg(windows)]
             last_v_down: false,
             press_seen: false,
             rotate_edit: None,
@@ -1127,6 +1129,9 @@ impl ChemStructEditor {
     /// Merge another molecule's atoms/bonds into this one, recentered on the cursor and
     /// selected. Recentering is essential for CDX from ChemDraw, whose absolute page
     /// coordinates would otherwise land the structure far off-screen.
+    ///
+    /// Only the Windows CDX paste ([`Self::try_paste_cdx`]) calls it.
+    #[cfg(any(windows, test))]
     fn paste_molecule(&mut self, other: &Molecule) -> bool {
         if other.atoms.is_empty() {
             return false;
