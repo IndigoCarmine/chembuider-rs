@@ -1,13 +1,13 @@
-//! Caffeine drawn in every design ([`PRESETS`]), one PNG each, for eyeballing the designs and
-//! the bond looks they draw in whenever their drawing changes:
+//! Caffeine drawn in every design ([`PRESETS`]), one picture each, for eyeballing the designs
+//! and the line styles they draw in whenever their drawing changes:
 //!
 //! ```text
 //! cargo run --example design_gallery                # into target/design_gallery
 //! cargo run --example design_gallery -- out_dir
 //! ```
 //!
-//! Each picture is the exported SVG ([`molecule_to_svg_with`]) rasterized at three times its
-//! size on white.
+//! Each picture is the exported SVG ([`molecule_to_svg_with`]): on Windows, where the library
+//! has its rasterizer, a PNG of it at three times its size on white; elsewhere the SVG itself.
 
 use chembuider_rs::config::StyleConfig;
 use chembuider_rs::molecule::design::PRESETS;
@@ -16,6 +16,7 @@ use chembuider_rs::molecule::{BondOrder, Molecule};
 use std::collections::HashSet;
 
 /// How many times the exported picture's size the PNGs are.
+#[cfg(windows)]
 const ZOOM: f32 = 3.0;
 
 fn main() {
@@ -26,8 +27,7 @@ fn main() {
         let mut mol = caffeine();
         let atoms: HashSet<u32> = mol.atoms.iter().map(|a| a.id).collect();
         design.apply(&mut mol, &atoms, true);
-        let path = format!("{out_dir}/{:02}_{}.png", design.number, design.id);
-        std::fs::write(&path, png(&mol, &style)).unwrap();
+        let path = write_picture(&format!("{out_dir}/{:02}_{}", design.number, design.id), &mol, &style);
         // The drawing itself, for `render_gallery --from=` to draw on the canvas.
         let json = format!("{out_dir}/{:02}_{}.json", design.number, design.id);
         std::fs::write(json, serde_json::to_string(&mol).unwrap()).unwrap();
@@ -48,7 +48,24 @@ fn main() {
     println!("{path}");
 }
 
+/// `mol`'s picture written to `stem` (with its extension added): the path written.
+#[cfg(windows)]
+fn write_picture(stem: &str, mol: &Molecule, style: &StyleConfig) -> String {
+    let path = format!("{stem}.png");
+    std::fs::write(&path, png(mol, style)).unwrap();
+    path
+}
+
+/// `mol`'s picture written to `stem` (with its extension added): the path written.
+#[cfg(not(windows))]
+fn write_picture(stem: &str, mol: &Molecule, style: &StyleConfig) -> String {
+    let path = format!("{stem}.svg");
+    std::fs::write(&path, molecule_to_svg_with(mol, style, &SvgOptions::default()).expect("a picture")).unwrap();
+    path
+}
+
 /// `mol`'s exported SVG as a PNG at [`ZOOM`] on white.
+#[cfg(windows)]
 pub fn png(mol: &Molecule, style: &StyleConfig) -> Vec<u8> {
     let svg = molecule_to_svg_with(mol, style, &SvgOptions::default()).expect("a picture");
     let mut opt = resvg::usvg::Options::default();
