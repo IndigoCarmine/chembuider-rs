@@ -35,8 +35,10 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
+#[cfg(not(target_arch = "wasm32"))]
+use egui::FontData;
 use egui::epaint::text::{FontInsert, FontProvider, InsertFontFamily};
-use egui::{FontData, FontFamily, FontPriority};
+use egui::{FontFamily, FontPriority};
 
 use crate::i18n::Language;
 
