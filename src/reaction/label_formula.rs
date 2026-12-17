@@ -53,11 +53,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use super::formula::{
-    add, atomic_weight, counts_of, MolecularFormula, ABBREVIATIONS, ABBREVIATION_SYMBOLS, MAX_GROUP_DEPTH,
+    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_of,
 };
 use crate::config::FragmentDef;
-use crate::molecule::elements::{atomic_number, GROUP_LABELS};
 use crate::molecule::BondOrder;
+use crate::molecule::elements::{GROUP_LABELS, atomic_number};
 
 /// An abbreviation a written formula may hold, and what it counts as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,8 +99,8 @@ impl FormulaGroup {
     /// element. `Pr` is the exception to the first: propyl, as for Expand, not praseodymium.
     pub fn of_fragment(def: &FragmentDef) -> Option<Self> {
         let name = def.name.as_str();
-        let spelled = (atomic_number(name).is_some() || MolecularFormula::parse(name).is_some())
-            && !GROUP_LABELS.contains(&name);
+        let spelled =
+            (atomic_number(name).is_some() || MolecularFormula::parse(name).is_some()) && !GROUP_LABELS.contains(&name);
         if spelled || !valid_name(name) || def.validate().is_err() {
             return None;
         }
@@ -123,7 +123,9 @@ impl FormulaGroup {
 /// free of what the grammar itself uses (brackets, the adduct dot, spaces, markup).
 pub fn valid_name(name: &str) -> bool {
     name.chars().next().is_some_and(|c| c.is_alphabetic())
-        && !name.chars().any(|c| is_open(c) || is_close(c) || is_adduct_dot(c) || c.is_whitespace() || "^_{}".contains(c))
+        && !name
+            .chars()
+            .any(|c| is_open(c) || is_close(c) || is_adduct_dot(c) || c.is_whitespace() || "^_{}".contains(c))
 }
 
 /// The groups of `fragments` ([`FormulaGroup::of_fragment`]), under the other spellings Expand
@@ -551,9 +553,35 @@ mod tests {
     #[test]
     fn formulas_of_elements_read_as_before() {
         for text in [
-            "K2CO3", "KHF2", "NaH", "NaOH", "KOH", "LiAlH4", "NaBH4", "Cs2CO3", "K3PO4", "Na2SO4", "MgSO4",
-            "NaHCO3", "NH4Cl", "CuI", "H2O", "HCl", "Ca(OH)2", "Ca((OH)2)3", "CH3", "CN", "CHO", "CoCl2", "CO",
-            "BN", "PH3", "NO", "Co", "SiCl4", "C6H12O6",
+            "K2CO3",
+            "KHF2",
+            "NaH",
+            "NaOH",
+            "KOH",
+            "LiAlH4",
+            "NaBH4",
+            "Cs2CO3",
+            "K3PO4",
+            "Na2SO4",
+            "MgSO4",
+            "NaHCO3",
+            "NH4Cl",
+            "CuI",
+            "H2O",
+            "HCl",
+            "Ca(OH)2",
+            "Ca((OH)2)3",
+            "CH3",
+            "CN",
+            "CHO",
+            "CoCl2",
+            "CO",
+            "BN",
+            "PH3",
+            "NO",
+            "Co",
+            "SiCl4",
+            "C6H12O6",
         ] {
             let before = MolecularFormula::parse(text).unwrap_or_else(|| panic!("{text} is a formula"));
             assert_eq!(parse_with_groups(text, &table()), Ok(before), "{text}");

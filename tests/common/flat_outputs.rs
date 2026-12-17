@@ -7,8 +7,7 @@
 // Every output is a CDX document without its creation program (which names the version).
 
 use chembuider_rs::molecule::cdx::{
-    cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx,
-    read_cdxml,
+    cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
 };
 use chembuider_rs::molecule::cdx_codec;
 use chembuider_rs::{BondOrder, BondStereo, Molecule};
@@ -30,11 +29,7 @@ fn flat_molecule() -> Molecule {
         })
         .collect();
     for k in 0..6 {
-        let order = if k % 2 == 0 {
-            BondOrder::Double
-        } else {
-            BondOrder::Single
-        };
+        let order = if k % 2 == 0 { BondOrder::Double } else { BondOrder::Single };
         m.add_bond(ring[k], ring[(k + 1) % 6], order);
     }
     let o = m.add_atom("O".into(), [3.0, 0.0], 0);
@@ -53,25 +48,14 @@ pub fn flat_outputs(fixtures: &std::path::Path) -> Vec<(&'static str, Vec<u8>)> 
     let mol = flat_molecule();
     let mut out = vec![
         ("new.cdx", without_version(&molecule_to_cdx_document(&mol))),
-        (
-            "new_cdxml.cdx",
-            without_version(&cdx_codec::write(
-                &cdxml_document(&molecule_to_cdxml(&mol)).unwrap(),
-            )),
-        ),
+        ("new_cdxml.cdx", without_version(&cdx_codec::write(&cdxml_document(&molecule_to_cdxml(&mol)).unwrap()))),
     ];
     // ChemDraw's own documents, opened and saved unedited as the app does it.
     let xml = std::fs::read_to_string(fixtures.join("chemdraw25_reaction.cdxml")).unwrap();
     let original = cdx_codec::write(&cdxml_document(&xml).unwrap());
     let read = read_cdxml(&xml).unwrap().molecule;
-    out.push((
-        "merge_reaction.cdx",
-        without_version(&merge_into_cdx(&original, &read)),
-    ));
-    for (name, file) in [
-        ("merge_benzene.cdx", "chemdraw26_benzene.cdx"),
-        ("merge_real.cdx", "chemdraw_real.cdx"),
-    ] {
+    out.push(("merge_reaction.cdx", without_version(&merge_into_cdx(&original, &read))));
+    for (name, file) in [("merge_benzene.cdx", "chemdraw26_benzene.cdx"), ("merge_real.cdx", "chemdraw_real.cdx")] {
         let original = std::fs::read(fixtures.join(file)).unwrap();
         let read = read_cdx(&original).unwrap().molecule;
         out.push((name, without_version(&merge_into_cdx(&original, &read))));

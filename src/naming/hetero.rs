@@ -27,28 +27,16 @@ pub(crate) struct HeteroRing {
 impl HeteroRing {
     /// The locants of the heteroatoms.
     pub(crate) fn hetero_locants(&self) -> Vec<usize> {
-        (1..=self.atoms.len())
-            .filter(|&l| self.atoms[l - 1] != El::C)
-            .collect()
+        (1..=self.atoms.len()).filter(|&l| self.atoms[l - 1] != El::C).collect()
     }
 }
 
 const fn ring(name: &'static str, atoms: &'static [El], mancude: bool) -> HeteroRing {
-    HeteroRing {
-        name,
-        atoms,
-        mancude,
-        indicated: false,
-    }
+    HeteroRing { name, atoms, mancude, indicated: false }
 }
 
 const fn ring_h(name: &'static str, atoms: &'static [El]) -> HeteroRing {
-    HeteroRing {
-        name,
-        atoms,
-        mancude: true,
-        indicated: true,
-    }
+    HeteroRing { name, atoms, mancude: true, indicated: true }
 }
 
 use El::{C, N, O, S};
@@ -109,43 +97,27 @@ pub(crate) struct Hetero {
 /// Recognise the heterocycle whose atoms, in cyclic order, are `ring`.
 pub(crate) fn recognise(g: &Graph, ring: &[usize]) -> Result<Hetero, Unsupported> {
     let n = ring.len();
-    let orders: Vec<u8> = (0..n)
-        .map(|i| g.order(ring[i], ring[(i + 1) % n]))
-        .collect();
+    let orders: Vec<u8> = (0..n).map(|i| g.order(ring[i], ring[(i + 1) % n])).collect();
     // Ring double bonds at each atom.
-    let doubles: Vec<usize> = (0..n)
-        .map(|i| {
-            [orders[i], orders[(i + n - 1) % n]]
-                .iter()
-                .filter(|&&o| o == 2)
-                .count()
-        })
-        .collect();
+    let doubles: Vec<usize> =
+        (0..n).map(|i| [orders[i], orders[(i + n - 1) % n]].iter().filter(|&&o| o == 2).count()).collect();
     let saturated = orders.iter().all(|&o| o == 1);
     let mancude = orders.iter().all(|&o| o <= 2)
         && doubles.iter().all(|&d| d <= 1)
         && doubles.iter().filter(|&&d| d == 0).count() == n % 2;
     if !saturated && !mancude {
-        return Err(
-            "partly hydrogenated heterocycle, or one with indicated hydrogen or an \
+        return Err("partly hydrogenated heterocycle, or one with indicated hydrogen or an \
              exocyclic double bond (dihydro…, 2H-pyran, pyridin-2(1H)-one…)"
-                .into(),
-        );
+            .into());
     }
     // In a five-membered mancude ring the atom without a double bond must take locant 1.
     let sp3 = (0..n).find(|&i| doubles[i] == 0);
-    for kind in RINGS
-        .iter()
-        .filter(|k| k.atoms.len() == n && k.mancude == mancude)
-    {
+    for kind in RINGS.iter().filter(|k| k.atoms.len() == n && k.mancude == mancude) {
         let mut numberings = Vec::new();
         for s in 0..n {
             for step in [1, n - 1] {
                 let idx: Vec<usize> = (0..n).map(|k| (s + k * step) % n).collect();
-                let fits = idx
-                    .iter()
-                    .zip(kind.atoms)
-                    .all(|(&i, &e)| g.el[ring[i]] == e);
+                let fits = idx.iter().zip(kind.atoms).all(|(&i, &e)| g.el[ring[i]] == e);
                 if fits && (saturated || sp3.is_none_or(|a| a == idx[0])) {
                     numberings.push(idx.iter().map(|&i| ring[i]).collect());
                 }
@@ -161,9 +133,7 @@ pub(crate) fn recognise(g: &Graph, ring: &[usize]) -> Result<Hetero, Unsupported
     {
         return Err("heterocycle with indicated hydrogen on a ring carbon (2H-pyrrole…)".into());
     }
-    Err(
-        "heterocycle not among the supported monocycles (azoles, azines, furan, thiophene and \
+    Err("heterocycle not among the supported monocycles (azoles, azines, furan, thiophene and \
          their saturated forms such as oxolane, piperidine, morpholine)"
-            .into(),
-    )
+        .into())
 }

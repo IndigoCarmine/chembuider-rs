@@ -102,21 +102,9 @@ impl FragmentDef {
             atoms: self
                 .atoms
                 .iter()
-                .map(|a| FragAtom {
-                    element: a.element.clone(),
-                    pos: a.pos,
-                    charge: a.charge,
-                })
+                .map(|a| FragAtom { element: a.element.clone(), pos: a.pos, charge: a.charge })
                 .collect(),
-            bonds: self
-                .bonds
-                .iter()
-                .map(|b| FragBond {
-                    begin: b.begin,
-                    end: b.end,
-                    order: b.order.clone(),
-                })
-                .collect(),
+            bonds: self.bonds.iter().map(|b| FragBond { begin: b.begin, end: b.end, order: b.order.clone() }).collect(),
             attach_idx: self.attach_idx,
         }
     }
@@ -181,17 +169,39 @@ const PT: f32 = crate::widget::SCALE_FACTOR * crate::widget::DEFAULT_BOND_LENGTH
 // bond). Text, lines and arrowheads are written to a document at ChemDraw's sizes, and
 // ChemDraw's own documents are drawn in them; drawn in these, a structure looks the same here
 // and in ChemDraw.
-fn def_label_size() -> f32 { 10.0 * PT }
-fn def_bond_width() -> f32 { 0.6 * PT }
-fn def_double_bond_offset() -> f32 { 2.6 * PT }
-fn def_atom_bg_radius() -> f32 { 9.0 }
-fn def_wedge_width() -> f32 { 1.3 * PT }
-fn def_bold_width() -> f32 { 2.0 * PT }
-fn def_dash_len() -> f32 { 0.8 * PT }
-fn def_dash_gap() -> f32 { 1.2 * PT }
-fn def_wavy_amplitude() -> f32 { 1.2 * PT }
-fn def_label_trim_pad() -> f32 { 1.2 * PT }
-fn def_label_bg_pad() -> f32 { 0.8 * PT }
+fn def_label_size() -> f32 {
+    10.0 * PT
+}
+fn def_bond_width() -> f32 {
+    0.6 * PT
+}
+fn def_double_bond_offset() -> f32 {
+    2.6 * PT
+}
+fn def_atom_bg_radius() -> f32 {
+    9.0
+}
+fn def_wedge_width() -> f32 {
+    1.3 * PT
+}
+fn def_bold_width() -> f32 {
+    2.0 * PT
+}
+fn def_dash_len() -> f32 {
+    0.8 * PT
+}
+fn def_dash_gap() -> f32 {
+    1.2 * PT
+}
+fn def_wavy_amplitude() -> f32 {
+    1.2 * PT
+}
+fn def_label_trim_pad() -> f32 {
+    1.2 * PT
+}
+fn def_label_bg_pad() -> f32 {
+    0.8 * PT
+}
 
 impl StyleConfig {
     /// ChemDraw's drawing style (its ACS-like default: 10 pt labels and 0.6 pt lines on a
@@ -250,8 +260,7 @@ impl Default for Config {
 impl Config {
     /// Built-in shortcuts and fragments compiled into the crate. Does not touch the filesystem.
     pub fn embedded() -> Self {
-        let mut cfg: Config =
-            serde_json::from_str(DEFAULT_SHORTCUTS).expect("embedded shortcuts valid");
+        let mut cfg: Config = serde_json::from_str(DEFAULT_SHORTCUTS).expect("embedded shortcuts valid");
         cfg.fragments = builtin_fragments();
         cfg
     }
@@ -294,11 +303,7 @@ impl Config {
     /// bind it to another key. `3` on a bond (a triple bond) is not touched.
     fn make_3_on_atoms_benzene(&mut self) {
         for s in &mut self.atom_shortcuts {
-            if s.key == "3"
-                && !s.ctrl
-                && !s.alt
-                && matches!(s.action, AtomAction::Chain { chain: 3 })
-            {
+            if s.key == "3" && !s.ctrl && !s.alt && matches!(s.action, AtomAction::Chain { chain: 3 }) {
                 s.action = AtomAction::Fragment { fragment: "benzene".into() };
             }
         }
@@ -320,10 +325,7 @@ impl Config {
             return;
         };
         if matches!(&lower.action, BondAction::Fragment { fragment } if fragment == "benzene") {
-            let upper = BondShortcut {
-                key: "A".into(),
-                ..lower.clone()
-            };
+            let upper = BondShortcut { key: "A".into(), ..lower.clone() };
             self.bond_shortcuts.push(upper);
         }
     }
@@ -353,10 +355,7 @@ impl Config {
             style: self.style.clone(),
             fragments: Vec::new(),
         };
-        std::fs::write(
-            dir.join("chembuilder_config.json"),
-            serde_json::to_string_pretty(&shortcuts)?,
-        )?;
+        std::fs::write(dir.join("chembuilder_config.json"), serde_json::to_string_pretty(&shortcuts)?)?;
 
         // Individual fragment files (names checked above)
         let frag_dir = dir.join("fragments");
@@ -373,11 +372,7 @@ impl Config {
         if let Some(def) = self.fragments.iter().find(|f| f.name == name) {
             return Some(def.to_fragment());
         }
-        if let Some(ring) = name
-            .strip_prefix("ring")
-            .and_then(|s| s.parse::<usize>().ok())
-            .and_then(ring_of_size)
-        {
+        if let Some(ring) = name.strip_prefix("ring").and_then(|s| s.parse::<usize>().ok()).and_then(ring_of_size) {
             return Some(ring);
         }
         if name == "benzene" {
@@ -388,12 +383,10 @@ impl Config {
 
     pub fn atom_action_to_fragment(&self, action: &AtomAction) -> Option<ResolvedAtomAction> {
         match action {
-            AtomAction::Fragment { fragment } => self
-                .resolve_fragment(fragment)
-                .map(ResolvedAtomAction::InsertFragment),
-            AtomAction::Ring { ring } => {
-                ring_of_size(*ring).map(ResolvedAtomAction::InsertFragment)
+            AtomAction::Fragment { fragment } => {
+                self.resolve_fragment(fragment).map(ResolvedAtomAction::InsertFragment)
             }
+            AtomAction::Ring { ring } => ring_of_size(*ring).map(ResolvedAtomAction::InsertFragment),
             AtomAction::Chain { chain } => Some(ResolvedAtomAction::ExtendChain(*chain, false)),
             AtomAction::Zigzag { zigzag } => Some(ResolvedAtomAction::ExtendChain(*zigzag, true)),
             AtomAction::Charge { charge } => Some(ResolvedAtomAction::ModifyCharge(*charge)),
@@ -510,10 +503,7 @@ fn check_loaded(def: &FragmentDef) -> Result<(), String> {
 
 /// Parse the compile-time built-in fragments. No file I/O.
 fn builtin_fragments() -> Vec<FragmentDef> {
-    BUILTIN_FRAGMENT_STRS
-        .iter()
-        .filter_map(|s| parse_fragment_def(s).ok())
-        .collect()
+    BUILTIN_FRAGMENT_STRS.iter().filter_map(|s| parse_fragment_def(s).ok()).collect()
 }
 
 /// Load fragments: embedded defaults as base, then merge inline + runtime dir (override by name).
@@ -552,18 +542,12 @@ fn load_fragments_from_dir(dir: &std::path::Path) -> Vec<FragmentDef> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
-    let mut paths: Vec<_> = entries
-        .flatten()
-        .filter(|e| e.path().extension().map_or(false, |x| x == "json"))
-        .map(|e| e.path())
-        .collect();
+    let mut paths: Vec<_> =
+        entries.flatten().filter(|e| e.path().extension().map_or(false, |x| x == "json")).map(|e| e.path()).collect();
     paths.sort();
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        match std::fs::read_to_string(&path)
-            .map_err(|e| format!("{e}"))
-            .and_then(|s| parse_fragment_def(&s))
-        {
+        match std::fs::read_to_string(&path).map_err(|e| format!("{e}")).and_then(|s| parse_fragment_def(&s)) {
             Ok(frag) => out.push(frag),
             Err(e) => eprintln!("Warning: skip {:?}: {e}", path),
         }
@@ -580,27 +564,9 @@ const DEFAULT_SHORTCUTS: &str = include_str!("../assets/default_config.json");
 #[allow(dead_code)]
 pub fn ring_fragment_def(n: usize) -> FragmentDef {
     let positions = ring_positions(n);
-    let atoms = positions
-        .iter()
-        .map(|&p| FragAtomDef {
-            element: "C".into(),
-            pos: p,
-            charge: 0,
-        })
-        .collect();
-    let bonds = (0..n)
-        .map(|k| FragBondDef {
-            begin: k,
-            end: (k + 1) % n,
-            order: BondOrder::Single,
-        })
-        .collect();
-    FragmentDef {
-        name: format!("ring{n}"),
-        atoms,
-        bonds,
-        attach_idx: 0,
-    }
+    let atoms = positions.iter().map(|&p| FragAtomDef { element: "C".into(), pos: p, charge: 0 }).collect();
+    let bonds = (0..n).map(|k| FragBondDef { begin: k, end: (k + 1) % n, order: BondOrder::Single }).collect();
+    FragmentDef { name: format!("ring{n}"), atoms, bonds, attach_idx: 0 }
 }
 
 #[cfg(test)]
@@ -627,11 +593,7 @@ mod tests {
     }
 
     fn bond_actions(cfg: &Config, key: &str) -> Vec<String> {
-        cfg.bond_shortcuts
-            .iter()
-            .filter(|s| s.key == key)
-            .map(|s| format!("{:?}", s.action))
-            .collect()
+        cfg.bond_shortcuts.iter().filter(|s| s.key == key).map(|s| format!("{:?}", s.action)).collect()
     }
 
     /// A saved config replaces the defaults whole, so a binding added to them after it was saved
@@ -647,15 +609,9 @@ mod tests {
     #[test]
     fn a_custom_shift_a_on_a_bond_stays() {
         let mut saved = saved_without_bond_a();
-        saved["bond_shortcuts"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({ "key": "A", "ring": 5 }));
+        saved["bond_shortcuts"].as_array_mut().unwrap().push(serde_json::json!({ "key": "A", "ring": 5 }));
         let saved = Config::from_saved(&saved.to_string()).unwrap();
-        assert_eq!(
-            bond_actions(&saved, "A"),
-            vec![format!("{:?}", BondAction::Ring { ring: 5 })]
-        );
+        assert_eq!(bond_actions(&saved, "A"), vec![format!("{:?}", BondAction::Ring { ring: 5 })]);
     }
 
     /// With `a` on a bond rebound or removed the config is not the old default, and what `A`
@@ -672,10 +628,7 @@ mod tests {
         assert!(bond_actions(&rebound, "A").is_empty());
 
         let mut removed = saved_without_bond_a();
-        removed["bond_shortcuts"]
-            .as_array_mut()
-            .unwrap()
-            .retain(|b| b["key"] != "a");
+        removed["bond_shortcuts"].as_array_mut().unwrap().retain(|b| b["key"] != "a");
         let removed = Config::from_saved(&removed.to_string()).unwrap();
         assert!(bond_actions(&removed, "A").is_empty());
     }
@@ -689,11 +642,7 @@ mod tests {
             .unwrap()
             .push(serde_json::json!({ "key": "A", "ctrl": true, "ring": 5 }));
         let saved = Config::from_saved(&saved.to_string()).unwrap();
-        let plain = saved
-            .bond_shortcuts
-            .iter()
-            .filter(|s| s.key == "A" && !s.ctrl && !s.alt)
-            .count();
+        let plain = saved.bond_shortcuts.iter().filter(|s| s.key == "A" && !s.ctrl && !s.alt).count();
         assert_eq!(plain, 1);
     }
 
@@ -720,10 +669,7 @@ mod tests {
     fn the_shipped_3_on_an_atom_is_a() {
         let cfg = cfg();
         assert_eq!(atom_actions(&cfg, "3"), atom_actions(&cfg, "a"));
-        assert_eq!(
-            bond_actions(&cfg, "3"),
-            vec![format!("{:?}", BondAction::Order { order: BondOrder::Triple })]
-        );
+        assert_eq!(bond_actions(&cfg, "3"), vec![format!("{:?}", BondAction::Order { order: BondOrder::Triple })]);
     }
 
     /// A config saved while `3` on an atom was a chain of three gets the benzene, like the
@@ -758,16 +704,17 @@ mod tests {
             let ours: Config = serde_json::from_value(saved.clone()).unwrap();
             let saved = Config::from_saved(&saved.to_string()).unwrap();
             let three = |c: &Config| {
-                c.atom_shortcuts.iter().filter(|s| s.key == "3").map(|s| format!("{} {} {:?}", s.ctrl, s.alt, s.action)).collect::<Vec<_>>()
+                c.atom_shortcuts
+                    .iter()
+                    .filter(|s| s.key == "3")
+                    .map(|s| format!("{} {} {:?}", s.ctrl, s.alt, s.action))
+                    .collect::<Vec<_>>()
             };
             assert_eq!(three(&saved), three(&ours), "{custom}");
         }
 
         let mut elsewhere = saved_with_old_3_on_atoms(Some(serde_json::json!({ "key": "3", "ring": 5 })));
-        elsewhere["atom_shortcuts"]
-            .as_array_mut()
-            .unwrap()
-            .push(serde_json::json!({ "key": "t", "chain": 3 }));
+        elsewhere["atom_shortcuts"].as_array_mut().unwrap().push(serde_json::json!({ "key": "t", "chain": 3 }));
         let saved = Config::from_saved(&elsewhere.to_string()).unwrap();
         assert_eq!(atom_actions(&saved, "t"), vec![format!("{:?}", AtomAction::Chain { chain: 3 })]);
     }
@@ -807,9 +754,7 @@ mod tests {
                 Some(_) => panic!("ring {n} must insert a fragment"),
                 None => None,
             };
-            let by_name = cfg()
-                .resolve_fragment(&format!("ring{n}"))
-                .map(|f| f.atoms.len());
+            let by_name = cfg().resolve_fragment(&format!("ring{n}")).map(|f| f.atoms.len());
             assert_eq!(by_action, by_name, "ring {n}");
         }
     }
@@ -827,8 +772,7 @@ mod tests {
 
     /// A fresh `fragments/`-style directory holding `defs`, one `<name>.json` each.
     fn fragment_dir(tag: &str, defs: &[FragmentDef]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir()
-            .join(format!("chembuilder-fragments-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("chembuilder-fragments-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for def in defs {
@@ -923,8 +867,7 @@ mod tests {
         let root = fragment_dir("save-ok", &[]);
         let cfg = Config { fragments: vec![two_atom_def("Good", 0, 0, 1)], ..Config::embedded() };
         cfg.save_to(&root).unwrap();
-        let names: Vec<String> =
-            load_fragments_from_dir(&root.join("fragments")).into_iter().map(|f| f.name).collect();
+        let names: Vec<String> = load_fragments_from_dir(&root.join("fragments")).into_iter().map(|f| f.name).collect();
         let config_written = root.join("chembuilder_config.json").is_file();
         std::fs::remove_dir_all(&root).unwrap();
 
@@ -965,7 +908,7 @@ mod tests {
     /// bromine).
     #[test]
     fn group_labels_are_the_fragments_named_like_an_element() {
-        use crate::molecule::elements::{atomic_number, GROUP_LABELS};
+        use crate::molecule::elements::{GROUP_LABELS, atomic_number};
         let mut groups: Vec<String> = builtin_fragments()
             .iter()
             .filter(|def| atomic_number(&def.name).is_some())

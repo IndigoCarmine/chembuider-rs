@@ -23,8 +23,8 @@ use egui::{Painter, Pos2, Rect, Vec2};
 use crate::config::StyleConfig;
 use crate::molecule::Molecule;
 use crate::molecule::cdx::{
-    self, LABEL_FONT, MAX_READ_ATOMS, MAX_READ_BONDS, OBJ_BOND, OBJ_FRAGMENT, OBJ_GROUP, OBJ_NODE, OBJ_PAGE,
-    OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT,
+    self, LABEL_FONT, MAX_READ_ATOMS, MAX_READ_BONDS, OBJ_BOND, OBJ_FRAGMENT, OBJ_GROUP, OBJ_NODE, OBJ_PAGE, OBJ_TEXT,
+    PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT,
 };
 use crate::molecule::cdx_codec::{self, CdxObject};
 use crate::molecule::cdx_colors::{self, ColorTable};
@@ -299,7 +299,8 @@ impl<'a> Writer<'a> {
     fn steps(&mut self, layout: &SchemeLayout, written: &[Written]) {
         for row in &layout.rows {
             let items = &written[row.items.clone()];
-            let arrows: Vec<usize> = items.iter().enumerate().filter(|(_, w)| w.arrow.is_some()).map(|(i, _)| i).collect();
+            let arrows: Vec<usize> =
+                items.iter().enumerate().filter(|(_, w)| w.arrow.is_some()).map(|(i, _)| i).collect();
             if arrows.is_empty() {
                 continue;
             }
@@ -477,12 +478,14 @@ fn collect(
                     nodes().filter_map(position).map(|(x, y)| [x, y, x, y]).reduce(|a, b| cdx::union(Some(a), b))
                 });
                 let Some(bbox) = bbox else { continue };
-                let members = child.children.iter().filter(|c| matches!(c.tag, OBJ_NODE | OBJ_BOND)).map(|c| c.id).collect();
+                let members =
+                    child.children.iter().filter(|c| matches!(c.tag, OBJ_NODE | OBJ_BOND)).map(|c| c.id).collect();
                 out.fragments.push(ReadFragment { id: child.id, bbox, molecule, members });
             }
             OBJ_TEXT => {
                 let Some(text) = colored_text_of(child, colors) else { continue };
-                let bbox = cdx::bounding_box(child).or_else(|| position(child).map(|(x, y)| [x, y - 7.2 * PT, x, y + 2.1 * PT]));
+                let bbox = cdx::bounding_box(child)
+                    .or_else(|| position(child).map(|(x, y)| [x, y - 7.2 * PT, x, y + 2.1 * PT]));
                 if let Some(bbox) = bbox {
                     out.texts.push(ReadText { id: child.id, bbox, text });
                 }
@@ -535,9 +538,7 @@ fn point_3d(obj: &CdxObject, tag: u16) -> Option<P> {
 }
 
 fn ids(obj: &CdxObject, tag: u16) -> Vec<u32> {
-    obj.prop(tag)
-        .map(|v| v.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect())
-        .unwrap_or_default()
+    obj.prop(tag).map(|v| v.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect()).unwrap_or_default()
 }
 
 /// A text object's text: its style runs over the UTF-8 text when it has one, the Latin-1 text
@@ -616,7 +617,9 @@ fn assemble(objects: Objects) -> ReactionScheme {
     for (display, basis) in &properties {
         let Some(&t) = text_index.get(display) else { continue };
         let basis: HashSet<u32> = basis.iter().copied().collect();
-        if let Some(f) = fragments.iter().position(|f| f.members.iter().any(|m| basis.contains(m)) || basis.contains(&f.id)) {
+        if let Some(f) =
+            fragments.iter().position(|f| f.members.iter().any(|m| basis.contains(m)) || basis.contains(&f.id))
+        {
             labels.entry(f).or_default().push(t);
             claimed_texts.insert(t);
         }
@@ -674,7 +677,12 @@ fn assemble(objects: Objects) -> ReactionScheme {
                     let lb = &texts[l].bbox;
                     cx >= lb[0] - 20.0 * PT && cx <= lb[2] + 20.0 * PT && (cy - centre(lb).1).abs() < 30.0 * PT
                 }),
-                None => cx >= frag.bbox[0] && cx <= frag.bbox[2] && text.bbox[1] >= frag.bbox[3] - 4.0 * PT && text.bbox[1] - frag.bbox[3] < 20.0 * PT,
+                None => {
+                    cx >= frag.bbox[0]
+                        && cx <= frag.bbox[2]
+                        && text.bbox[1] >= frag.bbox[3] - 4.0 * PT
+                        && text.bbox[1] - frag.bbox[3] < 20.0 * PT
+                }
             }
         });
         if let Some((f, _)) = owner {

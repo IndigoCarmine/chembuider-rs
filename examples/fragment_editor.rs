@@ -18,12 +18,11 @@
 use chembuider_rs::molecule::fragment::Fragment;
 use chembuider_rs::widget::FitOptions;
 use chembuider_rs::{ChemStructEditor, Molecule, Tool};
-use eframe::{egui, App};
+use eframe::{App, egui};
 
 /// How a loaded fragment is framed: fragments are small, so allow up to 2x before stopping,
 /// and keep a 60 px margin around the drawing (atoms and their labels).
-const LOAD_FIT: FitOptions =
-    FitOptions { margin: 60.0, min_zoom: 0.2, max_zoom: 2.0, keep_zoom: false };
+const LOAD_FIT: FitOptions = FitOptions { margin: 60.0, min_zoom: 0.2, max_zoom: 2.0, keep_zoom: false };
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -116,11 +115,7 @@ impl App for FragmentEditorApp {
 
                 // ── Save ───────────────────────────────────────────────────────
                 ui.label("Name:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.name)
-                        .hint_text("fragment name")
-                        .desired_width(90.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("fragment name").desired_width(90.0));
                 if ui.button("💾 Save Fragment").clicked() {
                     self.status = match self.save_fragment() {
                         Ok(msg) => msg,
@@ -205,9 +200,7 @@ impl FragmentEditorApp {
             .flatten()
             .filter_map(|e| {
                 let p = e.ok()?.path();
-                (p.extension()?.to_str()? == "json")
-                    .then(|| p.file_stem()?.to_str().map(str::to_owned))
-                    .flatten()
+                (p.extension()?.to_str()? == "json").then(|| p.file_stem()?.to_str().map(str::to_owned)).flatten()
             })
             .collect();
         names.sort();
@@ -246,11 +239,7 @@ impl FragmentEditorApp {
         self.attach_atom = Some(attach_id);
         self.editor.hotspot_atom = Some(attach_id);
         self.name = frag.name.clone();
-        Ok(format!(
-            "Loaded '{}' ({} atoms); attach = atom #{attach_id}.",
-            frag.name,
-            frag.atoms.len()
-        ))
+        Ok(format!("Loaded '{}' ({} atoms); attach = atom #{attach_id}.", frag.name, frag.atoms.len()))
     }
 
     /// Save the whole canvas as `fragments/<name>.json`, recentered on the attach atom.
@@ -300,9 +289,6 @@ impl FragmentEditorApp {
         self.attach_atom = Some(id);
         self.editor.hotspot_atom = Some(id);
         self.refresh_list();
-        Ok(format!(
-            "Saved '{name}' ({} atoms, attach = atom #{id}) to fragments/{name}.json",
-            frag.atoms.len()
-        ))
+        Ok(format!("Saved '{name}' ({} atoms, attach = atom #{id}) to fragments/{name}.json", frag.atoms.len()))
     }
 }

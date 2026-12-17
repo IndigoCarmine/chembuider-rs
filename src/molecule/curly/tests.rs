@@ -141,7 +141,12 @@ fn heterolysis_leaves_square_and_stays_a_chemdraw_arc() {
     for path in [&a, &b] {
         assert!(path.arc.is_some_and(|t| t.abs() > 60.0 && t.abs() < 180.0), "{:?}", path.arc);
         // Down beside the bromine, on the side it left the bond to.
-        assert!(len(sub(path.head, [1.5, 0.0])) < 1.0 && path.head[1] * path.tail[1] > 0.0, "{:?} {:?}", path.tail, path.head);
+        assert!(
+            len(sub(path.head, [1.5, 0.0])) < 1.0 && path.head[1] * path.tail[1] > 0.0,
+            "{:?} {:?}",
+            path.tail,
+            path.head
+        );
     }
 }
 
@@ -169,7 +174,8 @@ fn an_arrow_comes_square_into_a_bond_or_a_gap() {
     into(&path, line, mid);
     assert!(path.arc.is_some() && path.dots.is_some());
     // A bond into a bond, square at both ends, on either side.
-    let shift = CurlyArrow::new(CurlyEnd::Bond { bond: cc, onto: c2 }, CurlyEnd::Bond { bond: c23, onto: c2 }, CurlyKind::Pair);
+    let shift =
+        CurlyArrow::new(CurlyEnd::Bond { bond: cc, onto: c2 }, CurlyEnd::Bond { bond: c23, onto: c2 }, CurlyKind::Pair);
     let (a, b) = square_on_both_sides(&m, &shift);
     let (line, mid) = bond_line(&m, c23);
     into(&a, line, mid);
@@ -188,7 +194,10 @@ fn a_tail_on_a_double_bond_starts_clear_of_its_lines() {
     let s = sketch();
     let (along, mid) = bond_line(&s.m, s.co);
     for flip in [false, true] {
-        let arrow = CurlyArrow { flip, ..CurlyArrow::new(CurlyEnd::Bond { bond: s.co, onto: s.o }, CurlyEnd::Atom(s.h), CurlyKind::Pair) };
+        let arrow = CurlyArrow {
+            flip,
+            ..CurlyArrow::new(CurlyEnd::Bond { bond: s.co, onto: s.o }, CurlyEnd::Atom(s.h), CurlyKind::Pair)
+        };
         let path = layout(&s.m, &arrow).unwrap();
         // The C=O is drawn as two lines either side of its axis.
         let off = dot(sub(path.tail, mid), right_of(along)).abs();
@@ -200,7 +209,10 @@ fn a_tail_on_a_double_bond_starts_clear_of_its_lines() {
 fn a_hand_set_shape_keeps_its_own_way_off_the_bond() {
     let s = sketch();
     // Leaving the C=O at a slant, as drawn by hand.
-    let arrow = CurlyArrow { path: vec![[0.5, -0.1], [0.9, -0.3]], ..CurlyArrow::new(CurlyEnd::Bond { bond: s.co, onto: s.o }, CurlyEnd::Atom(s.h), CurlyKind::Pair) };
+    let arrow = CurlyArrow {
+        path: vec![[0.5, -0.1], [0.9, -0.3]],
+        ..CurlyArrow::new(CurlyEnd::Bond { bond: s.co, onto: s.o }, CurlyEnd::Atom(s.h), CurlyKind::Pair)
+    };
     let before = arrow.path.clone();
     let path = geometry(&s.m, &arrow).unwrap();
     assert_eq!(arrow.path, before);
@@ -225,7 +237,8 @@ fn a_bond_carried_by_its_atom_to_a_partner_is_an_s_round_that_atom() {
     assert!(leaving(&path)[0] > 0.99, "{:?}", leaving(&path));
     // ... then past O on the outside, to its right, clear of its label...
     let o = s.m.atom_by_id(s.o).unwrap().pos;
-    let beside = path.points.iter().filter(|p| (p[1] - o[1]).abs() < 0.3).map(|p| p[0] - o[0]).fold(f32::NEG_INFINITY, f32::max);
+    let beside =
+        path.points.iter().filter(|p| (p[1] - o[1]).abs() < 0.3).map(|p| p[0] - o[0]).fold(f32::NEG_INFINITY, f32::max);
     assert!(beside > 0.5, "passes O on its right: {beside}");
     assert!(path.points.iter().all(|p| len(sub(*p, o)) > 0.4), "outside O's label");
     // ... into the H along the O···H bond being made, its head short of H.
@@ -288,7 +301,8 @@ fn a_lone_pair_into_a_bond_and_a_bond_into_a_bond_end_at_the_bonds_middle() {
     assert_eq!(lp.case(&m), CurlyCase::LonePairToBond);
     let path = layout(&m, &lp).unwrap();
     assert!(len(sub(path.head, [0.0, -0.75])) < 0.3, "{:?}", path.head);
-    let shift = CurlyArrow::new(CurlyEnd::Bond { bond: cc, onto: c2 }, CurlyEnd::Bond { bond: c23, onto: c2 }, CurlyKind::Pair);
+    let shift =
+        CurlyArrow::new(CurlyEnd::Bond { bond: cc, onto: c2 }, CurlyEnd::Bond { bond: c23, onto: c2 }, CurlyKind::Pair);
     assert_eq!(shift.case(&m), CurlyCase::BondToBond);
     let path = layout(&m, &shift).unwrap();
     assert!(len(sub(path.head, [1.95, 0.375])) < 0.3, "{:?}", path.head);
@@ -404,7 +418,10 @@ fn knots_split_without_changing_the_shape_and_join_again() {
     let knot = from_frame(at, ah, a.path[2]);
     let (c2, c1) = (from_frame(at, ah, a.path[1]), from_frame(at, ah, a.path[3]));
     assert!(move_path_point(&m, &mut a, 2, [knot[0], knot[1] + 1.0]));
-    assert!(close(from_frame(at, ah, a.path[1]), [c2[0], c2[1] + 1.0]) && close(from_frame(at, ah, a.path[3]), [c1[0], c1[1] + 1.0]));
+    assert!(
+        close(from_frame(at, ah, a.path[1]), [c2[0], c2[1] + 1.0])
+            && close(from_frame(at, ah, a.path[3]), [c1[0], c1[1] + 1.0])
+    );
     let k = from_frame(at, ah, a.path[2]);
     assert!(move_path_point(&m, &mut a, 1, [k[0] - 1.0, k[1]]));
     let other = from_frame(at, ah, a.path[3]);
@@ -429,7 +446,11 @@ fn a_label_reaches_as_far_as_its_letters() {
 #[test]
 fn deleting_an_atom_frees_the_ends_on_it_where_they_were() {
     let mut s = sketch();
-    let id = s.m.add_curly_arrow(CurlyArrow::new(CurlyEnd::Bond { bond: s.co, onto: s.o }, CurlyEnd::Atom(s.h), CurlyKind::Single));
+    let id = s.m.add_curly_arrow(CurlyArrow::new(
+        CurlyEnd::Bond { bond: s.co, onto: s.o },
+        CurlyEnd::Atom(s.h),
+        CurlyKind::Single,
+    ));
     let before = geometry(&s.m, s.m.object_by_id(id).unwrap().as_curly().unwrap()).unwrap();
     s.m.remove_atom(s.h);
     let a = s.m.object_by_id(id).unwrap().as_curly().unwrap();

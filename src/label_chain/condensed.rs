@@ -36,7 +36,7 @@
 use super::{element_atom, token_names};
 use crate::config::Config;
 use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
-use crate::molecule::{charged_valence, max_valence, normal_valence, BondOrder, Molecule};
+use crate::molecule::{BondOrder, Molecule, charged_valence, max_valence, normal_valence};
 use std::f32::consts::{FRAC_PI_3, PI, TAU};
 
 /// Bond length of the layout, matching `widget::DEFAULT_BOND_LENGTH` and the fragment files.
@@ -76,9 +76,7 @@ fn alias(name: &str) -> Option<&'static str> {
 
 /// The fragment called `name`, by its own name or by an [alias](ALIASES).
 pub(super) fn fragment_named(config: &Config, name: &str) -> Option<Fragment> {
-    config
-        .resolve_fragment(name)
-        .or_else(|| alias(name).and_then(|canonical| config.resolve_fragment(canonical)))
+    config.resolve_fragment(name).or_else(|| alias(name).and_then(|canonical| config.resolve_fragment(canonical)))
 }
 
 /// The one fragment whose name (or alias) is `text` but for the case of its letters. `None`
@@ -337,9 +335,15 @@ enum Kind {
 enum Step {
     /// An atom or fragment, with the hydrogens written after it. `copy`: one more of the unit
     /// before it, on the same atom.
-    Unit { kind: Kind, h: u8, copy: bool },
+    Unit {
+        kind: Kind,
+        h: u8,
+        copy: bool,
+    },
     /// A group begins. `copy`: one more of the group before it, on the same atom.
-    Open { copy: bool },
+    Open {
+        copy: bool,
+    },
     Close,
 }
 
@@ -470,7 +474,13 @@ fn continuation(frag: &Fragment, has_parent: bool) -> Option<usize> {
         let (mut prev, mut at) = (entry, entry);
         for _ in 0..n / 2 {
             let next = frag.bonds.iter().find_map(|b| {
-                let other = if b.begin == at { b.end } else if b.end == at { b.begin } else { return None };
+                let other = if b.begin == at {
+                    b.end
+                } else if b.end == at {
+                    b.begin
+                } else {
+                    return None;
+                };
                 (other != prev).then_some(other)
             })?;
             (prev, at) = (at, next);
@@ -570,13 +580,7 @@ fn solved(nodes: &[Node], want: Want) -> Option<Vec<i16>> {
 }
 
 /// Hang the steps from `at` on, trying for each the atoms it may hang from, earliest first.
-fn search(
-    all: &[Step],
-    at: usize,
-    partial: Partial,
-    want: Want,
-    tried: &mut usize,
-) -> Option<(Vec<Node>, Vec<i16>)> {
+fn search(all: &[Step], at: usize, partial: Partial, want: Want, tried: &mut usize) -> Option<(Vec<Node>, Vec<i16>)> {
     *tried += 1;
     if *tried > MAX_STEPS {
         return None;
@@ -816,7 +820,14 @@ impl Layout<'_> {
         index
     }
 
-    fn place_fragment(&mut self, at: usize, frag: &Fragment, pos: [f32; 2], incoming: Option<f32>, depth: usize) -> usize {
+    fn place_fragment(
+        &mut self,
+        at: usize,
+        frag: &Fragment,
+        pos: [f32; 2],
+        incoming: Option<f32>,
+        depth: usize,
+    ) -> usize {
         let entry = frag.attach_idx;
         let origin = frag.atoms[entry].pos;
         // Directions of an atom's bonds, in the fragment's own coordinates.
@@ -824,7 +835,13 @@ impl Layout<'_> {
             frag.bonds
                 .iter()
                 .filter_map(|b| {
-                    let other = if b.begin == atom { b.end } else if b.end == atom { b.begin } else { return None };
+                    let other = if b.begin == atom {
+                        b.end
+                    } else if b.end == atom {
+                        b.begin
+                    } else {
+                        return None;
+                    };
                     let (p, q) = (frag.atoms[atom].pos, frag.atoms[other].pos);
                     Some((q[1] - p[1]).atan2(q[0] - p[0]))
                 })

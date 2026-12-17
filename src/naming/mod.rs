@@ -390,10 +390,7 @@ fn name_and_notes(mol: &Molecule, config: &Config) -> (NameResult, Vec<String>) 
 /// Brackets (a polymer's repeat unit, a multiple group) change what the atoms stand for;
 /// naming the atoms as drawn would name the wrong compound.
 fn refused_brackets(mol: &Molecule) -> Option<NameResult> {
-    mol.brackets()
-        .next()
-        .is_some()
-        .then(|| NameResult::Unsupported("brackets (polymers, multiple groups)".into()))
+    mol.brackets().next().is_some().then(|| NameResult::Unsupported("brackets (polymers, multiple groups)".into()))
 }
 
 /// The other names of everything drawn in `mol` beside its IUPAC name (OPE-24): retained,
@@ -416,11 +413,7 @@ pub fn iupac_naming(mol: &Molecule) -> Naming {
 /// [`iupac_naming`] with the abbreviations of `config`.
 pub fn iupac_naming_with_config(mol: &Molecule, config: &Config) -> Naming {
     if let Some(name) = refused_brackets(mol) {
-        return Naming {
-            name,
-            notes: vec![],
-            alternatives: vec![],
-        };
+        return Naming { name, notes: vec![], alternatives: vec![] };
     }
     // One preferred naming gives the name, its notes and the structures' alternatives.
     let preferred = compounds(mol, config, Style::Preferred, true);
@@ -430,11 +423,7 @@ pub fn iupac_naming_with_config(mol: &Molecule, config: &Config) -> Naming {
         NameResult::Ok(_) => alternatives_of(mol, config, preferred),
         NameResult::Unsupported(_) => vec![],
     };
-    Naming {
-        name,
-        notes,
-        alternatives,
-    }
+    Naming { name, notes, alternatives }
 }
 
 /// The styles of the engine that give alternatives, and their kind.
@@ -446,16 +435,8 @@ const STYLES: [(Style, NameKind); 3] = [
 
 /// [`iupac_alternatives`] of a drawing whose every compound is named, `preferred` its compounds
 /// named in [`Style::Preferred`] with their alternatives.
-fn alternatives_of(
-    mol: &Molecule,
-    config: &Config,
-    preferred: Compounds,
-) -> Vec<(NameKind, String)> {
-    let Some(pins) = preferred
-        .names
-        .iter()
-        .map(|n| n.name().map(str::to_string))
-        .collect::<Option<Vec<String>>>()
+fn alternatives_of(mol: &Molecule, config: &Config, preferred: Compounds) -> Vec<(NameKind, String)> {
+    let Some(pins) = preferred.names.iter().map(|n| n.name().map(str::to_string)).collect::<Option<Vec<String>>>()
     else {
         return vec![];
     };
@@ -575,11 +556,7 @@ fn compounds(mol: &Molecule, config: &Config, style: Style, alternatives: bool) 
             (Err(_), Some(r)) | (Err(r), None) => NameResult::Unsupported(r),
         };
     }
-    Compounds {
-        names,
-        notes,
-        alternatives: each,
-    }
+    Compounds { names, notes, alternatives: each }
 }
 
 /// What one connected structure is.
@@ -605,10 +582,7 @@ fn name_component(
 ) -> Result<Component, String> {
     if let Some(c) = ions::recognise_cation(mol, atoms) {
         return Ok(Component::Ions(vec![ions::Ion {
-            name: ions::IonName::Table {
-                name: c.name,
-                compound: false,
-            },
+            name: ions::IonName::Table { name: c.name, compound: false },
             charge: c.charge.into(),
         }]));
     }
@@ -643,31 +617,20 @@ fn name_component(
     let g = graph::to_graph(&raw)?;
     let p = graph::perceive(&g)?;
     let units = stereo::units(&g);
-    let namer = engine::Namer::new(&g, &p)
-        .with_stereo(&units)
-        .with_style(style);
+    let namer = engine::Namer::new(&g, &p).with_stereo(&units).with_style(style);
     let name = namer.name()?;
     let unit_notes = namer.notes();
     let charge = g.net_charge();
     if let Some(alts) = alternatives
         && charge == 0
     {
-        alts.extend(alternatives::of_structure(
-            &g,
-            &p,
-            &units,
-            &namer,
-            unit_notes.is_empty(),
-        ));
+        alts.extend(alternatives::of_structure(&g, &p, &units, &namer, unit_notes.is_empty()));
     }
     notes.extend(unit_notes);
     Ok(if charge == 0 {
         Component::Neutral(name)
     } else {
-        Component::Ions(vec![ions::Ion {
-            name: ions::IonName::Organic(name),
-            charge,
-        }])
+        Component::Ions(vec![ions::Ion { name: ions::IonName::Organic(name), charge }])
     })
 }
 

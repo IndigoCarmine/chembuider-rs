@@ -10,8 +10,8 @@ use std::sync::Arc;
 use egui::text::LayoutJob;
 use egui::{Rect, Vec2};
 
-use super::scene::{MoleculeScene, RenderTransform};
 use super::SCALE_FACTOR;
+use super::scene::{MoleculeScene, RenderTransform};
 use crate::config::StyleConfig;
 use crate::molecule::Molecule;
 
@@ -43,18 +43,12 @@ impl ViewTransform {
 
     pub fn mol_to_screen(&self, pos: [f32; 2]) -> egui::Pos2 {
         let s = self.scale();
-        egui::Pos2 {
-            x: self.center.x + pos[0] * s + self.pan.x,
-            y: self.center.y + pos[1] * s + self.pan.y,
-        }
+        egui::Pos2 { x: self.center.x + pos[0] * s + self.pan.x, y: self.center.y + pos[1] * s + self.pan.y }
     }
 
     pub fn screen_to_mol(&self, screen: egui::Pos2) -> [f32; 2] {
         let inv = 1.0 / self.scale();
-        [
-            (screen.x - self.center.x - self.pan.x) * inv,
-            (screen.y - self.center.y - self.pan.y) * inv,
-        ]
+        [(screen.x - self.center.x - self.pan.x) * inv, (screen.y - self.center.y - self.pan.y) * inv]
     }
 
     /// A screen-pixel displacement (e.g. a drag delta) expressed in molecule units.
@@ -77,11 +71,7 @@ impl ViewTransform {
     /// `zoom * SCALE_FACTOR`; visual sizes (widths, font) scale by `zoom` alone — so at zoom = 1
     /// the editor and the image exporter (`SCALE_FACTOR`, `visual_scale = 1`) agree exactly.
     pub fn render_transform(&self) -> RenderTransform {
-        RenderTransform {
-            coord_scale: self.scale(),
-            offset: self.center.to_vec2() + self.pan,
-            visual_scale: self.zoom,
-        }
+        RenderTransform { coord_scale: self.scale(), offset: self.center.to_vec2() + self.pan, visual_scale: self.zoom }
     }
 }
 
@@ -151,9 +141,7 @@ pub(super) fn fit_transform(
     };
     let avail = canvas.shrink(opts.margin);
     // Zoom factor that makes `b` fit `avail` (infinite along a zero-extent axis).
-    let fit_ratio = |b: Rect| {
-        (avail.width().max(0.0) / b.width()).min(avail.height().max(0.0) / b.height())
-    };
+    let fit_ratio = |b: Rect| (avail.width().max(0.0) / b.width()).min(avail.height().max(0.0) / b.height());
     let (lo, hi) = opts.zoom_range();
     // `max`/`min` rather than `clamp`, so a NaN ratio (zero extent on a zero canvas) yields `lo`.
     let clamp = |z: f32| z.max(lo).min(hi);
@@ -168,8 +156,8 @@ pub(super) fn fit_transform(
         // actually measures until it fits (one pass has sufficed in the tests' sweep; the cap
         // only bounds the work).
         for _ in 0..FIT_CORRECTIONS {
-            let fits = bounds.width() <= avail.width() + FIT_SLACK_PX
-                && bounds.height() <= avail.height() + FIT_SLACK_PX;
+            let fits =
+                bounds.width() <= avail.width() + FIT_SLACK_PX && bounds.height() <= avail.height() + FIT_SLACK_PX;
             if fits || zoom <= lo {
                 break;
             }
@@ -191,10 +179,7 @@ mod tests {
         let v = ViewTransform::new(2.0, egui::vec2(10.0, -5.0), egui::pos2(300.0, 200.0));
         assert_eq!(v.scale(), 2.0 * SCALE_FACTOR);
         assert_eq!(v.mol_to_screen([0.0, 0.0]), egui::pos2(310.0, 195.0));
-        assert_eq!(
-            v.mol_to_screen([1.0, -1.0]),
-            egui::pos2(310.0 + 2.0 * SCALE_FACTOR, 195.0 - 2.0 * SCALE_FACTOR)
-        );
+        assert_eq!(v.mol_to_screen([1.0, -1.0]), egui::pos2(310.0 + 2.0 * SCALE_FACTOR, 195.0 - 2.0 * SCALE_FACTOR));
         assert_eq!(v.screen_to_mol(egui::pos2(310.0, 195.0)), [0.0, 0.0]);
     }
 
@@ -235,10 +220,7 @@ mod tests {
 
     /// The standalone font stack the image exporter uses, so a test lays labels out as shipped.
     fn fonts() -> egui::epaint::text::Fonts {
-        egui::epaint::text::Fonts::new(
-            egui::epaint::text::TextOptions::default(),
-            egui::FontDefinitions::default(),
-        )
+        egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), egui::FontDefinitions::default())
     }
 
     /// Ethane, away from the origin: no labels, one short bond.
@@ -293,8 +275,7 @@ mod tests {
         let mut fonts = fonts();
         let mut view = fonts.with_pixels_per_point(1.0);
         let xf = v.render_transform();
-        let scene =
-            MoleculeScene::build(mol, &StyleConfig::default(), xf, |j| view.layout_job(j));
+        let scene = MoleculeScene::build(mol, &StyleConfig::default(), xf, |j| view.layout_job(j));
         let bounds = scene.bounds(mol, xf).expect("non-empty drawing");
         let atoms = mol.atoms.iter().map(|a| xf.apply(a.pos)).collect();
         (atoms, scene.labels.values().map(|l| l.rect).collect(), bounds)
@@ -312,10 +293,7 @@ mod tests {
         let narrow = Rect::from_min_size(egui::pos2(-40.0, 10.0), egui::vec2(90.0, 600.0));
         let mut ethane_canvases = canvases().to_vec();
         ethane_canvases.extend([tiny, narrow]);
-        let cases = [
-            ("ethane", ethane(), 0, ethane_canvases),
-            ("wide", wide(), 2, canvases().to_vec()),
-        ];
+        let cases = [("ethane", ethane(), 0, ethane_canvases), ("wide", wide(), 2, canvases().to_vec())];
         for (name, mol, labels, canvases) in cases {
             for canvas in canvases {
                 let what = format!("{name} in {canvas:?}");
@@ -368,8 +346,7 @@ mod tests {
                 for (mol, size) in [(&across, egui::vec2(long, short)), (&stacked, egui::vec2(short, long))] {
                     let canvas = Rect::from_min_size(egui::pos2(3.0, 7.0), size);
                     let what = format!("ppp {ppp} canvas {size:?}");
-                    let v = fit_transform(mol, &style, canvas, 1.0, opts, |j| view.layout_job(j))
-                        .unwrap();
+                    let v = fit_transform(mol, &style, canvas, 1.0, opts, |j| view.layout_job(j)).unwrap();
                     assert!(v.zoom > MIN_ZOOM, "{what}: zoom {}", v.zoom);
                     let xf = v.render_transform();
                     let scene = MoleculeScene::build(mol, &style, xf, |j| view.layout_job(j));

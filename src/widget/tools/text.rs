@@ -3,7 +3,7 @@
 //! box ([`ChemStructEditor::text_edit`]) until it is committed. Everything else is the default.
 
 use super::{Cx, Hit, ToolBehavior};
-use crate::widget::{ChemStructEditor, TextEditState, SCALE_FACTOR};
+use crate::widget::{ChemStructEditor, SCALE_FACTOR, TextEditState};
 
 pub(crate) struct Text;
 

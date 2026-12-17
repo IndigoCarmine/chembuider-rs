@@ -6,18 +6,17 @@ use std::collections::HashMap;
 
 // Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`;
 // re-exported so the old `widget::draw::*` paths keep compiling.
-pub use crate::molecule::depict::{is_folded_h, is_valence_invalid, AtomLabel};
+pub use crate::molecule::depict::{AtomLabel, is_folded_h, is_valence_invalid};
 // The crate-internal rules are only read by this file's label oracle and tests now; every other
 // caller (CDX, images, scene, formula, label chain) takes them from `molecule::depict` directly.
 #[cfg(test)]
-use crate::molecule::depict::{atom_label, displayed_h_count, h_side, HSide};
+use crate::molecule::depict::{HSide, atom_label, displayed_h_count, h_side};
 
 // Geometry helpers moved to `scene.rs` (the backend-neutral primitive builder). Re-exported so
 // draw.rs's own unit tests keep reaching them by their old names.
 #[cfg(test)]
 pub(crate) use scene::{
-    double_bond_placement, perp_normal, segment_rect_exit, trimmed_bond_endpoints,
-    DoubleBondPlacement,
+    DoubleBondPlacement, double_bond_placement, perp_normal, segment_rect_exit, trimmed_bond_endpoints,
 };
 
 /// A laid-out atom label (galley + element-anchored screen rect). Alias of the backend-neutral
@@ -33,10 +32,7 @@ fn editor_transform(editor: &ChemStructEditor, center: egui::Pos2) -> RenderTran
 /// Test-only window onto [`editor_transform`], so `widget::view_tests` can check that the
 /// draw-side transform agrees with `ChemStructEditor::mol_to_screen`.
 #[cfg(test)]
-pub(super) fn editor_transform_for_tests(
-    editor: &ChemStructEditor,
-    center: egui::Pos2,
-) -> RenderTransform {
+pub(super) fn editor_transform_for_tests(editor: &ChemStructEditor, center: egui::Pos2) -> RenderTransform {
     editor_transform(editor, center)
 }
 
@@ -49,12 +45,9 @@ pub fn compute_label_layouts(
     painter: &egui::Painter,
     center: egui::Pos2,
 ) -> HashMap<u32, AtomLabelLayout> {
-    scene::build_labels(
-        &editor.molecule,
-        &editor.config.style,
-        editor_transform(editor, center),
-        |job| painter.layout_job(job),
-    )
+    scene::build_labels(&editor.molecule, &editor.config.style, editor_transform(editor, center), |job| {
+        painter.layout_job(job)
+    })
 }
 
 /// Build the structures' parts once per frame, via the shared
@@ -84,12 +77,7 @@ pub fn structure_scene(
 /// or selected bond tinted), the label cuts (white, with the shadows painted again inside them),
 /// then each atom's rings and label ([`draw_atom_labels`]). The page objects are not in it
 /// ([`draw_page_objects`]).
-pub fn draw_structures(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    list: &DisplayList,
-) {
+pub fn draw_structures(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
     let tint = |tag| bond_tint(editor, tag);
     render::paint_shadows(painter, list);
     render::paint_layer(painter, list, Layer::RingFill, tint);
@@ -115,12 +103,7 @@ fn bond_tint(editor: &ChemStructEditor, tag: Tag) -> Option<egui::Color32> {
 
 /// Each drawn atom's rings (hotspot, selection, hover, over-valence), then its label from
 /// `list`, atom by atom.
-fn draw_atom_labels(
-    editor: &ChemStructEditor,
-    painter: &egui::Painter,
-    center: egui::Pos2,
-    list: &DisplayList,
-) {
+fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
     let labels: HashMap<u32, &Item> = list
         .items
         .iter()
@@ -140,33 +123,21 @@ fn draw_atom_labels(
             continue;
         }
         let sp = editor.mol_to_screen(atom.pos, center);
-        let is_hovered  = editor.hovered_atom  == Some(atom.id);
+        let is_hovered = editor.hovered_atom == Some(atom.id);
         let is_selected = editor.selected_atoms.contains(&atom.id);
-        let is_hotspot  = editor.hotspot_atom  == Some(atom.id);
+        let is_hotspot = editor.hotspot_atom == Some(atom.id);
 
         // Hotspot ring (orange, outermost)
         if is_hotspot {
-            painter.circle_stroke(
-                sp,
-                bg + 9.0 * z,
-                egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(255, 140, 0)),
-            );
+            painter.circle_stroke(sp, bg + 9.0 * z, egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(255, 140, 0)));
         }
         // Selection ring (blue)
         if is_selected {
-            painter.circle_stroke(
-                sp,
-                bg + 5.0 * z,
-                egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(80, 130, 255)),
-            );
+            painter.circle_stroke(sp, bg + 5.0 * z, egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(80, 130, 255)));
         }
         // Hover ring (green)
         if is_hovered {
-            painter.circle_stroke(
-                sp,
-                bg + 2.0 * z,
-                egui::Stroke::new(1.5 * z, egui::Color32::from_rgb(50, 180, 50)),
-            );
+            painter.circle_stroke(sp, bg + 2.0 * z, egui::Stroke::new(1.5 * z, egui::Color32::from_rgb(50, 180, 50)));
         }
         // Over-valence warning (red dashed) — applies to all atoms, even unlabeled carbons.
         if is_valence_invalid(&editor.molecule, atom.id) {
@@ -215,7 +186,13 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
         }
         let selected = editor.selected_objects.contains(&id);
         let hovered = editor.hovered_object == Some(id);
-        let color = if selected { SELECTED } else if hovered { HOVERED } else { egui::Color32::BLACK };
+        let color = if selected {
+            SELECTED
+        } else if hovered {
+            HOVERED
+        } else {
+            egui::Color32::BLACK
+        };
         if let PageObject::Table(t) = object {
             let mut table = scene::build_table(t, &editor.molecule, style, xf, |job| painter.layout_job(job));
             // The cell being typed into shows the edit box instead of its value.
@@ -228,7 +205,12 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
             rects.insert(id, table.object.rect);
             cells.insert(id, table.cells);
             if selected || hovered {
-                painter.rect_stroke(table.object.rect.expand(2.0), 2.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    table.object.rect.expand(2.0),
+                    2.0,
+                    egui::Stroke::new(1.0, color),
+                    egui::StrokeKind::Outside,
+                );
             }
             continue;
         }
@@ -243,7 +225,12 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
         if matches!(object, PageObject::Text(_)) {
             rects.insert(id, obj.rect);
             if selected || hovered {
-                painter.rect_stroke(obj.rect.expand(2.0), 2.0, egui::Stroke::new(1.0, color), egui::StrokeKind::Outside);
+                painter.rect_stroke(
+                    obj.rect.expand(2.0),
+                    2.0,
+                    egui::Stroke::new(1.0, color),
+                    egui::StrokeKind::Outside,
+                );
             }
         }
     }
@@ -272,7 +259,12 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
         }
         for p in [h.tail, h.head] {
             let c = xf.apply(p);
-            let diamond = vec![c + egui::vec2(0.0, -4.5), c + egui::vec2(4.5, 0.0), c + egui::vec2(0.0, 4.5), c + egui::vec2(-4.5, 0.0)];
+            let diamond = vec![
+                c + egui::vec2(0.0, -4.5),
+                c + egui::vec2(4.5, 0.0),
+                c + egui::vec2(0.0, 4.5),
+                c + egui::vec2(-4.5, 0.0),
+            ];
             painter.add(egui::Shape::convex_polygon(diamond, egui::Color32::WHITE, egui::Stroke::new(1.5, SELECTED)));
         }
     }
@@ -332,7 +324,12 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         } else if let Some(top) = super::interact::rotation_handle_anchor(editor, center) {
             painter.line_segment([top - egui::vec2(0.0, 8.0), handle], egui::Stroke::new(1.0, blue));
         }
-        painter.circle(handle, super::interact::ROTATE_HANDLE_RADIUS, egui::Color32::WHITE, egui::Stroke::new(1.5, blue));
+        painter.circle(
+            handle,
+            super::interact::ROTATE_HANDLE_RADIUS,
+            egui::Color32::WHITE,
+            egui::Stroke::new(1.5, blue),
+        );
     }
 
     // The flip button beside the handle, when one bond leaves the selection to flip it over:
@@ -361,14 +358,9 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         let path = editor.lasso_path();
         // A hand-drawn lasso is rarely convex and often crosses itself, which epaint's path
         // fill (a fan from the first point) cannot take: the fill is meshed here instead.
-        painter.add(render::fill_mesh(
-            path,
-            egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30),
-        ));
-        painter.extend(lasso_outline(
-            path,
-            egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
-        ));
+        painter.add(render::fill_mesh(path, egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30)));
+        painter
+            .extend(lasso_outline(path, egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255))));
     }
 }
 
@@ -407,10 +399,7 @@ pub(crate) fn lasso_outline(points: &[egui::Pos2], stroke: egui::Stroke) -> Vec<
         let i = (first + k) % n;
         run.push(pts[i]);
         if k == n || sharp(i) {
-            shapes.push(egui::Shape::line(
-                std::mem::replace(&mut run, vec![pts[i]]),
-                stroke,
-            ));
+            shapes.push(egui::Shape::line(std::mem::replace(&mut run, vec![pts[i]]), stroke));
         }
     }
     shapes
@@ -438,7 +427,13 @@ pub(crate) fn clockwise_mark(painter: &egui::Painter, rect: egui::Rect, color: e
 }
 
 /// Draw a dashed circle (used as the over-valence warning ring).
-fn draw_dashed_circle(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: egui::Color32, stroke_width: f32) {
+fn draw_dashed_circle(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    color: egui::Color32,
+    stroke_width: f32,
+) {
     const SEGMENTS: usize = 20;
     let stroke = egui::Stroke::new(stroke_width, color);
     for i in (0..SEGMENTS).step_by(2) {
@@ -470,11 +465,11 @@ fn atom_label_text(mol: &crate::molecule::Molecule, atom: &crate::molecule::Atom
         HSide::Left => format!("{}{}", h_part, atom.element),
     };
     match atom.charge {
-        0          => {}
-        1          => s.push('+'),
-        -1         => s.push('-'),
+        0 => {}
+        1 => s.push('+'),
+        -1 => s.push('-'),
         c if c > 0 => s.push_str(&format!("{}+", c)),
-        c          => s.push_str(&format!("{}-", -c)),
+        c => s.push_str(&format!("{}-", -c)),
     }
     s
 }
@@ -491,9 +486,7 @@ mod tests {
     /// The real NH₂ group, from the same embedded fragment set the editor uses — so these
     /// tests see the geometry that actually ships rather than a hand-written stand-in.
     fn nh2() -> crate::molecule::fragment::Fragment {
-        crate::Config::embedded()
-            .resolve_fragment("NH2")
-            .expect("NH2 is a built-in fragment")
+        crate::Config::embedded().resolve_fragment("NH2").expect("NH2 is a built-in fragment")
     }
 
     /// A lone (unbonded) atom shows just its symbol — no implicit H (so placing O/N/S reads
@@ -542,8 +535,8 @@ mod tests {
             ("B", -1, "BH3-"), // BH4- borate
             ("B", 1, "BH+"),   // BH2+ borinium
             ("Si", 1, "SiH2+"),
-            ("P", 1, "PH3+"),  // PH4+ phosphonium
-            ("S", 1, "SH2+"),  // H3S+ sulfonium
+            ("P", 1, "PH3+"), // PH4+ phosphonium
+            ("S", 1, "SH2+"), // H3S+ sulfonium
         ] {
             let mut m = Molecule::default();
             let c = m.add_atom("C".to_string(), [0.0, 0.0], 0);
@@ -621,8 +614,7 @@ mod tests {
     /// `donor → acceptor` as a dative bond (an arrow from the donor) in `m`.
     fn dative(m: &mut Molecule, donor: u32, acceptor: u32) {
         let id = m.add_bond(donor, acceptor, BondOrder::Single);
-        m.bonds.iter_mut().find(|b| b.id == id).unwrap().stereo =
-            crate::molecule::BondStereo::Dative;
+        m.bonds.iter_mut().find(|b| b.id == id).unwrap().stereo = crate::molecule::BondStereo::Dative;
     }
 
     /// A dative bond takes no valence from either end: a ligand's donor atom keeps its bonds
@@ -760,18 +752,15 @@ mod tests {
 
         // NH3+ (bond from the left keeps reading order): 3 subscript, + superscript.
         let rich = atom_label(&m, m.atom_by_id(n).unwrap()).rich;
-        let scripts: Vec<(String, Script)> = rich.spans.iter()
-            .map(|s| (s.text.clone(), s.style.script)).collect();
-        assert_eq!(scripts, vec![
-            ("NH".to_string(), Script::Normal),
-            ("3".to_string(), Script::Sub),
-            ("+".to_string(), Script::Super),
-        ]);
+        let scripts: Vec<(String, Script)> = rich.spans.iter().map(|s| (s.text.clone(), s.style.script)).collect();
+        assert_eq!(
+            scripts,
+            vec![("NH".to_string(), Script::Normal), ("3".to_string(), Script::Sub), ("+".to_string(), Script::Super),]
+        );
 
         // O with charge -2 renders the chemistry-style "2-" superscript.
         let rich = atom_label(&m, m.atom_by_id(o).unwrap()).rich;
-        assert_eq!(rich.spans.last().map(|s| (s.text.as_str(), s.style.script)),
-                   Some(("2-", Script::Super)));
+        assert_eq!(rich.spans.last().map(|s| (s.text.as_str(), s.style.script)), Some(("2-", Script::Super)));
     }
 
     /// Only a *group's* hydrogen folds into the label. One the user drew is an ordinary
@@ -852,14 +841,17 @@ mod tests {
         let c = m.add_atom("C".to_string(), [1.5, 0.0], 0);
         m.add_bond(n, c, BondOrder::Single);
         let label = atom_label(&m, m.atom_by_id(n).unwrap());
-        let scripts: Vec<(String, Script)> = label.rich.spans.iter()
-            .map(|s| (s.text.clone(), s.style.script)).collect();
-        assert_eq!(scripts, vec![
-            ("H".to_string(), Script::Normal),
-            ("3".to_string(), Script::Sub),
-            ("N".to_string(), Script::Normal),
-            ("+".to_string(), Script::Super),
-        ]);
+        let scripts: Vec<(String, Script)> =
+            label.rich.spans.iter().map(|s| (s.text.clone(), s.style.script)).collect();
+        assert_eq!(
+            scripts,
+            vec![
+                ("H".to_string(), Script::Normal),
+                ("3".to_string(), Script::Sub),
+                ("N".to_string(), Script::Normal),
+                ("+".to_string(), Script::Super),
+            ]
+        );
         assert_eq!(label.anchor_chars, 2..3, "anchor is the N after H and the count");
 
         // Near-vertical bond stays in the deadzone → no flip.
@@ -975,10 +967,7 @@ mod tests {
             collect_text(&clipped.shape, &mut texts);
         }
         for expect in ["NH", "3", "+"] {
-            assert!(
-                texts.iter().any(|t| t == expect),
-                "expected a '{expect}' galley among painted text {texts:?}"
-            );
+            assert!(texts.iter().any(|t| t == expect), "expected a '{expect}' galley among painted text {texts:?}");
         }
     }
 
@@ -1031,13 +1020,16 @@ mod tests {
         let c = m.add_atom("C".to_string(), [1.3, 0.75], 0);
         m.add_bond(x, c, BondOrder::Single);
         let label = atom_label(&m, m.atom_by_id(x).unwrap());
-        assert_eq!(scripts(&label), vec![
-            ("C".to_string(), Script::Normal),
-            ("2".to_string(), Script::Sub),
-            ("H".to_string(), Script::Normal),
-            ("5".to_string(), Script::Sub),
-            ("O".to_string(), Script::Normal),
-        ]);
+        assert_eq!(
+            scripts(&label),
+            vec![
+                ("C".to_string(), Script::Normal),
+                ("2".to_string(), Script::Sub),
+                ("H".to_string(), Script::Normal),
+                ("5".to_string(), Script::Sub),
+                ("O".to_string(), Script::Normal),
+            ]
+        );
         assert_eq!(label.anchor_chars, 4..5, "the O, now last, sits on the atom");
         assert!(label.mirrored);
 
@@ -1160,16 +1152,17 @@ mod tests {
         let center = egui::pos2(200.0, 150.0);
         let _ = crate::testkit::run_ui(&ctx, egui::RawInput::default(), |ui| {
             let layouts = compute_label_layouts(&editor, ui.painter(), center);
-            editor.last_label_rects =
-                layouts.iter().map(|(id, l)| (*id, l.rect)).collect();
+            editor.last_label_rects = layouts.iter().map(|(id, l)| (*id, l.rect)).collect();
         });
 
         let rect = editor.last_label_rects[&a];
         assert!(rect.width() > 30.0, "CO2Et should lay out wide, got {rect:?}");
         let sp = editor.mol_to_screen([0.0, 0.0], center);
         let far_point = egui::pos2(rect.max.x - 2.0, rect.center().y);
-        assert!(sp.distance(far_point) > super::super::NODE_HIT_RADIUS_PX,
-            "test point must be outside the base hit circle");
+        assert!(
+            sp.distance(far_point) > super::super::NODE_HIT_RADIUS_PX,
+            "test point must be outside the base hit circle"
+        );
         assert_eq!(editor.hit_test_atom(far_point, center), Some(a));
         // Outside both circle and rect: no hit.
         assert_eq!(editor.hit_test_atom(egui::pos2(rect.max.x + 30.0, rect.max.y + 30.0), center), None);
@@ -1185,49 +1178,23 @@ mod tests {
 
         // Ring-like / cis: both neighbors above the axis (same, +normal side) → Centered(+1).
         let cis = [egui::Pos2::new(0.0, 1.0), egui::Pos2::new(2.0, 1.0)];
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &cis),
-            DoubleBondPlacement::Centered(1.0),
-        );
+        assert_eq!(double_bond_placement(p1, p2, normal, &cis), DoubleBondPlacement::Centered(1.0),);
 
         // Cis on the other side → Centered(-1).
         let cis_neg = [egui::Pos2::new(0.0, -1.0), egui::Pos2::new(2.0, -1.0)];
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &cis_neg),
-            DoubleBondPlacement::Centered(-1.0),
-        );
+        assert_eq!(double_bond_placement(p1, p2, normal, &cis_neg), DoubleBondPlacement::Centered(-1.0),);
 
         // Trans: one neighbor on each side → Symmetric.
         let trans = [egui::Pos2::new(0.0, 1.0), egui::Pos2::new(2.0, -1.0)];
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &trans),
-            DoubleBondPlacement::Symmetric,
-        );
+        assert_eq!(double_bond_placement(p1, p2, normal, &trans), DoubleBondPlacement::Symmetric,);
 
         // Asymmetric: two neighbors above, one below → inset line toward the majority.
-        let asym = [
-            egui::Pos2::new(0.0, 1.0),
-            egui::Pos2::new(2.0, 1.0),
-            egui::Pos2::new(2.0, -1.0),
-        ];
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &asym),
-            DoubleBondPlacement::Centered(1.0),
-        );
-        let asym_neg = [
-            egui::Pos2::new(0.0, -1.0),
-            egui::Pos2::new(2.0, -1.0),
-            egui::Pos2::new(0.0, 1.0),
-        ];
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &asym_neg),
-            DoubleBondPlacement::Centered(-1.0),
-        );
+        let asym = [egui::Pos2::new(0.0, 1.0), egui::Pos2::new(2.0, 1.0), egui::Pos2::new(2.0, -1.0)];
+        assert_eq!(double_bond_placement(p1, p2, normal, &asym), DoubleBondPlacement::Centered(1.0),);
+        let asym_neg = [egui::Pos2::new(0.0, -1.0), egui::Pos2::new(2.0, -1.0), egui::Pos2::new(0.0, 1.0)];
+        assert_eq!(double_bond_placement(p1, p2, normal, &asym_neg), DoubleBondPlacement::Centered(-1.0),);
 
         // Terminal / isolated: no neighbors → Symmetric.
-        assert_eq!(
-            double_bond_placement(p1, p2, normal, &[]),
-            DoubleBondPlacement::Symmetric,
-        );
+        assert_eq!(double_bond_placement(p1, p2, normal, &[]), DoubleBondPlacement::Symmetric,);
     }
 }

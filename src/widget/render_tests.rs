@@ -14,16 +14,11 @@
 
 use super::ChemStructEditor;
 use crate::molecule::{BondOrder, BondStereo, Shadow};
-use crate::testkit::{shape_fingerprint, CANVAS};
+use crate::testkit::{CANVAS, shape_fingerprint};
 
 /// Run one frame on [`CANVAS`] and return its fingerprint.
 fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) -> String {
-    let raw = egui::RawInput {
-        screen_rect: Some(CANVAS),
-        events,
-        focused: true,
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
     let output = crate::testkit::run_ui(&ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -33,11 +28,7 @@ fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::E
 /// As [`frame`], also summing up each image the frame uploads (a drop shadow's texture): its
 /// size and the sum and most of its alpha, a line each, in order.
 fn frame_with_images(ctx: &egui::Context, editor: &mut ChemStructEditor) -> (String, Vec<String>) {
-    let raw = egui::RawInput {
-        screen_rect: Some(CANVAS),
-        focused: true,
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), focused: true, ..Default::default() };
     let (output, images) = crate::testkit::run_ui_with_images(ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -253,11 +244,7 @@ fn shadowed_ring_with_labels_fingerprint() -> String {
     let selected = m.add_bond(n, o, BondOrder::Single);
     m.add_bond(o, c, BondOrder::Single);
     m.set_ring_fill(vec![c, n, o], [0, 120, 200, 160]);
-    let shadow = Shadow {
-        color: [40, 50, 60, 180],
-        offset: [0.1, 0.15],
-        blur: 0.06,
-    };
+    let shadow = Shadow { color: [40, 50, 60, 180], offset: [0.1, 0.15], blur: 0.06 };
     m.atoms.iter_mut().for_each(|a| a.shadow = Some(shadow));
     editor.selected_bonds.insert(selected);
     let (fp, images) = frame_with_images(&ctx, &mut editor);
@@ -363,29 +350,14 @@ fn a_concave_ring_fill_leaves_its_notch_open() {
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();
     let m = &mut editor.molecule;
-    let corners = [
-        [0.0, 0.0],
-        [1.5, 0.0],
-        [1.5, 3.0],
-        [3.0, 3.0],
-        [3.0, 0.0],
-        [4.5, 0.0],
-        [4.5, 4.5],
-        [0.0, 4.5],
-    ];
-    let ring: Vec<u32> = corners
-        .iter()
-        .map(|&p| m.add_atom("C".to_string(), p, 0))
-        .collect();
+    let corners = [[0.0, 0.0], [1.5, 0.0], [1.5, 3.0], [3.0, 3.0], [3.0, 0.0], [4.5, 0.0], [4.5, 4.5], [0.0, 4.5]];
+    let ring: Vec<u32> = corners.iter().map(|&p| m.add_atom("C".to_string(), p, 0)).collect();
     for (i, &a) in ring.iter().enumerate() {
         m.add_bond(a, ring[(i + 1) % ring.len()], BondOrder::Single);
     }
     let rgba = [0, 120, 200, 160];
     m.set_ring_fill(ring, rgba);
-    let raw = egui::RawInput {
-        screen_rect: Some(CANVAS),
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), ..Default::default() };
     let output = crate::testkit::run_ui(&ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -394,18 +366,13 @@ fn a_concave_ring_fill_leaves_its_notch_open() {
         .shapes
         .iter()
         .filter_map(|c| match &c.shape {
-            egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == fill) => {
-                Some(&**mesh)
-            }
+            egui::Shape::Mesh(mesh) if mesh.vertices.iter().all(|v| v.color == fill) => Some(&**mesh),
             _ => None,
         })
         .collect();
     assert_eq!(meshes.len(), 1, "the ring fill, meshed");
     assert!(
-        !output
-            .shapes
-            .iter()
-            .any(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == fill)),
+        !output.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Path(p) if p.fill == fill)),
         "and not filled as a path (its hull)"
     );
     let covered = |p: [f32; 2]| {
@@ -422,10 +389,7 @@ fn a_concave_ring_fill_leaves_its_notch_open() {
         assert!(covered(arm), "{arm:?} is inside the ring");
     }
     for notch in [[2.25, 0.2], [2.25, 1.5], [1.6, 2.9], [2.9, 2.9]] {
-        assert!(
-            !covered(notch),
-            "{notch:?} is in the notch, outside the ring"
-        );
+        assert!(!covered(notch), "{notch:?} is in the notch, outside the ring");
     }
 }
 

@@ -17,7 +17,7 @@ use chembuider_rs::office::session::{self, Args, Mode};
 use chembuider_rs::office::{headless, instance};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 
 /// The manifest ibisOffice reads to know this editor; `{command}` is this program's path.
 const MANIFEST: &str = r#"id = "jp.indigocarmine.chembuilder"
@@ -35,7 +35,8 @@ en = "ChemBuilder (Chemical Structure)"
 fn install() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let env = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let settings = env("IBIS_SETTINGS_DIR").or_else(|| env("APPDATA").map(|d| d.join("ibisOffice"))).ok_or("no %APPDATA%")?;
+    let settings =
+        env("IBIS_SETTINGS_DIR").or_else(|| env("APPDATA").map(|d| d.join("ibisOffice"))).ok_or("no %APPDATA%")?;
     let dir = settings.join("embed-handlers");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("chembuilder.toml");
@@ -82,10 +83,17 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|a| a == "--install-ibis-handler") {
         let (message, code) = match install() {
-            Ok(path) => (format!("ibisOffice に登録しました / Registered with ibisOffice:\n{}", path.display()), ExitCode::SUCCESS),
+            Ok(path) => (
+                format!("ibisOffice に登録しました / Registered with ibisOffice:\n{}", path.display()),
+                ExitCode::SUCCESS,
+            ),
             Err(e) => (e, ExitCode::FAILURE),
         };
-        if argv.iter().any(|a| a == "--quiet") { println!("{message}") } else { tell(&message) }
+        if argv.iter().any(|a| a == "--quiet") {
+            println!("{message}")
+        } else {
+            tell(&message)
+        }
         return code;
     }
 

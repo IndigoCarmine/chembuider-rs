@@ -145,10 +145,7 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
 /// label unit by unit in reverse (`OC₂H₅` → `C₂H₅O`, see [`mirrored_condensed_label`]). The
 /// element text itself goes through the rich-text markup parser, so custom labels typed into
 /// the editor can use `_`/`^` scripts, `**bold**` and `//italic//` (e.g. `CO_2Et`, `//t//Bu`).
-pub(crate) fn atom_label(
-    mol: &impl AtomLookup,
-    atom: &crate::molecule::Atom,
-) -> AtomLabel {
+pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) -> AtomLabel {
     let element = RichText::parse(&atom.element);
     let element_flat: String = element.spans.iter().map(|s| s.text.as_str()).collect();
     let h = displayed_h_count(mol, atom.id);
@@ -236,13 +233,19 @@ pub fn is_folded_h(mol: &crate::molecule::Molecule, atom_id: u32) -> bool {
 /// [`is_folded_h`] over any [`AtomLookup`], so a per-atom pass can answer it from an index.
 pub(crate) fn folded_h(mol: &impl AtomLookup, atom_id: u32) -> bool {
     let Some(atom) = mol.atom_by_id(atom_id) else { return false };
-    if atom.element != "H" || !atom.group_h { return false; }
+    if atom.element != "H" || !atom.group_h {
+        return false;
+    }
     let bonds = mol.bonds_for_atom(atom_id);
-    if bonds.len() != 1 { return false; }
+    if bonds.len() != 1 {
+        return false;
+    }
     let b = bonds[0];
     let other = if b.begin == atom_id { b.end } else { b.begin };
     let Some(heavy) = mol.atom_by_id(other) else { return false };
-    if heavy.element == "H" { return false; }
+    if heavy.element == "H" {
+        return false;
+    }
     // The same valence `displayed_h_count` fills, so "room" means room in the label.
     let Some(valence) = charged_valence(&heavy.element, heavy.charge) else { return false };
 
@@ -250,20 +253,26 @@ pub(crate) fn folded_h(mol: &impl AtomLookup, atom_id: u32) -> bool {
     // minus the group hydrogens folded ahead of this one. Ordering those by id makes the
     // choice stable when a group brings more hydrogens than the atom can show (SiH₃ on a
     // silicon that has since grown a second bond).
-    let used: i16 = mol.bonds_for_atom(other).iter().map(|nb| {
-        let n = if nb.begin == other { nb.end } else { nb.begin };
-        match mol.atom_by_id(n) {
-            Some(a) if a.element == "H" && a.group_h => (n < atom_id) as i16,
-            _ => nb.valence(),
-        }
-    }).sum();
+    let used: i16 = mol
+        .bonds_for_atom(other)
+        .iter()
+        .map(|nb| {
+            let n = if nb.begin == other { nb.end } else { nb.begin };
+            match mol.atom_by_id(n) {
+                Some(a) if a.element == "H" && a.group_h => (n < atom_id) as i16,
+                _ => nb.valence(),
+            }
+        })
+        .sum();
     used < valence
 }
 
 pub(crate) fn should_show_label(mol: &impl AtomLookup, atom_id: u32) -> bool {
     let Some(atom) = mol.atom_by_id(atom_id) else { return false };
     // Folded hydrogens are merged into their heavy neighbor's label.
-    if folded_h(mol, atom_id) { return false; }
+    if folded_h(mol, atom_id) {
+        return false;
+    }
     if atom.element == "C" {
         // Carbon: only show when completely isolated (no bonds) so the atom stays visible
         return atom.charge != 0 || mol.bonds_for_atom(atom_id).is_empty();
@@ -298,7 +307,9 @@ pub(crate) fn displayed_h_count(mol: &impl AtomLookup, atom_id: u32) -> u8 {
     if mol.bonds_for_atom(atom_id).is_empty() {
         return 0;
     }
-    let bond_sum_heavy: i16 = mol.bonds_for_atom(atom_id).iter()
+    let bond_sum_heavy: i16 = mol
+        .bonds_for_atom(atom_id)
+        .iter()
         .filter(|b| {
             let other = if b.begin == atom_id { b.end } else { b.begin };
             !folded_h(mol, other)
@@ -307,7 +318,6 @@ pub(crate) fn displayed_h_count(mol: &impl AtomLookup, atom_id: u32) -> u8 {
         .sum();
     (effective - bond_sum_heavy).max(0) as u8
 }
-
 
 /// A label as typed into the label box, its counts made subscripts as in a formula: a run of
 /// digits after a letter or a closing bracket (`CH2OH`, `C6H5`, `(CH3)3`, `Ph3P`, `R1`) is
@@ -354,11 +364,7 @@ pub fn subscript_counts(typed: &str) -> String {
             }
             // A script, copied as it is: one character, or a braced group.
             '_' | '^' if i + 1 < chars.len() => {
-                let end = if chars[i + 1] == '{' {
-                    closing(i + 1)
-                } else {
-                    Some(i + 1)
-                };
+                let end = if chars[i + 1] == '{' { closing(i + 1) } else { Some(i + 1) };
                 if let Some(end) = end {
                     out.extend(&chars[i..=end]);
                     i = end + 1;
@@ -382,10 +388,7 @@ pub fn subscript_counts(typed: &str) -> String {
                 counts = false;
             }
             '0'..='9' if counts => {
-                let run: String = chars[i..]
-                    .iter()
-                    .take_while(|c| c.is_ascii_digit())
-                    .collect();
+                let run: String = chars[i..].iter().take_while(|c| c.is_ascii_digit()).collect();
                 i += run.len();
                 if run.len() == 1 {
                     out.push('_');
@@ -423,11 +426,8 @@ pub fn subscript_counts(typed: &str) -> String {
 /// a group label read as an element symbol (`Ac`), or an element with no charge (`Fe`).
 pub fn typed_ion(typed: &str) -> Option<(String, i8)> {
     let plain: String = typed.chars().filter(|c| !matches!(c, '^' | '{' | '}')).collect();
-    let symbol_len = plain
-        .char_indices()
-        .skip(1)
-        .find(|(_, c)| !c.is_ascii_lowercase())
-        .map_or(plain.len(), |(k, _)| k);
+    let symbol_len =
+        plain.char_indices().skip(1).find(|(_, c)| !c.is_ascii_lowercase()).map_or(plain.len(), |(k, _)| k);
     let (symbol, charge) = plain.split_at(symbol_len);
     if !symbol.starts_with(|c: char| c.is_ascii_uppercase()) || super::elements::element_of_label(symbol).is_none() {
         return None;
@@ -438,11 +438,7 @@ pub fn typed_ion(typed: &str) -> Option<(String, i8)> {
         _ => None,
     };
     let digits = |d: &str| -> Option<i8> {
-        if d.is_empty() {
-            Some(1)
-        } else {
-            d.parse::<i8>().ok().filter(|n| (1..=8).contains(n))
-        }
+        if d.is_empty() { Some(1) } else { d.parse::<i8>().ok().filter(|n| (1..=8).contains(n)) }
     };
     let first = charge.chars().next()?;
     let last = charge.chars().last()?;

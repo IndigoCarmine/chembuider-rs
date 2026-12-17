@@ -15,10 +15,7 @@ pub(crate) trait AtomLookup {
     fn atom_by_id(&self, id: u32) -> Option<&Atom>;
     fn bonds_for_atom(&self, atom_id: u32) -> Vec<&Bond>;
     fn neighbor_atom_ids(&self, atom_id: u32) -> Vec<u32> {
-        self.bonds_for_atom(atom_id)
-            .iter()
-            .map(|b| if b.begin == atom_id { b.end } else { b.begin })
-            .collect()
+        self.bonds_for_atom(atom_id).iter().map(|b| if b.begin == atom_id { b.end } else { b.begin }).collect()
     }
 }
 
@@ -60,10 +57,7 @@ impl AtomLookup for MolIndex<'_> {
         self.atoms.get(&id).map(|&i| &self.mol.atoms[i])
     }
     fn bonds_for_atom(&self, atom_id: u32) -> Vec<&Bond> {
-        self.bonds
-            .get(&atom_id)
-            .map(|v| v.iter().map(|&i| &self.mol.bonds[i]).collect())
-            .unwrap_or_default()
+        self.bonds.get(&atom_id).map(|v| v.iter().map(|&i| &self.mol.bonds[i]).collect()).unwrap_or_default()
     }
 }
 

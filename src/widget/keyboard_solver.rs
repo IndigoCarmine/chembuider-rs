@@ -51,8 +51,8 @@
 //! No randomness, and no iteration over a `HashMap` whose order could reach the output: every
 //! ranking ends in a comparison on the sequence text itself.
 
-use super::interact::navigate_direction;
 use super::ChemStructEditor;
+use super::interact::navigate_direction;
 use crate::molecule::canonical::{canonical_key, is_isomorphic};
 use crate::molecule::{BondOrder, Molecule};
 use crate::testkit::kbd_frame;
@@ -151,8 +151,7 @@ fn order_code(o: &BondOrder) -> u8 {
 
 impl Graph {
     fn of(mol: &Molecule) -> Graph {
-        let index: HashMap<u32, usize> =
-            mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+        let index: HashMap<u32, usize> = mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
         let mut adj = vec![Vec::new(); mol.atoms.len()];
         let mut bonds = 0;
         for b in &mol.bonds {
@@ -193,8 +192,7 @@ impl Graph {
             }
             placed[seed] = true;
             out.push(seed);
-            while let Some(next) =
-                (0..self.len()).find(|&c| !placed[c] && self.adj[c].iter().any(|&(j, _)| placed[j]))
+            while let Some(next) = (0..self.len()).find(|&c| !placed[c] && self.adj[c].iter().any(|&(j, _)| placed[j]))
             {
                 placed[next] = true;
                 out.push(next);
@@ -324,9 +322,7 @@ fn fit_rec(
 
     if depth == order.len() {
         let cand = score_fit(b, t, map);
-        let better = best.as_ref().is_none_or(|prev| {
-            (cand.elem_ok, cand.order_ok) > (prev.elem_ok, prev.order_ok)
-        });
+        let better = best.as_ref().is_none_or(|prev| (cand.elem_ok, cand.order_ok) > (prev.elem_ok, prev.order_ok));
         if better {
             // A perfect correspondence cannot be improved on; stop paying for the rest.
             if cand.elem_ok == b.len() && cand.order_ok == b.bonds {
@@ -369,9 +365,7 @@ fn compatible(b: &Graph, t: &Graph, map: &[usize], i: usize, j: usize) -> bool {
 }
 
 fn score_fit(b: &Graph, t: &Graph, map: &[usize]) -> Fit {
-    let elem_ok = (0..b.len())
-        .filter(|&i| b.elem[i] == t.elem[map[i]] && b.charge[i] == t.charge[map[i]])
-        .count();
+    let elem_ok = (0..b.len()).filter(|&i| b.elem[i] == t.elem[map[i]] && b.charge[i] == t.charge[map[i]]).count();
     let mut order_ok = 0;
     for i in 0..b.len() {
         for &(j, o) in &b.adj[i] {
@@ -391,10 +385,7 @@ fn score_fit(b: &Graph, t: &Graph, map: &[usize]) -> Fit {
 fn remaining(b: &Graph, t: &Graph, f: &Fit) -> usize {
     let missing_atoms = t.len() - b.len();
     let missing_bonds = t.bonds - b.bonds;
-    missing_atoms
-        + (b.len() - f.elem_ok)
-        + (b.bonds - f.order_ok)
-        + missing_bonds.saturating_sub(missing_atoms)
+    missing_atoms + (b.len() - f.elem_ok) + (b.bonds - f.order_ok) + missing_bonds.saturating_sub(missing_atoms)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -513,19 +504,14 @@ impl Plan {
 
         let mut seeds = vec!["c"];
         for e in ["O", "N", "F", "Cl", "Br", "I"] {
-            if has(e) && let Some(k) = element_key(e) {
+            if has(e)
+                && let Some(k) = element_key(e)
+            {
                 seeds.push(k);
             }
         }
 
-        Plan {
-            growth,
-            orders,
-            fusions,
-            seeds,
-            components: t.components(),
-            charged: t.charge.iter().any(|&c| c != 0),
-        }
+        Plan { growth, orders, fusions, seeds, components: t.components(), charged: t.charge.iter().any(|&c| c != 0) }
     }
 }
 
@@ -533,12 +519,8 @@ impl Plan {
 // Move generation
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const DIRS: [(&str, f32, f32); 4] = [
-    ("ArrowRight", 1.0, 0.0),
-    ("ArrowLeft", -1.0, 0.0),
-    ("ArrowUp", 0.0, -1.0),
-    ("ArrowDown", 0.0, 1.0),
-];
+const DIRS: [(&str, f32, f32); 4] =
+    [("ArrowRight", 1.0, 0.0), ("ArrowLeft", -1.0, 0.0), ("ArrowUp", 0.0, -1.0), ("ArrowDown", 0.0, 1.0)];
 
 /// Every atom the hotspot can walk to with plain arrows, with the shortest way there.
 ///
@@ -602,8 +584,7 @@ fn moves(state: &State, built: &Graph, target: &Graph, f: &Fit, plan: &Plan) -> 
         return out;
     };
     let paths = nav_paths(&state.molecule, hotspot);
-    let index: HashMap<u32, usize> =
-        state.molecule.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+    let index: HashMap<u32, usize> = state.molecule.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
 
     for (id, nav) in &paths {
         let Some(&i) = index.get(id) else { continue };
@@ -700,13 +681,7 @@ pub(super) fn solve(target: &Molecule, opts: &Opts) -> Option<String> {
     let root_graph = Graph::of(&empty.molecule);
     let root_fit = Fit { map: Vec::new(), elem_ok: 0, order_ok: 0 };
     let root_score = remaining(&root_graph, &t, &root_fit);
-    let mut beam = vec![Node {
-        state: empty,
-        seq: String::new(),
-        fit: root_fit,
-        graph: root_graph,
-        score: root_score,
-    }];
+    let mut beam = vec![Node { state: empty, seq: String::new(), fit: root_fit, graph: root_graph, score: root_score }];
 
     for _ in 0..max_depth {
         let mut next: Vec<Node> = Vec::new();
@@ -716,11 +691,7 @@ pub(super) fn solve(target: &Molecule, opts: &Opts) -> Option<String> {
                 sim.restore(&node.state);
                 sim.run(&mv);
 
-                let seq = if node.seq.is_empty() {
-                    mv.clone()
-                } else {
-                    format!("{} {}", node.seq, mv)
-                };
+                let seq = if node.seq.is_empty() { mv.clone() } else { format!("{} {}", node.seq, mv) };
                 if is_isomorphic(&sim.editor.molecule, target) {
                     return Some(seq);
                 }
@@ -734,11 +705,8 @@ pub(super) fn solve(target: &Molecule, opts: &Opts) -> Option<String> {
                 let g = Graph::of(&sim.editor.molecule);
                 let Some(f) = fit(&g, &t) else { continue };
 
-                let key = format!(
-                    "{}|{}",
-                    canonical_key(&sim.editor.molecule),
-                    sim.editor.hotspot_atom.is_some() as u8
-                );
+                let key =
+                    format!("{}|{}", canonical_key(&sim.editor.molecule), sim.editor.hotspot_atom.is_some() as u8);
                 if !seen.insert(key) {
                     continue;
                 }
@@ -753,8 +721,11 @@ pub(super) fn solve(target: &Molecule, opts: &Opts) -> Option<String> {
         }
         // Closest first, then shortest, then by text so ties never depend on push order.
         next.sort_by(|a, b| {
-            (a.score, a.seq.split_whitespace().count(), &a.seq)
-                .cmp(&(b.score, b.seq.split_whitespace().count(), &b.seq))
+            (a.score, a.seq.split_whitespace().count(), &a.seq).cmp(&(
+                b.score,
+                b.seq.split_whitespace().count(),
+                &b.seq,
+            ))
         });
         next.truncate(opts.beam);
         beam = next;
@@ -780,10 +751,7 @@ mod tests {
             let target = load_fixture(name);
             let seq = solve(&target, &Opts { beam: 16, max_depth: 8 })
                 .unwrap_or_else(|| panic!("solver found no sequence for {name}"));
-            assert!(
-                is_isomorphic(&build(&seq), &target),
-                "{name}: solver returned {seq:?}, which does not build it",
-            );
+            assert!(is_isomorphic(&build(&seq), &target), "{name}: solver returned {seq:?}, which does not build it",);
         }
     }
 
@@ -808,10 +776,7 @@ mod tests {
         let mut sim = Sim::new();
         sim.run("c 1");
         sim.run(&label_move("P"));
-        assert!(
-            sim.editor.molecule.atoms.iter().any(|a| a.element == "P"),
-            "the label move should have written P",
-        );
+        assert!(sim.editor.molecule.atoms.iter().any(|a| a.element == "P"), "the label move should have written P",);
         sim.run("1");
         assert_eq!(sim.editor.molecule.atoms.len(), 3, "building must continue after a label move");
     }
@@ -828,11 +793,7 @@ mod tests {
         for (id, path) in nav_paths(&state.molecule, start) {
             sim.restore(&state);
             sim.run(&path);
-            assert_eq!(
-                sim.editor.hotspot_atom,
-                Some(id),
-                "path {path:?} should land the hotspot on atom {id}",
-            );
+            assert_eq!(sim.editor.hotspot_atom, Some(id), "path {path:?} should land the hotspot on atom {id}",);
         }
     }
 
@@ -892,11 +853,6 @@ mod tests {
         std::fs::create_dir_all(out.parent().expect("target dir has a parent")).ok();
         std::fs::write(&out, lines.join("\n") + "\n").expect("write goldens");
 
-        println!(
-            "\nsolved {solved} / {} in {:.1}s -> {}",
-            lines.len(),
-            started.elapsed().as_secs_f32(),
-            out.display(),
-        );
+        println!("\nsolved {solved} / {} in {:.1}s -> {}", lines.len(), started.elapsed().as_secs_f32(), out.display(),);
     }
 }

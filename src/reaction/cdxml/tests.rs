@@ -14,12 +14,7 @@ fn document(scheme: &ReactionScheme) -> CdxObject {
     };
     let mut out = None;
     let _ = crate::testkit::run_ui(&ctx, raw, |ui| {
-        out = Some(scheme_document(
-            scheme,
-            ui.painter(),
-            &ReactionStyle::default(),
-            &mut ChemStructEditor::default(),
-        ));
+        out = Some(scheme_document(scheme, ui.painter(), &ReactionStyle::default(), &mut ChemStructEditor::default()));
     });
     out.unwrap()
 }
@@ -109,12 +104,8 @@ fn a_step_names_the_structures_on_either_side_of_its_arrow() {
     let doc = document(&demo::multi_step_scheme().scheme);
     let page = &doc.children[0];
     let fragments: Vec<u32> = page.children.iter().filter(|c| c.tag == OBJ_FRAGMENT).map(|c| c.id).collect();
-    let steps: Vec<&CdxObject> = page
-        .children
-        .iter()
-        .filter(|c| c.tag == OBJ_REACTION_SCHEME)
-        .flat_map(|s| s.children.iter())
-        .collect();
+    let steps: Vec<&CdxObject> =
+        page.children.iter().filter(|c| c.tag == OBJ_REACTION_SCHEME).flat_map(|s| s.children.iter()).collect();
     // Structures (I)…(V) with (III) twice: fragments 0..6.
     assert_eq!(fragments.len(), 6);
     let sides: Vec<(Vec<u32>, Vec<u32>)> =
@@ -214,7 +205,12 @@ fn row_extents(doc: &CdxObject) -> Vec<(f64, f64, f64, String)> {
         .flat_map(|s| s.children.iter())
         .flat_map(|step| [ids(step, PROP_STEP_ABOVE_ARROW), ids(step, PROP_STEP_BELOW_ARROW)].concat())
         .collect();
-    let labels: HashSet<u32> = page.children.iter().filter(|c| c.tag == OBJ_CHEMICAL_PROPERTY).flat_map(|p| ids(p, PROP_CHEMICAL_PROPERTY_DISPLAY_ID)).collect();
+    let labels: HashSet<u32> = page
+        .children
+        .iter()
+        .filter(|c| c.tag == OBJ_CHEMICAL_PROPERTY)
+        .flat_map(|p| ids(p, PROP_CHEMICAL_PROPERTY_DISPLAY_ID))
+        .collect();
     let mut out = Vec::new();
     for c in &page.children {
         if riders.contains(&c.id) || labels.contains(&c.id) {
@@ -258,7 +254,8 @@ fn written_row_items_keep_their_gaps_as_chemdraw_draws_them() {
                 lines.push(y);
             }
         }
-        let row_of = |y: f64| lines.iter().enumerate().min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs())).unwrap().0;
+        let row_of =
+            |y: f64| lines.iter().enumerate().min_by(|a, b| (a.1 - y).abs().total_cmp(&(b.1 - y).abs())).unwrap().0;
         let extents = row_extents(&doc);
         for row in 0..lines.len() {
             let on_row: Vec<_> = extents.iter().filter(|e| row_of(e.2) == row).collect();
@@ -293,13 +290,18 @@ fn arrow_label_colours_survive_cdxml_and_cdx() {
         RichText::new()
             .span("Pd", SpanStyle { color: Some(red), ..Default::default() })
             .span("(PPh", SpanStyle::default())
-            .span("3", SpanStyle { color: Some(blue), script: crate::widget::rich_text::Script::Sub, ..Default::default() }),
+            .span(
+                "3",
+                SpanStyle { color: Some(blue), script: crate::widget::rich_text::Script::Sub, ..Default::default() },
+            ),
     );
     let scheme = ReactionScheme::new().structure(demo::phenol()).arrow(arrow).structure(demo::anisole());
     let doc = document(&scheme);
     let xml = cdx::cdxml_of_document(&doc);
     assert!(xml.contains(r#"<color r="0.862745" g="0.078431" b="0.117647"/>"#), "red joins the table: {xml}");
-    for read in [scheme_from_cdxml(&xml).expect("a scheme"), scheme_from_cdx(&cdx_codec::write(&doc)).expect("a scheme")] {
+    for read in
+        [scheme_from_cdxml(&xml).expect("a scheme"), scheme_from_cdx(&cdx_codec::write(&doc)).expect("a scheme")]
+    {
         let SchemeItem::Arrow(a) = &read.items[1] else { panic!("an arrow") };
         assert_eq!(span_colors(&a.above), [Some(red), None, Some(blue)]);
         assert_eq!(span_colors(&a.below), [None], "the uncoloured label stays uncoloured");

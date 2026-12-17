@@ -21,14 +21,7 @@ pub fn benzene() -> Molecule {
     let mut m = Molecule::default();
     m.name = "benzene".into();
     let h = L * SIN60; // ring height step (√3/2 · bond)
-    let pos = [
-        [0.0, 0.0],
-        [L, 0.0],
-        [L * 1.5, -h],
-        [L, -2.0 * h],
-        [0.0, -2.0 * h],
-        [-L * 0.5, -h],
-    ];
+    let pos = [[0.0, 0.0], [L, 0.0], [L * 1.5, -h], [L, -2.0 * h], [0.0, -2.0 * h], [-L * 0.5, -h]];
     let ids: Vec<u32> = pos.iter().map(|&p| m.add_atom("C".into(), p, 0)).collect();
     for k in 0..6 {
         let order = if k % 2 == 0 { BondOrder::Single } else { BondOrder::Double };
@@ -45,11 +38,7 @@ pub fn phenol() -> Molecule {
     // Straight out of the ring at the top-right vertex: (+0.5, -0.866) · bond length.
     let ipso = m.atoms[3].id;
     let ipso_pos = m.atoms[3].pos;
-    let o = m.add_atom(
-        "O".into(),
-        [ipso_pos[0] + L * 0.5, ipso_pos[1] - L * SIN60],
-        0,
-    );
+    let o = m.add_atom("O".into(), [ipso_pos[0] + L * 0.5, ipso_pos[1] - L * SIN60], 0);
     m.add_bond(ipso, o, BondOrder::Single);
     m
 }
@@ -77,11 +66,7 @@ pub fn biphenyl() -> Molecule {
     // The right ring is the same benzene, shifted three bond-lengths to the right.
     let right = benzene();
     let dx = L * 3.0;
-    let ids: Vec<u32> = right
-        .atoms
-        .iter()
-        .map(|a| m.add_atom("C".into(), [a.pos[0] + dx, a.pos[1]], 0))
-        .collect();
+    let ids: Vec<u32> = right.atoms.iter().map(|a| m.add_atom("C".into(), [a.pos[0] + dx, a.pos[1]], 0)).collect();
     for bond in &right.bonds {
         let begin = ids[right.atoms.iter().position(|a| a.id == bond.begin).unwrap()];
         let end = ids[right.atoms.iter().position(|a| a.id == bond.end).unwrap()];
@@ -134,12 +119,7 @@ pub fn williamson_ether_synthesis() -> crate::reaction::Reaction {
         .structure(anisole());
 
     let analysis = Analysis::new()
-        .reactant(
-            Reactant::new(phenol())
-                .limiting()
-                .equivalents(1.00)
-                .sample_mass(Mass::grams(1.00)),
-        )
+        .reactant(Reactant::new(phenol()).limiting().equivalents(1.00).sample_mass(Mass::grams(1.00)))
         .reactant(Reactant::new(methyl_iodide()).equivalents(1.10))
         .reactant(Reactant::new(potassium_carbonate()).equivalents(3.00))
         .product(Product::new(anisole()).measured_mass(Mass::milligrams(700.00)));

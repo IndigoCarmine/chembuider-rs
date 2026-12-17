@@ -4,13 +4,14 @@
 use super::content;
 use super::message::{EditorMsg, HostMsg};
 use super::session::{Receiver, Sender};
-use crate::molecule::{cdx, mol2};
 use crate::Molecule;
+use crate::molecule::{cdx, mol2};
 
 /// The answer to one request.
 pub fn answer(request: HostMsg) -> EditorMsg {
     // A request must always be answered: ibisOffice waits for it.
-    std::panic::catch_unwind(|| reply(request)).unwrap_or_else(|_| EditorMsg::Error { message: "ChemBuilder failed on this object".into() })
+    std::panic::catch_unwind(|| reply(request))
+        .unwrap_or_else(|_| EditorMsg::Error { message: "ChemBuilder failed on this object".into() })
 }
 
 fn reply(request: HostMsg) -> EditorMsg {
@@ -19,7 +20,11 @@ fn reply(request: HostMsg) -> EditorMsg {
         HostMsg::New => {
             let mol = Molecule::default();
             let (preview, size) = content::preview(&mol);
-            EditorMsg::Created { content: content::new_content(cdx::molecule_to_cdx_document(&mol)), preview, size_emu: Some(size) }
+            EditorMsg::Created {
+                content: content::new_content(cdx::molecule_to_cdx_document(&mol)),
+                preview,
+                size_emu: Some(size),
+            }
         }
         HostMsg::Import { extension, data } => match extension.to_ascii_lowercase().as_str() {
             "cdx" => match cdx::read_cdx(&data) {
@@ -79,24 +84,40 @@ mod tests {
 
     #[test]
     fn imports_cdx_as_it_is_and_draws_it() {
-        let EditorMsg::Created { content, preview, size_emu } = answer(HostMsg::Import { extension: "CDX".into(), data: SAMPLE.to_vec() }) else {
+        let EditorMsg::Created { content, preview, size_emu } =
+            answer(HostMsg::Import { extension: "CDX".into(), data: SAMPLE.to_vec() })
+        else {
             panic!()
         };
         assert_eq!(content.stream("CONTENTS"), Some(SAMPLE));
         assert!(preview.png.unwrap().len() > 100);
         let (w, h) = size_emu.unwrap();
         assert!(w > 12_700 * 20 && h > 12_700 * 20, "a benzene ring is more than 20 pt across");
-        assert!(matches!(answer(HostMsg::Import { extension: "cdx".into(), data: b"junk".to_vec() }), EditorMsg::Error { .. }));
+        assert!(matches!(
+            answer(HostMsg::Import { extension: "cdx".into(), data: b"junk".to_vec() }),
+            EditorMsg::Error { .. }
+        ));
         assert!(matches!(answer(HostMsg::Import { extension: "mol".into(), data: vec![] }), EditorMsg::Error { .. }));
     }
 
     #[test]
     fn renders_and_exports_an_object() {
         let content = content::new_content(SAMPLE.to_vec());
-        assert!(matches!(answer(HostMsg::Render { content: content.clone() }), EditorMsg::Rendered { size_emu: Some(_), .. }));
-        let EditorMsg::Exported { data } = answer(HostMsg::Export { content: content.clone(), extension: "cdxml".into() }) else { panic!() };
+        assert!(matches!(
+            answer(HostMsg::Render { content: content.clone() }),
+            EditorMsg::Rendered { size_emu: Some(_), .. }
+        ));
+        let EditorMsg::Exported { data } =
+            answer(HostMsg::Export { content: content.clone(), extension: "cdxml".into() })
+        else {
+            panic!()
+        };
         assert!(String::from_utf8(data).unwrap().contains("<CDXML"));
-        let EditorMsg::Exported { data } = answer(HostMsg::Export { content: content.clone(), extension: "cdx".into() }) else { panic!() };
+        let EditorMsg::Exported { data } =
+            answer(HostMsg::Export { content: content.clone(), extension: "cdx".into() })
+        else {
+            panic!()
+        };
         assert_eq!(data, SAMPLE);
         let empty = content::new_content(cdx::molecule_to_cdx_document(&Molecule::default()));
         assert!(matches!(answer(HostMsg::Render { content: empty }), EditorMsg::Error { .. }));

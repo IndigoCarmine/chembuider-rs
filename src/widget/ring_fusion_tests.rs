@@ -38,11 +38,7 @@ fn hover_and_press(e: &mut ChemStructEditor, bond_id: u32, key: &str) {
     run_frame(&ctx, CANVAS, e, vec![egui::Event::PointerMoved(at)]);
     // egui reports a hover against the rects of the frame before.
     run_frame(&ctx, CANVAS, e, vec![egui::Event::PointerMoved(at)]);
-    assert_eq!(
-        e.hovered_bond,
-        Some(bond_id),
-        "the pointer should be resting on the bond"
-    );
+    assert_eq!(e.hovered_bond, Some(bond_id), "the pointer should be resting on the bond");
     let (mut events, modifiers) = chord(key);
     events.insert(0, egui::Event::PointerMoved(at));
     run_frame_with_modifiers(&ctx, CANVAS, e, events, modifiers);
@@ -50,10 +46,7 @@ fn hover_and_press(e: &mut ChemStructEditor, bond_id: u32, key: &str) {
 
 /// A new editor holding a copy of `mol`.
 fn fresh(mol: &Molecule) -> ChemStructEditor {
-    ChemStructEditor {
-        molecule: mol.clone(),
-        ..Default::default()
-    }
+    ChemStructEditor { molecule: mol.clone(), ..Default::default() }
 }
 
 /// Turn the whole drawing about the origin.
@@ -93,11 +86,7 @@ fn fusion_bond(mol: &Molecule) -> u32 {
 fn peri_bond(mol: &Molecule) -> u32 {
     let fusion = fusion_bond(mol);
     let atom = mol.bond_by_id(fusion).unwrap().begin;
-    mol.bonds_for_atom(atom)
-        .iter()
-        .find(|b| b.id != fusion)
-        .unwrap()
-        .id
+    mol.bonds_for_atom(atom).iter().find(|b| b.id != fusion).unwrap().id
 }
 
 /// Naphthalene with its fusion bond lying `tilt` degrees off horizontal; at 0 the two rings
@@ -121,10 +110,7 @@ fn naphthalene(tilt: f32) -> ChemStructEditor {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 fn count_doubles(mol: &Molecule) -> usize {
-    mol.bonds
-        .iter()
-        .filter(|b| b.order == BondOrder::Double)
-        .count()
+    mol.bonds.iter().filter(|b| b.order == BondOrder::Double).count()
 }
 
 /// Independent rings of a connected drawing (the cycle rank).
@@ -136,16 +122,8 @@ fn assert_valences(mol: &Molecule, what: &str) {
     for a in &mol.atoms {
         let sum = mol.bond_order_sum(a.id);
         assert!(sum <= 4, "{what}: atom {} has valence {sum}", a.id);
-        let doubles = mol
-            .bonds_for_atom(a.id)
-            .iter()
-            .filter(|b| b.order == BondOrder::Double)
-            .count();
-        assert!(
-            doubles <= 1,
-            "{what}: atom {} carries {doubles} double bonds",
-            a.id
-        );
+        let doubles = mol.bonds_for_atom(a.id).iter().filter(|b| b.order == BondOrder::Double).count();
+        assert!(doubles <= 1, "{what}: atom {} carries {doubles} double bonds", a.id);
     }
 }
 
@@ -154,27 +132,16 @@ fn assert_sound(mol: &Molecule, what: &str) {
     for (i, a) in mol.atoms.iter().enumerate() {
         for b in &mol.atoms[i + 1..] {
             let d = (a.pos[0] - b.pos[0]).hypot(a.pos[1] - b.pos[1]);
-            assert!(
-                d > 0.5,
-                "{what}: atoms {} and {} lie on top of each other",
-                a.id,
-                b.id
-            );
+            assert!(d > 0.5, "{what}: atoms {} and {} lie on top of each other", a.id, b.id);
         }
     }
     let mut seen = BTreeSet::new();
     for b in &mol.bonds {
         let key = (b.begin.min(b.end), b.begin.max(b.end));
         assert!(seen.insert(key), "{what}: bond {key:?} is drawn twice");
-        let (p, q) = (
-            mol.atom_by_id(b.begin).unwrap().pos,
-            mol.atom_by_id(b.end).unwrap().pos,
-        );
+        let (p, q) = (mol.atom_by_id(b.begin).unwrap().pos, mol.atom_by_id(b.end).unwrap().pos);
         let len = (p[0] - q[0]).hypot(p[1] - q[1]);
-        assert!(
-            (len - L).abs() < 0.05,
-            "{what}: bond {key:?} is {len:.3} long"
-        );
+        assert!((len - L).abs() < 0.05, "{what}: bond {key:?} is {len:.3} long");
     }
     assert_valences(mol, what);
 }
@@ -182,12 +149,7 @@ fn assert_sound(mol: &Molecule, what: &str) {
 /// The most double bonds the skeleton can carry: a maximum matching, found here by Kuhn's
 /// algorithm over the two sublattices so that it shares nothing with the code under test.
 fn max_double_bonds(mol: &Molecule) -> usize {
-    fn augment(
-        mol: &Molecule,
-        u: u32,
-        seen: &mut BTreeSet<u32>,
-        mate: &mut HashMap<u32, u32>,
-    ) -> bool {
+    fn augment(mol: &Molecule, u: u32, seen: &mut BTreeSet<u32>, mate: &mut HashMap<u32, u32>) -> bool {
         for v in mol.neighbor_atom_ids(u) {
             if seen.insert(v) {
                 let free = match mate.get(&v).copied() {
@@ -255,22 +217,11 @@ impl Lattice {
     /// The lattice of a lone benzene, which is its hexagon (0, 0).
     fn of_benzene(mol: &Molecule) -> Self {
         let n = mol.atoms.len() as f32;
-        let origin = [
-            mol.atoms.iter().map(|a| a.pos[0]).sum::<f32>() / n,
-            mol.atoms.iter().map(|a| a.pos[1]).sum::<f32>() / n,
-        ];
+        let origin =
+            [mol.atoms.iter().map(|a| a.pos[0]).sum::<f32>() / n, mol.atoms.iter().map(|a| a.pos[1]).sum::<f32>() / n];
         let b = &mol.bonds[0];
-        let (p, q) = (
-            mol.atom_by_id(b.begin).unwrap().pos,
-            mol.atom_by_id(b.end).unwrap().pos,
-        );
-        Self {
-            origin,
-            apothem: [
-                (p[0] + q[0]) / 2.0 - origin[0],
-                (p[1] + q[1]) / 2.0 - origin[1],
-            ],
-        }
+        let (p, q) = (mol.atom_by_id(b.begin).unwrap().pos, mol.atom_by_id(b.end).unwrap().pos);
+        Self { origin, apothem: [(p[0] + q[0]) / 2.0 - origin[0], (p[1] + q[1]) / 2.0 - origin[1]] }
     }
 
     fn centre(&self, (q, r): Hex) -> [f32; 2] {
@@ -312,10 +263,7 @@ impl Lattice {
         mol.bonds
             .iter()
             .find(|b| {
-                let (p, q) = (
-                    mol.atom_by_id(b.begin).unwrap().pos,
-                    mol.atom_by_id(b.end).unwrap().pos,
-                );
+                let (p, q) = (mol.atom_by_id(b.begin).unwrap().pos, mol.atom_by_id(b.end).unwrap().pos);
                 let m = [(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0];
                 (m[0] - mid[0]).hypot(m[1] - mid[1]) < 0.1
             })
@@ -340,12 +288,7 @@ impl Lattice {
         }
         (
             distinct(hexes.iter().flat_map(|&h| self.vertices(h))),
-            distinct(
-                hexes
-                    .iter()
-                    .flat_map(|&h| (0..6).map(move |k| (h, k)))
-                    .map(|(h, k)| self.edge_mid(h, k)),
-            ),
+            distinct(hexes.iter().flat_map(|&h| (0..6).map(move |k| (h, k))).map(|(h, k)| self.edge_mid(h, k))),
         )
     }
 }
@@ -360,18 +303,11 @@ fn grow(e: &mut ChemStructEditor, lattice: Lattice, drawn: &mut Vec<Hex>, hex: H
     drawn.push(hex);
     let (atoms, bonds) = lattice.census(drawn);
     let what = format!("{} rings, last {hex:?}", drawn.len());
-    assert!(
-        lattice.is_drawn(&e.molecule, hex),
-        "{what}: the ring must be drawn"
-    );
+    assert!(lattice.is_drawn(&e.molecule, hex), "{what}: the ring must be drawn");
     assert_eq!(e.molecule.atoms.len(), atoms, "{what}: atoms");
     assert_eq!(e.molecule.bonds.len(), bonds, "{what}: bonds");
     assert_sound(&e.molecule, &what);
-    assert_eq!(
-        count_doubles(&e.molecule),
-        max_double_bonds(&e.molecule),
-        "{what}: double bonds"
-    );
+    assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule), "{what}: double bonds");
 }
 
 fn benzene() -> (ChemStructEditor, Lattice) {
@@ -394,26 +330,10 @@ fn a_on_the_bond_beside_a_fusion_atom_adds_a_peri_ring() {
 
         hover_and_press(&mut e, bond, "a");
 
-        assert_eq!(
-            e.molecule.atoms.len(),
-            13,
-            "tilt {tilt}: phenalene has 13 carbons"
-        );
-        assert_eq!(
-            e.molecule.bonds.len(),
-            15,
-            "tilt {tilt}: phenalene has 15 bonds"
-        );
-        assert_eq!(
-            ring_count(&e.molecule),
-            3,
-            "tilt {tilt}: phenalene has 3 rings"
-        );
-        assert_eq!(
-            count_doubles(&e.molecule),
-            6,
-            "tilt {tilt}: 13 carbons pair off into 6"
-        );
+        assert_eq!(e.molecule.atoms.len(), 13, "tilt {tilt}: phenalene has 13 carbons");
+        assert_eq!(e.molecule.bonds.len(), 15, "tilt {tilt}: phenalene has 15 bonds");
+        assert_eq!(ring_count(&e.molecule), 3, "tilt {tilt}: phenalene has 3 rings");
+        assert_eq!(count_doubles(&e.molecule), 6, "tilt {tilt}: 13 carbons pair off into 6");
         assert_sound(&e.molecule, "phenalene");
     }
 }
@@ -449,19 +369,12 @@ fn a_on_every_bond_of_naphthalene() {
                     }
                     let what = format!("tilt {tilt} reversed {reversed} hover {hover} bond {id}");
                     assert_sound(&e.molecule, &what);
-                    assert_eq!(
-                        count_doubles(&e.molecule),
-                        e.molecule.atoms.len() / 2,
-                        "{what}"
-                    );
+                    assert_eq!(count_doubles(&e.molecule), e.molecule.atoms.len() / 2, "{what}");
                     let size = (e.molecule.atoms.len(), e.molecule.bonds.len());
                     *outcomes.entry(size).or_default() += 1;
                 }
                 let want = HashMap::from([((10, 11), 1), ((14, 16), 6), ((13, 15), 4)]);
-                assert_eq!(
-                    outcomes, want,
-                    "tilt {tilt} reversed {reversed} hover {hover}"
-                );
+                assert_eq!(outcomes, want, "tilt {tilt} reversed {reversed} hover {hover}");
             }
         }
     }
@@ -479,12 +392,7 @@ fn linear_and_angular_fusion_give_anthracene_and_phenanthrene() {
         press_on_bond(&mut e, b.id, "a");
         let m = &e.molecule;
         if m.atoms.len() == 14 {
-            match m
-                .bonds
-                .iter()
-                .filter(|b| degree(m, b.begin) == 3 && degree(m, b.end) == 3)
-                .count()
-            {
+            match m.bonds.iter().filter(|b| degree(m, b.begin) == 3 && degree(m, b.end) == 3).count() {
                 2 => linear += 1,
                 3 => angular += 1,
                 n => panic!("{n} bonds between fusion atoms"),
@@ -506,11 +414,7 @@ fn repeated_a_builds_pyrene_and_coronene() {
     for hex in [(1, 0), (0, 1)] {
         grow(&mut e, lattice, &mut drawn, hex);
     }
-    assert_eq!(
-        (e.molecule.atoms.len(), ring_count(&e.molecule)),
-        (13, 3),
-        "phenalene"
-    );
+    assert_eq!((e.molecule.atoms.len(), ring_count(&e.molecule)), (13, 3), "phenalene");
 
     grow(&mut e, lattice, &mut drawn, (1, -1));
     assert_eq!(e.molecule.atoms.len(), 16, "pyrene has 16 carbons");
@@ -541,17 +445,9 @@ fn repeated_a_builds_a_ten_ring_flake() {
     }
     assert_eq!(drawn.len(), 10);
     assert_eq!(ring_count(&e.molecule), 10);
-    assert_eq!(
-        e.molecule.atoms.len(),
-        33,
-        "coronene plus three bay rings of three carbons each"
-    );
+    assert_eq!(e.molecule.atoms.len(), 33, "coronene plus three bay rings of three carbons each");
     assert_eq!(e.molecule.bonds.len(), 42);
-    assert_eq!(
-        count_doubles(&e.molecule),
-        16,
-        "33 carbons pair off into 16"
-    );
+    assert_eq!(count_doubles(&e.molecule), 16, "33 carbons pair off into 16");
 }
 
 /// Grow flakes by pressing `a` on arbitrary bonds, in arbitrary orders: bays, fjords and holes
@@ -573,22 +469,13 @@ fn any_order_of_outer_bonds_grows_a_sound_flake() {
             let hex = hexes[next(hexes.len())];
             let k = next(6);
             let far = Lattice::neighbour(hex, k);
-            let bond = lattice
-                .bond_at(&e.molecule, lattice.edge_mid(hex, k))
-                .unwrap();
+            let bond = lattice.bond_at(&e.molecule, lattice.edge_mid(hex, k)).unwrap();
             press_on_bond(&mut e, bond, "a");
 
             let what = format!("seed {seed} press {press}, {hex:?} towards {far:?}");
             assert_sound(&e.molecule, &what);
-            assert_eq!(
-                count_doubles(&e.molecule),
-                max_double_bonds(&e.molecule),
-                "{what}"
-            );
-            assert!(
-                lattice.is_drawn(&e.molecule, far),
-                "{what}: the ring must be drawn"
-            );
+            assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule), "{what}");
+            assert!(lattice.is_drawn(&e.molecule, far), "{what}: the ring must be drawn");
             drawn.insert(far);
             // A ring closed by its neighbours: the last of a hole.
             for h in drawn.clone() {
@@ -601,11 +488,7 @@ fn any_order_of_outer_bonds_grows_a_sound_flake() {
             }
             let hexes: Vec<Hex> = drawn.iter().copied().collect();
             let want = lattice.census(&hexes);
-            assert_eq!(
-                (e.molecule.atoms.len(), e.molecule.bonds.len()),
-                want,
-                "{what}"
-            );
+            assert_eq!((e.molecule.atoms.len(), e.molecule.bonds.len()), want, "{what}");
         }
     }
 }
@@ -648,11 +531,7 @@ fn a_press_with_nowhere_to_go_is_no_undo_step() {
     press_on_bond(&mut e, fusion, "a");
 
     assert_eq!(e.molecule, before, "both sides are taken: nothing to draw");
-    assert_eq!(
-        e.undo_stack.len(),
-        undo_len,
-        "nothing happened, so nothing to undo"
-    );
+    assert_eq!(e.undo_stack.len(), undo_len, "nothing happened, so nothing to undo");
     assert_eq!(e.redo_stack.len(), 1, "and nothing was lost");
 }
 
@@ -665,13 +544,7 @@ fn toluene() -> (ChemStructEditor, u32, u32) {
     let mut e = type_keys("c 1 a");
     assert_eq!(e.molecule.atoms.len(), 7);
     e.hotspot_atom = None;
-    let methyl = e
-        .molecule
-        .atoms
-        .iter()
-        .find(|a| degree(&e.molecule, a.id) == 1)
-        .unwrap()
-        .id;
+    let methyl = e.molecule.atoms.iter().find(|a| degree(&e.molecule, a.id) == 1).unwrap().id;
     let ipso = e.molecule.neighbor_atom_ids(methyl)[0];
     (e, methyl, ipso)
 }
@@ -692,11 +565,7 @@ fn a_substituent_on_the_free_side_does_not_send_the_ring_inwards() {
     for bond in ring_bonds {
         let mut e = fresh(&base.molecule);
         press_on_bond(&mut e, bond, "a");
-        assert_eq!(
-            e.molecule.atoms.len(),
-            10,
-            "the methyl carbon is a vertex of the new ring"
-        );
+        assert_eq!(e.molecule.atoms.len(), 10, "the methyl carbon is a vertex of the new ring");
         assert_eq!(e.molecule.bonds.len(), 11);
         assert_eq!(count_doubles(&e.molecule), 5, "that is naphthalene");
         assert_sound(&e.molecule, "benzene fused across a methyl");
@@ -709,43 +578,20 @@ fn a_substituent_on_the_free_side_does_not_send_the_ring_inwards() {
 fn a_group_hydrogen_does_not_stand_in_the_way() {
     let (mut base, carrier, ipso) = toluene();
     base.molecule.atom_by_id_mut(carrier).unwrap().element = "N".into();
-    let nh2 = crate::Config::embedded()
-        .resolve_fragment("NH2")
-        .expect("a built-in fragment");
+    let nh2 = crate::Config::embedded().resolve_fragment("NH2").expect("a built-in fragment");
     base.molecule.insert_fragment(&nh2, carrier, 0.0, false);
-    assert!(
-        base.molecule.atoms.iter().any(|a| a.group_h),
-        "the nitrogen wears a group hydrogen"
-    );
-    let bond = base
-        .molecule
-        .bonds_for_atom(ipso)
-        .iter()
-        .find(|b| b.begin != carrier && b.end != carrier)
-        .unwrap()
-        .id;
+    assert!(base.molecule.atoms.iter().any(|a| a.group_h), "the nitrogen wears a group hydrogen");
+    let bond = base.molecule.bonds_for_atom(ipso).iter().find(|b| b.begin != carrier && b.end != carrier).unwrap().id;
     let heavy = |m: &Molecule| m.atoms.iter().filter(|a| a.element != "H").count();
 
     let mut e = fresh(&base.molecule);
     press_on_bond(&mut e, bond, "a");
 
-    assert_eq!(
-        heavy(&e.molecule),
-        heavy(&base.molecule) + 3,
-        "three new carbons, and the N"
-    );
+    assert_eq!(heavy(&e.molecule), heavy(&base.molecule) + 3, "three new carbons, and the N");
     for a in &e.molecule.atoms {
-        assert!(
-            e.molecule.valence_excess(a.id).is_none_or(|x| x <= 0),
-            "atom {} over-bonded",
-            a.id
-        );
+        assert!(e.molecule.valence_excess(a.id).is_none_or(|x| x <= 0), "atom {} over-bonded", a.id);
         if a.element == "H" {
-            assert_eq!(
-                degree(&e.molecule, a.id),
-                1,
-                "a hydrogen is never a ring vertex"
-            );
+            assert_eq!(degree(&e.molecule, a.id), 1, "a hydrogen is never a ring vertex");
         }
     }
 }
@@ -760,19 +606,12 @@ fn ring_keys_land_on_the_free_side_and_merge() {
             let mut e = fresh(&base.molecule);
             press_on_bond(&mut e, b.id, key);
             assert_eq!(e.molecule.atoms.len(), 6 + n - 2, "`{key}` on benzene");
-            assert_eq!(
-                count_doubles(&e.molecule),
-                3,
-                "`{key}` keeps benzene's double bonds"
-            );
+            assert_eq!(count_doubles(&e.molecule), 3, "`{key}` keeps benzene's double bonds");
             let new = &e.molecule.atoms[6..];
             let cx = new.iter().map(|a| a.pos[0]).sum::<f32>() / new.len() as f32;
             let cy = new.iter().map(|a| a.pos[1]).sum::<f32>() / new.len() as f32;
             let [ox, oy] = lattice.origin;
-            assert!(
-                (cx - ox).hypot(cy - oy) > 1.5 * L,
-                "`{key}` must land outside benzene"
-            );
+            assert!((cx - ox).hypot(cy - oy) > 1.5 * L, "`{key}` must land outside benzene");
         }
     }
 
@@ -781,11 +620,7 @@ fn ring_keys_land_on_the_free_side_and_merge() {
     press_on_bond(&mut e, peri, "6");
     assert_eq!(e.molecule.atoms.len(), 13, "`6` shares the peri atoms too");
     assert_eq!(e.molecule.bonds.len(), 15);
-    assert_eq!(
-        count_doubles(&e.molecule),
-        5,
-        "a saturated ring brings no double bonds"
-    );
+    assert_eq!(count_doubles(&e.molecule), 5, "a saturated ring brings no double bonds");
     assert_sound(&e.molecule, "`6` on a peri bond");
 }
 
@@ -795,17 +630,11 @@ fn polygon(e: &mut ChemStructEditor, n: usize, edge: Option<(u32, u32)>) -> Vec<
     let r = L / (2.0 * (PI / n as f32).sin());
     let apothem = r * (PI / n as f32).cos();
     let (p, q) = match edge {
-        Some((a, b)) => (
-            e.molecule.atom_by_id(a).unwrap().pos,
-            e.molecule.atom_by_id(b).unwrap().pos,
-        ),
+        Some((a, b)) => (e.molecule.atom_by_id(a).unwrap().pos, e.molecule.atom_by_id(b).unwrap().pos),
         None => ([-L / 2.0, 0.0], [L / 2.0, 0.0]),
     };
     let (ux, uy) = ((q[0] - p[0]) / L, (q[1] - p[1]) / L);
-    let (cx, cy) = (
-        (p[0] + q[0]) / 2.0 - uy * apothem,
-        (p[1] + q[1]) / 2.0 + ux * apothem,
-    );
+    let (cx, cy) = ((p[0] + q[0]) / 2.0 - uy * apothem, (p[1] + q[1]) / 2.0 + ux * apothem);
     let start = (p[1] - cy).atan2(p[0] - cx);
     let mut ids = Vec::new();
     for k in 0..n {
@@ -814,8 +643,7 @@ fn polygon(e: &mut ChemStructEditor, n: usize, edge: Option<(u32, u32)>) -> Vec<
             (1, Some((_, b))) => b,
             _ => {
                 let t = start + k as f32 * TAU / n as f32;
-                e.molecule
-                    .add_atom("C".into(), [cx + r * t.cos(), cy + r * t.sin()], 0)
+                e.molecule.add_atom("C".into(), [cx + r * t.cos(), cy + r * t.sin()], 0)
             }
         });
     }
@@ -844,10 +672,7 @@ fn a_bond_between_two_rings_of_any_size_takes_no_ring() {
         let before = e.molecule.clone();
         for key in ["a", "5", "6"] {
             press_on_bond(&mut e, bond, key);
-            assert_eq!(
-                e.molecule, before,
-                "`{key}` between a {first}- and a {second}-ring"
-            );
+            assert_eq!(e.molecule, before, "`{key}` between a {first}- and a {second}-ring");
         }
     }
 }
@@ -863,25 +688,13 @@ fn a_ring_closes_across_a_hole_that_fits_it() {
     }
     assert!(!lattice.is_drawn(&e.molecule, (1, 0)) && !lattice.is_drawn(&e.molecule, (2, 0)));
     let atoms = e.molecule.atoms.len();
-    let bond = lattice
-        .bond_at(&e.molecule, lattice.edge_mid((0, 0), 0))
-        .unwrap();
+    let bond = lattice.bond_at(&e.molecule, lattice.edge_mid((0, 0), 0)).unwrap();
 
     press_on_bond(&mut e, bond, "a");
 
-    assert!(
-        lattice.is_drawn(&e.molecule, (1, 0)),
-        "the ring must close across the hole"
-    );
-    assert!(
-        lattice.is_drawn(&e.molecule, (2, 0)),
-        "and what is left of the hole is a ring"
-    );
-    assert_eq!(
-        e.molecule.atoms.len(),
-        atoms,
-        "every vertex of it is already drawn"
-    );
+    assert!(lattice.is_drawn(&e.molecule, (1, 0)), "the ring must close across the hole");
+    assert!(lattice.is_drawn(&e.molecule, (2, 0)), "and what is left of the hole is a ring");
+    assert_eq!(e.molecule.atoms.len(), atoms, "every vertex of it is already drawn");
     assert_sound(&e.molecule, "a ring across a hole");
     assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule));
 }
@@ -896,11 +709,7 @@ fn a_ring_closes_across_a_hole_that_fits_it() {
 fn peri_fusion_leaves_heteroatoms_and_wedges_alone() {
     let mut base = naphthalene(0.0);
     let peri = peri_bond(&base.molecule);
-    let at = base
-        .molecule
-        .atom_by_id(base.molecule.bond_by_id(peri).unwrap().end)
-        .unwrap()
-        .pos;
+    let at = base.molecule.atom_by_id(base.molecule.bond_by_id(peri).unwrap().end).unwrap().pos;
     let distance = |p: [f32; 2]| (p[0] - at[0]).hypot(p[1] - at[1]);
 
     // The far end of the far ring: a nitrogen, and beside it a wedge to a substituent.
@@ -913,12 +722,7 @@ fn peri_fusion_leaves_heteroatoms_and_wedges_alone() {
         .unwrap()
         .id;
     base.molecule.atom_by_id_mut(far).unwrap().element = "N".into();
-    let beside = base
-        .molecule
-        .neighbor_atom_ids(far)
-        .into_iter()
-        .find(|&id| degree(&base.molecule, id) == 2)
-        .unwrap();
+    let beside = base.molecule.neighbor_atom_ids(far).into_iter().find(|&id| degree(&base.molecule, id) == 2).unwrap();
     let [x, y] = base.molecule.atom_by_id(beside).unwrap().pos;
     let tip = base.molecule.add_atom("C".into(), [x * 1.6, y * 1.6], 0);
     let wedge = base.molecule.add_bond(beside, tip, BondOrder::Single);
@@ -927,32 +731,17 @@ fn peri_fusion_leaves_heteroatoms_and_wedges_alone() {
     let mut e = fresh(&base.molecule);
     press_on_bond(&mut e, peri, "a");
 
-    assert_eq!(
-        e.molecule.atoms.len(),
-        base.molecule.atoms.len() + 3,
-        "the ring is drawn"
-    );
+    assert_eq!(e.molecule.atoms.len(), base.molecule.atoms.len() + 3, "the ring is drawn");
     assert_valences(&e.molecule, "peri fusion beside a nitrogen");
     assert_eq!(e.molecule.atom_by_id(far).unwrap().element, "N");
     let w = e.molecule.bond_by_id(wedge).unwrap();
-    assert_eq!(
-        (&w.order, &w.stereo),
-        (&BondOrder::Single, &BondStereo::WedgeUp)
-    );
+    assert_eq!((&w.order, &w.stereo), (&BondOrder::Single, &BondStereo::WedgeUp));
     let around_n = |m: &Molecule| {
-        let mut orders: Vec<(u32, i16)> = m
-            .bonds_for_atom(far)
-            .iter()
-            .map(|b| (b.id, b.order.valence()))
-            .collect();
+        let mut orders: Vec<(u32, i16)> = m.bonds_for_atom(far).iter().map(|b| (b.id, b.order.valence())).collect();
         orders.sort_unstable();
         orders
     };
-    assert_eq!(
-        around_n(&e.molecule),
-        around_n(&base.molecule),
-        "the C=N stays where it was"
-    );
+    assert_eq!(around_n(&e.molecule), around_n(&base.molecule), "the C=N stays where it was");
 }
 
 /// A double bond on a chain off the ring is not part of the aromatic system.
@@ -960,32 +749,18 @@ fn peri_fusion_leaves_heteroatoms_and_wedges_alone() {
 fn peri_fusion_leaves_a_vinyl_group_alone() {
     let mut base = naphthalene(0.0);
     let peri = peri_bond(&base.molecule);
-    let carrier = base
-        .molecule
-        .atoms
-        .iter()
-        .find(|a| degree(&base.molecule, a.id) == 2)
-        .unwrap();
+    let carrier = base.molecule.atoms.iter().find(|a| degree(&base.molecule, a.id) == 2).unwrap();
     let (carrier, [x, y]) = (carrier.id, carrier.pos);
     let c1 = base.molecule.add_atom("C".into(), [x * 8.0, y * 8.0], 0);
-    let c2 = base
-        .molecule
-        .add_atom("C".into(), [x * 8.0 + L, y * 8.0], 0);
+    let c2 = base.molecule.add_atom("C".into(), [x * 8.0 + L, y * 8.0], 0);
     base.molecule.add_bond(carrier, c1, BondOrder::Single);
     let vinyl = base.molecule.add_bond(c1, c2, BondOrder::Double);
 
     let mut e = fresh(&base.molecule);
     press_on_bond(&mut e, peri, "a");
 
-    assert_eq!(
-        e.molecule.bonds.len(),
-        base.molecule.bonds.len() + 4,
-        "the ring is drawn"
-    );
-    assert_eq!(
-        e.molecule.bond_by_id(vinyl).unwrap().order,
-        BondOrder::Double
-    );
+    assert_eq!(e.molecule.bonds.len(), base.molecule.bonds.len() + 4, "the ring is drawn");
+    assert_eq!(e.molecule.bond_by_id(vinyl).unwrap().order, BondOrder::Double);
     assert_valences(&e.molecule, "peri fusion beside a vinyl group");
 }
 
@@ -1002,21 +777,12 @@ fn a_vertex_on_a_full_carbon_is_no_fit() {
         let id = base.molecule.add_atom("C".into(), [mx + dx, my + dy], 0);
         base.molecule.add_bond(methyl, id, BondOrder::Single);
     }
-    let bond = base
-        .molecule
-        .bonds_for_atom(ipso)
-        .iter()
-        .find(|b| b.begin != methyl && b.end != methyl)
-        .unwrap()
-        .id;
+    let bond = base.molecule.bonds_for_atom(ipso).iter().find(|b| b.begin != methyl && b.end != methyl).unwrap().id;
 
     let mut e = fresh(&base.molecule);
     press_on_bond(&mut e, bond, "a");
 
-    assert_eq!(
-        e.molecule, base.molecule,
-        "no room for the ring, so no ring"
-    );
+    assert_eq!(e.molecule, base.molecule, "no room for the ring, so no ring");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1032,18 +798,11 @@ fn press_on_atom(e: &mut ChemStructEditor, atom_id: u32, key: &str) {
 
 /// Press `key` with the pointer resting on `atom_id`.
 fn hover_atom_and_press(e: &mut ChemStructEditor, atom_id: u32, key: &str) {
-    let at = e.mol_to_screen(
-        e.molecule.atom_by_id(atom_id).expect("atom exists").pos,
-        CANVAS.center(),
-    );
+    let at = e.mol_to_screen(e.molecule.atom_by_id(atom_id).expect("atom exists").pos, CANVAS.center());
     let ctx = egui::Context::default();
     run_frame(&ctx, CANVAS, e, vec![egui::Event::PointerMoved(at)]);
     run_frame(&ctx, CANVAS, e, vec![egui::Event::PointerMoved(at)]);
-    assert_eq!(
-        e.hovered_atom,
-        Some(atom_id),
-        "the pointer should be resting on the atom"
-    );
+    assert_eq!(e.hovered_atom, Some(atom_id), "the pointer should be resting on the atom");
     let (mut events, modifiers) = chord(key);
     events.insert(0, egui::Event::PointerMoved(at));
     run_frame_with_modifiers(&ctx, CANVAS, e, events, modifiers);
@@ -1061,9 +820,7 @@ fn flake(hexes: &[Hex]) -> (Molecule, BTreeSet<u32>) {
     for &hex in hexes {
         for k in 0..6 {
             if !hexes.contains(&Lattice::neighbour(hex, k)) {
-                let id = lattice
-                    .bond_at(&e.molecule, lattice.edge_mid(hex, k))
-                    .unwrap();
+                let id = lattice.bond_at(&e.molecule, lattice.edge_mid(hex, k)).unwrap();
                 let bond = e.molecule.bond_by_id(id).unwrap();
                 rim.extend([bond.begin, bond.end]);
             }
@@ -1082,11 +839,7 @@ const CORONENE: &[Hex] = &[(0, 0), (1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1
 /// nothing to spend a press on.
 #[test]
 fn a_on_every_atom_of_a_polycyclic() {
-    for (name, hexes) in [
-        ("naphthalene", NAPHTHALENE),
-        ("pyrene", PYRENE),
-        ("coronene", CORONENE),
-    ] {
+    for (name, hexes) in [("naphthalene", NAPHTHALENE), ("pyrene", PYRENE), ("coronene", CORONENE)] {
         let (base, rim) = flake(hexes);
         let rings = ring_count(&base);
         for hover in [false, true] {
@@ -1099,17 +852,10 @@ fn a_on_every_atom_of_a_polycyclic() {
                 }
                 let what = format!("{name} atom {atom} hover {hover}");
                 if rim.contains(&atom) {
-                    assert!(
-                        ring_count(&e.molecule) > rings,
-                        "{what}: a ring must appear"
-                    );
+                    assert!(ring_count(&e.molecule) > rings, "{what}: a ring must appear");
                     assert_eq!(e.undo_stack.len(), 1, "{what}: one press, one step");
                     assert_sound(&e.molecule, &what);
-                    assert_eq!(
-                        count_doubles(&e.molecule),
-                        max_double_bonds(&e.molecule),
-                        "{what}: double bonds"
-                    );
+                    assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule), "{what}: double bonds");
                 } else {
                     assert_eq!(e.molecule, base, "{what}: rings all round, no room");
                     assert!(e.undo_stack.is_empty(), "{what}: nothing to undo");
@@ -1144,11 +890,7 @@ fn a_on_each_kind_of_naphthalene_atom() {
 /// The ring keys take the same road on an atom: no over-bonded carbon, and no step for nothing.
 #[test]
 fn ring_keys_on_every_atom_of_a_polycyclic() {
-    for (name, hexes) in [
-        ("naphthalene", NAPHTHALENE),
-        ("pyrene", PYRENE),
-        ("coronene", CORONENE),
-    ] {
+    for (name, hexes) in [("naphthalene", NAPHTHALENE), ("pyrene", PYRENE), ("coronene", CORONENE)] {
         let (base, rim) = flake(hexes);
         for key in ["4", "5", "6", "7", "8"] {
             for atom in base.atoms.iter().map(|a| a.id) {
@@ -1156,11 +898,7 @@ fn ring_keys_on_every_atom_of_a_polycyclic() {
                 press_on_atom(&mut e, atom, key);
                 let what = format!("`{key}` on {name} atom {atom}");
                 assert_valences(&e.molecule, &what);
-                assert_eq!(
-                    e.undo_stack.len(),
-                    usize::from(e.molecule != base),
-                    "{what}: a step is a change"
-                );
+                assert_eq!(e.undo_stack.len(), usize::from(e.molecule != base), "{what}: a step is a change");
                 if !rim.contains(&atom) {
                     assert_eq!(e.molecule, base, "{what}: rings all round, no room");
                 }
@@ -1207,12 +945,7 @@ fn a_keeps_what_was_sound_on_an_atom() {
 #[test]
 fn a_inside_a_chain_draws_a_whole_benzene_on_its_bond() {
     let propane = type_keys("c 1 1").molecule;
-    let middle = propane
-        .atoms
-        .iter()
-        .find(|a| degree(&propane, a.id) == 2)
-        .unwrap()
-        .id;
+    let middle = propane.atoms.iter().find(|a| degree(&propane, a.id) == 2).unwrap().id;
     let mut e = fresh(&propane);
     press_on_atom(&mut e, middle, "a");
     assert_eq!(e.molecule.atoms.len(), 7, "toluene's carbons");
@@ -1235,12 +968,7 @@ fn a_never_over_bonds_a_carbon() {
     }
 
     let isobutane = type_keys("c 1 1 ArrowLeft 1").molecule;
-    let tertiary = isobutane
-        .atoms
-        .iter()
-        .find(|a| degree(&isobutane, a.id) == 3)
-        .unwrap()
-        .id;
+    let tertiary = isobutane.atoms.iter().find(|a| degree(&isobutane, a.id) == 3).unwrap().id;
     let mut e = fresh(&isobutane);
     press_on_atom(&mut e, tertiary, "a");
     assert_eq!(ring_count(&e.molecule), 1, "the ring is drawn");
@@ -1289,11 +1017,7 @@ fn a_on_a_ring_nitrogen_does_not_over_bond_its_carbons() {
         let mut e = fresh(&hetero);
         press_on_atom(&mut e, n, "a");
         for a in e.molecule.atoms.iter().filter(|a| a.element == "C") {
-            assert!(
-                e.molecule.bond_order_sum(a.id) <= 4,
-                "`a` on N at {n}: carbon {} over-bonded",
-                a.id
-            );
+            assert!(e.molecule.bond_order_sum(a.id) <= 4, "`a` on N at {n}: carbon {} over-bonded", a.id);
         }
     }
 }
@@ -1344,11 +1068,7 @@ fn shift_a_on_an_atom_is_still_acetyl() {
     press_on_atom(&mut e, end, "A");
     let oxygens = e.molecule.atoms.iter().filter(|a| a.element == "O").count();
     assert_eq!(oxygens, 1, "the acetyl's carbonyl oxygen");
-    assert_eq!(
-        e.molecule.atoms.len(),
-        4,
-        "the end carbon is now the C=O of C(=O)CH₃"
-    );
+    assert_eq!(e.molecule.atoms.len(), 4, "the end carbon is now the C=O of C(=O)CH₃");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1366,11 +1086,7 @@ fn press_repeatedly(e: &mut ChemStructEditor, key: &str, presses: usize) {
         assert_eq!(ring_count(&e.molecule), rings + 1, "{what}: one more ring");
         assert_eq!(e.undo_stack.len(), steps + 1, "{what}: one more step");
         assert_sound(&e.molecule, &what);
-        assert_eq!(
-            count_doubles(&e.molecule),
-            max_double_bonds(&e.molecule),
-            "{what}: double bonds"
-        );
+        assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule), "{what}: double bonds");
     }
 }
 
@@ -1439,9 +1155,7 @@ fn repeated_a_keeps_going_from_a_flake() {
 #[test]
 fn the_target_moves_to_an_outer_bond_of_the_new_ring() {
     let (base, lattice) = benzene();
-    let start = lattice
-        .bond_at(&base.molecule, lattice.edge_mid((0, 0), 0))
-        .unwrap();
+    let start = lattice.bond_at(&base.molecule, lattice.edge_mid((0, 0), 0)).unwrap();
     let mut e = fresh(&base.molecule);
     e.hotspot_atom = base.hotspot_atom;
     e.hotspot_bond = Some(start);
@@ -1450,9 +1164,8 @@ fn the_target_moves_to_an_outer_bond_of_the_new_ring() {
 
     let target = e.hotspot_bond.expect("a target remains");
     assert_ne!(target, start, "the old bond has rings on both sides");
-    let on_new_ring = (0..6)
-        .filter_map(|k| lattice.bond_at(&e.molecule, lattice.edge_mid((1, 0), k)))
-        .any(|b| b == target);
+    let on_new_ring =
+        (0..6).filter_map(|k| lattice.bond_at(&e.molecule, lattice.edge_mid((1, 0), k))).any(|b| b == target);
     assert!(on_new_ring, "the target is on the ring just drawn");
     assert_eq!(e.hotspot_atom, base.hotspot_atom);
 }
@@ -1474,12 +1187,8 @@ fn a_ring_key_moves_the_target_too() {
 #[test]
 fn a_hovered_press_does_not_move_the_keyboard_target() {
     let (base, lattice) = benzene();
-    let hovered = lattice
-        .bond_at(&base.molecule, lattice.edge_mid((0, 0), 0))
-        .unwrap();
-    let parked = lattice
-        .bond_at(&base.molecule, lattice.edge_mid((0, 0), 3))
-        .unwrap();
+    let hovered = lattice.bond_at(&base.molecule, lattice.edge_mid((0, 0), 0)).unwrap();
+    let parked = lattice.bond_at(&base.molecule, lattice.edge_mid((0, 0), 3)).unwrap();
     for target in [None, Some(parked)] {
         let mut e = fresh(&base.molecule);
         e.hotspot_bond = target;
@@ -1509,53 +1218,27 @@ fn a_press_that_adds_no_ring_leaves_the_target_alone() {
 
 /// The atom at `p`.
 fn atom_at(mol: &Molecule, p: [f32; 2]) -> u32 {
-    mol.atoms
-        .iter()
-        .find(|a| (a.pos[0] - p[0]).hypot(a.pos[1] - p[1]) < 0.1)
-        .expect("an atom on that vertex")
-        .id
+    mol.atoms.iter().find(|a| (a.pos[0] - p[0]).hypot(a.pos[1] - p[1]) < 0.1).expect("an atom on that vertex").id
 }
 
 /// The atoms of `hex`.
 fn atoms_of(mol: &Molecule, lattice: Lattice, hex: Hex) -> Vec<u32> {
-    lattice
-        .vertices(hex)
-        .into_iter()
-        .map(|p| atom_at(mol, p))
-        .collect()
+    lattice.vertices(hex).into_iter().map(|p| atom_at(mol, p)).collect()
 }
 
 /// The atoms only `hex` has among `hexes`.
 fn own_atoms(mol: &Molecule, lattice: Lattice, hexes: &[Hex], hex: Hex) -> Vec<u32> {
-    let shared: BTreeSet<u32> = hexes
-        .iter()
-        .filter(|&&h| h != hex)
-        .flat_map(|&h| atoms_of(mol, lattice, h))
-        .collect();
-    atoms_of(mol, lattice, hex)
-        .into_iter()
-        .filter(|id| !shared.contains(id))
-        .collect()
+    let shared: BTreeSet<u32> = hexes.iter().filter(|&&h| h != hex).flat_map(|&h| atoms_of(mol, lattice, h)).collect();
+    atoms_of(mol, lattice, hex).into_iter().filter(|id| !shared.contains(id)).collect()
 }
 
 /// `atoms`, which form an unbroken chain, walked from one end of it to the other.
 fn in_chain_order(mol: &Molecule, atoms: &[u32]) -> Vec<u32> {
-    let neighbours = |id: u32| -> Vec<u32> {
-        mol.neighbor_atom_ids(id)
-            .into_iter()
-            .filter(|n| atoms.contains(n))
-            .collect()
-    };
-    let start = atoms
-        .iter()
-        .copied()
-        .find(|&id| neighbours(id).len() < 2)
-        .expect("a chain has an end");
+    let neighbours =
+        |id: u32| -> Vec<u32> { mol.neighbor_atom_ids(id).into_iter().filter(|n| atoms.contains(n)).collect() };
+    let start = atoms.iter().copied().find(|&id| neighbours(id).len() < 2).expect("a chain has an end");
     let mut walk = vec![start];
-    while let Some(next) = neighbours(*walk.last().unwrap())
-        .into_iter()
-        .find(|n| !walk.contains(n))
-    {
+    while let Some(next) = neighbours(*walk.last().unwrap()).into_iter().find(|n| !walk.contains(n)) {
         walk.push(next);
     }
     assert_eq!(walk.len(), atoms.len(), "the atoms form one chain");
@@ -1585,12 +1268,7 @@ fn pair_off(mol: &Molecule, atoms: &mut Vec<u32>, pairs: &mut Vec<(u32, u32)>) -
 /// Redraw the double bonds of `mol` as a Kekulé pattern of everything but `saturated`, whatever
 /// they were. `false`, with the bonds as they were, if there is no such pattern.
 fn kekulize_all_but(mol: &mut Molecule, saturated: &[u32]) -> bool {
-    let mut atoms: Vec<u32> = mol
-        .atoms
-        .iter()
-        .map(|a| a.id)
-        .filter(|id| !saturated.contains(id))
-        .collect();
+    let mut atoms: Vec<u32> = mol.atoms.iter().map(|a| a.id).filter(|id| !saturated.contains(id)).collect();
     let mut pairs = Vec::new();
     if !pair_off(mol, &mut atoms, &mut pairs) {
         return false;
@@ -1618,13 +1296,7 @@ fn lattice_flake(hexes: &[Hex]) -> (Molecule, Lattice) {
 /// `a` on the outer bonds of the benzene ring (0, 0) that `edges` picks. `kept` is out of reach of
 /// the aromatic system that press extends: every bond of those atoms stays as it was, unless the
 /// new ring itself runs through the atom.
-fn assert_a_leaves_alone(
-    mol: &Molecule,
-    lattice: Lattice,
-    edges: std::ops::Range<usize>,
-    kept: &[u32],
-    what: &str,
-) {
+fn assert_a_leaves_alone(mol: &Molecule, lattice: Lattice, edges: std::ops::Range<usize>, kept: &[u32], what: &str) {
     let hex = (0, 0);
     let mut rings_drawn = 0;
     for k in edges {
@@ -1712,18 +1384,10 @@ fn a_leaves_the_saturated_carbons_of_910_dihydrophenanthrene() {
 #[test]
 fn a_leaves_the_saturated_carbons_of_1_indanone() {
     let (mut e, lattice) = benzene();
-    let bond = lattice
-        .bond_at(&e.molecule, lattice.edge_mid((0, 0), 0))
-        .unwrap();
+    let bond = lattice.bond_at(&e.molecule, lattice.edge_mid((0, 0), 0)).unwrap();
     press_on_bond(&mut e, bond, "5");
     let benzene_atoms = atoms_of(&e.molecule, lattice, (0, 0));
-    let own: Vec<u32> = e
-        .molecule
-        .atoms
-        .iter()
-        .map(|a| a.id)
-        .filter(|id| !benzene_atoms.contains(id))
-        .collect();
+    let own: Vec<u32> = e.molecule.atoms.iter().map(|a| a.id).filter(|id| !benzene_atoms.contains(id)).collect();
     assert_eq!(own.len(), 3, "the five-membered ring's own carbons");
     let c2 = own
         .iter()
@@ -1734,11 +1398,7 @@ fn a_leaves_the_saturated_carbons_of_1_indanone() {
         })
         .expect("the carbon between the other two");
     let c1 = own.iter().copied().find(|&id| id != c2).unwrap();
-    let c3 = own
-        .iter()
-        .copied()
-        .find(|&id| id != c2 && id != c1)
-        .unwrap();
+    let c3 = own.iter().copied().find(|&id| id != c2 && id != c1).unwrap();
 
     let [x, y] = e.molecule.atom_by_id(c1).unwrap().pos;
     let [cx, cy] = lattice.origin;
@@ -1795,17 +1455,10 @@ fn a_rewrite_consumes_the_hydrogens_it_leaves_no_room_for() {
 
     assert!(lattice.is_drawn(&e.molecule, (1, -1)), "the ring is drawn");
     assert!(
-        e.molecule
-            .bonds_for_atom(leftover)
-            .iter()
-            .any(|b| b.order == BondOrder::Double),
+        e.molecule.bonds_for_atom(leftover).iter().any(|b| b.order == BondOrder::Double),
         "the leftover pairs up: all of pyrene's sixteen carbons do"
     );
-    assert_eq!(
-        e.molecule.bond_order_sum(leftover),
-        4,
-        "no pentavalent carbon"
-    );
+    assert_eq!(e.molecule.bond_order_sum(leftover), 4, "no pentavalent carbon");
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -1845,12 +1498,7 @@ fn bridged(n: usize, phases: [usize; 2]) -> Bridged {
     for (ring, phase) in rings.iter().zip(phases) {
         alternate(&mut e.molecule, ring, phase);
     }
-    Bridged {
-        mol: e.molecule,
-        ch2: centre[n - 1],
-        centre,
-        rings,
-    }
+    Bridged { mol: e.molecule, ch2: centre[n - 1], centre, rings }
 }
 
 fn fluorene(phases: [usize; 2]) -> Bridged {
@@ -1870,18 +1518,10 @@ fn anthrone(phases: [usize; 2]) -> Bridged {
     let carbonyl = b.centre[2];
     let [x, y] = b.mol.atom_by_id(carbonyl).unwrap().pos;
     let n = b.centre.len() as f32;
-    let middle = |axis: usize| {
-        b.centre
-            .iter()
-            .map(|&id| b.mol.atom_by_id(id).unwrap().pos[axis])
-            .sum::<f32>()
-            / n
-    };
+    let middle = |axis: usize| b.centre.iter().map(|&id| b.mol.atom_by_id(id).unwrap().pos[axis]).sum::<f32>() / n;
     let (cx, cy) = (middle(0), middle(1));
     let scale = L / (x - cx).hypot(y - cy);
-    let oxygen = b
-        .mol
-        .add_atom("O".into(), [x + (x - cx) * scale, y + (y - cy) * scale], 0);
+    let oxygen = b.mol.add_atom("O".into(), [x + (x - cx) * scale, y + (y - cy) * scale], 0);
     b.mol.add_bond(carbonyl, oxygen, BondOrder::Double);
     b
 }
@@ -1892,12 +1532,8 @@ const PHASES: [[usize; 2]; 4] = [[0, 0], [0, 1], [1, 0], [1, 1]];
 /// That no atom of `saturated` has come by a double bond, and nothing is over-bonded.
 fn assert_still_saturated(mol: &Molecule, saturated: &[u32], what: &str) {
     for &id in saturated {
-        let doubles: Vec<(u32, u32)> = mol
-            .bonds_for_atom(id)
-            .iter()
-            .filter(|b| b.order == BondOrder::Double)
-            .map(|b| (b.begin, b.end))
-            .collect();
+        let doubles: Vec<(u32, u32)> =
+            mol.bonds_for_atom(id).iter().filter(|b| b.order == BondOrder::Double).map(|b| (b.begin, b.end)).collect();
         assert!(doubles.is_empty(), "{what}: {id} gained {doubles:?}");
     }
     assert_valences(mol, what);
@@ -1994,11 +1630,7 @@ fn a_leaves_the_ch2_of_indene() {
             let five = polygon(&mut e, 5, None);
             let six = polygon(&mut e, 6, Some((five[1], five[0])));
             alternate(&mut e.molecule, &six, phase);
-            let id = e
-                .molecule
-                .bond_between(five[double.0], five[double.1])
-                .unwrap()
-                .id;
+            let id = e.molecule.bond_between(five[double.0], five[double.1]).unwrap().id;
             e.molecule.bond_by_id_mut(id).unwrap().order = BondOrder::Double;
             let what = format!("indene, phase {phase}, CH2 at {ch2}");
             assert_a_keeps_saturated(&e.molecule, &[five[ch2]], &what);
@@ -2012,22 +1644,14 @@ fn a_leaves_the_ch2_of_indene() {
 #[test]
 fn a_ring_drawn_through_a_ch2_goes_round_it() {
     type Make = fn([usize; 2]) -> Bridged;
-    let molecules: [(&str, Make); 3] = [
-        ("anthrone", anthrone),
-        ("xanthene", |p| bridged_by("O", p)),
-        ("dihydroacridine", |p| bridged_by("N", p)),
-    ];
+    let molecules: [(&str, Make); 3] =
+        [("anthrone", anthrone), ("xanthene", |p| bridged_by("O", p)), ("dihydroacridine", |p| bridged_by("N", p))];
     for (name, make) in molecules {
         for phases in PHASES {
             let f = make(phases);
             let ch2 = f.ch2;
             let (first, last) = (f.centre[0], f.centre[4]);
-            for (u, v) in [
-                (f.rings[0][2], first),
-                (f.rings[1][5], last),
-                (last, ch2),
-                (ch2, first),
-            ] {
+            for (u, v) in [(f.rings[0][2], first), (f.rings[1][5], last), (last, ch2), (ch2, first)] {
                 let what = format!("{name} {phases:?}, bond {u}-{v}");
                 let bond = f.mol.bond_between(u, v).unwrap().id;
                 let mut e = fresh(&f.mol);
@@ -2056,11 +1680,7 @@ fn a_ring_drawn_through_a_ch2_goes_round_it() {
                 for &id in &inert {
                     rest.remove_atom(id);
                 }
-                assert_eq!(
-                    count_doubles(&rest),
-                    max_double_bonds(&rest),
-                    "{what}: double bonds"
-                );
+                assert_eq!(count_doubles(&rest), max_double_bonds(&rest), "{what}: double bonds");
             }
         }
     }
@@ -2075,10 +1695,7 @@ fn a_aimed_at_a_ch2_is_the_users_to_ask_for() {
     press_on_atom(&mut e, f.ch2, "a");
     assert_eq!(ring_count(&e.molecule), ring_count(&f.mol) + 1);
     assert!(
-        e.molecule
-            .bonds_for_atom(f.ch2)
-            .iter()
-            .any(|b| b.order == BondOrder::Double),
+        e.molecule.bonds_for_atom(f.ch2).iter().any(|b| b.order == BondOrder::Double),
         "the atom the user pointed at takes part"
     );
     assert_valences(&e.molecule, "`a` on the CH2");
@@ -2091,11 +1708,7 @@ fn a_aimed_at_a_ch2_is_the_users_to_ask_for() {
     // On the bond out of the benzene ring, not the one between the two CH₂ groups, so that the
     // press has to rewrite the pattern.
     let mut e = fresh(&mol);
-    let beside = mol
-        .neighbor_atom_ids(aimed)
-        .into_iter()
-        .find(|&id| id != other)
-        .unwrap();
+    let beside = mol.neighbor_atom_ids(aimed).into_iter().find(|&id| id != other).unwrap();
     let bond = mol.bond_between(aimed, beside).unwrap().id;
     press_on_bond(&mut e, bond, "a");
     assert_still_saturated(&e.molecule, &both, "the bond beside it");
@@ -2111,11 +1724,8 @@ fn a_aimed_at_a_ch2_is_the_users_to_ask_for() {
 #[test]
 fn repeated_a_from_an_atom_does_not_count_as_aiming_at_a_ch2() {
     type Make = fn([usize; 2]) -> Bridged;
-    let molecules: [(&str, Make); 3] = [
-        ("xanthene", |p| bridged_by("O", p)),
-        ("thioxanthene", |p| bridged_by("S", p)),
-        ("anthrone", anthrone),
-    ];
+    let molecules: [(&str, Make); 3] =
+        [("xanthene", |p| bridged_by("O", p)), ("thioxanthene", |p| bridged_by("S", p)), ("anthrone", anthrone)];
     let mut went_on_from_it = 0;
     for (name, make) in molecules {
         for phases in PHASES {
@@ -2143,10 +1753,7 @@ fn repeated_a_from_an_atom_does_not_count_as_aiming_at_a_ch2() {
     let mut e = fresh(&f.mol);
     e.hotspot_atom = Some(start);
     let [dx, dy] = {
-        let (p, q) = (
-            f.mol.atom_by_id(start).unwrap().pos,
-            f.mol.atom_by_id(f.ch2).unwrap().pos,
-        );
+        let (p, q) = (f.mol.atom_by_id(start).unwrap().pos, f.mol.atom_by_id(f.ch2).unwrap().pos);
         [q[0] - p[0], q[1] - p[1]]
     };
     let arrow = if dx.abs() > dy.abs() {
@@ -2160,13 +1767,7 @@ fn repeated_a_from_an_atom_does_not_count_as_aiming_at_a_ch2() {
     kbd_frame(&ctx, &mut e, arrow);
     assert_eq!(e.hotspot_atom, Some(f.ch2), "the arrow goes to the CH2");
     kbd_frame(&ctx, &mut e, "a");
-    assert!(
-        e.molecule
-            .bonds_for_atom(f.ch2)
-            .iter()
-            .any(|b| b.order == BondOrder::Double),
-        "pressed there on purpose"
-    );
+    assert!(e.molecule.bonds_for_atom(f.ch2).iter().any(|b| b.order == BondOrder::Double), "pressed there on purpose");
 }
 
 /// What a press left over is what the next one may pair, for as long as it is still in the
@@ -2219,11 +1820,7 @@ fn edits_between_presses_keep_the_record_true() {
 
     let mut paired = fresh(&mol);
     press_on_bond(&mut paired, bond, "a");
-    assert!(
-        paired.molecule.press_leftovers.is_empty(),
-        "pyrene has none left: {:?}",
-        paired.molecule.press_leftovers
-    );
+    assert!(paired.molecule.press_leftovers.is_empty(), "pyrene has none left: {:?}", paired.molecule.press_leftovers);
 
     let mut wedged = mol.clone();
     let [x, y] = mol.atom_by_id(leftover).unwrap().pos;
@@ -2272,8 +1869,7 @@ fn deleting_and_redrawing_a_bond_forgets_a_press_leftover() {
     assert_eq!(e.molecule.press_leftovers, BTreeSet::from([24]));
     let removed = e.molecule.bond_by_id(27).unwrap().clone();
     assert!(e.delete_bond(27));
-    e.molecule
-        .add_bond(removed.begin, removed.end, removed.order);
+    e.molecule.add_bond(removed.begin, removed.end, removed.order);
     assert!(e.molecule.press_leftovers.is_empty());
 
     let json = serde_json::to_string(&e.molecule).unwrap();
@@ -2313,10 +1909,7 @@ fn drawing_a_bond_forgets_a_press_leftover() {
         if let Some(target) = target {
             assert!(e.molecule.bond_between(24, target).is_some());
         }
-        assert!(
-            e.molecule.press_leftovers.is_empty(),
-            "existing target: {existing_target}"
-        );
+        assert!(e.molecule.press_leftovers.is_empty(), "existing target: {existing_target}");
     }
 }
 
@@ -2362,10 +1955,7 @@ fn only_the_same_key_goes_on_from_the_next_atom() {
     let ctx = egui::Context::default();
     while e.ring_repeat.as_ref().is_none_or(|r| r.atom == r.from) {
         kbd_frame(&ctx, &mut e, "a");
-        assert!(
-            ring_count(&e.molecule) < 25,
-            "a press has to end on a full atom"
-        );
+        assert!(ring_count(&e.molecule) < 25, "a press has to end on a full atom");
     }
     let parked = e.hotspot_atom.unwrap();
     assert_eq!(e.ring_repeat.as_ref().unwrap().from, parked);
@@ -2375,17 +1965,12 @@ fn only_the_same_key_goes_on_from_the_next_atom() {
     other_key.hotspot_atom = e.hotspot_atom;
     other_key.ring_repeat = e.ring_repeat.clone();
     kbd_frame(&ctx, &mut other_key, "v");
-    assert!(
-        other_key.ring_repeat.is_none(),
-        "another key ends the repeat"
-    );
+    assert!(other_key.ring_repeat.is_none(), "another key ends the repeat");
 
     let rings = ring_count(&e.molecule);
     let (dx, dy) = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)]
         .into_iter()
-        .find(|&(dx, dy)| {
-            crate::widget::interact::navigate_direction(&e.molecule, parked, dx, dy).is_some()
-        })
+        .find(|&(dx, dy)| crate::widget::interact::navigate_direction(&e.molecule, parked, dx, dy).is_some())
         .expect("a ring atom has a neighbour");
     let arrow = match (dx as i32, dy as i32) {
         (1, _) => "ArrowRight",

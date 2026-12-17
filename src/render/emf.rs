@@ -12,9 +12,7 @@
 //! converts to).
 
 use super::display::{DisplayList, Item, Prim};
-use super::svg::{
-    MARGIN_PX, SvgFont, egui_font, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open,
-};
+use super::svg::{MARGIN_PX, SvgFont, egui_font, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open};
 use egui::{Pos2, Rect};
 
 /// Metafile units per scene pixel: GDI coordinates are whole numbers, so the metafile is drawn
@@ -58,20 +56,11 @@ const ITEM_GROUP: &str = "item";
 /// [`ITEM_GROUP`] and a number go to that number's list, the others to the first.
 fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
     use resvg::usvg;
-    fn collect(
-        group: &usvg::Group,
-        text: Option<usvg::Transform>,
-        slot: usize,
-        out: &mut [Vec<Outline>],
-    ) {
+    fn collect(group: &usvg::Group, text: Option<usvg::Transform>, slot: usize, out: &mut [Vec<Outline>]) {
         for node in group.children() {
             match node {
                 usvg::Node::Group(g) => {
-                    let slot = g
-                        .id()
-                        .strip_prefix(ITEM_GROUP)
-                        .and_then(|n| n.parse().ok())
-                        .unwrap_or(slot);
+                    let slot = g.id().strip_prefix(ITEM_GROUP).and_then(|n| n.parse().ok()).unwrap_or(slot);
                     collect(g, text, slot, out)
                 }
                 // A text's outlines are in the text's own coordinates.
@@ -103,16 +92,9 @@ fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
                             S::QuadTo(c1, q) => {
                                 let (c1, end) = (at(c1), at(q));
                                 let toward = |from: [f32; 2]| {
-                                    [
-                                        from[0] + (c1[0] - from[0]) * 2.0 / 3.0,
-                                        from[1] + (c1[1] - from[1]) * 2.0 / 3.0,
-                                    ]
+                                    [from[0] + (c1[0] - from[0]) * 2.0 / 3.0, from[1] + (c1[1] - from[1]) * 2.0 / 3.0]
                                 };
-                                segments.push(OutlineSegment::Cubic([
-                                    toward(last),
-                                    toward(end),
-                                    end,
-                                ]));
+                                segments.push(OutlineSegment::Cubic([toward(last), toward(end), end]));
                                 last = end;
                             }
                             S::CubicTo(c1, c2, q) => {
@@ -124,10 +106,7 @@ fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
                     }
                     let alpha = (fill.opacity().get() * 255.0).round() as u8;
                     if let Some(list) = out.get_mut(slot) {
-                        list.push(Outline {
-                            segments,
-                            rgba: [c.red, c.green, c.blue, alpha],
-                        });
+                        list.push(Outline { segments, rgba: [c.red, c.green, c.blue, alpha] });
                     }
                 }
                 usvg::Node::Image(_) => {}
@@ -135,10 +114,7 @@ fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
         }
     }
 
-    let opt = usvg::Options {
-        fontdb: egui_font().0,
-        ..Default::default()
-    };
+    let opt = usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let mut out: Vec<Vec<Outline>> = (0..slots).map(|_| Vec::new()).collect();
     if let Ok(tree) = usvg::Tree::from_str(svg, &opt) {
         collect(tree.root(), None, 0, &mut out);
@@ -176,34 +152,20 @@ pub(crate) fn shadow_bitmap(list: &DisplayList, bounds: Rect) -> Option<([u32; 4
     let masked = push_label_mask_svg(&mut svg, list, bounds);
     push_shadows_svg(&mut svg, list, bounds, masked, SvgFont::EguiBundled);
     svg.push_str("</g></svg>");
-    let opt = resvg::usvg::Options {
-        fontdb: egui_font().0,
-        ..Default::default()
-    };
+    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
-    let (w, h) = (
-        tree.size().width().ceil() as u32,
-        tree.size().height().ceil() as u32,
-    );
+    let (w, h) = (tree.size().width().ceil() as u32, tree.size().height().ceil() as u32);
     if w == 0 || h == 0 || w > 4000 || h > 4000 {
         return None;
     }
     let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h)?;
-    resvg::render(
-        &tree,
-        resvg::tiny_skia::Transform::identity(),
-        &mut pixmap.as_mut(),
-    );
+    resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
 
     // Only the rows and columns with something in them.
     let data = pixmap.data();
     let alpha = |x: u32, y: u32| data[(y * w + x) as usize * 4 + 3];
-    let rows: Vec<u32> = (0..h)
-        .filter(|&y| (0..w).any(|x| alpha(x, y) != 0))
-        .collect();
-    let cols: Vec<u32> = (0..w)
-        .filter(|&x| (0..h).any(|y| alpha(x, y) != 0))
-        .collect();
+    let rows: Vec<u32> = (0..h).filter(|&y| (0..w).any(|x| alpha(x, y) != 0)).collect();
+    let cols: Vec<u32> = (0..w).filter(|&x| (0..h).any(|y| alpha(x, y) != 0)).collect();
     let (top, bottom) = (*rows.first()?, *rows.last()?);
     let (left, right) = (*cols.first()?, *cols.last()?);
     let (cw, ch) = (right - left + 1, bottom - top + 1);
@@ -224,12 +186,7 @@ fn over_white_bgr_bottom_up(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
     let mut out = vec![0u8; stride * h];
     for (y, row) in bgra.chunks_exact(w * 4).enumerate() {
         let dest = &mut out[(h - 1 - y) * stride..][..w * 3];
-        for (px, to) in row
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .zip(dest.as_chunks_mut::<3>().0)
-        {
+        for (px, to) in row.as_chunks::<4>().0.iter().zip(dest.as_chunks_mut::<3>().0) {
             // Premultiplied: over white is the colour plus white where the pixel lets it through.
             *to = [0, 1, 2].map(|i| px[i].saturating_add(255 - px[3]));
         }
@@ -277,11 +234,7 @@ mod emf_plus {
     }
 
     fn payload(records: &[Vec<u8>]) -> Vec<u8> {
-        [SIGNATURE.to_vec()]
-            .into_iter()
-            .chain(records.iter().cloned())
-            .flatten()
-            .collect()
+        [SIGNATURE.to_vec()].into_iter().chain(records.iter().cloned()).flatten().collect()
     }
 
     fn words(values: &[u32]) -> Vec<u8> {
@@ -324,11 +277,7 @@ mod emf_plus {
     /// GDI records too, which EMF+ players skip) recorded against a display of `dpi_x` ×
     /// `dpi_y`, drawing in its pixels, anti-aliased (as the raster picture is).
     pub fn header(dpi_x: i32, dpi_y: i32) -> Vec<u8> {
-        let header = record(
-            0x4001,
-            0x0001,
-            &words(&[VERSION, 1, dpi_x as u32, dpi_y as u32]),
-        );
+        let header = record(0x4001, 0x0001, &words(&[VERSION, 1, dpi_x as u32, dpi_y as u32]));
         // EmfPlusSetAntiAliasMode: on, SmoothingModeAntiAlias8x4 (as GDI+ records its
         // SmoothingModeAntiAlias).
         let smooth = record(0x401E, (4 << 1) | 1, &[]);
@@ -344,12 +293,7 @@ mod emf_plus {
     /// it cannot be encoded.
     pub fn shadow([left, top, w, h]: [u32; 4], bgra: &[u8]) -> Option<Vec<Vec<u8>>> {
         // EmfPlusImage of an EmfPlusBitmap: compressed, a PNG (a blurred shadow packs small).
-        let rgba: Vec<u8> = bgra
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|p| [p[2], p[1], p[0], p[3]])
-            .collect();
+        let rgba: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
         let png = resvg::tiny_skia::IntSize::from_wh(w, h)
             .and_then(|size| resvg::tiny_skia::Pixmap::from_vec(rgba, size))
             .and_then(|pixmap| pixmap.encode_png().ok())?;
@@ -360,12 +304,7 @@ mod emf_plus {
         let mut draw = words(&[0, 2]);
         draw.extend(floats([0.0, 0.0, w as f32, h as f32]));
         draw.extend(floats([left as f32, top as f32, w as f32, h as f32]));
-        Some(object(
-            OBJECT_IMAGE,
-            IMAGE,
-            image,
-            &[record(0x401A, IMAGE as u16, &draw)],
-        ))
+        Some(object(OBJECT_IMAGE, IMAGE, image, &[record(0x401A, IMAGE as u16, &draw)]))
     }
 
     /// EmfPlusGetDC: the GDI records that follow, up to the next EMF+ record, are drawn too.
@@ -466,12 +405,7 @@ mod emf_plus {
             let mut data = words(&[VERSION, self.points.len() as u32, flags]);
             data.extend(floats(self.points.iter().flatten().copied()));
             data.extend(&self.types);
-            object(
-                OBJECT_PATH,
-                PATH,
-                data,
-                &[record(0x4014, SOLID | PATH as u16, &argb.to_le_bytes())],
-            )
+            object(OBJECT_PATH, PATH, data, &[record(0x4014, SOLID | PATH as u16, &argb.to_le_bytes())])
         }
     }
 
@@ -485,21 +419,12 @@ mod emf_plus {
 /// a time); fewer than three points when there is none.
 pub(crate) fn polygon_in_rect(points: &[Pos2], rect: Rect) -> Vec<Pos2> {
     // Each side: which coordinate, its limit, and whether inside is below it.
-    let sides = [
-        (0, rect.min.x, false),
-        (0, rect.max.x, true),
-        (1, rect.min.y, false),
-        (1, rect.max.y, true),
-    ];
+    let sides = [(0, rect.min.x, false), (0, rect.max.x, true), (1, rect.min.y, false), (1, rect.max.y, true)];
     let mut out = points.to_vec();
     for (axis, limit, below) in sides {
         let at = |p: Pos2| if axis == 0 { p.x } else { p.y };
         let inside = |p: Pos2| {
-            if below {
-                at(p) <= limit
-            } else {
-                at(p) >= limit
-            }
+            if below { at(p) <= limit } else { at(p) >= limit }
         };
         let input = std::mem::take(&mut out);
         for (i, &p) in input.iter().enumerate() {
@@ -521,10 +446,7 @@ pub(crate) fn polygon_in_rect(points: &[Pos2], rect: Rect) -> Vec<Pos2> {
 /// Twice the area of the polygon `points` (unsigned).
 pub(crate) fn polygon_area2(points: &[Pos2]) -> f32 {
     let n = points.len();
-    (0..n)
-        .map(|i| points[i].x * points[(i + 1) % n].y - points[(i + 1) % n].x * points[i].y)
-        .sum::<f32>()
-        .abs()
+    (0..n).map(|i| points[i].x * points[(i + 1) % n].y - points[(i + 1) % n].x * points[i].y).sum::<f32>().abs()
 }
 
 /// `list` as an Enhanced Metafile of `bounds` (the scene's, in its pixels) with a margin of
@@ -588,13 +510,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         fn FillPath(h: isize) -> i32;
         fn SetPolyFillMode(h: isize, mode: i32) -> i32;
         fn CreatePen(style: i32, width: i32, color: u32) -> isize;
-        fn ExtCreatePen(
-            style: u32,
-            width: u32,
-            brush: *const LogBrush,
-            n: u32,
-            dashes: *const u32,
-        ) -> isize;
+        fn ExtCreatePen(style: u32, width: u32, brush: *const LogBrush, n: u32, dashes: *const u32) -> isize;
         fn CreateSolidBrush(color: u32) -> isize;
         fn SelectObject(h: isize, o: isize) -> isize;
         fn DeleteObject(o: isize) -> i32;
@@ -643,12 +559,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         // Sixteen units to the pixel, both ways (MM_ANISOTROPIC).
         let set_up = || {
             SetMapMode(hdc, 8);
-            SetWindowExtEx(
-                hdc,
-                EMF_UNITS as i32,
-                EMF_UNITS as i32,
-                std::ptr::null_mut(),
-            );
+            SetWindowExtEx(hdc, EMF_UNITS as i32, EMF_UNITS as i32, std::ptr::null_mut());
             SetViewportExtEx(hdc, 1, 1, std::ptr::null_mut());
             SetBkMode(hdc, 1); // TRANSPARENT
         };
@@ -658,10 +569,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         // a GetDC section, and there is none), then by GDI records with it blended over white
         // for GDI's players (and the Windows metafile the picture converts to), which skip the
         // EMF+ records (they are comments).
-        comment(&emf_plus::header(
-            GetDeviceCaps(hdc, 88),
-            GetDeviceCaps(hdc, 90),
-        ));
+        comment(&emf_plus::header(GetDeviceCaps(hdc, 88), GetDeviceCaps(hdc, 90)));
 
         // The shadows, under every structure's ring fills, bonds and labels. GDI has no blur
         // and its one way to blend by alpha (an AlphaBlend) is dropped by the conversion to a
@@ -750,18 +658,13 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             let pts: Vec<Point_> = std::iter::once(points)
                 .chain(holes.iter().map(Vec::as_slice))
                 .flatten()
-                .map(|p| Point_ {
-                    x: tx(p.x),
-                    y: ty(p.y),
-                })
+                .map(|p| Point_ { x: tx(p.x), y: ty(p.y) })
                 .collect();
             if holes.is_empty() {
                 Polygon(hdc, pts.as_ptr(), pts.len() as i32);
             } else {
-                let counts: Vec<i32> = std::iter::once(points.len())
-                    .chain(holes.iter().map(Vec::len))
-                    .map(|n| n as i32)
-                    .collect();
+                let counts: Vec<i32> =
+                    std::iter::once(points.len()).chain(holes.iter().map(Vec::len)).map(|n| n as i32).collect();
                 fill_mode(1); // ALTERNATE
                 PolyPolygon(hdc, pts.as_ptr(), counts.as_ptr(), counts.len() as i32);
             }
@@ -770,10 +673,7 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         };
         // The parts of the polygon `points` in `cuts`, which it is drawn without.
         let holes = |points: &[Pos2], cuts: &[Rect]| -> Vec<Vec<Pos2>> {
-            cuts.iter()
-                .map(|&cut| polygon_in_rect(points, cut))
-                .filter(|hole| polygon_area2(hole) > 1e-3)
-                .collect()
+            cuts.iter().map(|&cut| polygon_in_rect(points, cut)).filter(|hole| polygon_area2(hole) > 1e-3).collect()
         };
         // A line of `width` pixels in `rgba`, its ends cut square at its end points (as the
         // canvas's line segments are): PS_GEOMETRIC | PS_ENDCAP_FLAT | PS_JOIN_MITER, and an
@@ -787,22 +687,10 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             if !cut.is_empty() {
                 return polygon(&covered, &cut, rgba);
             }
-            let plus = emf_plus::Pen {
-                width,
-                argb: emf_plus::argb(rgba),
-            };
-            comment(&emf_plus::line(
-                at(a),
-                at(b),
-                plus,
-                plus_pen.replace(Some(plus)),
-            ));
+            let plus = emf_plus::Pen { width, argb: emf_plus::argb(rgba) };
+            comment(&emf_plus::line(at(a), at(b), plus, plus_pen.replace(Some(plus))));
 
-            let brush = LogBrush {
-                style: 0,
-                color: over_white(rgba),
-                hatch: 0,
-            };
+            let brush = LogBrush { style: 0, color: over_white(rgba), hatch: 0 };
             let pen = ExtCreatePen(
                 0x0001_0000 | 0x0000_0200 | 0x0000_2000,
                 unit(width).max(1) as u32,
@@ -819,21 +707,14 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
         // An item's lines and polygons (not its text, which is outlines), without `cuts`; one
         // with nothing to show is left out.
         let shape = |item: &Item, cuts: &[Rect]| match item.prim {
-            Prim::Polygon { points, rgba } if rgba[3] > 0 => {
-                polygon(points, &holes(points, cuts), rgba)
-            }
-            Prim::Line {
-                a, b, width, rgba, ..
-            } if rgba[3] > 0 => stroke(a, b, width, rgba, cuts),
+            Prim::Polygon { points, rgba } if rgba[3] > 0 => polygon(points, &holes(points, cuts), rgba),
+            Prim::Line { a, b, width, rgba, .. } if rgba[3] > 0 => stroke(a, b, width, rgba, cuts),
             _ => {}
         };
         // Filled glyph outlines (already in picture pixels), by the nonzero rule (WINDING), as
         // font outlines are filled.
         let fill_outlines = |outlines: &[Outline]| {
-            let pt = |p: [f32; 2]| Point_ {
-                x: unit(p[0]),
-                y: unit(p[1]),
-            };
+            let pt = |p: [f32; 2]| Point_ { x: unit(p[0]), y: unit(p[1]) };
             fill_mode(2); // WINDING
             for outline in outlines.iter().filter(|o| o.rgba[3] > 0) {
                 let mut path = emf_plus::Path::default();

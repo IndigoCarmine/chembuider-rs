@@ -67,7 +67,13 @@ impl Driver {
     fn frame_with(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
         self.time += 1.0 / 60.0;
         let events = std::iter::once(egui::Event::ModifiersChanged(modifiers)).chain(events).collect();
-        let raw = egui::RawInput { screen_rect: Some(SCREEN), events, focused: true, time: Some(self.time), ..Default::default() };
+        let raw = egui::RawInput {
+            screen_rect: Some(SCREEN),
+            events,
+            focused: true,
+            time: Some(self.time),
+            ..Default::default()
+        };
         let editor = &mut self.editor;
         let _ = crate::testkit::run_ui(&self.ctx, raw, |ui| {
             editor.ui(ui);
@@ -178,7 +184,9 @@ fn shift_points_between_the_atoms_and_a_bond_can_be_the_target() {
     // From O's lone pair into the C–Me bond.
     d.drag(at(O), at([-0.65, 0.375]), Default::default());
     let c = &d.curly()[1];
-    assert!(matches!(c.to, CurlyEnd::Bond { bond, .. } if d.editor.molecule.bond_by_id(bond).unwrap().order == BondOrder::Single));
+    assert!(
+        matches!(c.to, CurlyEnd::Bond { bond, .. } if d.editor.molecule.bond_by_id(bond).unwrap().order == BondOrder::Single)
+    );
     let _ = a.me;
 }
 

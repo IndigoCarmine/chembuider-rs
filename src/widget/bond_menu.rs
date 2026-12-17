@@ -217,12 +217,17 @@ mod tests {
         let right_click = |editor: &mut ChemStructEditor, p: egui::Pos2| {
             run_frame(&ctx, screen_rect, editor, vec![egui::Event::PointerMoved(p)]);
             for pressed in [true, false] {
-                run_frame(&ctx, screen_rect, editor, vec![egui::Event::PointerButton {
-                    pos: p,
-                    button: egui::PointerButton::Secondary,
-                    pressed,
-                    modifiers: Default::default(),
-                }]);
+                run_frame(
+                    &ctx,
+                    screen_rect,
+                    editor,
+                    vec![egui::Event::PointerButton {
+                        pos: p,
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: Default::default(),
+                    }],
+                );
             }
         };
         let on_bond = editor.mol_to_screen([0.75, 0.0], screen_rect.center());

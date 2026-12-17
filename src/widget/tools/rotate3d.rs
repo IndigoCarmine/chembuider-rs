@@ -51,28 +51,19 @@ impl ToolBehavior for Rotate3D {
 pub(crate) fn atoms_to_turn(editor: &ChemStructEditor, hit: Hit) -> Vec<u32> {
     let mol = &editor.molecule;
     let mut ids: Vec<u32> = if !editor.selected_atoms.is_empty() {
-        let mut ids: Vec<u32> = editor
-            .selected_atoms
-            .iter()
-            .copied()
-            .filter(|&id| mol.atom_by_id(id).is_some())
-            .collect();
+        let mut ids: Vec<u32> =
+            editor.selected_atoms.iter().copied().filter(|&id| mol.atom_by_id(id).is_some()).collect();
         let folded: Vec<u32> = ids
             .iter()
             .flat_map(|&id| mol.neighbor_atom_ids(id))
-            .filter(|&n| {
-                mol.atom_by_id(n).is_some_and(|a| a.group_h) && !editor.selected_atoms.contains(&n)
-            })
+            .filter(|&n| mol.atom_by_id(n).is_some_and(|a| a.group_h) && !editor.selected_atoms.contains(&n))
             .collect();
         ids.extend(folded);
         ids
     } else {
         match hit {
             Hit::Atom(id) => mol.connected_atoms(id),
-            Hit::Bond(id) => mol
-                .bond_by_id(id)
-                .map(|b| mol.connected_atoms(b.begin))
-                .unwrap_or_default(),
+            Hit::Bond(id) => mol.bond_by_id(id).map(|b| mol.connected_atoms(b.begin)).unwrap_or_default(),
             Hit::Object(_) | Hit::Empty => mol.atoms.iter().map(|a| a.id).collect(),
         }
     };
@@ -90,12 +81,7 @@ fn start(editor: &ChemStructEditor, origin: egui::Pos2, hit: Hit) -> Option<Rota
     }
     let points = editor.molecule.points_3d(&ids);
     let center = depth::centroid(&points)?;
-    Some(Rotate3DDrag {
-        points,
-        center,
-        rotation: depth::IDENTITY,
-        last: origin,
-    })
+    Some(Rotate3DDrag { points, center, rotation: depth::IDENTITY, last: origin })
 }
 
 /// The pointer moved to `at` (screen): turn further by the drag since the last move, and put
@@ -106,11 +92,6 @@ pub(crate) fn drag(editor: &mut ChemStructEditor, turn: &mut Rotate3DDrag, at: e
         return;
     }
     turn.last = at;
-    turn.rotation = depth::compose(
-        &depth::trackball(d.x, d.y, RADIANS_PER_PIXEL),
-        &turn.rotation,
-    );
-    editor
-        .molecule
-        .place_turned(&turn.points, turn.center, &turn.rotation);
+    turn.rotation = depth::compose(&depth::trackball(d.x, d.y, RADIANS_PER_PIXEL), &turn.rotation);
+    editor.molecule.place_turned(&turn.points, turn.center, &turn.rotation);
 }

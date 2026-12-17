@@ -22,10 +22,7 @@ fn fixtures() -> &'static Path {
 }
 
 fn fonts() -> egui::epaint::text::Fonts {
-    egui::epaint::text::Fonts::new(
-        egui::epaint::text::TextOptions::default(),
-        egui::FontDefinitions::default(),
-    )
+    egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), egui::FontDefinitions::default())
 }
 
 fn scene(mol: &Molecule, xf: RenderTransform) -> MoleculeScene {
@@ -34,18 +31,11 @@ fn scene(mol: &Molecule, xf: RenderTransform) -> MoleculeScene {
     MoleculeScene::build(mol, &StyleConfig::default(), xf, |j| view.layout_job(j))
 }
 
-const EXPORT: RenderTransform = RenderTransform {
-    coord_scale: SCALE_FACTOR,
-    offset: Vec2::ZERO,
-    visual_scale: 1.0,
-};
+const EXPORT: RenderTransform = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
 
 /// A zoomed, panned editor view.
-const EDITOR: RenderTransform = RenderTransform {
-    coord_scale: SCALE_FACTOR * 1.7,
-    offset: Vec2::new(13.5, -7.25),
-    visual_scale: 1.7,
-};
+const EDITOR: RenderTransform =
+    RenderTransform { coord_scale: SCALE_FACTOR * 1.7, offset: Vec2::new(13.5, -7.25), visual_scale: 1.7 };
 
 /// A flat drawing with every kind of multiple bond: a ring with a substituent and labels, a
 /// chain with a cis and a trans double bond, a carbonyl, a nitrile, a lone ethene, double bonds
@@ -59,11 +49,7 @@ fn flat_molecule() -> Molecule {
         })
         .collect();
     for k in 0..6 {
-        let order = if k % 2 == 0 {
-            BondOrder::Double
-        } else {
-            BondOrder::Single
-        };
+        let order = if k % 2 == 0 { BondOrder::Double } else { BondOrder::Single };
         m.add_bond(ring[k], ring[(k + 1) % 6], order);
     }
     let me = m.add_atom("C".into(), [3.2, 0.9], 0);
@@ -71,17 +57,10 @@ fn flat_molecule() -> Molecule {
     let oh = m.add_atom("O".into(), [-3.0, -0.6], 0);
     m.add_bond(ring[3], oh, BondOrder::Single);
     // A chain: C-C=C-C (cis), C=C trans, a carbonyl and a nitrile.
-    let c: Vec<u32> = [
-        [5.0, 0.0],
-        [6.3, 0.75],
-        [7.6, 0.0],
-        [8.9, 0.75],
-        [10.2, 0.0],
-        [11.5, 0.75],
-    ]
-    .iter()
-    .map(|&p| m.add_atom("C".into(), p, 0))
-    .collect();
+    let c: Vec<u32> = [[5.0, 0.0], [6.3, 0.75], [7.6, 0.0], [8.9, 0.75], [10.2, 0.0], [11.5, 0.75]]
+        .iter()
+        .map(|&p| m.add_atom("C".into(), p, 0))
+        .collect();
     m.add_bond(c[0], c[1], BondOrder::Single);
     m.add_bond(c[1], c[2], BondOrder::Double);
     m.add_bond(c[2], c[3], BondOrder::Single);
@@ -97,14 +76,7 @@ fn flat_molecule() -> Molecule {
     let e1 = m.add_atom("C".into(), [0.0, 4.0], 0);
     let e2 = m.add_atom("C".into(), [1.3, 4.6], 0);
     m.add_bond(e1, e2, BondOrder::Double);
-    for (k, position) in [
-        DoublePosition::Left,
-        DoublePosition::Right,
-        DoublePosition::Center,
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (k, position) in [DoublePosition::Left, DoublePosition::Right, DoublePosition::Center].into_iter().enumerate() {
         let x = 3.0 + 2.0 * k as f32;
         let a = m.add_atom("C".into(), [x, 4.0], 0);
         let b = m.add_atom("C".into(), [x + 1.2, 4.7], 0);
@@ -129,11 +101,7 @@ fn flat_molecule() -> Molecule {
 /// The flat drawings the golden file has, by name.
 fn flat_drawings() -> Vec<(&'static str, Molecule)> {
     let mut out = vec![("flat_molecule", flat_molecule())];
-    for name in [
-        "chemdraw25_reaction.cdxml",
-        "scheme_two_rows.cdxml",
-        "chemdraw_symbol_text.cdxml",
-    ] {
+    for name in ["chemdraw25_reaction.cdxml", "scheme_two_rows.cdxml", "chemdraw_symbol_text.cdxml"] {
         let xml = std::fs::read_to_string(fixtures().join(name)).unwrap();
         out.push((name, read_cdxml(&xml).unwrap().molecule));
     }
@@ -159,15 +127,7 @@ fn bond_geometry(mol: &Molecule, xf: RenderTransform) -> String {
     let mut out = String::new();
     for bond in scene(mol, xf).bonds {
         for s in &bond.strokes {
-            writeln!(
-                out,
-                "{} s {} {} {:08x}",
-                bond.bond_id,
-                bits(s.a),
-                bits(s.b),
-                s.width.to_bits()
-            )
-            .unwrap();
+            writeln!(out, "{} s {} {} {:08x}", bond.bond_id, bits(s.a), bits(s.b), s.width.to_bits()).unwrap();
         }
         for f in &bond.fills {
             let points: Vec<String> = f.iter().map(|p| bits(*p)).collect();
@@ -197,9 +157,7 @@ fn flat_drawings_are_drawn_as_before() {
     if std::env::var_os("BLESS_BOND_GEOMETRY").is_some() {
         std::fs::write(&path, &now).unwrap();
     }
-    let golden = std::fs::read_to_string(&path)
-        .unwrap()
-        .replace("\r\n", "\n");
+    let golden = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     assert!(now == golden, "the bond geometry of flat drawings changed");
 }
 
@@ -226,9 +184,7 @@ fn flattened(mol: &Molecule) -> Molecule {
 /// plane) goes on screen when `mol` is turned by `r`, as [`turned`] turns it.
 fn turn_point(mol: &Molecule, r: &Rotation3, p: Pos2) -> Pos2 {
     let n = mol.atoms.len() as f32;
-    let c = mol.atoms.iter().fold([0.0_f32; 2], |s, a| {
-        [s[0] + a.pos[0] / n, s[1] + a.pos[1] / n]
-    });
+    let c = mol.atoms.iter().fold([0.0_f32; 2], |s, a| [s[0] + a.pos[0] / n, s[1] + a.pos[1] / n]);
     let c = [c[0] * SCALE_FACTOR, c[1] * SCALE_FACTOR];
     let d = depth::apply(r, [p.x - c[0], p.y - c[1], 0.0]);
     Pos2::new(c[0] + d[0], c[1] + d[1])
@@ -249,11 +205,7 @@ fn benzene() -> Molecule {
         })
         .collect();
     for k in 0..6 {
-        let order = if k % 2 == 1 {
-            BondOrder::Double
-        } else {
-            BondOrder::Single
-        };
+        let order = if k % 2 == 1 { BondOrder::Double } else { BondOrder::Single };
         m.add_bond(ring[k], ring[(k + 1) % 6], order);
     }
     m
@@ -262,19 +214,11 @@ fn benzene() -> Molecule {
 /// The double bond `begin`–`end` of `mol`.
 fn bond_between(mol: &Molecule, begin: usize, end: usize) -> u32 {
     let (a, b) = (mol.atoms[begin].id, mol.atoms[end].id);
-    mol.bonds
-        .iter()
-        .find(|bd| (bd.begin, bd.end) == (a, b) || (bd.begin, bd.end) == (b, a))
-        .unwrap()
-        .id
+    mol.bonds.iter().find(|bd| (bd.begin, bd.end) == (a, b) || (bd.begin, bd.end) == (b, a)).unwrap().id
 }
 
 fn strokes_of(scene: &MoleculeScene, bond: u32) -> Vec<(Pos2, Pos2)> {
-    let b = scene
-        .bonds
-        .iter()
-        .find(|b| b.bond_id == bond)
-        .expect("the bond is drawn");
+    let b = scene.bonds.iter().find(|b| b.bond_id == bond).expect("the bond is drawn");
     b.strokes.iter().map(|s| (s.a, s.b)).collect()
 }
 
@@ -307,10 +251,7 @@ fn a_drawing_turned_by_nothing_is_drawn_as_it_was() {
         let still = turned(&mol, &depth::IDENTITY);
         assert!(still.has_depth());
         for xf in [EXPORT, EDITOR] {
-            assert_eq!(
-                bond_geometry(&still, xf),
-                bond_geometry(&flattened(&still), xf)
-            );
+            assert_eq!(bond_geometry(&still, xf), bond_geometry(&flattened(&still), xf));
         }
         let (before, after) = (scene(&mol, EXPORT), scene(&still, EXPORT));
         for (b, a) in before.bonds.iter().zip(&after.bonds) {
@@ -334,11 +275,7 @@ fn a_tilted_rings_inner_lines_turn_with_it() {
 
         let t = turned(&mol, &r);
         let now = scene(&t, EXPORT);
-        let ring: Vec<Pos2> = t
-            .atoms
-            .iter()
-            .map(|a| Pos2::new(a.pos[0], a.pos[1]) * SCALE_FACTOR)
-            .collect();
+        let ring: Vec<Pos2> = t.atoms.iter().map(|a| Pos2::new(a.pos[0], a.pos[1]) * SCALE_FACTOR).collect();
         let centre = ring.iter().fold(Pos2::ZERO, |s, p| s + p.to_vec2() / 6.0);
         // Inside the squashed hexagon: on the centre's side of every edge.
         let inside = |p: Pos2| {
@@ -352,11 +289,7 @@ fn a_tilted_rings_inner_lines_turn_with_it() {
             let lines = strokes_of(&now, bond_between(&t, i, j));
             assert_eq!(lines.len(), 2);
             let (inner_a, inner_b) = lines[1];
-            assert!(
-                inside(inner_a) && inside(inner_b),
-                "{axis:?}: bond {i}-{j}'s inner line {:?}",
-                lines[1]
-            );
+            assert!(inside(inner_a) && inside(inner_b), "{axis:?}: bond {i}-{j}'s inner line {:?}", lines[1]);
         }
         // The bond 1-2 lies along x: turned about x its inner line comes closer by cos 60°,
         // turned about y (along the screen's vertical) it keeps its distance.
@@ -365,11 +298,7 @@ fn a_tilted_rings_inner_lines_turn_with_it() {
         let dir = (main_b - main_a).normalized();
         let distance = |p: Pos2| (dir.x * (p - main_a).y - dir.y * (p - main_a).x).abs();
         for p in [inner_a, inner_b] {
-            assert!(
-                (distance(p) - spacing).abs() < 1e-3,
-                "{axis:?}: {} is not {spacing}",
-                distance(p)
-            );
+            assert!((distance(p) - spacing).abs() < 1e-3, "{axis:?}: {} is not {spacing}", distance(p));
         }
     }
 }
@@ -383,20 +312,12 @@ fn a_ring_seen_edge_on_draws_its_lines_on_the_bonds() {
         let now = scene(&t, EXPORT);
         for b in &now.bonds {
             for s in &b.strokes {
-                assert!(
-                    s.a.x.is_finite()
-                        && s.a.y.is_finite()
-                        && s.b.x.is_finite()
-                        && s.b.y.is_finite()
-                );
+                assert!(s.a.x.is_finite() && s.a.y.is_finite() && s.b.x.is_finite() && s.b.y.is_finite());
             }
             if let [(ma, mb), (ia, ib)] = strokes_of(&now, b.bond_id)[..] {
                 let dir = (mb - ma).normalized();
                 for p in [ia, ib] {
-                    assert!(
-                        (dir.x * (p - ma).y - dir.y * (p - ma).x).abs() < 1e-2,
-                        "{axis:?}: {p:?} is off the bond"
-                    );
+                    assert!((dir.x * (p - ma).y - dir.y * (p - ma).x).abs() < 1e-2, "{axis:?}: {p:?} is off the bond");
                 }
             }
         }
@@ -423,17 +344,12 @@ fn double_bonds_with_neighbours_on_one_end_or_centred_turn_with_the_atoms() {
     let mut butene = propene.clone();
     let d = butene.add_atom("C".into(), [-1.3, 0.75], 0);
     butene.add_bond(d, a, BondOrder::Single);
-    assert_eq!(
-        strokes_of(&scene(&butene, EXPORT), butene.bonds[0].id).len(),
-        2
-    );
+    assert_eq!(strokes_of(&scene(&butene, EXPORT), butene.bonds[0].id).len(), 2);
 
     for mol in [toluene, propene, butene] {
-        for (axis, angle) in [
-            ([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_3),
-            ([0.3, 1.0, 0.2], 0.8),
-            ([1.0, -0.5, 0.0], 2.4),
-        ] {
+        for (axis, angle) in
+            [([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_3), ([0.3, 1.0, 0.2], 0.8), ([1.0, -0.5, 0.0], 2.4)]
+        {
             assert_lines_turn_with_the_atoms(&mol, &depth::axis_angle(axis, angle));
         }
     }
@@ -453,8 +369,7 @@ fn a_carbonyls_inner_line_turns_with_the_atoms() {
     let flat = strokes_of(&scene(&mol, EXPORT), co);
     // The flat inner line's offset from the bond (towards the methyl, to the left).
     let offset = flat[1].0 - flat[0].0;
-    let offset = offset
-        - (flat[0].1 - flat[0].0).normalized() * offset.dot((flat[0].1 - flat[0].0).normalized());
+    let offset = offset - (flat[0].1 - flat[0].0).normalized() * offset.dot((flat[0].1 - flat[0].0).normalized());
     assert!(offset.x < 0.0);
     for (axis, angle) in [
         ([1.0, 0.0, 0.0], std::f32::consts::FRAC_PI_3),
@@ -464,16 +379,10 @@ fn a_carbonyls_inner_line_turns_with_the_atoms() {
         let r = depth::axis_angle(axis, angle);
         let lines = strokes_of(&scene(&turned(&mol, &r), EXPORT), co);
         let moved = depth::apply(&r, [offset.x, offset.y, 0.0]);
-        let (ma, mb) = (
-            lines[0].0 + Vec2::new(moved[0], moved[1]),
-            lines[0].1 + Vec2::new(moved[0], moved[1]),
-        );
+        let (ma, mb) = (lines[0].0 + Vec2::new(moved[0], moved[1]), lines[0].1 + Vec2::new(moved[0], moved[1]));
         let dir = (mb - ma).normalized();
         for p in [lines[1].0, lines[1].1] {
-            assert!(
-                (dir.x * (p - ma).y - dir.y * (p - ma).x).abs() < 1e-2,
-                "{axis:?}: {p:?} is off {ma:?}–{mb:?}"
-            );
+            assert!((dir.x * (p - ma).y - dir.y * (p - ma).x).abs() < 1e-2, "{axis:?}: {p:?} is off {ma:?}–{mb:?}");
         }
     }
 }

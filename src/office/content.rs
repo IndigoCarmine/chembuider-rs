@@ -2,10 +2,10 @@
 //! under ChemDraw's class, so Office and ChemDraw open what the editor saves.
 
 use super::message::{Clsid, OleContent, OleStream, Preview};
+use crate::Molecule;
 use crate::molecule::cdx;
 use crate::molecule::image;
 use crate::molecule::ole::{CHEMDRAW_CLSID, CHEMDRAW_PROG_ID, CHEMDRAW_USER_TYPE};
-use crate::Molecule;
 
 /// The stream ChemDraw keeps its drawing in (a CDX document).
 pub const CONTENTS: &str = "CONTENTS";

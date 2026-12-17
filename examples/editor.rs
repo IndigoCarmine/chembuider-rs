@@ -14,8 +14,8 @@ use chembuider_rs::molecule::cdx::molecule_to_cdxml;
 use chembuider_rs::molecule::mol2::to_mol2_string;
 use chembuider_rs::molecule::smiles::to_smiles;
 use chembuider_rs::widget::analysis::AnalysisPanel;
-use chembuider_rs::{bond_menu, BondStereo, ChemStructEditor, Config, Molecule, Tool};
-use eframe::{egui, App};
+use chembuider_rs::{BondStereo, ChemStructEditor, Config, Molecule, Tool, bond_menu};
+use eframe::{App, egui};
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -25,11 +25,7 @@ fn main() -> eframe::Result {
             .with_title("ChemBuilder — MOL2 Editor"),
         ..Default::default()
     };
-    eframe::run_native(
-        "ChemBuilder",
-        options,
-        Box::new(|_cc| Ok(Box::new(EditorApp::default()))),
-    )
+    eframe::run_native("ChemBuilder", options, Box::new(|_cc| Ok(Box::new(EditorApp::default()))))
 }
 
 /// Web entry point: attaches eframe to `<canvas id="the_canvas_id">` on the host page.
@@ -41,10 +37,7 @@ fn main() {
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
 
     wasm_bindgen_futures::spawn_local(async {
-        let document = web_sys::window()
-            .expect("no window")
-            .document()
-            .expect("no document");
+        let document = web_sys::window().expect("no window").document().expect("no document");
 
         let canvas = document
             .get_element_by_id("the_canvas_id")
@@ -53,20 +46,14 @@ fn main() {
             .expect("#the_canvas_id was not a canvas");
 
         let start_result = eframe::WebRunner::new()
-            .start(
-                canvas,
-                eframe::WebOptions::default(),
-                Box::new(|_cc| Ok(Box::new(EditorApp::default()))),
-            )
+            .start(canvas, eframe::WebOptions::default(), Box::new(|_cc| Ok(Box::new(EditorApp::default()))))
             .await;
 
         if let Some(loading_text) = document.get_element_by_id("loading_text") {
             match start_result {
                 Ok(_) => loading_text.remove(),
                 Err(e) => {
-                    loading_text.set_inner_html(
-                        "<p>The app has crashed. See the developer console for details.</p>",
-                    );
+                    loading_text.set_inner_html("<p>The app has crashed. See the developer console for details.</p>");
                     panic!("failed to start eframe: {e:?}");
                 }
             }
@@ -199,17 +186,15 @@ impl App for EditorApp {
                 ui.separator();
 
                 ui.label("Fragment:");
-                ui.add(
-                    egui::TextEdit::singleline(&mut self.fragment_name)
-                        .hint_text("name")
-                        .desired_width(70.0),
-                );
+                ui.add(egui::TextEdit::singleline(&mut self.fragment_name).hint_text("name").desired_width(70.0));
                 if ui.button("➕ Save Fragment").clicked() {
                     match self.editor.save_selection_as_fragment(&self.fragment_name) {
                         Ok(n) => {
                             self.status = format!(
                                 "Saved fragment '{}' ({} atoms) to fragments/{}.json",
-                                self.fragment_name.trim(), n, self.fragment_name.trim()
+                                self.fragment_name.trim(),
+                                n,
+                                self.fragment_name.trim()
                             );
                             self.fragment_name.clear();
                         }
@@ -357,10 +342,8 @@ impl EditorApp {
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Tripos MOL2", &["mol2"])
-                .set_file_name("molecule.mol2")
-                .save_file()
+            if let Some(path) =
+                rfd::FileDialog::new().add_filter("Tripos MOL2", &["mol2"]).set_file_name("molecule.mol2").save_file()
             {
                 match std::fs::write(&path, mol2_text) {
                     Ok(_) => self.status = format!("Saved: {}", path.display()),
@@ -412,11 +395,7 @@ impl EditorApp {
 /// Triggers a browser download of `contents` by creating an object URL and clicking a
 /// throwaway `<a download>` link — there is no native save dialog to call into on the web.
 #[cfg(target_arch = "wasm32")]
-fn download_text_file(
-    filename: &str,
-    mime_type: &str,
-    contents: &str,
-) -> Result<(), wasm_bindgen::JsValue> {
+fn download_text_file(filename: &str, mime_type: &str, contents: &str) -> Result<(), wasm_bindgen::JsValue> {
     use wasm_bindgen::JsCast as _;
     use web_sys::{Blob, BlobPropertyBag, HtmlAnchorElement, Url};
 

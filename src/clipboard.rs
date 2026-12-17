@@ -5,7 +5,7 @@
 
 #![cfg(windows)]
 
-use clipboard_win::{raw, register_format, Clipboard};
+use clipboard_win::{Clipboard, raw, register_format};
 
 /// Standard Windows clipboard format ids.
 const CF_DIB: u32 = 8;

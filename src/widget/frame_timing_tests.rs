@@ -12,7 +12,7 @@
 //! printable key produces, so the label editor sees typing exactly as it would in the app.
 
 use crate::molecule::canonical::canonical_key;
-use crate::testkit::{chord, run_ui, CANVAS};
+use crate::testkit::{CANVAS, chord, run_ui};
 use crate::widget::ChemStructEditor;
 
 /// One user action, as the events egui-winit emits for it, in order.
@@ -79,12 +79,7 @@ fn pointer_gone() -> Action {
 }
 
 fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) {
-    let raw = egui::RawInput {
-        screen_rect: Some(CANVAS),
-        events,
-        focused: true,
-        ..Default::default()
-    };
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
     let _ = run_ui(ctx, raw, |ui| {
         editor.ui(ui);
     });
@@ -256,15 +251,15 @@ fn atoms_are(n: usize) -> impl Fn(&ChemStructEditor) -> Result<(), String> {
 #[test]
 fn fragment_keys_on_the_hotspot_ignore_frame_batching() {
     for (seq, n) in [
-        ("c 1 a", 7),        // benzene off the chain end
-        ("c 1 e", 3),        // ethyl
-        ("c 1 o", 3),        // OH retargets the end carbon
-        ("c 1 E", 5),        // CO2Me
-        ("c 1 Q", 8),        // Boc
-        ("c 1 y", 8),        // Boc, the other key
-        ("c 1 6", 7),        // cyclohexane
-        ("c 1 a e", 8),      // two fragments in a row
-        ("c 1 6 6", 11),     // ring repeat
+        ("c 1 a", 7),    // benzene off the chain end
+        ("c 1 e", 3),    // ethyl
+        ("c 1 o", 3),    // OH retargets the end carbon
+        ("c 1 E", 5),    // CO2Me
+        ("c 1 Q", 8),    // Boc
+        ("c 1 y", 8),    // Boc, the other key
+        ("c 1 6", 7),    // cyclohexane
+        ("c 1 a e", 8),  // two fragments in a row
+        ("c 1 6 6", 11), // ring repeat
     ] {
         assert_split_invariant(&no_setup, &keys(seq), &atoms_are(n));
     }
@@ -448,4 +443,3 @@ fn clicking_away_commits_the_label_and_draws_nothing() {
     script.push(key("x"));
     assert_pointer_split_invariant(&no_setup, &script, &atoms_are(7));
 }
-

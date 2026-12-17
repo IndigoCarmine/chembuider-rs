@@ -16,8 +16,8 @@ use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 use crate::widget::rich_text::{RichText, RichTextStyle, SpanStyle};
 
 use super::stoich::{
-    AnalysisResult, Formatted, Origin, ProductAnalysis, Quantity, ReactantAnalysis, format_density,
-    format_mass, format_molarity, format_moles, format_number, format_percent, format_volume,
+    AnalysisResult, Formatted, Origin, ProductAnalysis, Quantity, ReactantAnalysis, format_density, format_mass,
+    format_molarity, format_moles, format_number, format_percent, format_volume,
 };
 use super::style::ReactionStyle;
 use super::text::{Run, RunLayout, layout_runs, tracked_runs, value_runs};
@@ -79,10 +79,7 @@ impl Cell {
 
     /// True when the value was entered by the user (drawn bold + italic).
     pub fn is_entered(&self) -> bool {
-        self.text
-            .spans
-            .first()
-            .is_some_and(|s| s.style.bold && s.style.italic)
+        self.text.spans.first().is_some_and(|s| s.style.bold && s.style.italic)
     }
 }
 
@@ -99,30 +96,19 @@ fn cell(q: Option<Quantity>, format: impl Fn(f64) -> Formatted) -> Cell {
         None => Cell::empty(),
         Some(q) => {
             let f = format(q.value);
-            Cell {
-                text: RichText::new().span(f.number, value_style(q.origin)),
-                unit: f.unit.to_string(),
-            }
+            Cell { text: RichText::new().span(f.number, value_style(q.origin)), unit: f.unit.to_string() }
         }
     }
 }
 
 fn text_cell(text: &str, origin: Origin) -> Cell {
-    Cell {
-        text: RichText::new().span(text.to_string(), value_style(origin)),
-        unit: String::new(),
-    }
+    Cell { text: RichText::new().span(text.to_string(), value_style(origin)), unit: String::new() }
 }
 
 /// The 11 cells of one *Reactants* column, in [`REACTANT_ROWS`] order.
 pub fn reactant_cells(r: &ReactantAnalysis) -> Vec<Cell> {
     vec![
-        Cell {
-            text: r
-                .formula
-                .rich_styled(SpanStyle { bold: true, ..Default::default() }),
-            unit: String::new(),
-        },
+        Cell { text: r.formula.rich_styled(SpanStyle { bold: true, ..Default::default() }), unit: String::new() },
         cell(r.mw.map(Quantity::computed), format_number),
         // A declared limiting reagent is the user's entry; one the fallback picked is computed.
         match r.limiting_origin {
@@ -143,12 +129,7 @@ pub fn reactant_cells(r: &ReactantAnalysis) -> Vec<Cell> {
 /// The 11 cells of one *Products* column, in [`PRODUCT_ROWS`] order.
 pub fn product_cells(p: &ProductAnalysis) -> Vec<Cell> {
     vec![
-        Cell {
-            text: p
-                .formula
-                .rich_styled(SpanStyle { bold: true, ..Default::default() }),
-            unit: String::new(),
-        },
+        Cell { text: p.formula.rich_styled(SpanStyle { bold: true, ..Default::default() }), unit: String::new() },
         cell(p.mw.map(Quantity::computed), format_number),
         cell(p.equivalents, format_number),
         cell(p.percent_completion, format_percent),
@@ -249,10 +230,7 @@ impl BlockLayout {
     /// Bounding rect of the block including its title.
     pub fn rect(&self) -> Rect {
         let title_top = self.frame.min.y - self.title.size.y;
-        Rect::from_min_max(
-            Pos2::new(self.frame.min.x, title_top.min(self.frame.min.y)),
-            self.frame.max,
-        )
+        Rect::from_min_max(Pos2::new(self.frame.min.x, title_top.min(self.frame.min.y)), self.frame.max)
     }
 }
 
@@ -262,14 +240,10 @@ pub fn measure_table(table: &AnalysisTable, painter: &Painter, style: &ReactionS
     let title_style = RichTextStyle {
         size: style.title_font_size,
         color: Color32::BLACK,
-        family: style
-            .title_family
-            .clone()
-            .unwrap_or(egui::FontFamily::Proportional),
+        family: style.title_family.clone().unwrap_or(egui::FontFamily::Proportional),
     };
-    let lay = |runs: &[Run], s: &RichTextStyle, tracking: f32| {
-        layout_runs(runs, s, tracking, |job| painter.layout_job(job))
-    };
+    let lay =
+        |runs: &[Run], s: &RichTextStyle, tracking: f32| layout_runs(runs, s, tracking, |job| painter.layout_job(job));
 
     let mut blocks: Vec<BlockLayout> = Vec::with_capacity(table.blocks.len());
     let mut pen_x = 0.0_f32;
@@ -295,13 +269,7 @@ pub fn measure_table(table: &AnalysisTable, painter: &Painter, style: &ReactionS
             cells.push(
                 column
                     .iter()
-                    .map(|c| {
-                        lay(
-                            &value_runs(c.text.clone(), &c.unit, style.unit_scale),
-                            &cell_style,
-                            0.0,
-                        )
-                    })
+                    .map(|c| lay(&value_runs(c.text.clone(), &c.unit, style.unit_scale), &cell_style, 0.0))
                     .collect(),
             );
         }
@@ -334,27 +302,14 @@ pub fn measure_table(table: &AnalysisTable, painter: &Painter, style: &ReactionS
 
         let rows = block.row_labels.len() as f32;
         let top = title.size.y + style.title_gap;
-        let frame = Rect::from_min_size(
-            Pos2::new(pen_x, top),
-            Vec2::new(x, rows * row_height),
-        );
+        let frame = Rect::from_min_size(Pos2::new(pen_x, top), Vec2::new(x, rows * row_height));
         height = height.max(frame.max.y);
         pen_x = frame.max.x + style.block_gap;
 
-        blocks.push(BlockLayout {
-            title,
-            frame,
-            column_x,
-            row_height,
-            baseline,
-            cells,
-        });
+        blocks.push(BlockLayout { title, frame, column_x, row_height, baseline, cells });
     }
 
-    let width = blocks
-        .last()
-        .map(|b| b.frame.max.x)
-        .unwrap_or(0.0);
+    let width = blocks.last().map(|b| b.frame.max.x).unwrap_or(0.0);
     TableLayout { blocks, size: Vec2::new(width, height) }
 }
 
@@ -367,11 +322,7 @@ pub fn paint_table(layout: &TableLayout, painter: &Painter, top_left: Pos2, styl
         let frame = block.frame.translate(offset);
 
         // Title: outside the frame, above its left corner.
-        block.title.paint_anchored(
-            painter,
-            Pos2::new(frame.min.x, frame.min.y - style.title_gap),
-            Align2::LEFT_BOTTOM,
-        );
+        block.title.paint_anchored(painter, Pos2::new(frame.min.x, frame.min.y - style.title_gap), Align2::LEFT_BOTTOM);
 
         painter.rect_stroke(frame, 0.0, stroke, StrokeKind::Inside);
 
@@ -418,21 +369,15 @@ mod tests {
         let flat = |col: &[Cell]| col.iter().map(|c| c.plain()).collect::<Vec<_>>();
         assert_eq!(
             flat(&reactants.columns[0]),
-            [
-                "C6H6O", "94.11", "Yes", "1.00", "1.00g", "", "", "", "", "10.63mmol", "1.00g",
-            ]
+            ["C6H6O", "94.11", "Yes", "1.00", "1.00g", "", "", "", "", "10.63mmol", "1.00g",]
         );
         assert_eq!(
             flat(&reactants.columns[1]),
-            [
-                "CH3I", "141.94", "No", "1.10", "1.66g", "", "", "", "", "11.69mmol", "1.66g",
-            ]
+            ["CH3I", "141.94", "No", "1.10", "1.66g", "", "", "", "", "11.69mmol", "1.66g",]
         );
         assert_eq!(
             flat(&reactants.columns[2]),
-            [
-                "CK2O3", "138.20", "No", "3.00", "4.41g", "", "", "", "", "31.88mmol", "4.41g",
-            ]
+            ["CK2O3", "138.20", "No", "3.00", "4.41g", "", "", "", "", "31.88mmol", "4.41g",]
         );
 
         let products = &table.blocks[1];
@@ -440,10 +385,7 @@ mod tests {
         assert_eq!(products.row_labels, PRODUCT_ROWS.to_vec());
         assert_eq!(
             flat(&products.columns[0]),
-            [
-                "C7H8O", "108.14", "", "", "1.15g", "10.63mmol", "700.00mg", "", "700.00mg",
-                "6.47mmol", "60.92%",
-            ]
+            ["C7H8O", "108.14", "", "", "1.15g", "10.63mmol", "700.00mg", "", "700.00mg", "6.47mmol", "60.92%",]
         );
     }
 
@@ -460,13 +402,7 @@ mod tests {
         let formula = &phenol[0];
         assert!(formula.text.spans.iter().all(|s| s.style.bold));
         assert!(!formula.text.spans.iter().any(|s| s.style.italic));
-        assert!(
-            formula
-                .text
-                .spans
-                .iter()
-                .any(|s| s.style.script == Script::Sub && s.text == "6")
-        );
+        assert!(formula.text.spans.iter().any(|s| s.style.script == Script::Sub && s.text == "6"));
         assert!(formula.unit.is_empty());
 
         // Entered values: Limiting? = Yes, all equivalents, the weighed sample mass and
@@ -616,23 +552,14 @@ mod tests {
         let mut frames: Vec<Rect> = Vec::new();
         let output = crate::testkit::run_ui(&ctx, raw, |ui| {
             let layout = measure_table(&table, ui.painter(), &style);
-            frames = layout
-                .blocks
-                .iter()
-                .map(|b| b.frame.translate(origin.to_vec2()))
-                .collect();
+            frames = layout.blocks.iter().map(|b| b.frame.translate(origin.to_vec2())).collect();
             paint_table(&layout, ui.painter(), origin, &style);
         });
 
         let mut texts: Vec<String> = Vec::new();
         let mut rects: Vec<Rect> = Vec::new();
         let mut lines: Vec<[Pos2; 2]> = Vec::new();
-        fn walk(
-            shape: &egui::Shape,
-            texts: &mut Vec<String>,
-            rects: &mut Vec<Rect>,
-            lines: &mut Vec<[Pos2; 2]>,
-        ) {
+        fn walk(shape: &egui::Shape, texts: &mut Vec<String>, rects: &mut Vec<Rect>, lines: &mut Vec<[Pos2; 2]>) {
             match shape {
                 egui::Shape::Text(t) => texts.push(t.galley.job.text.clone()),
                 egui::Shape::Rect(r) => rects.push(r.rect),
@@ -653,9 +580,7 @@ mod tests {
         assert_eq!(frames.len(), 2);
         for frame in &frames {
             assert!(
-                rects
-                    .iter()
-                    .any(|r| (r.min - frame.min).length() < 0.01 && (r.max - frame.max).length() < 0.01),
+                rects.iter().any(|r| (r.min - frame.min).length() < 0.01 && (r.max - frame.max).length() < 0.01),
                 "no frame painted at {frame:?} (painted: {rects:?})"
             );
         }
@@ -668,26 +593,14 @@ mod tests {
             .collect();
         assert_eq!(rules.len(), 4, "3 rules in Reactants + 1 in Products, got {rules:?}");
         assert!(
-            !lines.iter().any(|[a, b]| (a.y - b.y).abs() < 0.01
-                && frames.iter().any(|f| f.contains(*a) && f.contains(*b))),
+            !lines
+                .iter()
+                .any(|[a, b]| (a.y - b.y).abs() < 0.01 && frames.iter().any(|f| f.contains(*a) && f.contains(*b))),
             "the blocks must have no horizontal rules"
         );
 
-        for expected in [
-            "Formula",
-            "%Yield",
-            "Reactant Moles",
-            "10.63",
-            "mmol",
-            "60.92",
-            "700.00",
-            "mg",
-            "Yes",
-        ] {
-            assert!(
-                texts.iter().any(|t| t == expected),
-                "expected a '{expected}' galley among {texts:?}"
-            );
+        for expected in ["Formula", "%Yield", "Reactant Moles", "10.63", "mmol", "60.92", "700.00", "mg", "Yes"] {
+            assert!(texts.iter().any(|t| t == expected), "expected a '{expected}' galley among {texts:?}");
         }
     }
 }

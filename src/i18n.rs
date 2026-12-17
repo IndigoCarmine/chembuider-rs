@@ -121,24 +121,14 @@ impl Language {
     /// otherwise. Every Portuguese is Brazilian Portuguese (the one there is).
     pub fn from_tag(tag: &str) -> Option<Language> {
         // `ja_JP.UTF-8@euro` → `ja-jp`
-        let tag = tag
-            .split(['.', '@'])
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase()
-            .replace('_', "-");
+        let tag = tag.split(['.', '@']).next().unwrap_or("").trim().to_ascii_lowercase().replace('_', "-");
         let mut parts = tag.split('-');
         let language = match parts.next()? {
             "ja" => Language::Ja,
             "en" => Language::En,
             "zh" => {
                 let traditional = parts.any(|p| matches!(p, "hant" | "tw" | "hk" | "mo"));
-                if traditional {
-                    Language::ZhHant
-                } else {
-                    Language::ZhHans
-                }
+                if traditional { Language::ZhHant } else { Language::ZhHans }
             }
             "es" => Language::Es,
             "fr" => Language::Fr,
@@ -248,9 +238,7 @@ pub fn fill(template: &str, args: &[(&str, &dyn Display)]) -> String {
         let after = &rest[open + 1..];
         let value = after.find('}').and_then(|close| {
             let name = &after[..close];
-            args.iter()
-                .find(|(n, _)| *n == name)
-                .map(|(_, v)| (close, *v))
+            args.iter().find(|(n, _)| *n == name).map(|(_, v)| (close, *v))
         });
         match value {
             Some((close, v)) => {
@@ -886,14 +874,7 @@ mod tests {
 
     #[test]
     fn placeholders_are_filled() {
-        assert_eq!(
-            trf(
-                Language::Ja,
-                Msg::Unsupported,
-                &[("reason", &"bridged rings")]
-            ),
-            "未対応: bridged rings"
-        );
+        assert_eq!(trf(Language::Ja, Msg::Unsupported, &[("reason", &"bridged rings")]), "未対応: bridged rings");
         assert_eq!(
             trf(Language::En, Msg::OtherObjectsKept, &[("n", &3)]),
             "3 other objects (arrows, text, …) are kept as they are"

@@ -4,11 +4,11 @@
 use super::content;
 use super::message::{EditorMsg, HostMsg, OleContent};
 use super::session::{self, Args, Sender};
-use crate::i18n::{tr_in, trf, Language, Msg};
+use crate::i18n::{Language, Msg, tr_in, trf};
 use crate::molecule::cdx;
-use crate::{bond_menu_in, BondStereo, ChemStructEditor, Config, Molecule, Tool};
+use crate::{BondStereo, ChemStructEditor, Config, Molecule, Tool, bond_menu_in};
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, OnceLock};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long after the last change (with no button held) the object is sent back: one undo
@@ -20,7 +20,13 @@ const UNTITLED: &str = "untitled.cdx";
 
 /// What the connection threads tell the window.
 pub enum Event {
-    Opened { object: u64, content: OleContent, title: String, locale: String, sender: Sender },
+    Opened {
+        object: u64,
+        content: OleContent,
+        title: String,
+        locale: String,
+        sender: Sender,
+    },
     /// ibisOffice asked for the object again (a double-click on one already open).
     Focus(u64),
     /// ibisOffice closed the object, or went away.
@@ -30,12 +36,19 @@ pub enum Event {
 
 /// Where an open drawing came from and goes back to.
 enum Source {
-    Office { sender: Sender, original: OleContent },
+    Office {
+        sender: Sender,
+        original: OleContent,
+    },
     /// `original` is the file's CDX as it was opened (`None` for a new file): each save merges
     /// the drawing into it, as for ibisOffice, so what the editor cannot show stays in the file.
     /// `on_disk` is what the file held when it was last read or written here (`None`: not
     /// there), to tell whether another program changed it since.
-    File { path: PathBuf, original: Option<Vec<u8>>, on_disk: Option<Vec<u8>> },
+    File {
+        path: PathBuf,
+        original: Option<Vec<u8>>,
+        on_disk: Option<Vec<u8>>,
+    },
 }
 
 struct Tab {
@@ -81,9 +94,17 @@ impl Tab {
     fn open_file(path: PathBuf, lang: Language) -> Tab {
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         match std::fs::read(&path) {
-            Ok(bytes) => Tab::new(0, title, Source::File { path, original: Some(bytes.clone()), on_disk: Some(bytes.clone()) }, Some(&bytes), lang),
+            Ok(bytes) => Tab::new(
+                0,
+                title,
+                Source::File { path, original: Some(bytes.clone()), on_disk: Some(bytes.clone()) },
+                Some(&bytes),
+                lang,
+            ),
             // Nothing there yet: a new drawing, written on the first edit.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Tab::new(0, title, Source::File { path, original: None, on_disk: None }, None, lang),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Tab::new(0, title, Source::File { path, original: None, on_disk: None }, None, lang)
+            }
             // There but not readable (locked, no access, …): shown as such and never written
             // over, or the first edit would replace the file with a drawing that is not it.
             Err(e) => {
@@ -109,7 +130,11 @@ impl Tab {
 
     /// What becomes of an edit, for the status bar.
     fn edits_status(&self, lang: Language) -> &'static str {
-        edits_status(matches!(self.source, Source::Office { .. }), self.unreadable.is_some() || self.changed_outside, lang)
+        edits_status(
+            matches!(self.source, Source::Office { .. }),
+            self.unreadable.is_some() || self.changed_outside,
+            lang,
+        )
     }
 
     /// The drawing as it is now, sent back (to ibisOffice, or written to its file). A file
@@ -129,7 +154,9 @@ impl Tab {
             Source::Office { sender, original } => {
                 let (preview, size) = content::preview(&mol);
                 let content = content::with_cdx(original, cdx_bytes);
-                sender.send(&EditorMsg::Update { content, preview, size_emu: Some(size) }).map_err(|e| e.to_string())?;
+                sender
+                    .send(&EditorMsg::Update { content, preview, size_emu: Some(size) })
+                    .map_err(|e| e.to_string())?;
             }
             Source::File { path, on_disk, .. } => {
                 let now = match std::fs::read(&path) {
@@ -241,7 +268,9 @@ fn add_cjk_font(ctx: &egui::Context, lang: Language) {
         _ => None,
     };
     let mut candidates = preferred.into_iter().chain(["YuGothM.ttc", "meiryo.ttc", "msgothic.ttc"]);
-    let Some(data) = candidates.find_map(|f| std::fs::read(PathBuf::from(&windir).join("Fonts").join(f)).ok()) else { return };
+    let Some(data) = candidates.find_map(|f| std::fs::read(PathBuf::from(&windir).join("Fonts").join(f)).ok()) else {
+        return;
+    };
     let mut fonts = egui::FontDefinitions::default();
     fonts.font_data.insert("japanese".into(), Arc::new(egui::FontData::from_owned(data)));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
@@ -254,7 +283,15 @@ impl OfficeApp {
     pub fn new(ctx: &egui::Context, events: mpsc::Receiver<Event>, office: bool, file: Option<PathBuf>) -> OfficeApp {
         let lang = std::env::var("LANG").ok().and_then(|l| Language::from_tag(&l)).unwrap_or(Language::En);
         add_cjk_font(ctx, lang);
-        let mut app = OfficeApp { tabs: Vec::new(), active: 0, events, lang, status: String::new(), office, script: std::env::var("CHEMBUILDER_OFFICE_TEST_SCRIPT").ok() };
+        let mut app = OfficeApp {
+            tabs: Vec::new(),
+            active: 0,
+            events,
+            lang,
+            status: String::new(),
+            office,
+            script: std::env::var("CHEMBUILDER_OFFICE_TEST_SCRIPT").ok(),
+        };
         if let Some(path) = file {
             app.tabs.push(Tab::open_file(path, app.lang));
         } else if !office {
@@ -278,7 +315,13 @@ impl OfficeApp {
                         add_cjk_font(ctx, lang);
                     }
                     let bytes = content.stream(content::CONTENTS).map(<[u8]>::to_vec);
-                    let mut tab = Tab::new(object, title, Source::Office { sender, original: content }, Some(bytes.as_deref().unwrap_or(b"")), self.lang);
+                    let mut tab = Tab::new(
+                        object,
+                        title,
+                        Source::Office { sender, original: content },
+                        Some(bytes.as_deref().unwrap_or(b"")),
+                        self.lang,
+                    );
                     if let Some(script) = &self.script {
                         run_script(script, &mut tab);
                     }
@@ -331,7 +374,9 @@ impl OfficeApp {
                 }
             }
             ui.separator();
-            for (stereo, label) in [(BondStereo::None, plain), (BondStereo::WedgeUp, wedge), (BondStereo::WedgeDown, hash)] {
+            for (stereo, label) in
+                [(BondStereo::None, plain), (BondStereo::WedgeUp, wedge), (BondStereo::WedgeDown, hash)]
+            {
                 if ui.selectable_label(ed.current_bond_stereo == stereo, label).clicked() {
                     ed.current_bond_stereo = stereo;
                 }
@@ -429,12 +474,13 @@ impl eframe::App for OfficeApp {
             };
             let what = tab.edits_status(self.lang);
             let outside = tab.changed_outside.then_some(self.t(Msg::ChangedOutside));
-            let text = [tab.unreadable.as_deref(), outside, tab.note.as_deref(), Some(what), Some(self.status.as_str())]
-                .into_iter()
-                .flatten()
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join("  ·  ");
+            let text =
+                [tab.unreadable.as_deref(), outside, tab.note.as_deref(), Some(what), Some(self.status.as_str())]
+                    .into_iter()
+                    .flatten()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("  ·  ");
             ui.label(text);
         });
 
@@ -512,8 +558,8 @@ pub fn log(message: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::molecule::cdx_codec::{self, CdxObject};
     use crate::BondOrder;
+    use crate::molecule::cdx_codec::{self, CdxObject};
 
     const OBJ_TEXT: u16 = 0x8006;
     const PROP_CREATION_PROGRAM: u16 = 0x0003;
@@ -615,7 +661,11 @@ mod tests {
         assert!(tab.editor.molecule.atoms.is_empty());
         add_oxygen(&mut tab);
         tab.flush().unwrap();
-        assert_eq!(cdx::read_cdx(&std::fs::read(&path).unwrap()).unwrap().molecule.atoms.len(), 1, "written on the first edit");
+        assert_eq!(
+            cdx::read_cdx(&std::fs::read(&path).unwrap()).unwrap().molecule.atoms.len(),
+            1,
+            "written on the first edit"
+        );
     }
 
     #[test]
@@ -721,8 +771,8 @@ mod tests {
 
     #[test]
     fn an_object_from_ibisoffice_opens_with_the_whole_drawing_in_view() {
-        use interprocess::local_socket::prelude::*;
         use interprocess::local_socket::ListenerOptions;
+        use interprocess::local_socket::prelude::*;
 
         // A host end for the object's connection, as ibisOffice has.
         let name = format!("chembuilder-app-fit-{}", std::process::id());
@@ -732,7 +782,15 @@ mod tests {
         let _host = listener.accept().unwrap();
 
         let (events, rx) = mpsc::channel();
-        let mut app = OfficeApp { tabs: Vec::new(), active: 0, events: rx, lang: Language::En, status: String::new(), office: true, script: None };
+        let mut app = OfficeApp {
+            tabs: Vec::new(),
+            active: 0,
+            events: rx,
+            lang: Language::En,
+            status: String::new(),
+            office: true,
+            script: None,
+        };
         let content = content::new_content(wide_cdx());
         events.send(Event::Opened { object: 1, content, title: "wide".into(), locale: "en".into(), sender }).unwrap();
         app.take_events(&egui::Context::default());

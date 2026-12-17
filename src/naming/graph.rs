@@ -148,10 +148,7 @@ impl Graph {
 
     /// Order of the bond between `a` and `b` (0 when not bonded).
     pub(crate) fn order(&self, a: usize, b: usize) -> u8 {
-        self.adj[a]
-            .iter()
-            .find(|(n, _)| *n == b)
-            .map_or(0, |(_, o)| *o)
+        self.adj[a].iter().find(|(n, _)| *n == b).map_or(0, |(_, o)| *o)
     }
 
     pub(crate) fn nbrs(&self, a: usize) -> impl Iterator<Item = usize> + '_ {
@@ -187,19 +184,12 @@ impl Graph {
             return Some(true);
         }
         let n = self.len();
-        let adj: Vec<Vec<(usize, u8)>> = (0..n)
-            .map(|x| {
-                self.adj[x]
-                    .iter()
-                    .map(|&(m, o)| (m, bond(x, m, o)))
-                    .collect()
-            })
-            .collect();
+        let adj: Vec<Vec<(usize, u8)>> =
+            (0..n).map(|x| self.adj[x].iter().map(|&(m, o)| (m, bond(x, m, o))).collect()).collect();
         let order = |x: usize, y: usize| adj[x].iter().find(|e| e.0 == y).map_or(0, |e| e.1);
         let initial: Vec<_> = (0..n)
             .map(|x| {
-                let mut free: Vec<u8> =
-                    self.free.iter().filter(|f| f.0 == x).map(|f| f.1).collect();
+                let mut free: Vec<u8> = self.free.iter().filter(|f| f.0 == x).map(|f| f.1).collect();
                 free.sort_unstable();
                 (kind[x], self.charge[x], self.h[x], free)
             })
@@ -211,8 +201,7 @@ impl Graph {
             }
             let signature: Vec<(usize, Vec<(u8, usize)>)> = (0..n)
                 .map(|x| {
-                    let mut s: Vec<(u8, usize)> =
-                        adj[x].iter().map(|&(m, o)| (o, color[m])).collect();
+                    let mut s: Vec<(u8, usize)> = adj[x].iter().map(|&(m, o)| (o, color[m])).collect();
                     s.sort_unstable();
                     (color[x], s)
                 })
@@ -329,13 +318,7 @@ impl Graph {
         }
         let mut adj: Vec<Vec<(usize, u8)>> = atoms
             .iter()
-            .map(|&x| {
-                self.adj[x]
-                    .iter()
-                    .filter(|(y, _)| *y != from)
-                    .map(|&(y, o)| (index[y], o))
-                    .collect()
-            })
+            .map(|&x| self.adj[x].iter().filter(|(y, _)| *y != from).map(|&(y, o)| (index[y], o)).collect())
             .collect();
         let oh = atoms.len();
         adj[0].push((oh, 1));
@@ -346,14 +329,7 @@ impl Graph {
         el.push(El::O);
         charge.push(0);
         h.push(1);
-        Graph {
-            el,
-            charge,
-            h,
-            adj,
-            free: Vec::new(),
-            drawn: Drawn::default(),
-        }
+        Graph { el, charge, h, adj, free: Vec::new(), drawn: Drawn::default() }
     }
 }
 
@@ -494,21 +470,14 @@ fn ranks<T: Ord + Clone>(v: &[T]) -> Vec<usize> {
     let mut sorted = v.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    v.iter()
-        .map(|x| sorted.binary_search(x).expect("value of v"))
-        .collect()
+    v.iter().map(|x| sorted.binary_search(x).expect("value of v")).collect()
 }
 
 /// Split `mol` into its connected structures, each as a list of atom indices into `mol.atoms`.
 /// Hydrogens drawn on their own stay with the structure they are bonded to; a structure that
 /// is nothing but a page object never appears (page objects are not atoms).
 pub(crate) fn components(mol: &Molecule) -> Vec<Vec<usize>> {
-    let index: std::collections::HashMap<u32, usize> = mol
-        .atoms
-        .iter()
-        .enumerate()
-        .map(|(i, a)| (a.id, i))
-        .collect();
+    let index: std::collections::HashMap<u32, usize> = mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
     let mut parent: Vec<usize> = (0..mol.atoms.len()).collect();
     fn find(p: &mut [usize], mut x: usize) -> usize {
         while p[x] != x {
@@ -557,9 +526,7 @@ fn wedge_of(stereo: &BondStereo) -> Option<Wedge> {
         BondStereo::WedgeUp => Some(Wedge::Up),
         BondStereo::WedgeDown => Some(Wedge::Down),
         BondStereo::Wavy => Some(Wedge::Wavy),
-        BondStereo::Bold | BondStereo::Dashed | BondStereo::Hashed | BondStereo::HollowWedge => {
-            Some(Wedge::Unclear)
-        }
+        BondStereo::Bold | BondStereo::Dashed | BondStereo::Hashed | BondStereo::HollowWedge => Some(Wedge::Unclear),
     }
 }
 
@@ -569,34 +536,21 @@ fn order_value(o: &BondOrder) -> u8 {
 
 /// A label's text without its rich-text markup ("CO_2Et" → "CO2Et").
 fn plain_text(label: &str) -> String {
-    RichText::parse(label)
-        .spans
-        .into_iter()
-        .map(|s| s.text)
-        .collect()
+    RichText::parse(label).spans.into_iter().map(|s| s.text).collect()
 }
 
 /// The atoms and bonds of one connected structure (`atoms` index `mol.atoms`), every
 /// abbreviation expanded into the atoms it stands for; [`to_graph`] makes its graph.
 pub(crate) fn expand(mol: &Molecule, atoms: &[usize], config: &Config) -> Result<Raw, Unsupported> {
-    let local: std::collections::HashMap<u32, usize> = atoms
-        .iter()
-        .enumerate()
-        .map(|(k, &i)| (mol.atoms[i].id, k))
-        .collect();
+    let local: std::collections::HashMap<u32, usize> =
+        atoms.iter().enumerate().map(|(k, &i)| (mol.atoms[i].id, k)).collect();
     let mut raw = Raw {
-        label: atoms
-            .iter()
-            .map(|&i| mol.atoms[i].element.clone())
-            .collect(),
+        label: atoms.iter().map(|&i| mol.atoms[i].element.clone()).collect(),
         charge: atoms.iter().map(|&i| mol.atoms[i].charge).collect(),
         bonds: Vec::new(),
         // A hydrogen that came with a group label is drawn folded into the label, not where
         // its atom is.
-        pos: atoms
-            .iter()
-            .map(|&i| (!mol.atoms[i].group_h).then_some(mol.atoms[i].pos))
-            .collect(),
+        pos: atoms.iter().map(|&i| (!mol.atoms[i].group_h).then_some(mol.atoms[i].pos)).collect(),
         marks: Vec::new(),
     };
     for b in &mol.bonds {
@@ -624,9 +578,7 @@ fn expand_labels(raw: &mut Raw, config: &Config) -> Result<(), Unsupported> {
         let frag = resolve_label(config, &label)
             .or_else(|| {
                 let plain = plain_text(&label);
-                (plain != label)
-                    .then(|| resolve_label(config, &plain))
-                    .flatten()
+                (plain != label).then(|| resolve_label(config, &plain)).flatten()
             })
             .ok_or_else(|| format!("unknown label \u{201c}{label}\u{201d}"))?;
         let root = &frag.atoms[frag.attach_idx];
@@ -642,8 +594,7 @@ fn expand_labels(raw: &mut Raw, config: &Config) -> Result<(), Unsupported> {
             }
         }
         for fb in &frag.bonds {
-            raw.bonds
-                .push((map[fb.begin], map[fb.end], order_value(&fb.order)));
+            raw.bonds.push((map[fb.begin], map[fb.end], order_value(&fb.order)));
         }
     }
     match raw.label.iter().find(|l| !is_atom_label(l)) {
@@ -673,8 +624,7 @@ pub(crate) fn to_graph(raw: &Raw) -> Result<Graph, Unsupported> {
             continue;
         }
         // A structure with a metal is the inorganic namer's (`inorganic.rs`).
-        let e =
-            El::from_symbol(label).ok_or_else(|| format!("element {label} is not supported"))?;
+        let e = El::from_symbol(label).ok_or_else(|| format!("element {label} is not supported"))?;
         heavy_index[i] = el.len();
         el.push(e);
         charge.push(raw.charge[i]);
@@ -721,11 +671,7 @@ pub(crate) fn to_graph(raw: &Raw) -> Result<Graph, Unsupported> {
     // Every drawn hydrogen and attachment point must hang on exactly one heavy atom.
     for i in 0..n {
         if raw.label[i] == "H" || raw.label[i] == ATTACHMENT {
-            let bonds = raw
-                .bonds
-                .iter()
-                .filter(|(a, b, _)| *a == i || *b == i)
-                .count();
+            let bonds = raw.bonds.iter().filter(|(a, b, _)| *a == i || *b == i).count();
             if bonds != 1 {
                 return Err(if raw.label[i] == "H" {
                     "unusual hydrogen"
@@ -737,10 +683,7 @@ pub(crate) fn to_graph(raw: &Raw) -> Result<Graph, Unsupported> {
         }
     }
     let mut drawn = Drawn {
-        pos: (0..n)
-            .filter(|&i| heavy_index[i] != usize::MAX)
-            .map(|i| raw.pos[i])
-            .collect(),
+        pos: (0..n).filter(|&i| heavy_index[i] != usize::MAX).map(|i| raw.pos[i]).collect(),
         ..Drawn::default()
     };
     let mut h_index = vec![usize::MAX; n];
@@ -761,15 +704,7 @@ pub(crate) fn to_graph(raw: &Raw) -> Result<Graph, Unsupported> {
             End::Free
         }
     };
-    drawn.marks = raw
-        .marks
-        .iter()
-        .map(|&(a, b, wedge)| Mark {
-            narrow: end(a),
-            wide: end(b),
-            wedge,
-        })
-        .collect();
+    drawn.marks = raw.marks.iter().map(|&(a, b, wedge)| Mark { narrow: end(a), wide: end(b), wedge }).collect();
     let mut h = vec![0u8; el.len()];
     for i in 0..n {
         let k = heavy_index[i];
@@ -777,21 +712,10 @@ pub(crate) fn to_graph(raw: &Raw) -> Result<Graph, Unsupported> {
             continue;
         }
         let valence = charged_valence(&raw.label[i], raw.charge[i]).unwrap_or(0);
-        let implicit = if sum[i] == 0 {
-            valence
-        } else {
-            (valence - sum[i]).max(0)
-        };
+        let implicit = if sum[i] == 0 { valence } else { (valence - sum[i]).max(0) };
         h[k] = explicit_h[i] + implicit as u8;
     }
-    Ok(Graph {
-        el,
-        charge,
-        h,
-        adj,
-        free,
-        drawn,
-    })
+    Ok(Graph { el, charge, h, adj, free, drawn })
 }
 
 /// Find the rings and the characteristic groups, rejecting anything outside the supported
@@ -805,30 +729,17 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
     let mut rings: Vec<Ring> = Vec::new();
     for atoms in cycles {
         let k = atoms.len();
-        let orders: Vec<u8> = (0..k)
-            .map(|i| g.order(atoms[i], atoms[(i + 1) % k]))
-            .collect();
-        let hetero = if atoms.iter().any(|&a| g.el[a] != El::C) {
-            Some(hetero::recognise(g, &atoms)?)
-        } else {
-            None
-        };
+        let orders: Vec<u8> = (0..k).map(|i| g.order(atoms[i], atoms[(i + 1) % k])).collect();
+        let hetero = if atoms.iter().any(|&a| g.el[a] != El::C) { Some(hetero::recognise(g, &atoms)?) } else { None };
         let benzene = hetero.is_none()
             && k == 6
-            && atoms
-                .iter()
-                .all(|&a| atoms.iter().filter(|&&b| g.order(a, b) == 2).count() == 1);
+            && atoms.iter().all(|&a| atoms.iter().filter(|&&b| g.order(a, b) == 2).count() == 1);
         let (multiple, double) = if benzene {
             (3, 3)
         } else {
-            (
-                orders.iter().filter(|&&o| o > 1).count(),
-                orders.iter().filter(|&&o| o == 2).count(),
-            )
+            (orders.iter().filter(|&&o| o > 1).count(), orders.iter().filter(|&&o| o == 2).count())
         };
-        let hetero_locants = hetero
-            .as_ref()
-            .map_or_else(Vec::new, |h| h.kind.hetero_locants());
+        let hetero_locants = hetero.as_ref().map_or_else(Vec::new, |h| h.kind.hetero_locants());
         rings.push(Ring {
             rank: rank(g, &atoms, 1, hetero_locants, multiple, double),
             atoms,
@@ -845,11 +756,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
         let hetero_locants = poly
             .numberings
             .iter()
-            .map(|num| {
-                (1..=num.len())
-                    .filter(|&l| g.el[num[l - 1]] != El::C)
-                    .collect::<Vec<_>>()
-            })
+            .map(|num| (1..=num.len()).filter(|&l| g.el[num[l - 1]] != El::C).collect::<Vec<_>>())
             .min()
             .unwrap_or_default();
         rings.push(Ring {
@@ -875,24 +782,12 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
     let mut nitro = vec![false; n];
     let mut nitro_o = vec![false; n];
     for a in (0..n).filter(|&a| g.el[a] == El::N) {
-        let os: Vec<(usize, u8)> = g.adj[a]
-            .iter()
-            .copied()
-            .filter(|&(m, _)| g.el[m] == El::O)
-            .collect();
-        let cs: Vec<(usize, u8)> = g.adj[a]
-            .iter()
-            .copied()
-            .filter(|&(m, _)| g.el[m] == El::C)
-            .collect();
-        if os.len() != 2 || cs.len() != 1 || g.adj[a].len() != 3 || cs[0].1 != 1 || g.free_on(a) > 0
-        {
+        let os: Vec<(usize, u8)> = g.adj[a].iter().copied().filter(|&(m, _)| g.el[m] == El::O).collect();
+        let cs: Vec<(usize, u8)> = g.adj[a].iter().copied().filter(|&(m, _)| g.el[m] == El::C).collect();
+        if os.len() != 2 || cs.len() != 1 || g.adj[a].len() != 3 || cs[0].1 != 1 || g.free_on(a) > 0 {
             continue;
         }
-        if os
-            .iter()
-            .any(|&(o, _)| g.adj[o].len() != 1 || g.free_on(o) > 0)
-        {
+        if os.iter().any(|&(o, _)| g.adj[o].len() != 1 || g.free_on(o) > 0) {
             continue;
         }
         let charged = g.charge[a] == 1
@@ -913,9 +808,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
             && g.el[c] == El::C
             && !in_ring[c]
             && g.free_on(a) == 0
-            && g.adj[c]
-                .iter()
-                .any(|&(m, o)| o == 2 && g.el[m] == El::O && g.charge[m] == 0)
+            && g.adj[c].iter().any(|&(m, o)| o == 2 && g.el[m] == El::O && g.charge[m] == 0)
         {
             carboxylate_o[a] = true;
         }
@@ -983,23 +876,19 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
                 }
             }
             El::N if in_ring[a] => {
-                if g.adj[a]
-                    .iter()
-                    .any(|&(m, o)| !ring_bond(a, m) && (o != 1 || g.el[m] != El::C))
-                {
-                    return Err(
-                        "ring nitrogen bonded to an atom other than carbon, or by a \
+                if g.adj[a].iter().any(|&(m, o)| !ring_bond(a, m) && (o != 1 || g.el[m] != El::C)) {
+                    return Err("ring nitrogen bonded to an atom other than carbon, or by a \
                          multiple bond (N-oxide, N-amino…)"
-                            .into(),
-                    );
+                        .into());
                 }
             }
             El::N if !nitro[a] => {
-                let nitrile =
-                    g.adj[a].len() == 1 && g.adj[a][0].1 == 3 && g.el[g.adj[a][0].0] == El::C;
+                let nitrile = g.adj[a].len() == 1 && g.adj[a][0].1 == 3 && g.el[g.adj[a][0].0] == El::C;
                 let plain = g.adj[a].iter().all(|&(m, o)| o == 1 && g.el[m] == El::C);
                 if !nitrile && !plain {
-                    return Err("nitrogen group other than amine, amide, nitrile or nitro (imine, azo, hydrazine…)".into());
+                    return Err(
+                        "nitrogen group other than amine, amide, nitrile or nitro (imine, azo, hydrazine…)".into()
+                    );
                 }
             }
             _ => {}
@@ -1008,28 +897,18 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
 
     // Carbons: carbonyl and nitrile groups.
     let carbonyl_o = |c: usize| -> Vec<usize> {
-        g.adj[c]
-            .iter()
-            .filter(|&&(m, o)| g.el[m] == El::O && o == 2)
-            .map(|&(m, _)| m)
-            .collect()
+        g.adj[c].iter().filter(|&&(m, o)| g.el[m] == El::O && o == 2).map(|&(m, _)| m).collect()
     };
     for c in 0..n {
         if g.el[c] != El::C {
             continue;
         }
         let triple_n = g.adj[c].iter().any(|&(m, o)| g.el[m] == El::N && o == 3);
-        if g.adj[c]
-            .iter()
-            .any(|&(m, o)| g.el[m] == El::N && o == 2 && !ring_bond(c, m))
-        {
+        if g.adj[c].iter().any(|&(m, o)| g.el[m] == El::N && o == 2 && !ring_bond(c, m)) {
             return Err("C=N double bond (imine)".into());
         }
         if triple_n {
-            let others: Vec<&(usize, u8)> = g.adj[c]
-                .iter()
-                .filter(|&&(m, o)| !(g.el[m] == El::N && o == 3))
-                .collect();
+            let others: Vec<&(usize, u8)> = g.adj[c].iter().filter(|&&(m, o)| !(g.el[m] == El::N && o == 3)).collect();
             if others.iter().any(|(m, o)| g.el[*m] != El::C || *o != 1) {
                 return Err("unsupported nitrile (cyanate, cyanamide…)".into());
             }
@@ -1046,11 +925,8 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
         if g.adj[c].iter().any(|&(m, o)| o >= 2 && m != oxo[0]) {
             return Err("cumulated C=O (ketene)".into());
         }
-        let hetero: Vec<usize> = g.adj[c]
-            .iter()
-            .filter(|&&(m, o)| o == 1 && g.el[m] != El::C)
-            .map(|&(m, _)| m)
-            .collect();
+        let hetero: Vec<usize> =
+            g.adj[c].iter().filter(|&&(m, o)| o == 1 && g.el[m] != El::C).map(|&(m, _)| m).collect();
         // A ring C=O carbon's other bonds are its two ring bonds. Next to a ring heteroatom it
         // is a pseudoketone (a lactone, lactam, cyclic anhydride or imide: oxolan-2-one,
         // pyrrolidine-2,5-dione), with the same seniority as a ketone (P-64.3.1, P-64.7.2).
@@ -1059,11 +935,9 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
             continue;
         }
         if hetero.iter().any(|&m| g.el[m] == El::S) {
-            return Err(
-                "thioacid or thioester (sulfur on a C=O carbon; sulfur outside a ring is \
+            return Err("thioacid or thioester (sulfur on a C=O carbon; sulfur outside a ring is \
                  supported only as a thiol)"
-                    .into(),
-            );
+                .into());
         }
         match hetero.as_slice() {
             [] => {
@@ -1084,11 +958,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
                     ctype[c] = Some(Class::Acid);
                 } else {
                     let other = g.nbrs(*x).find(|&m| m != c).unwrap();
-                    ctype[c] = Some(if carbonyl_o(other).is_empty() {
-                        Class::Ester
-                    } else {
-                        Class::Anhydride
-                    });
+                    ctype[c] = Some(if carbonyl_o(other).is_empty() { Class::Ester } else { Class::Anhydride });
                 }
             }
             [x] if g.el[*x] == El::N && in_ring[*x] => {
@@ -1105,10 +975,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
         if g.el[a] != El::N || nitro[a] || in_ring[a] || g.adj[a].iter().any(|&(_, o)| o == 3) {
             continue;
         }
-        let acyls = g
-            .nbrs(a)
-            .filter(|&m| ctype[m] == Some(Class::Amide))
-            .count();
+        let acyls = g.nbrs(a).filter(|&m| ctype[m] == Some(Class::Amide)).count();
         match acyls {
             0 => amine[a] = true,
             1 => {}
@@ -1165,34 +1032,12 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
     .find(|(_, present)| *present)
     .map(|(k, _)| k);
 
-    Ok(Perceived {
-        ctype,
-        ketone,
-        hydroxyl,
-        thiol,
-        amine,
-        nitro,
-        rings,
-        parents,
-        in_ring,
-        principal,
-    })
+    Ok(Perceived { ctype, ketone, hydroxyl, thiol, amine, nitro, rings, parents, in_ring, principal })
 }
 
 /// The seniority of a ring system of `rings` rings with `atoms` as a parent.
-fn rank(
-    g: &Graph,
-    atoms: &[usize],
-    rings: usize,
-    hetero_locants: Vec<usize>,
-    multiple: usize,
-    double: usize,
-) -> Rank {
-    let els: Vec<El> = atoms
-        .iter()
-        .map(|&a| g.el[a])
-        .filter(|&e| e != El::C)
-        .collect();
+fn rank(g: &Graph, atoms: &[usize], rings: usize, hetero_locants: Vec<usize>, multiple: usize, double: usize) -> Rank {
+    let els: Vec<El> = atoms.iter().map(|&a| g.el[a]).filter(|&e| e != El::C).collect();
     let count = |e: El| els.iter().filter(|&&x| x == e).count();
     let nitrogen = count(El::N) > 0;
     // Criterion (b) applies only to rings without nitrogen.
@@ -1205,10 +1050,7 @@ fn rank(
     } else {
         0
     };
-    let variety = [El::O, El::S, El::N]
-        .iter()
-        .filter(|&&e| count(e) > 0)
-        .count();
+    let variety = [El::O, El::S, El::N].iter().filter(|&&e| count(e) > 0).count();
     Rank {
         nitrogen,
         first_hetero,
@@ -1277,13 +1119,8 @@ fn find_rings(g: &Graph) -> Result<(Vec<Vec<usize>>, Vec<Poly>, Vec<bool>), Unsu
             }
         }
     }
-    let ring_nbrs: Vec<Vec<usize>> = (0..n)
-        .map(|a| {
-            g.nbrs(a)
-                .filter(|&b| !bridges.contains(&(a.min(b), a.max(b))))
-                .collect()
-        })
-        .collect();
+    let ring_nbrs: Vec<Vec<usize>> =
+        (0..n).map(|a| g.nbrs(a).filter(|&b| !bridges.contains(&(a.min(b), a.max(b)))).collect()).collect();
     let in_ring: Vec<bool> = (0..n).map(|a| !ring_nbrs[a].is_empty()).collect();
     let mut seen = vec![false; n];
     let mut rings = Vec::new();
@@ -1341,11 +1178,7 @@ fn two_rings(g: &Graph, nb: &[Vec<usize>], system: &[usize]) -> Result<Poly, Uns
         let mut path = Vec::new();
         while nb[cur].len() == 2 {
             path.push(cur);
-            let next = if nb[cur][0] != prev {
-                nb[cur][0]
-            } else {
-                nb[cur][1]
-            };
+            let next = if nb[cur][0] != prev { nb[cur][0] } else { nb[cur][1] };
             (prev, cur) = (cur, next);
         }
         (path, cur)
@@ -1397,11 +1230,7 @@ fn two_rings(g: &Graph, nb: &[Vec<usize>], system: &[usize]) -> Result<Poly, Uns
             cycles.push(c);
         }
     } else {
-        let heads: Vec<usize> = system
-            .iter()
-            .copied()
-            .filter(|&a| nb[a].len() == 3)
-            .collect();
+        let heads: Vec<usize> = system.iter().copied().filter(|&a| nb[a].len() == 3).collect();
         let [h1, h2] = heads[..] else {
             return Err(internal());
         };
@@ -1424,21 +1253,10 @@ fn two_rings(g: &Graph, nb: &[Vec<usize>], system: &[usize]) -> Result<Poly, Uns
         // P-23.2.3: from a main bridgehead along the largest bridge to the other bridgehead,
         // back along the second largest, then the main bridge from the atom next to the first
         // bridgehead. Bridges of one length may take each other's place.
-        const PERMS: [[usize; 3]; 6] = [
-            [0, 1, 2],
-            [0, 2, 1],
-            [1, 0, 2],
-            [1, 2, 0],
-            [2, 0, 1],
-            [2, 1, 0],
-        ];
+        const PERMS: [[usize; 3]; 6] = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
         for (b1, b2, flip) in [(h1, h2, false), (h2, h1, true)] {
             let from_b1 = |i: usize| {
-                if flip {
-                    reversed(&bridges[i])
-                } else {
-                    bridges[i].clone()
-                }
+                if flip { reversed(&bridges[i]) } else { bridges[i].clone() }
             };
             for [i, j, k] in PERMS {
                 if bridges[i].len() != x || bridges[j].len() != y {
@@ -1480,18 +1298,12 @@ fn two_rings(g: &Graph, nb: &[Vec<usize>], system: &[usize]) -> Result<Poly, Uns
         })
     };
     if para.iter().any(|c| mancude(c.as_slice())) {
-        return Err(
-            "benzene (or another mancude six-membered) ring bridged at its 1,4-positions \
+        return Err("benzene (or another mancude six-membered) ring bridged at its 1,4-positions \
                     ([n]paracyclophane-type bicycle): its preferred name is a phane name \
                     (1(1,4)-benzenacyclo…phane, P-52.2.5.1), which is not supported"
-                .into(),
-        );
+            .into());
     }
-    Ok(Poly {
-        descriptor,
-        numberings,
-        forms,
-    })
+    Ok(Poly { descriptor, numberings, forms })
 }
 
 /// The most Kekulé forms of one ring system considered.
@@ -1517,9 +1329,7 @@ fn kekule_forms(
     while i < forms.len() && forms.len() < MAX_FORMS {
         for c in cycles {
             let k = c.len();
-            let orders: Vec<u8> = (0..k)
-                .map(|j| forms[i][&key(c[j], c[(j + 1) % k])])
-                .collect();
+            let orders: Vec<u8> = (0..k).map(|j| forms[i][&key(c[j], c[(j + 1) % k])]).collect();
             let alternating = k % 2 == 0
                 && orders.iter().all(|&o| o == 1 || o == 2)
                 && (0..k).all(|j| orders[j] != orders[(j + 1) % k]);
@@ -1576,10 +1386,7 @@ fn ring_parents(g: &Graph, rings: &[Ring]) -> Result<Vec<RingParent>, Unsupporte
                 // Different ring systems: one is a substituent of the other.
                 _ => continue,
             }
-            if (benzene(ri) && benzene(rj))
-                || (saturated(ri) && saturated(rj))
-                || same_hetero(ri, rj)
-            {
+            if (benzene(ri) && benzene(rj)) || (saturated(ri) && saturated(rj)) || same_hetero(ri, rj) {
                 links[i].push((j, a, b));
             } else if ri.hetero.is_none()
                 && rj.hetero.is_none()
@@ -1594,9 +1401,7 @@ fn ring_parents(g: &Graph, rings: &[Ring]) -> Result<Vec<RingParent>, Unsupporte
         }
     }
     if links.iter().any(|l| l.len() > 2) {
-        return Err(
-            "branched ring assembly (a ring bonded directly to three identical rings)".into(),
-        );
+        return Err("branched ring assembly (a ring bonded directly to three identical rings)".into());
     }
     let mut done = vec![false; rings.len()];
     let mut parents = Vec::new();
@@ -1622,21 +1427,12 @@ fn ring_parents(g: &Graph, rings: &[Ring]) -> Result<Vec<RingParent>, Unsupporte
             && let Some(h) = &rings[start].hetero
             && (!h.kind.mancude || h.kind.indicated)
         {
-            return Err(
-                "ring assembly of saturated heterocycles or of heterocycles with \
+            return Err("ring assembly of saturated heterocycles or of heterocycles with \
                  indicated hydrogen (bipiperidine, bipyrrole)"
-                    .into(),
-            );
+                .into());
         }
-        let atoms = order
-            .iter()
-            .flat_map(|&i| rings[i].atoms.iter().copied())
-            .collect();
-        parents.push(RingParent {
-            rings: order,
-            joins,
-            atoms,
-        });
+        let atoms = order.iter().flat_map(|&i| rings[i].atoms.iter().copied()).collect();
+        parents.push(RingParent { rings: order, joins, atoms });
     }
     // Directly bonded rings in a cycle close a further ring, which find_rings refuses.
     if done.contains(&false) {

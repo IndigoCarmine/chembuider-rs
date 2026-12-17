@@ -319,9 +319,11 @@ pub fn is_installed(name: &str) -> bool {
 /// Simplified Chinese UI fonts: Windows, macOS, Linux.
 const CJK_SC: [&str; 5] = ["Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC"];
 /// Traditional Chinese UI fonts.
-const CJK_TC: [&str; 5] = ["Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC"];
+const CJK_TC: [&str; 5] =
+    ["Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", "Noto Sans TC", "Source Han Sans TC"];
 /// Korean UI fonts.
-const CJK_KR: [&str; 5] = ["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans KR"];
+const CJK_KR: [&str; 5] =
+    ["Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans CJK KR", "Noto Sans KR", "Source Han Sans KR"];
 /// Japanese UI fonts.
 const CJK_JP: [&str; 8] = [
     "Yu Gothic",
@@ -419,7 +421,11 @@ impl FontProvider for SystemFontProvider {
         let mut out = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(data) = system_font_data(name) {
-            out.push(FontInsert::new(&format!("system:{}", name.to_lowercase()), data, to_family(FontPriority::Highest)));
+            out.push(FontInsert::new(
+                &format!("system:{}", name.to_lowercase()),
+                data,
+                to_family(FontPriority::Highest),
+            ));
         }
         #[cfg(target_arch = "wasm32")]
         let _ = name;

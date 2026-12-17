@@ -1,34 +1,34 @@
-pub mod mol2;
-pub mod fragment;
+pub mod bracket;
 pub mod canonical;
-pub mod cleanup;
-pub mod smiles;
 pub mod cdx;
+pub(crate) mod cdx_appearance;
+pub(crate) mod cdx_bracket;
 pub mod cdx_codec;
 pub(crate) mod cdx_colors;
+pub(crate) mod cdx_curly;
 pub(crate) mod cdx_fonts;
 pub(crate) mod cdx_page;
 pub(crate) mod cdx_table;
-pub mod reaction_table;
-pub mod reaction_cleanup;
-pub mod elements;
-pub mod depict;
-pub mod page;
-pub mod bracket;
-pub mod curly;
-pub mod depth;
-pub(crate) mod cdx_bracket;
-pub(crate) mod cdx_curly;
-pub(crate) mod cdx_appearance;
-pub(crate) mod lookup;
 #[cfg(test)]
 mod chemdraw_look_tests;
+pub mod cleanup;
+pub mod curly;
+pub mod depict;
+pub mod depth;
+pub mod elements;
+pub mod fragment;
 #[cfg(windows)]
 pub mod image;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod svg;
+pub(crate) mod lookup;
+pub mod mol2;
 #[cfg(windows)]
 pub mod ole;
+pub mod page;
+pub mod reaction_cleanup;
+pub mod reaction_table;
+pub mod smiles;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod svg;
 
 mod fusion;
 mod kekule;
@@ -36,19 +36,19 @@ mod kekule;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-pub use page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
 pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
+pub use page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub enum BondStereo {
     #[default]
     None,
-    WedgeUp,   // w: solid wedge (toward viewer), narrow at begin
-    WedgeDown, // W/h: hash wedge (away from viewer), narrow at begin
-    Bold,      // H/b: thick/heavy bond
-    Dashed,    // d: dashed line
-    Wavy,      // y: wavy bond (undefined stereo)
+    WedgeUp,     // w: solid wedge (toward viewer), narrow at begin
+    WedgeDown,   // W/h: hash wedge (away from viewer), narrow at begin
+    Bold,        // H/b: thick/heavy bond
+    Dashed,      // d: dashed line
+    Wavy,        // y: wavy bond (undefined stereo)
     Hashed,      // plain (non-wedged) hashed bond: evenly spaced ticks of constant width
     HollowWedge, // outlined (unfilled) wedge, narrow at begin
     Dative,      // dative (coordinate) bond: an arrow pointing from begin to end
@@ -126,16 +126,16 @@ impl BondOrder {
 /// which is the signal that no hydrogen or over-valence conclusion may be drawn about it.
 pub fn normal_valence(element: &str) -> Option<u8> {
     match element {
-        "C"  => Some(4),
-        "N"  => Some(3),
-        "O"  => Some(2),
-        "S"  => Some(2),
-        "P"  => Some(3),
+        "C" => Some(4),
+        "N" => Some(3),
+        "O" => Some(2),
+        "S" => Some(2),
+        "P" => Some(3),
         "F" | "Cl" | "Br" | "I" => Some(1),
-        "B"  => Some(3),
+        "B" => Some(3),
         "Si" => Some(4),
-        "H"  => Some(1),
-        _    => None,
+        "H" => Some(1),
+        _ => None,
     }
 }
 
@@ -345,11 +345,7 @@ impl Bond {
     /// orbital: the pyridine nitrogen of a complex keeps its three bonds, an ammine ligand its
     /// three hydrogens, a borane its three.
     pub fn valence(&self) -> i16 {
-        if self.stereo == BondStereo::Dative {
-            0
-        } else {
-            self.order.valence()
-        }
+        if self.stereo == BondStereo::Dative { 0 } else { self.order.valence() }
     }
 }
 
@@ -478,7 +474,17 @@ impl Molecule {
 
     pub fn add_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
-        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h: false, color: None, shadow: None, label_style: LabelStyle::default() });
+        self.atoms.push(Atom {
+            id,
+            element,
+            pos,
+            z: None,
+            charge,
+            group_h: false,
+            color: None,
+            shadow: None,
+            label_style: LabelStyle::default(),
+        });
         id
     }
 
@@ -487,7 +493,17 @@ impl Molecule {
     pub(crate) fn add_fragment_atom(&mut self, element: String, pos: [f32; 2], charge: i8) -> u32 {
         let id = self.alloc_id();
         let group_h = element == "H";
-        self.atoms.push(Atom { id, element, pos, z: None, charge, group_h, color: None, shadow: None, label_style: LabelStyle::default() });
+        self.atoms.push(Atom {
+            id,
+            element,
+            pos,
+            z: None,
+            charge,
+            group_h,
+            color: None,
+            shadow: None,
+            label_style: LabelStyle::default(),
+        });
         id
     }
 
@@ -526,7 +542,14 @@ impl Molecule {
     /// `text` is markup, one line per newline (see [`PageText`]).
     pub fn add_text(&mut self, pos: [f32; 2], text: impl Into<String>) -> u32 {
         let id = self.alloc_id();
-        self.objects.push(PageObject::Text(PageText { id, pos, text: text.into(), align: TextAlign::Left, source: None, color: None }));
+        self.objects.push(PageObject::Text(PageText {
+            id,
+            pos,
+            text: text.into(),
+            align: TextAlign::Left,
+            source: None,
+            color: None,
+        }));
         id
     }
 
@@ -640,41 +663,34 @@ impl Molecule {
     }
 
     pub fn bonds_for_atom(&self, atom_id: u32) -> Vec<&Bond> {
-        self.bonds
-            .iter()
-            .filter(|b| b.begin == atom_id || b.end == atom_id)
-            .collect()
+        self.bonds.iter().filter(|b| b.begin == atom_id || b.end == atom_id).collect()
     }
 
     pub fn bond_between(&self, a: u32, b: u32) -> Option<&Bond> {
-        self.bonds.iter().find(|bond| {
-            (bond.begin == a && bond.end == b) || (bond.begin == b && bond.end == a)
-        })
+        self.bonds.iter().find(|bond| (bond.begin == a && bond.end == b) || (bond.begin == b && bond.end == a))
     }
 
     /// Find the closest atom within `radius` (molecular units) of `pos`.
     /// Used to snap new atoms onto existing ones instead of creating duplicates.
     pub fn find_atom_near(&self, pos: [f32; 2], radius: f32) -> Option<u32> {
         let r2 = radius * radius;
-        self.atoms.iter()
+        self.atoms
+            .iter()
             .filter(|a| {
                 let dx = a.pos[0] - pos[0];
                 let dy = a.pos[1] - pos[1];
                 dx * dx + dy * dy < r2
             })
             .min_by(|a, b| {
-                let da = (a.pos[0]-pos[0]).powi(2) + (a.pos[1]-pos[1]).powi(2);
-                let db = (b.pos[0]-pos[0]).powi(2) + (b.pos[1]-pos[1]).powi(2);
+                let da = (a.pos[0] - pos[0]).powi(2) + (a.pos[1] - pos[1]).powi(2);
+                let db = (b.pos[0] - pos[0]).powi(2) + (b.pos[1] - pos[1]).powi(2);
                 da.partial_cmp(&db).unwrap()
             })
             .map(|a| a.id)
     }
 
     pub fn neighbor_atom_ids(&self, atom_id: u32) -> Vec<u32> {
-        self.bonds_for_atom(atom_id)
-            .iter()
-            .map(|b| if b.begin == atom_id { b.end } else { b.begin })
-            .collect()
+        self.bonds_for_atom(atom_id).iter().map(|b| if b.begin == atom_id { b.end } else { b.begin }).collect()
     }
 
     /// The connected structures, each as its sorted atom ids, in the order of their first atom
@@ -817,8 +833,7 @@ impl Molecule {
                 if !allowed.contains(&n) {
                     continue;
                 }
-                let is_forbidden =
-                    (u == forbid.0 && n == forbid.1) || (u == forbid.1 && n == forbid.0);
+                let is_forbidden = (u == forbid.0 && n == forbid.1) || (u == forbid.1 && n == forbid.0);
                 if is_forbidden {
                     continue;
                 }
@@ -1061,9 +1076,7 @@ impl Molecule {
             .into_iter()
             .enumerate()
             .filter(|&(i, pos)| {
-                i != frag.attach_idx
-                    && !on_ring[i]
-                    && self.find_atom_near(pos, Self::SNAP_RADIUS).is_some()
+                i != frag.attach_idx && !on_ring[i] && self.find_atom_near(pos, Self::SNAP_RADIUS).is_some()
             })
             .count()
     }
@@ -1073,13 +1086,7 @@ impl Molecule {
     /// `angle` = direction (radians) from attach_to toward the next atom.
     /// `flip`  = mirror the fragment across the attach→next axis.
     /// Returns IDs of all newly created atoms.
-    pub fn insert_fragment(
-        &mut self,
-        frag: &fragment::Fragment,
-        attach_to: u32,
-        angle: f32,
-        flip: bool,
-    ) -> Vec<u32> {
+    pub fn insert_fragment(&mut self, frag: &fragment::Fragment, attach_to: u32, angle: f32, flip: bool) -> Vec<u32> {
         let positions = self.fragment_placement(frag, attach_to, angle, flip);
         if positions.is_empty() {
             return vec![];
@@ -1090,7 +1097,9 @@ impl Molecule {
 
         let mut new_ids: Vec<u32> = Vec::new();
         for (i, fa) in frag.atoms.iter().enumerate() {
-            if i == frag.attach_idx { continue; }
+            if i == frag.attach_idx {
+                continue;
+            }
             let new_pos = positions[i];
             // Snap: if an existing atom is within SNAP_RADIUS, reuse it instead of creating a duplicate
             let new_id = if let Some(existing) = self.find_atom_near(new_pos, Self::SNAP_RADIUS) {
@@ -1098,8 +1107,10 @@ impl Molecule {
             } else {
                 self.add_fragment_atom(fa.element.to_string(), new_pos, fa.charge)
             };
-            id_map[i]   = Some(new_id);
-            if !new_ids.contains(&new_id) { new_ids.push(new_id); }
+            id_map[i] = Some(new_id);
+            if !new_ids.contains(&new_id) {
+                new_ids.push(new_id);
+            }
         }
 
         for fb in &frag.bonds {
@@ -1141,14 +1152,32 @@ mod tests {
     #[test]
     fn charged_valence_follows_the_isoelectronic_element() {
         for (el, charge, want) in [
-            ("C", 0, Some(4)), ("C", 1, Some(3)), ("C", -1, Some(3)), ("C", 2, Some(2)),
-            ("N", 0, Some(3)), ("N", 1, Some(4)), ("N", -1, Some(2)), ("N", 2, Some(3)),
-            ("O", 0, Some(2)), ("O", 1, Some(3)), ("O", -1, Some(1)), ("O", 2, Some(4)),
-            ("B", 0, Some(3)), ("B", -1, Some(4)), ("B", 1, Some(2)),
-            ("F", 0, Some(1)), ("F", -1, Some(0)), ("Cl", 1, Some(2)),
-            ("H", 0, Some(1)), ("H", 1, Some(0)), ("H", -1, Some(0)),
-            ("Si", -1, Some(3)), ("S", -1, Some(1)), ("P", 1, Some(4)),
-            ("Fe", 2, None), ("Xx", 0, None),
+            ("C", 0, Some(4)),
+            ("C", 1, Some(3)),
+            ("C", -1, Some(3)),
+            ("C", 2, Some(2)),
+            ("N", 0, Some(3)),
+            ("N", 1, Some(4)),
+            ("N", -1, Some(2)),
+            ("N", 2, Some(3)),
+            ("O", 0, Some(2)),
+            ("O", 1, Some(3)),
+            ("O", -1, Some(1)),
+            ("O", 2, Some(4)),
+            ("B", 0, Some(3)),
+            ("B", -1, Some(4)),
+            ("B", 1, Some(2)),
+            ("F", 0, Some(1)),
+            ("F", -1, Some(0)),
+            ("Cl", 1, Some(2)),
+            ("H", 0, Some(1)),
+            ("H", 1, Some(0)),
+            ("H", -1, Some(0)),
+            ("Si", -1, Some(3)),
+            ("S", -1, Some(1)),
+            ("P", 1, Some(4)),
+            ("Fe", 2, None),
+            ("Xx", 0, None),
         ] {
             assert_eq!(charged_valence(el, charge), want, "{el} with charge {charge:+}");
         }
@@ -1171,8 +1200,19 @@ mod tests {
             assert_eq!(charged_max_valence(el, 0), max_valence(el).map(i16::from), "{el}");
         }
         for (el, charge) in [
-            ("N", 1), ("N", -1), ("O", 1), ("O", -1), ("C", -1), ("S", 1), ("S", -1), ("S", 2),
-            ("P", 1), ("P", -1), ("Cl", 1), ("Br", -1), ("Si", -1),
+            ("N", 1),
+            ("N", -1),
+            ("O", 1),
+            ("O", -1),
+            ("C", -1),
+            ("S", 1),
+            ("S", -1),
+            ("S", 2),
+            ("P", 1),
+            ("P", -1),
+            ("Cl", 1),
+            ("Br", -1),
+            ("Si", -1),
         ] {
             assert_eq!(
                 charged_max_valence(el, charge),
@@ -1180,10 +1220,9 @@ mod tests {
                 "{el}{charge:+} keeps the old threshold",
             );
         }
-        for (el, charge, want) in [
-            ("C", 1, 3), ("Si", 1, 3), ("C", 2, 2), ("N", 2, 3), ("B", -1, 4), ("B", 1, 2),
-            ("H", 1, 0),
-        ] {
+        for (el, charge, want) in
+            [("C", 1, 3), ("Si", 1, 3), ("C", 2, 2), ("N", 2, 3), ("B", -1, 4), ("B", 1, 2), ("H", 1, 0)]
+        {
             assert_eq!(charged_max_valence(el, charge), Some(want), "{el}{charge:+}");
         }
         assert_eq!(charged_max_valence("Fe", 2), None);
@@ -1219,7 +1258,8 @@ mod tests {
         let c2 = m.add_atom("C".to_string(), [1.5, 1.5], 0);
         m.add_bond(n, c2, BondOrder::Single);
         assert_eq!(
-            m.consume_excess_group_h(n), vec![hs[1]],
+            m.consume_excess_group_h(n),
+            vec![hs[1]],
             "the excess is one hydrogen, and it is the most recently added",
         );
         assert!(m.atom_by_id(hs[0]).is_some(), "the other hydrogen is still needed");
@@ -1259,10 +1299,7 @@ mod tests {
         for (i, order) in [BondOrder::Double, BondOrder::Double].into_iter().enumerate() {
             let o = m.add_atom("O".to_string(), [1.5, -(i as f32) - 1.0], 0);
             m.add_bond(s, o, order);
-            assert!(
-                m.consume_excess_group_h(s).is_empty(),
-                "S(IV)/S(VI) is not over-valence, so its hydrogen stays",
-            );
+            assert!(m.consume_excess_group_h(s).is_empty(), "S(IV)/S(VI) is not over-valence, so its hydrogen stays",);
         }
         assert_eq!(m.bond_order_sum(s), 6);
 

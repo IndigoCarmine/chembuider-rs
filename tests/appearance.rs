@@ -3,7 +3,7 @@
 //! CDXML.
 
 use chembuider_rs::molecule::cdx::{
-    cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml, CdxImport,
+    CdxImport, cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
 };
 use chembuider_rs::molecule::cdx_codec;
 use chembuider_rs::molecule::{PageObject, PageText, RingFill};
@@ -46,7 +46,8 @@ fn ethanol_with_text() -> (ChemStructEditor, [u32; 3], u32, u32) {
 #[test]
 fn a_colourless_drawing_saves_byte_for_byte_as_before() {
     let mut m = Molecule::default();
-    let ids: Vec<u32> = [[1.5, 0.0], [-0.75, 1.25], [-0.75, -1.25]].into_iter().map(|p| m.add_atom("C".into(), p, 0)).collect();
+    let ids: Vec<u32> =
+        [[1.5, 0.0], [-0.75, 1.25], [-0.75, -1.25]].into_iter().map(|p| m.add_atom("C".into(), p, 0)).collect();
     for k in 0..3 {
         m.add_bond(ids[k], ids[(k + 1) % 3], BondOrder::Single);
     }
@@ -388,11 +389,8 @@ fn cdxml_round_trip_keeps_line_and_text_colours() {
     assert_eq!(read.atoms.iter().filter(|a| a.color.is_some()).count(), 1);
     let _ = cc;
     assert_eq!(read.bonds.iter().filter(|b| b.color.is_some()).count(), 1, "the C–C bond stays uncoloured");
-    let texts: Vec<&PageText> = read
-        .objects
-        .iter()
-        .filter_map(|o| if let PageObject::Text(t) = o { Some(t) } else { None })
-        .collect();
+    let texts: Vec<&PageText> =
+        read.objects.iter().filter_map(|o| if let PageObject::Text(t) = o { Some(t) } else { None }).collect();
     assert_eq!(texts.len(), 1);
     assert_eq!(texts[0].color, Some([0, 128, 0, 255]));
 }
@@ -445,7 +443,8 @@ type Colours = (Vec<Option<[u8; 4]>>, Vec<Option<[u8; 4]>>, Vec<Option<[u8; 4]>>
 
 /// The colours of the atoms, the bonds and the page texts of `m`, in their order.
 fn colours_of(m: &Molecule) -> Colours {
-    let texts = m.objects.iter().filter_map(|o| if let PageObject::Text(t) = o { Some(t.color) } else { None }).collect();
+    let texts =
+        m.objects.iter().filter_map(|o| if let PageObject::Text(t) = o { Some(t.color) } else { None }).collect();
     (m.atoms.iter().map(|a| a.color).collect(), m.bonds.iter().map(|b| b.color).collect(), texts)
 }
 
@@ -530,7 +529,8 @@ fn writing_into_a_coloured_foreground_keeps_uncoloured_things_black() {
 #[test]
 fn writing_onto_a_coloured_page_keeps_uncoloured_things_black() {
     use chembuider_rs::molecule::{cdx, cdx_codec};
-    let xml = chemdraw_doc("", CHEMDRAW_TABLE, "", "", "", "").replace(r#"<page id="1">"#, r#"<page id="1" color="4">"#);
+    let xml =
+        chemdraw_doc("", CHEMDRAW_TABLE, "", "", "", "").replace(r#"<page id="1">"#, r#"<page id="1" color="4">"#);
     let original = cdx_codec::write(&cdx::cdxml_document(&xml).unwrap());
     assert_eq!(colours_of(&cdx::read_cdx(&original).unwrap().molecule).0, [RED_FULL, RED_FULL], "the page's red");
     let mut m = Molecule::default();
@@ -593,7 +593,10 @@ fn copy_and_paste_keep_page_texts_and_their_colours() {
     }
     let plain = e.molecule.add_text([5.0, 4.0], "THF, 60 °C");
     let texts = |m: &Molecule| -> Vec<(String, Option<[u8; 4]>)> {
-        m.objects.iter().filter_map(|o| if let PageObject::Text(t) = o { Some((t.text.clone(), t.color)) } else { None }).collect()
+        m.objects
+            .iter()
+            .filter_map(|o| if let PageObject::Text(t) = o { Some((t.text.clone(), t.color)) } else { None })
+            .collect()
     };
 
     // Everything (nothing selected).

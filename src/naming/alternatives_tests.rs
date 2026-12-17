@@ -252,11 +252,7 @@ fn conjunctive_names() {
         ("OCC1=CC=CC=C1", "phenylmethanol", Conjunctive, "benzenemethanol"),
         ("OC(=O)CC1CCCCC1", "cyclohexylacetic acid", Conjunctive, "cyclohexaneacetic acid"),
     ]);
-    check_absent(&[
-        ("OCC1CCCCC1C", "methanol"),
-        ("OCC(C)C1CCCCC1", "ethanol"),
-        ("OCC1=CC=CC=C1Cl", "benzenemethanol"),
-    ]);
+    check_absent(&[("OCC1CCCCC1C", "methanol"), ("OCC(C)C1CCCCC1", "ethanol"), ("OCC1=CC=CC=C1Cl", "benzenemethanol")]);
 }
 
 /// Subtractive names (deoxyribose) are out of scope, and the retained names of sugars with them.
@@ -274,10 +270,27 @@ fn no_subtractive_or_japanese_names() {
 #[test]
 fn alternatives_are_distinct_and_ordered() {
     let all = [
-        "CO", "CCCO", "CN", "COCC", "OCC(O)CO", "C=O", "OC(=O)CCC(O)=O", "OC(=O)C1=CC=CC=C1",
-        "CC(Cl)=O", "CCC(=O)[O-].[K+]", "CCC(=O)OCC", "O1OO1", "O=C1CCCCCO1", "O=C1CCCCCN1",
-        "CC(=O)OC(=O)CC", "BrC(Br)(Br)C(Br)(Br)Br", "*C(C)C*", "C1CCOC1", "OCC1CCCCC1",
-        "C1=CC=CC=CC=CC=CC=CC=C1", "CCCCCl",
+        "CO",
+        "CCCO",
+        "CN",
+        "COCC",
+        "OCC(O)CO",
+        "C=O",
+        "OC(=O)CCC(O)=O",
+        "OC(=O)C1=CC=CC=C1",
+        "CC(Cl)=O",
+        "CCC(=O)[O-].[K+]",
+        "CCC(=O)OCC",
+        "O1OO1",
+        "O=C1CCCCCO1",
+        "O=C1CCCCCN1",
+        "CC(=O)OC(=O)CC",
+        "BrC(Br)(Br)C(Br)(Br)Br",
+        "*C(C)C*",
+        "C1CCOC1",
+        "OCC1CCCCC1",
+        "C1=CC=CC=CC=CC=CC=CC=C1",
+        "CCCCCl",
     ];
     for smiles in all {
         let naming = iupac_naming(&parse(smiles).0);
@@ -298,10 +311,7 @@ fn alternatives_are_distinct_and_ordered() {
     assert_eq!(alternatives("CO"), vec![(Radicofunctional, "methyl alcohol".to_string())]);
     assert_eq!(
         alternatives("CN"),
-        vec![
-            (Radicofunctional, "methylamine".to_string()),
-            (Systematic, "aminomethane".to_string()),
-        ]
+        vec![(Radicofunctional, "methylamine".to_string()), (Systematic, "aminomethane".to_string()),]
     );
 }
 
@@ -354,4 +364,3 @@ fn kind_labels() {
     assert_eq!(Japanese.label(), "Japanese name");
     assert_eq!(NameKind::ALL.len(), 7);
 }
-
