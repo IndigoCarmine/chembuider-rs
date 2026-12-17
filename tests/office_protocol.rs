@@ -60,7 +60,15 @@ impl Host {
     }
 
     fn recv(&mut self) -> EditorMsg {
-        serde_json::from_slice(&wire::read_frame(&mut self.stream).unwrap()).unwrap()
+        match wire::read_frame(&mut self.stream) {
+            Ok(frame) => serde_json::from_slice(&frame).unwrap(),
+            // The editor hung up: say how it ended. It has no console, so what went wrong is in
+            // its log (`app::log`), which CI prints when a Windows job fails.
+            Err(e) => {
+                let status = self.child.wait().map_or_else(|w| format!("unknown ({w})"), |s| s.to_string());
+                panic!("the editor hung up ({e}); it exited with {status}; see %LOCALAPPDATA%\\ChemBuilder\\office.log")
+            }
+        }
     }
 
     fn finish(mut self) {
