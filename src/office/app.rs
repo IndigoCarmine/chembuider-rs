@@ -72,6 +72,8 @@ impl Tab {
     fn new(object: u64, title: String, source: Source, cdx_bytes: Option<&[u8]>, lang: Language) -> Tab {
         let mut editor = ChemStructEditor::default();
         editor.config = Config::load();
+        // Labels naming the user's fragments get a formula too, as they expand.
+        crate::reaction::set_formula_groups(crate::reaction::fragment_groups(&editor.config.fragments));
         // The whole drawing in view (zoomed out if it is larger than the window) on the
         // tab's first frame, whichever way the tab was opened.
         editor.request_fit();
