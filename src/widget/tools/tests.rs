@@ -744,3 +744,194 @@ fn a_double_click_elsewhere_or_in_a_drawing_tool_keeps_the_view() {
     let editor = check(Tool::Text, &empty, "on empty canvas");
     assert!(editor.text_edit.is_some(), "a text box is open");
 }
+
+// ── Shift+drag: move the selection ───────────────────────────────────────────
+
+/// Drag from `from` by `by` in five moves with `modifiers` held, then release. Returns the
+/// gesture in progress before the release.
+fn drag_with(
+    ctx: &egui::Context,
+    editor: &mut ChemStructEditor,
+    from: egui::Pos2,
+    by: egui::Vec2,
+    modifiers: egui::Modifiers,
+) -> Option<Gesture> {
+    let press =
+        |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+    run_frame_with_modifiers(ctx, CANVAS, editor, vec![egui::Event::PointerMoved(from)], modifiers);
+    run_frame_with_modifiers(ctx, CANVAS, editor, vec![egui::Event::PointerMoved(from)], modifiers);
+    run_frame_with_modifiers(ctx, CANVAS, editor, vec![press(from, true)], modifiers);
+    for k in 1..=5 {
+        let p = from + by * (k as f32 / 5.0);
+        run_frame_with_modifiers(ctx, CANVAS, editor, vec![egui::Event::PointerMoved(p)], modifiers);
+    }
+    let gesture = editor.gesture().cloned();
+    run_frame_with_modifiers(ctx, CANVAS, editor, vec![press(from + by, false)], modifiers);
+    gesture
+}
+
+/// [`two_carbons`] with both carbons and an arrow selected, and an unselected carbon below.
+/// Returns the editor and the unselected carbon.
+fn selection_and_a_bystander(tool: Tool) -> (ChemStructEditor, u32) {
+    let (mut editor, a, b, _) = two_carbons(tool);
+    let arrow = editor.molecule.add_arrow([0.0, -3.0], [2.0, -3.0], ArrowKind::Reaction);
+    let bystander = editor.molecule.add_atom("C".to_string(), [0.0, 4.0], 0);
+    editor.selected_atoms.extend([a, b]);
+    editor.selected_objects.insert(arrow);
+    (editor, bystander)
+}
+
+/// How far each atom and page object moved from `before`, by id.
+fn moves(before: &crate::molecule::Molecule, after: &crate::molecule::Molecule) -> Vec<(u32, [f32; 2])> {
+    let mut out: Vec<(u32, [f32; 2])> = before
+        .atoms
+        .iter()
+        .map(|a| {
+            let now = after.atom_by_id(a.id).unwrap().pos;
+            (a.id, [now[0] - a.pos[0], now[1] - a.pos[1]])
+        })
+        .collect();
+    for o in &before.objects {
+        let (p, q) = (o.key_points()[0], after.object_by_id(o.id()).unwrap().key_points()[0]);
+        out.push((o.id(), [q[0] - p[0], q[1] - p[1]]));
+    }
+    out
+}
+
+/// Shift+drag moves the whole selection (atoms and page objects) by the drag, from wherever it
+/// starts (empty canvas, an unselected atom, a bond), in every tool but the Arrow and Curly arrow
+/// tools, as one undo step. What is not selected stays, the atom the drag starts on included.
+#[test]
+fn shift_drag_moves_the_selection_from_anywhere_in_every_tool() {
+    for tool in [Tool::Select, Tool::Bond, Tool::Eraser, Tool::Text, Tool::Rotate3D] {
+        for start in ["empty canvas", "an unselected atom", "a bond"] {
+            let ctx = egui::Context::default();
+            let (mut editor, bystander) = selection_and_a_bystander(tool.clone());
+            let from = match start {
+                "empty canvas" => mid() + egui::vec2(-200.0, 100.0),
+                "an unselected atom" => editor.mol_to_screen([0.0, 4.0], mid()),
+                _ => bond_mid(&editor),
+            };
+            let before = editor.molecule.clone();
+            let gesture = drag_with(&ctx, &mut editor, from, egui::vec2(100.0, 50.0), egui::Modifiers::SHIFT);
+            let what = format!("{tool}, from {start}");
+            assert_eq!(gesture, Some(Gesture::MoveSelection), "{what}");
+            for (id, d) in moves(&before, &editor.molecule) {
+                if id == bystander {
+                    assert_eq!(d, [0.0, 0.0], "{what}: the unselected atom stays");
+                } else {
+                    assert!(d[0] > 1.5 && (d[1] - d[0] / 2.0).abs() < 0.2, "{what}: {id} moved by {d:?}");
+                }
+            }
+            let ds: Vec<[f32; 2]> =
+                moves(&before, &editor.molecule).into_iter().filter(|(id, _)| *id != bystander).map(|m| m.1).collect();
+            let same = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).abs() < 1e-4 && (p[1] - q[1]).abs() < 1e-4;
+            assert!(ds.windows(2).all(|w| same(w[0], w[1])), "{what}: all by the same amount: {ds:?}");
+            assert_eq!(editor.molecule.atoms.len(), before.atoms.len(), "{what}: nothing drawn");
+            assert_eq!(editor.molecule.bonds.len(), before.bonds.len(), "{what}");
+            assert_eq!((editor.selected_atoms.len(), editor.selected_objects.len()), (2, 1), "{what}: same selection");
+            assert_eq!(editor.undo_stack.len(), 1, "{what}: one undo step");
+            assert!(editor.undo());
+            assert_eq!(editor.molecule, before, "{what}: undo puts it back");
+        }
+    }
+}
+
+/// A page object alone selected is moved by a Shift+drag as well.
+#[test]
+fn shift_drag_moves_a_selected_object_alone() {
+    let ctx = egui::Context::default();
+    let (mut editor, ..) = two_carbons(Tool::Select);
+    let arrow = editor.molecule.add_arrow([0.0, -3.0], [2.0, -3.0], ArrowKind::Reaction);
+    editor.selected_objects.insert(arrow);
+    let before = editor.molecule.clone();
+    drag_with(&ctx, &mut editor, mid() + egui::vec2(-200.0, 100.0), egui::vec2(0.0, 60.0), egui::Modifiers::SHIFT);
+    let moved: Vec<_> = moves(&before, &editor.molecule).into_iter().filter(|(_, d)| *d != [0.0, 0.0]).collect();
+    assert_eq!(moved.len(), 1, "{moved:?}");
+    assert_eq!(moved[0].0, arrow);
+}
+
+/// Where Shift has a meaning of its own in a drag it keeps it: the Arrow tool draws an arrow in
+/// any direction, the Curly arrow tool draws a curly arrow, the rotation handle turns freely and
+/// the selected arrow's end points any way. Ctrl (the rectangle) and Alt (rotation) win over
+/// Shift, and with nothing selected a Shift+drag does what a drag does.
+#[test]
+fn shift_drag_keeps_its_own_meaning_where_it_has_one() {
+    let empty = mid() + egui::vec2(-200.0, 100.0);
+    let by = egui::vec2(100.0, 50.0);
+    let shift = egui::Modifiers::SHIFT;
+
+    for tool in [Tool::Arrow(ArrowKind::Reaction), Tool::CurlyArrow(crate::molecule::CurlyKind::Pair)] {
+        let ctx = egui::Context::default();
+        let (mut editor, _) = selection_and_a_bystander(tool.clone());
+        let objects = editor.molecule.objects.len();
+        let gesture = drag_with(&ctx, &mut editor, empty, by, shift);
+        assert!(matches!(gesture, Some(Gesture::Object(_))), "{tool}: draws ({gesture:?})");
+        assert_eq!(editor.molecule.objects.len(), objects + 1, "{tool}: one more arrow");
+    }
+
+    // The rotation handle (two atoms selected): a free turn.
+    let ctx = egui::Context::default();
+    let (mut editor, _) = selection_and_a_bystander(Tool::Select);
+    frame(&ctx, &mut editor, Vec::new());
+    let handle = crate::widget::interact::rotation_handle(&editor, mid()).expect("a handle");
+    let gesture = drag_with(&ctx, &mut editor, handle, egui::vec2(60.0, 40.0), shift);
+    assert!(matches!(gesture, Some(Gesture::Rotate(_))), "the handle turns ({gesture:?})");
+
+    // The end of the lone selected arrow: Shift frees its direction.
+    let ctx = egui::Context::default();
+    let (mut editor, ..) = two_carbons(Tool::Select);
+    let arrow = editor.molecule.add_arrow([0.0, -3.0], [2.0, -3.0], ArrowKind::Reaction);
+    editor.selected_objects.insert(arrow);
+    let head = editor.mol_to_screen([2.0, -3.0], mid());
+    let gesture = drag_with(&ctx, &mut editor, head, egui::vec2(13.0, 31.0), shift);
+    assert!(
+        matches!(gesture, Some(Gesture::Object(crate::widget::interact::ObjectDrag::ArrowEnd { .. }))),
+        "{gesture:?}"
+    );
+
+    // A handle of the lone selected curly arrow: Shift puts its head between two atoms.
+    let ctx = egui::Context::default();
+    let (mut editor, a, b, _) = two_carbons(Tool::Select);
+    let c = editor.molecule.add_atom("C".to_string(), [0.0, 3.0], 0);
+    let curly = crate::molecule::CurlyArrow::new(
+        crate::molecule::CurlyEnd::Bond { bond: editor.molecule.bond_between(a, b).unwrap().id, onto: b },
+        crate::molecule::CurlyEnd::Atom(c),
+        crate::molecule::CurlyKind::Pair,
+    );
+    let id = editor.molecule.add_curly_arrow(curly);
+    editor.selected_objects.insert(id);
+    let (_, handles) = crate::widget::interact::curly_handles(&editor).expect("handles");
+    let head = editor.mol_to_screen(handles.head, mid());
+    let gesture = drag_with(&ctx, &mut editor, head, egui::vec2(30.0, 30.0), shift);
+    assert!(
+        matches!(
+            gesture,
+            Some(Gesture::Object(
+                crate::widget::interact::ObjectDrag::CurlyRepoint { .. }
+                    | crate::widget::interact::ObjectDrag::CurlyPoint { .. }
+            ))
+        ),
+        "{gesture:?}"
+    );
+
+    // Ctrl and Alt win over Shift.
+    for (modifiers, what) in [(egui::Modifiers::COMMAND | shift, "Ctrl"), (egui::Modifiers::ALT | shift, "Alt")] {
+        let ctx = egui::Context::default();
+        let (mut editor, _) = selection_and_a_bystander(Tool::Select);
+        let gesture = drag_with(&ctx, &mut editor, empty, by, modifiers);
+        let won = match what {
+            "Ctrl" => matches!(gesture, Some(Gesture::Band { .. })),
+            _ => matches!(gesture, Some(Gesture::Rotate(_))),
+        };
+        assert!(won, "{what}+Shift: {gesture:?}");
+    }
+
+    // Nothing selected: a lasso from empty canvas, a move from an atom.
+    let ctx = egui::Context::default();
+    let (mut editor, a, ..) = two_carbons(Tool::Select);
+    let gesture = drag_with(&ctx, &mut editor, empty, by, shift);
+    assert!(matches!(gesture, Some(Gesture::Lasso { .. })), "{gesture:?}");
+    let gesture = drag_with(&ctx, &mut editor, mid(), by, shift);
+    assert_eq!(gesture, Some(Gesture::MoveAtom { atom: a }));
+}

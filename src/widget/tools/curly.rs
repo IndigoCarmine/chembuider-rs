@@ -31,6 +31,11 @@ fn select(editor: &mut ChemStructEditor, hit: Hit) -> bool {
 }
 
 impl ToolBehavior for Curly {
+    /// Shift puts the head of the arrow being drawn between two atoms (a bond to form).
+    fn uses_shift_in_drags(&self) -> bool {
+        true
+    }
+
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, hit: Hit) {
         if !select(editor, hit) {
             default::on_click(editor, cx, at, hit);

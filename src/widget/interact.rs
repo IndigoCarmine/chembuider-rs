@@ -390,13 +390,19 @@ pub(crate) fn drag_rotation(editor: &mut ChemStructEditor, rot: &mut RotateDrag,
 /// objects too) when it is part of it.
 pub(crate) fn drag_atom(editor: &mut ChemStructEditor, atom_id: u32, delta: [f32; 2]) {
     if editor.selected_atoms.contains(&atom_id) {
-        let atoms: Vec<u32> = editor.selected_atoms.iter().copied().collect();
-        move_atoms(editor, &atoms, delta);
-        let moved = editor.selected_atoms.clone();
-        move_objects(editor, &editor.selected_objects.clone(), delta, &moved);
+        move_selection(editor, delta);
     } else {
         move_atoms(editor, &[atom_id], delta);
     }
+}
+
+/// Move the whole selection, its atoms and page objects (a bracket's atoms with it), by `delta`
+/// (molecule coordinates): what dragging a selected atom or object does, and a Shift+drag.
+pub(crate) fn move_selection(editor: &mut ChemStructEditor, delta: [f32; 2]) {
+    let atoms: Vec<u32> = editor.selected_atoms.iter().copied().collect();
+    move_atoms(editor, &atoms, delta);
+    let moved = editor.selected_atoms.clone();
+    move_objects(editor, &editor.selected_objects.clone(), delta, &moved);
 }
 
 /// Go on with page-object drag `drag`: the pointer moved by `delta` and is now at `to` (both
@@ -411,10 +417,7 @@ pub(crate) fn drag_object(
     match drag {
         ObjectDrag::Move { id, with_selection } => {
             if with_selection {
-                let moved = editor.selected_atoms.clone();
-                move_objects(editor, &editor.selected_objects.clone(), delta, &moved);
-                let atoms: Vec<u32> = editor.selected_atoms.iter().copied().collect();
-                move_atoms(editor, &atoms, delta);
+                move_selection(editor, delta);
             } else {
                 move_objects(editor, &[id].into_iter().collect(), delta, &Default::default());
             }

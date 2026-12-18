@@ -19,6 +19,11 @@ fn kind(editor: &ChemStructEditor) -> ArrowKind {
 }
 
 impl ToolBehavior for Arrow {
+    /// Shift lets the arrow being drawn point any way.
+    fn uses_shift_in_drags(&self) -> bool {
+        true
+    }
+
     /// A click puts an arrow, so quick clicks put arrows rather than fit the view.
     fn draws_on_empty_click(&self) -> bool {
         true
