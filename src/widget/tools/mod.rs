@@ -10,6 +10,7 @@
 //! |---|---|---|
 //! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond (draw), Eraser (erase), Arrow (place), Text (type), Curly arrow (select one) |
 //! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow (a second click) |
+//! | double-click on empty canvas | fit the whole drawing to the view, as Ctrl+0 (not overridable, but in the tools whose click there draws: Bond, Arrow, Text) | — |
 //! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one), 3D rotate (turn in space) |
 //! | keys | the drawing shortcuts, Delete, arrows; Escape gives up a drag in progress, and else clears the selection | — |
 //!
@@ -131,6 +132,13 @@ pub(crate) trait ToolBehavior: Sync {
         hit: Hit,
     ) -> Option<Gesture> {
         default::on_drag_start(editor, cx, origin, at, hit)
+    }
+
+    /// Whether a click on empty canvas draws something with this tool (an atom, an arrow, a
+    /// text). A double-click there is then two such clicks; with any other tool it fits the whole
+    /// drawing to the view, as Ctrl+0 does.
+    fn draws_on_empty_click(&self) -> bool {
+        false
     }
 
     /// A key pressed on the canvas. The hover is set to where the pointer was at that press.
@@ -400,6 +408,11 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
                 let (_, shaped) = as_one_step(editor, |editor| interact::curly_double_click(editor, at, cx.center));
                 changed |= shaped;
             }
+        } else if response.double_clicked() && fits_on_double_click(editor, cx, tool, at) {
+            // A double-click on empty canvas shows the whole drawing, whatever the tool (but for
+            // those that draw there), as in the app's other views. The fit lands next frame.
+            editor.request_fit();
+            cx.ui.ctx().request_repaint();
         } else {
             let hit = editor.hit_at(at, cx.center);
             let ((), click_changed) = as_one_step(editor, |editor| {
@@ -468,6 +481,15 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
     // then press.
     canvas_focus(cx);
     (aborted, changed)
+}
+
+/// Whether a double-click at screen point `at` fits the drawing to the view: it is on empty
+/// canvas, where nothing else (an arrow's end) is to be grabbed, and the tool does not draw
+/// there.
+fn fits_on_double_click(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, at: egui::Pos2) -> bool {
+    !tool.draws_on_empty_click()
+        && editor.hit_at(at, cx.center) == Hit::Empty
+        && interact::arrow_end_at(editor, at, cx.center).is_none()
 }
 
 /// Whether a curly arrow is what is under screen point `at`.

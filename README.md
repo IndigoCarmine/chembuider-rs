@@ -83,7 +83,7 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 
 | Tool | Actions |
 | --- | --- |
-| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · drag to move · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
+| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it |
 
@@ -111,7 +111,7 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |
 | `Ctrl`+`C` / `Ctrl`+`V` | copy / paste (Windows) |
 | `Esc` | give up the drag in progress or close the open input box, keeping the selection; otherwise clear the selection (in every tool) |
-| `Ctrl`+`0` | fit the whole structure to the view |
+| `Ctrl`+`0` | fit the whole structure to the view (so does a double-click on empty canvas) |
 | `Ctrl`+`1` / `2` / `3` / `4` | switch to the Select / Bond / Eraser / 3D rotate tool |
 
 While a text field has focus (the label editor or a toolbar field), the canvas ignores the

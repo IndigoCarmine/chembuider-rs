@@ -19,6 +19,11 @@ fn kind(editor: &ChemStructEditor) -> ArrowKind {
 }
 
 impl ToolBehavior for Arrow {
+    /// A click puts an arrow, so quick clicks put arrows rather than fit the view.
+    fn draws_on_empty_click(&self) -> bool {
+        true
+    }
+
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, _hit: Hit) {
         let tail = editor.screen_to_mol(at, cx.center);
         let kind = kind(editor);

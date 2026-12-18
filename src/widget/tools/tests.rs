@@ -647,3 +647,100 @@ fn a_shaky_right_click_still_opens_the_context_menu() {
         assert_eq!(editor.pan, egui::Vec2::ZERO, "{tool}: the view stays");
     }
 }
+
+// ── Double-click on empty canvas: fit ────────────────────────────────────────
+
+/// A double-click at `at`, the pointer brought there first.
+fn double_click(ctx: &egui::Context, editor: &mut ChemStructEditor, at: egui::Pos2) {
+    point(ctx, editor, at);
+    for _ in 0..2 {
+        frame(ctx, editor, vec![button(at, true)]);
+        frame(ctx, editor, vec![button(at, false)]);
+    }
+}
+
+/// The view (zoom, pan) that `Ctrl+0` gives `editor` on the test canvas; the view is left as
+/// it was.
+fn fitted_view(ctx: &egui::Context, editor: &mut ChemStructEditor) -> (f32, egui::Vec2) {
+    let kept = (editor.zoom, editor.pan);
+    key(ctx, editor, "Ctrl+0");
+    let fitted = (editor.zoom, editor.pan);
+    (editor.zoom, editor.pan) = kept;
+    fitted
+}
+
+/// [`two_carbons`] scrolled and zoomed so the drawing is small and off to a side: what a fit
+/// changes.
+fn off_view(tool: Tool) -> ChemStructEditor {
+    let (mut editor, ..) = two_carbons(tool);
+    editor.zoom = 0.4;
+    editor.pan = egui::vec2(-250.0, 180.0);
+    editor
+}
+
+/// A double-click on empty canvas fits the whole drawing to the view, as Ctrl+0 does, in every
+/// tool whose click there draws nothing. It changes nothing in the drawing.
+#[test]
+fn a_double_click_on_empty_canvas_fits_the_drawing() {
+    for tool in [Tool::Select, Tool::Eraser, Tool::CurlyArrow(crate::molecule::CurlyKind::Pair), Tool::Rotate3D] {
+        let ctx = egui::Context::default();
+        let mut editor = off_view(tool.clone());
+        frame(&ctx, &mut editor, Vec::new());
+        let fitted = fitted_view(&ctx, &mut editor);
+        let before = (editor.zoom, editor.pan);
+        assert_ne!(before, fitted, "{tool}: the drawing starts off the fitted view");
+        let molecule = editor.molecule.clone();
+
+        double_click(&ctx, &mut editor, CANVAS.min + egui::vec2(40.0, 40.0));
+        frame(&ctx, &mut editor, Vec::new());
+        assert_eq!((editor.zoom, editor.pan), fitted, "{tool}: the double-click fits the drawing");
+        assert_eq!(editor.molecule, molecule, "{tool}: and changes nothing in it");
+        assert!(editor.undo_stack.is_empty(), "{tool}");
+    }
+}
+
+/// Where a double-click means something else, the view stays: on an atom (its molecule is
+/// selected), on a text (it is edited), on the end of the selected arrow, and with the tools
+/// whose click on empty canvas draws (the Bond tool puts an atom and a bond from it, the Arrow
+/// tool two arrows, the Text tool opens a text).
+#[test]
+fn a_double_click_elsewhere_or_in_a_drawing_tool_keeps_the_view() {
+    let corner = CANVAS.min + egui::vec2(40.0, 40.0);
+    let check = |tool: Tool, setup: &dyn Fn(&mut ChemStructEditor) -> egui::Pos2, what: &str| {
+        let ctx = egui::Context::default();
+        let mut editor = off_view(tool.clone());
+        let at = setup(&mut editor);
+        frame(&ctx, &mut editor, Vec::new());
+        let before = (editor.zoom, editor.pan);
+        double_click(&ctx, &mut editor, at);
+        frame(&ctx, &mut editor, Vec::new());
+        assert_eq!((editor.zoom, editor.pan), before, "{tool}, {what}: the view stays");
+        editor
+    };
+
+    let on_atom = |e: &mut ChemStructEditor| e.mol_to_screen([0.0, 0.0], mid());
+    let editor = check(Tool::Select, &on_atom, "on an atom");
+    assert_eq!(editor.selected_atoms.len(), 2, "the molecule is selected");
+
+    let on_text = |e: &mut ChemStructEditor| {
+        e.molecule.add_text([0.0, 3.0], "rt".to_string());
+        e.mol_to_screen([0.0, 3.0], mid()) + egui::vec2(3.0, 0.0)
+    };
+    let editor = check(Tool::Select, &on_text, "on a text");
+    assert!(editor.text_edit.is_some(), "the text is edited");
+
+    let on_arrow_end = |e: &mut ChemStructEditor| {
+        let id = e.molecule.add_arrow([0.0, 3.0], [3.0, 3.0], ArrowKind::Reaction);
+        e.selected_objects.insert(id);
+        e.mol_to_screen([3.0, 3.0], mid()) + egui::vec2(4.0, 0.0)
+    };
+    check(Tool::Select, &on_arrow_end, "on the selected arrow's end");
+
+    let empty = |_: &mut ChemStructEditor| corner;
+    let editor = check(Tool::Bond, &empty, "on empty canvas");
+    assert_eq!((editor.molecule.atoms.len(), editor.molecule.bonds.len()), (4, 2), "an atom and a bond from it");
+    let editor = check(Tool::Arrow(ArrowKind::Reaction), &empty, "on empty canvas");
+    assert_eq!(editor.molecule.objects.len(), 2, "two arrows");
+    let editor = check(Tool::Text, &empty, "on empty canvas");
+    assert!(editor.text_edit.is_some(), "a text box is open");
+}

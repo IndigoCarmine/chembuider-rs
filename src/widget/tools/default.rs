@@ -38,7 +38,8 @@ pub(crate) fn on_click(editor: &mut ChemStructEditor, _cx: &Cx, _at: egui::Pos2,
 }
 
 /// A double-click on an atom or bond selects its whole molecule; one on a text (or a bracket,
-/// for its label) edits it, one on a table's cell enters its value.
+/// for its label) edits it, one on a table's cell enters its value. One on empty canvas fits the
+/// view before it gets here (see [`ToolBehavior::draws_on_empty_click`]).
 pub(crate) fn on_double_click(editor: &mut ChemStructEditor, _cx: &Cx, at: egui::Pos2, hit: Hit) {
     let seed = match hit {
         Hit::Atom(id) => Some(id),
