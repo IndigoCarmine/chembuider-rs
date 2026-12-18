@@ -32,6 +32,16 @@
 //! A drawing without fills, shadows or looks writes none of them, so its file is byte for byte what it was
 //! before these existed.
 //!
+//! **Versions.** The forms above are version 1 of these four tags, and they are written
+//! without a version word, so that every program that reads them (including releases made
+//! before the tags had versions, which expect exactly these words) still does. A reader takes a
+//! tag with no `v` word, or with `v=1`, as version 1. A tag with any other `v` (`v=2`, `v=0`,
+//! one that does not read) is not read at all: the bond, fragment or curve reads as it would
+//! without the tag (plain lines, no underlay, no shadow, a curve that is a shape and not a
+//! fill), so a file from a newer program opens, losing only what this one cannot show. A later
+//! form of one of these tags that an older reader would misread must therefore write `v=2` (or
+//! higher) in its value, which this version ignores.
+//!
 //! [`set_shadow`]: crate::widget::ChemStructEditor::set_shadow
 
 use super::cdx::{self, PROP_BOUNDING_BOX, SCALE, WrittenIds};
@@ -68,6 +78,11 @@ pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
 pub(crate) const LINE_STYLE_TAG: &str = "ChemBuilder/LineStyle";
 /// The name of the object tag that holds a bond's underlay colour.
 pub(crate) const UNDERLAY_TAG: &str = "ChemBuilder/Underlay";
+/// The version of the value of [`RING_FILL_TAG`], [`SHADOW_TAG`], [`LINE_STYLE_TAG`] and
+/// [`UNDERLAY_TAG`] this reads: 1, the forms these tags have always had, written without a
+/// version word. A reader takes a tag with no `v` word or with `v=1`, and ignores one with any
+/// other `v`. A later form that an older reader would misread must write `v=2` (or higher).
+const TAG_VERSION: u32 = 1;
 
 /// How far a fill's vertex may be from its atom, in molecule units (a bond is 1.5). This covers
 /// a coordinate rounded in CDXML, but not a vertex of a neighbouring atom.
@@ -104,9 +119,33 @@ pub(crate) fn tag_text(tag: &CdxObject) -> Option<String> {
     cdx::parse_cdx_string(tag.prop(PROP_TAG_VALUE)?).map(|(_, text)| text)
 }
 
-/// Whether `obj` is the curve of a ring fill written here.
+/// `value` (the text of one of this module's tags) without its version word, when its version
+/// is one this reads: none given, or `v=1` ([`TAG_VERSION`]). `None` for any other version,
+/// or a `v` that does not read.
+fn without_known_version(value: &str) -> Option<String> {
+    let mut version = 1;
+    let mut words = Vec::new();
+    for word in value.split_whitespace() {
+        match word.strip_prefix("v=") {
+            Some(v) => version = v.parse().ok()?,
+            None => words.push(word),
+        }
+    }
+    (version == TAG_VERSION).then(|| words.join(" "))
+}
+
+/// The text of `obj`'s object tag named `name` without its version word
+/// ([`without_known_version`]), if it has such a tag holding text of a version this reads.
+fn tag_value(obj: &CdxObject, name: &str) -> Option<String> {
+    without_known_version(&tag_text(tag_named(obj, name)?)?)
+}
+
+/// Whether `obj` is the curve of a ring fill written here: it has a [`RING_FILL_TAG`] of a
+/// version this reads (one with no value at all, as written, is version 1).
 pub(crate) fn is_ring_fill(obj: &CdxObject) -> bool {
-    obj.tag == OBJ_CURVE && tag_named(obj, RING_FILL_TAG).is_some()
+    obj.tag == OBJ_CURVE
+        && tag_named(obj, RING_FILL_TAG)
+            .is_some_and(|tag| tag_text(tag).is_none_or(|text| without_known_version(&text).is_some()))
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────
@@ -131,17 +170,18 @@ pub(crate) fn underlay_tag(id: u32, [r, g, b, a]: [u8; 4]) -> CdxObject {
     object_tag(id, UNDERLAY_TAG, Some(&format!("{r} {g} {b} {a}")))
 }
 
-/// The underlay colour of `bond`, if it has an [`UNDERLAY_TAG`] that reads as one.
+/// The underlay colour of `bond`, if it has an [`UNDERLAY_TAG`] of a version this reads that
+/// reads as one.
 pub(crate) fn read_underlay(bond: &CdxObject) -> Option<[u8; 4]> {
-    let text = tag_text(tag_named(bond, UNDERLAY_TAG)?)?;
+    let text = tag_value(bond, UNDERLAY_TAG)?;
     let parts: Vec<u8> = text.split_whitespace().map(str::parse).collect::<Result<_, _>>().ok()?;
     parts.try_into().ok()
 }
 
-/// The line style of `bond` and its tuning, if it has a [`LINE_STYLE_TAG`] naming one (values
-/// that do not read are the default).
+/// The line style of `bond` and its tuning, if it has a [`LINE_STYLE_TAG`] of a version this
+/// reads naming one (values that do not read are the default).
 pub(crate) fn read_line_style(bond: &CdxObject) -> Option<(super::LineStyle, super::LineParams)> {
-    let text = tag_text(tag_named(bond, LINE_STYLE_TAG)?)?;
+    let text = tag_value(bond, LINE_STYLE_TAG)?;
     let mut words = text.split_whitespace();
     let style = super::LineStyle::from_name(words.next()?)?;
     Some((style, super::LineParams::from_words(words)))
@@ -201,9 +241,10 @@ pub(crate) fn insert_ring_fills(
 
 // ─── Reading ─────────────────────────────────────────────────────────────────
 
-/// The drop shadow `frag` casts, if it has a [`SHADOW_TAG`] that reads as one.
+/// The drop shadow `frag` casts, if it has a [`SHADOW_TAG`] of a version this reads that reads
+/// as one.
 pub(crate) fn read_shadow(frag: &CdxObject) -> Option<Shadow> {
-    let (_, text) = cdx::parse_cdx_string(tag_named(frag, SHADOW_TAG)?.prop(PROP_TAG_VALUE)?)?;
+    let text = tag_value(frag, SHADOW_TAG)?;
     let v: Vec<&str> = text.split_whitespace().collect();
     let [r, g, b, a, dx, dy, blur] = v[..] else { return None };
     let channel = |s: &str| s.parse::<u8>().ok();
@@ -415,6 +456,137 @@ mod tests {
         chain.bonds.retain(|x| x.id != b);
         link_ring_fills(&mut chain, fills.into_iter().map(|(_, f)| f).collect());
         assert!(chain.ring_fills.is_empty());
+    }
+
+    /// The triangle with every one of this module's tags: its fill, a shadow, and a bond drawn
+    /// in chalk, tuned, over an underlay.
+    fn every_tag() -> Molecule {
+        let mut m = triangle();
+        let shadow = Shadow { color: [1, 2, 3, 4], offset: [0.1, -1e-3], blur: 0.25 };
+        for a in &mut m.atoms {
+            a.shadow = Some(shadow);
+        }
+        let bond = &mut m.bonds[0];
+        bond.line_style = super::super::LineStyle::Chalk;
+        bond.line_params = super::super::LineParams { grain: 1.5, variation: 2, ..Default::default() };
+        bond.underlay = Some([10, 200, 30, 90]);
+        m
+    }
+
+    /// The names of this module's four tags.
+    const OWN_TAGS: [&str; 4] = [RING_FILL_TAG, SHADOW_TAG, LINE_STYLE_TAG, UNDERLAY_TAG];
+
+    /// Every object tag in `obj` named one of [`OWN_TAGS`], given the value `change` makes of
+    /// its text (`None`: no value at all).
+    fn retag(obj: &mut CdxObject, change: &dyn Fn(&str) -> Option<String>) {
+        for c in &mut obj.children {
+            match OWN_TAGS.into_iter().find(|name| is_tag_named(c, name)) {
+                Some(name) => {
+                    let value = change(&tag_text(c).unwrap_or_default());
+                    *c = object_tag(c.id, name, value.as_deref());
+                }
+                None => retag(c, change),
+            }
+        }
+    }
+
+    /// The texts of every object tag in `obj` named one of [`OWN_TAGS`] (`""` for none).
+    fn own_tag_texts(obj: &CdxObject) -> Vec<String> {
+        let mut out = Vec::new();
+        for c in &obj.children {
+            if OWN_TAGS.into_iter().any(|name| is_tag_named(c, name)) {
+                out.push(tag_text(c).unwrap_or_default());
+            }
+            out.extend(own_tag_texts(c));
+        }
+        out
+    }
+
+    /// The appearance of `m` this module's tags carry: its fills, each bond's look, tuning and
+    /// underlay, and each atom's shadow.
+    fn appearance(m: &Molecule) -> String {
+        let bonds: Vec<_> = m.bonds.iter().map(|b| (b.line_style, b.line_params, b.underlay)).collect();
+        let shadows: Vec<_> = m.atoms.iter().map(|a| a.shadow).collect();
+        format!("{:?} {bonds:?} {shadows:?}", m.ring_fills)
+    }
+
+    /// `doc` read back through CDX and through CDXML.
+    fn read_both(doc: &CdxObject) -> [cdx::CdxImport; 2] {
+        let from_cdx = read_cdx(&cdx_codec::write(doc)).unwrap();
+        let from_cdxml = cdx::read_cdxml(&cdx::cdxml_of_document(doc)).unwrap();
+        [from_cdx, from_cdxml]
+    }
+
+    /// `text` with the version word `version` appended, as a later writer might put it.
+    fn with_version(text: &str, version: &str) -> Option<String> {
+        Some(format!("{text} {version}").trim().to_string())
+    }
+
+    /// Each of the four tags is written in its version 1 form, without a version word, as
+    /// before tags had versions, so releases that expect exactly these words still read them.
+    #[test]
+    fn every_tag_is_written_without_a_version() {
+        let doc = cdx_codec::parse(&molecule_to_cdx_document(&every_tag())).unwrap();
+        let mut texts = own_tag_texts(&doc);
+        texts.sort();
+        assert_eq!(texts, ["", "1 2 3 4 0.1 -0.001 0.25", "10 200 30 90", "chalk grain=1.5 variation=2"]);
+        let fill = doc.children[0].children.iter().find(|c| is_ring_fill(c)).unwrap();
+        assert_eq!(tag_named(fill, RING_FILL_TAG).unwrap().prop(PROP_TAG_VALUE), None, "the fill's tag has no value");
+        let xml = cdx::molecule_to_cdxml(&every_tag());
+        assert!(!xml.contains("v=1"), "{xml}");
+    }
+
+    /// A tag as written (no `v` word, a fill's tag with no value) and the same tag with `v=1`
+    /// both read as version 1, to the same appearance.
+    #[test]
+    fn a_tag_without_a_version_or_with_v1_reads_the_same() {
+        let m = every_tag();
+        let mut doc = cdx_codec::parse(&molecule_to_cdx_document(&m)).unwrap();
+        for read in read_both(&doc) {
+            assert_eq!(appearance(&read.molecule), appearance(&m));
+            assert_eq!(read.other_objects, 0);
+        }
+        retag(&mut doc, &|text| with_version(text, "v=1"));
+        let mut texts = own_tag_texts(&doc);
+        texts.sort();
+        assert_eq!(
+            texts,
+            ["1 2 3 4 0.1 -0.001 0.25 v=1", "10 200 30 90 v=1", "chalk grain=1.5 variation=2 v=1", "v=1"]
+        );
+        for read in read_both(&doc) {
+            assert_eq!(appearance(&read.molecule), appearance(&m));
+            assert_eq!(read.other_objects, 0);
+        }
+    }
+
+    /// A tag of any version but 1 (or whose version does not read) is ignored:
+    /// the structure reads as it would without it, a fill's curve as a shape of its own. The
+    /// tags are this library's own, so `cdx_kept` does not keep them either: saving the read
+    /// structure writes none of them.
+    #[test]
+    fn a_tag_of_a_later_version_is_ignored() {
+        let m = every_tag();
+        let plain = {
+            let mut p = m.clone();
+            p.ring_fills.clear();
+            for a in &mut p.atoms {
+                a.shadow = None;
+            }
+            for b in &mut p.bonds {
+                (b.line_style, b.line_params, b.underlay) = Default::default();
+            }
+            p
+        };
+        for version in ["v=2", "v=999", "v=x", "v=0"] {
+            let mut doc = cdx_codec::parse(&molecule_to_cdx_document(&m)).unwrap();
+            retag(&mut doc, &|text| with_version(text, version));
+            for read in read_both(&doc) {
+                assert_eq!(appearance(&read.molecule), appearance(&plain), "{version}");
+                assert_eq!(read.other_objects, 1, "{version}: the curve is a shape");
+                let again = cdx_codec::parse(&molecule_to_cdx_document(&read.molecule)).unwrap();
+                assert!(own_tag_texts(&again).is_empty(), "{version}");
+            }
+        }
     }
 
     #[test]

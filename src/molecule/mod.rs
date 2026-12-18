@@ -62,13 +62,19 @@ pub enum BondStereo {
 /// `Left`/`Right` are relative to the bond's begin→end direction as seen on screen, so
 /// reversing a bond must swap them (see [`DoublePosition::reversed`]). `Auto` leaves the
 /// choice to the depiction, which picks the side the substituents are on.
+///
+/// A saved position this version does not know (one a newer version added) reads as `Auto`:
+/// where the second line goes is only drawing, so the bond is still the double bond it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum DoublePosition {
+    Left = 1,
+    Center = 2,
+    Right = 3,
+    // Last, as `#[serde(other)]` must be: a name this version does not know reads as this.
+    // The discriminants are written out so that each keeps the value it has with `Auto` first.
     #[default]
-    Auto,
-    Left,
-    Center,
-    Right,
+    #[serde(other)]
+    Auto = 0,
 }
 
 impl DoublePosition {
@@ -1168,6 +1174,27 @@ impl Molecule {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A double-bond position a newer version added reads as `Auto` on a saved bond, so the
+    /// molecule still reads with the bond's order as it was; the positions this version knows
+    /// read as themselves.
+    #[test]
+    fn a_double_position_this_version_does_not_know_reads_auto() {
+        let mut m = Molecule::default();
+        let a = m.add_atom("C".into(), [0.0, 0.0], 0);
+        let b = m.add_atom("C".into(), [1.5, 0.0], 0);
+        let id = m.add_bond(a, b, BondOrder::Double);
+        m.bond_by_id_mut(id).unwrap().double_position = DoublePosition::Left;
+        let saved = serde_json::to_string(&m).unwrap();
+        assert!(saved.contains(r#""double_position":"Left""#), "{saved}");
+        let back: Molecule = serde_json::from_str(&saved.replace(r#""Left""#, r#""Both""#)).unwrap();
+        let bond = back.bond_by_id(id).unwrap();
+        assert_eq!((bond.order.clone(), bond.double_position), (BondOrder::Double, DoublePosition::Auto));
+        for position in [DoublePosition::Auto, DoublePosition::Left, DoublePosition::Center, DoublePosition::Right] {
+            let saved = serde_json::to_string(&position).unwrap();
+            assert_eq!(serde_json::from_str::<DoublePosition>(&saved).unwrap(), position);
+        }
+    }
 
     #[test]
     fn connected_atoms_finds_one_molecule() {

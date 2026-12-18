@@ -190,8 +190,11 @@ first for those languages; a Japanese font otherwise).
 `Config` holds the key shortcuts, drawing style (label size, bond widths, dash spacing, …),
 and fragment library. Defaults are compiled into the crate; `Config::load()` additionally
 reads `chembuilder_config.json` and a `fragments/` directory from the working directory, and
-`Config::save()` writes them back. New fragments can be saved straight from the example app's
-toolbar.
+`Config::save()` writes them back. `Config::load_from(dir)` and `Config::save_to(dir)` do the
+same in a directory of the program's choosing (such as the user's config directory), so the
+settings do not depend on where the program was started; `Config::is_saved_in(dir)` tells
+whether a directory holds a saved config. New fragments can be saved straight from the example
+app's toolbar.
 
 ## Editing ChemDraw objects in ibisOffice
 

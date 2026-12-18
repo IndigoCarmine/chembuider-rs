@@ -186,8 +186,10 @@ Apple SD Gothic Neo、Noto Sans CJK SC / TC / KR を優先し、それ以外で�
 `Config` はキーボードショートカット、描画スタイル（ラベルサイズ、結合の太さ、破線間隔 …）、
 フラグメントライブラリを保持します。デフォルトはクレートに組み込まれています。`Config::load()`
 は加えてカレントディレクトリの `chembuilder_config.json` と `fragments/` ディレクトリを読み込み、
-`Config::save()` はそれらを書き戻します。新しいフラグメントは example アプリのツールバーから
-直接保存できます。
+`Config::save()` はそれらを書き戻します。`Config::load_from(dir)` と `Config::save_to(dir)` は
+同じことを任意のディレクトリ（ユーザーの設定ディレクトリなど）で行うので、設定がプログラムを
+起動した場所に左右されません。`Config::is_saved_in(dir)` はそのディレクトリに保存済みの設定が
+あるかを返します。新しいフラグメントは example アプリのツールバーから直接保存できます。
 
 ## ibisOffice で ChemDraw オブジェクトを編集する
 

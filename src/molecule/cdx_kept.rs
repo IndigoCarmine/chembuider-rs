@@ -16,7 +16,10 @@
 //! - What the writer writes or derives itself, so that nothing is written twice or contradicts
 //!   the drawing: positions and boxes, the element, node type, charge and hydrogen count, a
 //!   bond's ends, order, display, double-bond position and line width, label text and label
-//!   style, and this library's own object tags (`ChemBuilder/…`).
+//!   style, and this library's own object tags (`ChemBuilder/…`). That holds for an own tag of
+//!   a later version than this library reads too (`cdx_appearance`): it is not read, so the
+//!   bond reads as if it had none, and it is not kept either, so a save writes the bond as it
+//!   is drawn here rather than beside a look or underlay that no longer matches what was edited.
 //! - What names other objects by id (a node's bond ordering or attachments, an alternative
 //!   group, a bond's circular ordering or crossing bonds, a bond's attachment points): ids are
 //!   given anew when written, so these would point at the wrong objects.
