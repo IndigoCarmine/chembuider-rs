@@ -104,7 +104,8 @@ pub(crate) fn on_drag_start(
 /// and a modifier move or turn it (the configured selection shortcuts); Enter and `g` take the
 /// hovered atom as the hotspot (`g` also adds it to the selection); Space and Tab drop the
 /// hotspot; `x` expands a label; `` ` `` opens the label box; Delete removes the selection, or
-/// else what is under the pointer, or the keyboard's target; Escape clears the selection.
+/// else what is under the pointer, or the keyboard's target; Escape clears the selection (an
+/// Escape that gave up a drag or closed a box is spent on that, and does not reach here).
 pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> KeyFlow {
     let key = k.key.as_str();
     let (shift, ctrl, alt) = (k.shift, k.ctrl, k.alt);

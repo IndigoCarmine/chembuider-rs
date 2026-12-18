@@ -2932,6 +2932,10 @@ impl ChemStructEditor {
         let label_editing = self.label_edit.is_some();
 
         // ── Page text box ────────────────────────────────────────────────────
+        // The keys of a frame that starts with a text or cell box open are the box's, the
+        // Enter or Escape that closes it included: none of them reaches the tools' shortcuts
+        // (an Escape that cancelled the box used to clear the selection as well).
+        let text_was_open = self.text_edit.is_some() || self.table_edit.is_some();
         let text_committed = self.show_text_edit(ui, center) | self.show_table_edit(ui);
         let text_editing = self.text_edit.is_some() || self.table_edit.is_some();
 
@@ -2947,11 +2951,11 @@ impl ChemStructEditor {
         //   click that closes one is spent on that), or a cleanup is rewriting the positions
         //   (editing would fight the worker). A host's text field does not stop it: a click on
         //   the canvas takes the keyboard from it.
-        // - the keys, unless any text field has the keyboard (typing must not leak into the
-        //   shortcuts), or a cleanup runs.
+        // - the keys, unless any text field has the keyboard or had it as the frame began
+        //   (typing must not leak into the shortcuts), or a cleanup runs.
         let own_box = label_editing || label_focus_lost || text_editing || rotate_editing;
         let pointer_input = !(own_box || cleaning);
-        let key_input = !(own_box || cleaning || ui.ctx().text_edit_focused());
+        let key_input = !(own_box || text_was_open || cleaning || ui.ctx().text_edit_focused());
         if cleaning && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }

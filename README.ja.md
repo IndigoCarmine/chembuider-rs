@@ -107,6 +107,7 @@ impl eframe::App for MyApp {
 | `Ctrl`+`Z` | undo（元に戻す） |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo（やり直し） |
 | `Ctrl`+`C` / `Ctrl`+`V` | コピー / ペースト（Windows） |
+| `Esc` | 進行中のドラッグや開いている入力ボックスがあればそれを取り消す（選択は残る）。なければ選択を解除（どのツールでも） |
 | `Ctrl`+`0` | 構造全体がキャンバスに収まるように表示 |
 | `Ctrl`+`1` / `2` / `3` / `4` | Select / Bond / Eraser / 3D 回転ツールに切り替え |
 

@@ -11,7 +11,7 @@
 //! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond (draw), Eraser (erase), Arrow (place), Text (type), Curly arrow (select one) |
 //! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow (a second click) |
 //! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one), 3D rotate (turn in space) |
-//! | keys | the drawing shortcuts, Delete, Escape, arrows | — |
+//! | keys | the drawing shortcuts, Delete, arrows; Escape gives up a drag in progress, and else clears the selection | — |
 //!
 //! Some things belong to no tool and are not overridable: the selection's rotation handle and
 //! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, middle-button pan and
@@ -29,8 +29,9 @@
 //! - `pointer`: off while one of the editor's own boxes is open (a label, a text, a table cell,
 //!   the angle box) — a click outside the box closes it and is spent doing so — and while a
 //!   cleanup runs. A text field of the host does *not* stop the pointer.
-//! - `keys`: off while any text field (the editor's or the host's) has the keyboard, and while
-//!   a cleanup runs.
+//! - `keys`: off while any text field (the editor's or the host's) has the keyboard, in the
+//!   frame one of the editor's boxes closes in (its Enter or Escape is spent closing it), and
+//!   while a cleanup runs.
 
 mod arrow;
 mod bond;

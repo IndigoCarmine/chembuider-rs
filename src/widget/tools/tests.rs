@@ -126,16 +126,6 @@ fn delete_removes_the_selection_in_every_tool() {
     }
 }
 
-/// Escape clears the selection.
-#[test]
-fn escape_clears_the_selection() {
-    let ctx = egui::Context::default();
-    let (mut editor, a, _, _) = two_carbons(Tool::Bond);
-    editor.selected_atoms.insert(a);
-    key(&ctx, &mut editor, "Escape");
-    assert!(editor.selected_atoms.is_empty());
-}
-
 /// A click that changes nothing leaves no undo step behind (one used to be pushed before every
 /// Bond-tool click, so undo then seemed to do nothing).
 #[test]
@@ -445,4 +435,135 @@ fn the_3d_tool_turns_the_selection() {
     assert_ne!(b0.pos, b1.pos);
     assert!(b1.z.is_some());
     assert_eq!(editor.undo_stack.len(), 1);
+}
+
+// ── Escape ───────────────────────────────────────────────────────────────────
+
+/// Every tool, the curly arrow's included.
+const EVERY_TOOL: [Tool; 7] = [
+    Tool::Select,
+    Tool::Bond,
+    Tool::Eraser,
+    Tool::Arrow(ArrowKind::Reaction),
+    Tool::Text,
+    Tool::CurlyArrow(crate::molecule::CurlyKind::Pair),
+    Tool::Rotate3D,
+];
+
+/// [`two_carbons`] with an arrow below them, and everything selected: both atoms, the bond on
+/// its own and the arrow.
+fn all_selected(tool: Tool) -> ChemStructEditor {
+    let (mut editor, a, b, bond) = two_carbons(tool);
+    let arrow = editor.molecule.add_arrow([0.0, 4.0], [2.0, 4.0], ArrowKind::Reaction);
+    editor.selected_atoms.extend([a, b]);
+    editor.selected_bonds.insert(bond);
+    editor.selected_objects.insert(arrow);
+    editor
+}
+
+fn nothing_selected(editor: &ChemStructEditor) -> bool {
+    editor.selected_atoms.is_empty() && editor.selected_bonds.is_empty() && editor.selected_objects.is_empty()
+}
+
+fn all_still_selected(editor: &ChemStructEditor) -> bool {
+    editor.selected_atoms.len() == 2 && editor.selected_bonds.len() == 1 && editor.selected_objects.len() == 1
+}
+
+/// Escape clears the selection (atoms, bonds and page objects) in every tool, whether the pointer
+/// is on an atom, on empty canvas, or away from the canvas, and after a press has given the
+/// canvas the keyboard. It changes nothing in the drawing and leaves no undo step.
+#[test]
+fn escape_clears_the_selection_in_every_tool() {
+    let empty = mid() + egui::vec2(-200.0, -150.0);
+    for tool in EVERY_TOOL {
+        for (case, pointer) in [("on an atom", Some(mid())), ("on empty canvas", Some(empty)), ("no pointer", None)] {
+            let ctx = egui::Context::default();
+            let mut editor = all_selected(tool.clone());
+            if let Some(at) = pointer {
+                point(&ctx, &mut editor, at);
+            }
+            let before = editor.molecule.clone();
+            key(&ctx, &mut editor, "Escape");
+            assert!(nothing_selected(&editor), "{tool}, {case}: Escape clears the selection");
+            assert_eq!(editor.molecule, before, "{tool}, {case}");
+            assert!(editor.undo_stack.is_empty(), "{tool}, {case}");
+        }
+
+        // A press on the canvas gives it egui's keyboard focus, which keeps Escape for it.
+        let ctx = egui::Context::default();
+        let mut editor = ChemStructEditor { tool: tool.clone(), ..Default::default() };
+        point(&ctx, &mut editor, empty);
+        frame(&ctx, &mut editor, vec![button(empty, true)]);
+        frame(&ctx, &mut editor, vec![button(empty, false)]);
+        // What the click did with the tool (an atom, an arrow, a text box) is not the point.
+        editor.text_edit = None;
+        editor.hotspot_atom = None;
+        frame(&ctx, &mut editor, Vec::new());
+        let selected = all_selected(tool.clone());
+        editor.molecule = selected.molecule;
+        editor.selected_atoms = selected.selected_atoms;
+        editor.selected_bonds = selected.selected_bonds;
+        editor.selected_objects = selected.selected_objects;
+        key(&ctx, &mut editor, "Escape");
+        assert!(nothing_selected(&editor), "{tool}, focused canvas: Escape clears the selection");
+    }
+}
+
+/// Escape first gives up what is in progress, keeping the selection: a drag (a lasso, a move, a
+/// bond, an arrow, a curly arrow or a 3D turn being drawn), from empty canvas or from an atom, is
+/// given up and what it moved put back. The next Escape clears the selection.
+#[test]
+fn escape_gives_up_a_drag_before_it_clears_the_selection() {
+    for tool in EVERY_TOOL {
+        for (case, from) in [("from empty canvas", mid() + egui::vec2(-200.0, -150.0)), ("from an atom", mid())] {
+            let ctx = egui::Context::default();
+            let mut editor = all_selected(tool.clone());
+            let before = editor.molecule.clone();
+            point(&ctx, &mut editor, from);
+            frame(&ctx, &mut editor, vec![button(from, true)]);
+            for k in 1..=5 {
+                frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(from + egui::vec2(20.0, 15.0) * k as f32)]);
+            }
+            assert!(editor.gesture().is_some(), "{tool}, {case}: a drag is in progress");
+            key(&ctx, &mut editor, "Escape");
+            assert!(editor.gesture().is_none(), "{tool}, {case}: the first Escape gives the drag up");
+            assert_eq!(editor.molecule, before, "{tool}, {case}: and puts back what it moved");
+            assert!(all_still_selected(&editor), "{tool}, {case}: the selection stays");
+            frame(&ctx, &mut editor, vec![button(from + egui::vec2(100.0, 75.0), false)]);
+            assert!(all_still_selected(&editor), "{tool}, {case}: the release after it does nothing");
+            assert_eq!(editor.molecule, before, "{tool}, {case}");
+            key(&ctx, &mut editor, "Escape");
+            assert!(nothing_selected(&editor), "{tool}, {case}: the second Escape clears the selection");
+            assert!(editor.undo_stack.is_empty(), "{tool}, {case}");
+        }
+    }
+}
+
+/// Escape in the label box, a text box or the angle box closes the box and keeps the selection.
+#[test]
+fn escape_closes_a_box_before_it_clears_the_selection() {
+    for tool in EVERY_TOOL {
+        for which in ["label", "text", "angle"] {
+            let ctx = egui::Context::default();
+            let mut editor = all_selected(tool.clone());
+            point(&ctx, &mut editor, mid());
+            match which {
+                "label" => key(&ctx, &mut editor, "`"),
+                "text" => {
+                    editor.text_edit = Some(crate::widget::TextEditState::new([0.0, -4.0]));
+                    frame(&ctx, &mut editor, Vec::new());
+                }
+                _ => key(&ctx, &mut editor, "Ctrl+R"),
+            }
+            frame(&ctx, &mut editor, Vec::new());
+            let open =
+                |e: &ChemStructEditor| e.label_edit.is_some() || e.text_edit.is_some() || e.rotate_edit.is_some();
+            assert!(open(&editor), "{tool}, {which}: the box is open");
+            key(&ctx, &mut editor, "Escape");
+            assert!(!open(&editor), "{tool}, {which}: Escape closes the box");
+            assert!(all_still_selected(&editor), "{tool}, {which}: and keeps the selection");
+            key(&ctx, &mut editor, "Escape");
+            assert!(nothing_selected(&editor), "{tool}, {which}: the next Escape clears it");
+        }
+    }
 }

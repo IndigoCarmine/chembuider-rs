@@ -108,6 +108,7 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `Ctrl`+`Z` | undo |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |
 | `Ctrl`+`C` / `Ctrl`+`V` | copy / paste (Windows) |
+| `Esc` | give up the drag in progress or close the open input box, keeping the selection; otherwise clear the selection (in every tool) |
 | `Ctrl`+`0` | fit the whole structure to the view |
 | `Ctrl`+`1` / `2` / `3` / `4` | switch to the Select / Bond / Eraser / 3D rotate tool |
 
