@@ -10,14 +10,11 @@
 //! red is 4). An object that names no colour takes its container's (a fragment's, a group's,
 //! the page's, the document's), and with none named anywhere the foreground, 3.
 //!
-//! Black is what the editor draws by default, so whatever is black — index 0 above all, which
-//! is what ChemDraw writes for plain text — is read as [`None`], and [`None`] is written as 0
-//! (a style run) or as nothing (an object; 0 when the document's foreground is not black, so
-//! ChemDraw does not paint it in that colour). Writing adds to the table the colours it does
-//! not list yet, and only then rewrites it, so a document whose objects have no colour keeps its
-//! table byte for byte (as [`FontTable`](super::cdx_fonts::FontTable) does for fonts). The table's
-//! colours have no alpha: a translucent atom, bond or text colour is written opaque, and read
-//! back opaque. Only a ring fill keeps its alpha, in the curve's ForegroundAlpha ([`set_alpha`]).
+//! Black is the editor's default, so anything black reads as [`None`], and [`None`] is written
+//! as 0 (a style run) or nothing (an object; 0 when the document's foreground is not black).
+//! The table is rewritten only when a colour was added, so uncoloured documents keep it byte for
+//! byte. Table colours have no alpha: only a ring fill keeps its alpha, in ForegroundAlpha
+//! ([`set_alpha`]).
 
 use super::cdx_codec::CdxObject;
 
@@ -136,7 +133,7 @@ impl ColorTable {
         FIRST_ENTRY + (self.colors.len() - 1) as u16
     }
 
-    /// Write the table back into `doc` if colours were added to it.
+    /// Write the table back into `doc` only if colours were added.
     pub fn store(&self, doc: &mut CdxObject) {
         if self.changed {
             doc.set(PROP_COLOR_TABLE, self.encode());

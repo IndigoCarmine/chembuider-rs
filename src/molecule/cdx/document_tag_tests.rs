@@ -59,9 +59,7 @@ fn drawing_document() -> CdxObject {
     cdx_codec::parse(&molecule_to_cdx_document(&drawing())).unwrap()
 }
 
-/// Text with everything that is not plain in CDX or CDXML: XML's special characters, line
-/// breaks of both kinds, tabs, other control characters, Latin-1 and Japanese, `%` with and
-/// without hex after it.
+/// Text with everything that is not plain in CDX or CDXML.
 const AWKWARD: &str = "{\"name\":\"a&b <c> 'd'\",\"note\":\"line 1\nline 2\r\nline\t3\u{0}\u{7f}\",\"jp\":\"ベンゼン環・日本語\",\"latin\":\"25 °C, naïve\",\"pct\":\"100% %41 %zz %\"}";
 
 /// About 300 KB of JSON-like text, past the two-byte length of a CDX property.
@@ -236,9 +234,8 @@ fn merging_keeps_the_document_tag() {
     }
 }
 
-/// What the app hashes: the document without its tag. Taking the tag out gives the bytes the
-/// untagged document writes, however the tagged one travelled: through CDX as it is, through
-/// CDXML once it has been through CDXML ([`cdxml_settles_a_document_in_one_pass`]).
+/// Taking the tag out gives the bytes the untagged document writes (through CDXML, once it has
+/// settled: [`cdxml_settles_a_document_in_one_pass`]).
 #[test]
 fn removing_the_tag_gives_the_untagged_bytes_back() {
     let doc = drawing_document();
@@ -265,8 +262,7 @@ fn removing_the_tag_gives_the_untagged_bytes_back() {
 
 /// A document read from CDXML reads back from CDXML as the same tree, byte for byte as CDX.
 ///
-/// The first pass is not like that for a document this crate writes: CDXML gives back the same
-/// drawing, but not the same tree. What differs (cdx-file-rs at e98de81, this crate's writers):
+/// The first pass differs from this crate's writers (cdx-file-rs at e98de81):
 /// - the document's LabelStyle and CaptionStyle (0x080A, 0x080B) come first among its
 ///   properties, as the CDXML reader puts its style attributes first;
 /// - a text (0x8006) gets a UTF-8 Text property (0x0709) beside its Text, as the reader gives

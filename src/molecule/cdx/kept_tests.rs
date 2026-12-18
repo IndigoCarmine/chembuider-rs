@@ -380,9 +380,8 @@ fn cdxml_keeps_it_too() {
 
 #[test]
 fn chemdraws_bookkeeping_is_not_kept() {
-    // ChemDraw writes a z-order, an atom id, CIP labels, bond orderings and "needs clean" on
-    // its nodes and bonds, and writes them anew whenever it saves: none of it is kept, so a
-    // drawing ChemDraw saved unchanged reads as the same molecule, and saves as before.
+    // ChemDraw rewrites z-order, atom ids, CIP labels, bond orderings and "needs clean" on every
+    // save, so none of it is kept.
     let fixture = |name: &str| {
         std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name)).unwrap()
     };

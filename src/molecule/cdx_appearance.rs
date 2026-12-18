@@ -1,46 +1,24 @@
 //! Ring fills ([`RingFill`](super::RingFill)) and drop shadows ([`Shadow`]) in a ChemDraw document, so that both
 //! survive saving as CDX or CDXML and opening the file again.
 //!
-//! **A ring fill** is the shape ChemDraw itself draws for a filled area: a closed, filled
-//! freeform curve (kCDXObj_Curve, CDXML `<curve>`, CurveType Closed | Filled and FillType
-//! Solid). Its vertices are the ring's atoms in ring order, and each vertex is also its own two
-//! Bézier control points, so the edges are straight. Its colour is an index into the colour
-//! table, and its alpha is the 16-bit ForegroundAlpha (CDXML `alpha`, left out when opaque).
-//! It sits on the page just before its structure's fragment, so ChemDraw draws it behind the
-//! bonds. It carries an object tag named [`RING_FILL_TAG`]. That tag makes it a fill: on
-//! reading, it is put back onto the atoms its vertices are on. A curve drawn in ChemDraw has no
-//! such tag and stays a shape the editor keeps. A tagged curve whose vertices no longer lie on
-//! a closed ring of atoms (for example, the structure was moved in ChemDraw without it) is
-//! left out. The curve is not grouped with its structure, so moving the structure alone in
-//! ChemDraw leaves the fill where it was.
+//! **A ring fill** is a closed, filled curve (kCDXObj_Curve, CurveType Closed | Filled,
+//! FillType Solid) whose vertices are the ring's atoms in order, each vertex its own two
+//! control points so the edges are straight. Alpha is the 16-bit ForegroundAlpha (CDXML
+//! `alpha`, left out when opaque). It sits just before its fragment so ChemDraw draws it behind
+//! the bonds. An object tag [`RING_FILL_TAG`] marks it as a fill; a tagged curve whose vertices
+//! no longer lie on a closed ring (moved in ChemDraw without its structure) is dropped.
 //!
-//! **A drop shadow** has no ChemDraw form. A structure's shadow is an object tag on its
-//! fragment, named [`SHADOW_TAG`]. Its value is the shadow's colour, offset and blur as text:
-//! `r g b a dx dy blur`, with the lengths in molecule units (a bond is 1.5). Object tags are
-//! ChemDraw's way to attach data of one's own to an object. ChemDraw keeps the tag, since it is
-//! marked persistent, and shows nothing of it, since it holds no text. On reading, every atom
-//! of the fragment casts the shadow, which is what [`set_shadow`] gives a structure.
+//! **A drop shadow** is an object tag [`SHADOW_TAG`] on the fragment: `r g b a dx dy blur`,
+//! lengths in molecule units (a bond is 1.5). Every atom of the fragment casts it on reading,
+//! as [`set_shadow`] gives a structure.
 //!
-//! **A bond's line style** ([`LineStyle`](super::LineStyle)) has no ChemDraw form either: a bond
-//! drawn in any style but plain carries an object tag named [`LINE_STYLE_TAG`] whose value is the
-//! style's name (`fountain`, `chalk`, …) and the values it is tuned by that are not the default
-//! (`chalk grain=1.5 variation=2`). ChemDraw keeps it and draws the bond as plain lines, in
-//! its colour and width. **A bond's underlay** (a marker's band, [`Bond::underlay`](super::Bond::underlay))
-//! is likewise a tag named [`UNDERLAY_TAG`] whose value is its colour, `r g b a`; ChemDraw
-//! draws nothing of it.
+//! **A bond's line style** is an object tag [`LINE_STYLE_TAG`]: the style's name and its
+//! non-default values (`chalk grain=1.5 variation=2`); ChemDraw draws plain lines. **A bond's
+//! underlay** is a tag [`UNDERLAY_TAG`], `r g b a`.
 //!
-//! A drawing without fills, shadows or looks writes none of them, so its file is byte for byte what it was
-//! before these existed.
-//!
-//! **Versions.** The forms above are version 1 of these four tags, and they are written
-//! without a version word, so that every program that reads them (including releases made
-//! before the tags had versions, which expect exactly these words) still does. A reader takes a
-//! tag with no `v` word, or with `v=1`, as version 1. A tag with any other `v` (`v=2`, `v=0`,
-//! one that does not read) is not read at all: the bond, fragment or curve reads as it would
-//! without the tag (plain lines, no underlay, no shadow, a curve that is a shape and not a
-//! fill), so a file from a newer program opens, losing only what this one cannot show. A later
-//! form of one of these tags that an older reader would misread must therefore write `v=2` (or
-//! higher) in its value, which this version ignores.
+//! **Versions.** These are version 1 and are written without a version word, as older releases
+//! expect. A tag with `v=` anything but 1 is ignored entirely, so a later form that an older
+//! reader would misread must write `v=2` or higher.
 //!
 //! [`set_shadow`]: crate::widget::ChemStructEditor::set_shadow
 
@@ -78,10 +56,7 @@ pub(crate) const SHADOW_TAG: &str = "ChemBuilder/Shadow";
 pub(crate) const LINE_STYLE_TAG: &str = "ChemBuilder/LineStyle";
 /// The name of the object tag that holds a bond's underlay colour.
 pub(crate) const UNDERLAY_TAG: &str = "ChemBuilder/Underlay";
-/// The version of the value of [`RING_FILL_TAG`], [`SHADOW_TAG`], [`LINE_STYLE_TAG`] and
-/// [`UNDERLAY_TAG`] this reads: 1, the forms these tags have always had, written without a
-/// version word. A reader takes a tag with no `v` word or with `v=1`, and ignores one with any
-/// other `v`. A later form that an older reader would misread must write `v=2` (or higher).
+/// The tag version this reads (see the module docs).
 const TAG_VERSION: u32 = 1;
 
 /// How far a fill's vertex may be from its atom, in molecule units (a bond is 1.5). This covers
@@ -148,7 +123,7 @@ pub(crate) fn is_ring_fill(obj: &CdxObject) -> bool {
             .is_some_and(|tag| tag_text(tag).is_none_or(|text| without_known_version(&text).is_some()))
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 /// The object tag of a fragment that casts `shadow`.
 pub(crate) fn shadow_tag(id: u32, shadow: &Shadow) -> CdxObject {
@@ -188,9 +163,8 @@ pub(crate) fn read_line_style(bond: &CdxObject) -> Option<(super::LineStyle, sup
 }
 
 /// The curve of each of `mol`'s ring fills, put into `objects` just before the fragment its
-/// ring was written into (`ids`), in the order of the fills. A fill is written when it has
-/// three atoms or more and all of them were written as nodes, the same fills the editor draws.
-/// Its colour joins the colour table. `shift` is the one the fragments were written with.
+/// ring was written into (`ids`). Only fills of three or more atoms, all written as nodes.
+/// `shift` is the one the fragments were written with.
 pub(crate) fn insert_ring_fills(
     mol: &Molecule,
     shift: (f64, f64),
@@ -239,7 +213,7 @@ pub(crate) fn insert_ring_fills(
     }
 }
 
-// ─── Reading ─────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 /// The drop shadow `frag` casts, if it has a [`SHADOW_TAG`] of a version this reads that reads
 /// as one.
@@ -522,8 +496,7 @@ mod tests {
         Some(format!("{text} {version}").trim().to_string())
     }
 
-    /// Each of the four tags is written in its version 1 form, without a version word, as
-    /// before tags had versions, so releases that expect exactly these words still read them.
+    /// Each of the four tags is written in its version 1 form, without a version word.
     #[test]
     fn every_tag_is_written_without_a_version() {
         let doc = cdx_codec::parse(&molecule_to_cdx_document(&every_tag())).unwrap();
@@ -559,10 +532,8 @@ mod tests {
         }
     }
 
-    /// A tag of any version but 1 (or whose version does not read) is ignored:
-    /// the structure reads as it would without it, a fill's curve as a shape of its own. The
-    /// tags are this library's own, so `cdx_kept` does not keep them either: saving the read
-    /// structure writes none of them.
+    /// A tag of any version but 1 is ignored (a fill's curve reads as a shape), and `cdx_kept`
+    /// does not keep it either.
     #[test]
     fn a_tag_of_a_later_version_is_ignored() {
         let m = every_tag();
