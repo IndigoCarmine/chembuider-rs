@@ -909,10 +909,33 @@ pub fn build_bonds(
                     Some((a3, b3, plane_normal(a3, b3, &neighbors_3d)?))
                 });
                 let placement = if matches!(bond.order, BondOrder::Double) {
-                    // A side the user chose wins over the one the substituents suggest.
-                    chosen_double_placement(bond.double_position).unwrap_or_else(|| match frame {
-                        Some((a3, b3, plane)) => double_bond_placement_3d(a3, b3, plane, &neighbors_3d),
-                        None => double_bond_placement(p1, p2, perp_normal(p1, p2), &neighbors),
+                    // A side the user chose wins; then the inside of the bond's ring, so a ring
+                    // reads as its Kekulé structure; then the side the substituents suggest.
+                    chosen_double_placement(bond.double_position).unwrap_or_else(|| {
+                        let rings = rings_through(&index, bond.begin, bond.end);
+                        match frame {
+                            Some((a3, b3, plane)) => {
+                                let normal = cross3(plane, unit3(sub3(b3, a3)));
+                                let mid = [0, 1, 2].map(|i| (a3[i] + b3[i]) * 0.5);
+                                let side = |id: u32| {
+                                    let p = xf.apply(index.atom_by_id(id)?.pos);
+                                    let q = [p.x, p.y, depth_px(id)?];
+                                    Some((0..3).map(|i| (q[i] - mid[i]) * normal[i]).sum::<f32>())
+                                };
+                                ring_placement(&index, &rings, side)
+                                    .unwrap_or_else(|| double_bond_placement_3d(a3, b3, plane, &neighbors_3d))
+                            }
+                            None => {
+                                let normal = perp_normal(p1, p2);
+                                let mid = Pos2::new((p1.x + p2.x) * 0.5, (p1.y + p2.y) * 0.5);
+                                let side = |id: u32| {
+                                    let p = xf.apply(index.atom_by_id(id)?.pos);
+                                    Some((p.x - mid.x) * normal.0 + (p.y - mid.y) * normal.1)
+                                };
+                                ring_placement(&index, &rings, side)
+                                    .unwrap_or_else(|| double_bond_placement(p1, p2, normal, &neighbors))
+                            }
+                        }
                     })
                 } else {
                     DoubleBondPlacement::Symmetric
@@ -1345,6 +1368,105 @@ pub(crate) fn double_bond_placement_3d(
     )
 }
 
+/// The largest ring whose inside decides where a ring double bond's inner line goes: the rings
+/// drawn as Kekulé structures are small, and the search stays cheap in large drawings.
+const MAX_KEKULE_RING: usize = 8;
+
+/// The rings of at most [`MAX_KEKULE_RING`] atoms through the bond `a`–`b`, each as its atoms
+/// in order from `a` round to `b`.
+fn rings_through(index: &MolIndex, a: u32, b: u32) -> Vec<Vec<u32>> {
+    fn walk(index: &MolIndex, b: u32, path: &mut Vec<u32>, rings: &mut Vec<Vec<u32>>) {
+        let last = *path.last().expect("the path starts at the bond's first atom");
+        for n in index.neighbor_atom_ids(last) {
+            if n == b {
+                // Not the bond itself, and no larger than the largest ring looked for.
+                if path.len() >= 2 && path.len() < MAX_KEKULE_RING {
+                    let mut ring = path.clone();
+                    ring.push(b);
+                    rings.push(ring);
+                }
+            } else if path.len() + 1 < MAX_KEKULE_RING && !path.contains(&n) {
+                path.push(n);
+                walk(index, b, path, rings);
+                path.pop();
+            }
+        }
+    }
+    let mut rings = Vec::new();
+    if a != b {
+        walk(index, b, &mut vec![a], &mut rings);
+    }
+    rings
+}
+
+/// A ring on one side of a double bond, as [`ring_side`] weighs it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RingSide {
+    /// How many atoms it has.
+    size: usize,
+    /// How many of its bonds are double.
+    doubles: usize,
+}
+
+/// The side of a ring double bond its inner line goes to: `+1.0` or `-1.0` along the normal
+/// [`DoubleBondPlacement::Centered`] uses, given the smallest ring on each side. The inside of
+/// the ring when only one side has one; between two (a bond shared by fused rings), the ring
+/// with more double bonds, so its Kekulé structure reads whole, then a six-membered one, then
+/// the smaller. `None` when neither side has a ring or nothing tells them apart.
+fn ring_side(positive: Option<RingSide>, negative: Option<RingSide>) -> Option<f32> {
+    let key = |r: RingSide| (r.doubles, r.size == 6, std::cmp::Reverse(r.size));
+    match (positive, negative) {
+        (Some(_), None) => Some(1.0),
+        (None, Some(_)) => Some(-1.0),
+        (Some(p), Some(n)) => match key(p).cmp(&key(n)) {
+            std::cmp::Ordering::Greater => Some(1.0),
+            std::cmp::Ordering::Less => Some(-1.0),
+            std::cmp::Ordering::Equal => None,
+        },
+        (None, None) => None,
+    }
+}
+
+/// The placement of a ring double bond: its inner line inside the ring ([`ring_side`]), the
+/// smallest ring on each side found among `rings` ([`rings_through`]); `side` gives an atom's
+/// distance from the bond's middle along the normal. `None` for a bond in no ring, or when the
+/// rings do not decide.
+fn ring_placement(
+    index: &MolIndex,
+    rings: &[Vec<u32>],
+    side: impl Fn(u32) -> Option<f32>,
+) -> Option<DoubleBondPlacement> {
+    let eps = 1e-3_f32;
+    let (mut positive, mut negative): (Option<RingSide>, Option<RingSide>) = (None, None);
+    for ring in rings {
+        // The ring's other atoms lie on one side of the bond; their sum says which.
+        let Some(dot) = ring[1..ring.len() - 1].iter().map(|&id| side(id)).sum::<Option<f32>>() else {
+            continue;
+        };
+        let doubles = (0..ring.len())
+            .filter(|&k| {
+                let (u, v) = (ring[k], ring[(k + 1) % ring.len()]);
+                index.bonds_for_atom(u).iter().any(|b| {
+                    matches!(b.order, BondOrder::Double)
+                        && ((b.begin == u && b.end == v) || (b.begin == v && b.end == u))
+                })
+            })
+            .count();
+        let found = RingSide { size: ring.len(), doubles };
+        let slot = if dot > eps {
+            &mut positive
+        } else if dot < -eps {
+            &mut negative
+        } else {
+            continue;
+        };
+        if slot.is_none_or(|r| found.size < r.size) {
+            *slot = Some(found);
+        }
+    }
+    ring_side(positive, negative).map(DoubleBondPlacement::Centered)
+}
+
 /// The placement of a double bond whose neighbours are `dots` from its middle along a normal
 /// to it: its inset line goes to the side with more of them, and it is centred when neither
 /// side has more.
@@ -1679,6 +1801,109 @@ mod tests {
 
     /// The one bond of `begin → end` drawn with `order`/`stereo`/`position`, at scale 1 with
     /// no labels (so nothing is trimmed): its scene primitives.
+    /// A hexagon of carbons around the origin with Kekulé double bonds (0=1, 2=3, 4=5), and the
+    /// ring's atom ids.
+    fn kekule_benzene(m: &mut Molecule) -> Vec<u32> {
+        let ids: Vec<u32> = (0..6)
+            .map(|k| {
+                let a = std::f32::consts::FRAC_PI_3 * k as f32;
+                m.add_atom("C".to_string(), [a.cos(), a.sin()], 0)
+            })
+            .collect();
+        for k in 0..6 {
+            let order = if k % 2 == 0 { BondOrder::Double } else { BondOrder::Single };
+            m.add_bond(ids[k], ids[(k + 1) % 6], order);
+        }
+        ids
+    }
+
+    /// The drawn lines of bond `id` of `m`: how far each lies from the bond's axis, signed so
+    /// that positive is toward `toward` (a point in the drawing's coordinates).
+    fn offsets_toward(m: &Molecule, id: u32, toward: [f32; 2]) -> Vec<f32> {
+        let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
+        let bond = m.bond_by_id(id).unwrap();
+        let (p1, p2) = (xf.apply(m.atom_by_id(bond.begin).unwrap().pos), xf.apply(m.atom_by_id(bond.end).unwrap().pos));
+        let axis = (p2 - p1).normalized();
+        let mut normal = Vec2::new(-axis.y, axis.x);
+        if normal.dot(xf.apply(toward) - p1) < 0.0 {
+            normal = -normal;
+        }
+        let drawn = build_bonds(m, &StyleConfig::default(), xf, &HashMap::new());
+        let drawn = drawn.iter().find(|b| b.bond_id == id).unwrap();
+        drawn.strokes.iter().map(|s| normal.dot(((s.a + s.b.to_vec2()) * 0.5) - p1)).collect()
+    }
+
+    /// A ring double bond whose ends each have a neighbour outside the ring as well as inside
+    /// (a substituent, a fused ring) has its inner line inside the ring, so the ring reads as
+    /// its Kekulé structure; counting the neighbours alone would centre it.
+    #[test]
+    fn a_ring_double_bond_with_substituents_on_both_ends_is_drawn_inside_the_ring() {
+        let mut m = Molecule::default();
+        let ids = kekule_benzene(&mut m);
+        for &i in &ids[0..2] {
+            let p = m.atom_by_id(i).unwrap().pos;
+            let out = m.add_atom("C".to_string(), [p[0] * 2.0, p[1] * 2.0], 0);
+            m.add_bond(i, out, BondOrder::Single);
+        }
+        let double = m.bond_between(ids[0], ids[1]).unwrap().id;
+        let mut offsets = offsets_toward(&m, double, [0.0, 0.0]);
+        offsets.sort_by(f32::total_cmp);
+        assert_eq!(offsets.len(), 2);
+        assert!(offsets[0].abs() < 1e-3, "one line on the axis: {offsets:?}");
+        assert!(offsets[1] > 1.0, "the other toward the ring's centre: {offsets:?}");
+    }
+
+    /// A double bond shared by two fused rings goes into the ring with more double bonds: in
+    /// indene, the benzene ring rather than the five-membered one.
+    #[test]
+    fn a_fused_double_bond_goes_into_the_ring_with_more_double_bonds() {
+        let mut m = Molecule::default();
+        let ids = kekule_benzene(&mut m);
+        // The five-membered ring on the bond 0=1, away from the benzene's centre.
+        let (p0, p1) = (m.atom_by_id(ids[0]).unwrap().pos, m.atom_by_id(ids[1]).unwrap().pos);
+        let out = |p: [f32; 2]| [p[0] * 1.9, p[1] * 1.9];
+        let mid = [(p0[0] + p1[0]) * 1.5, (p0[1] + p1[1]) * 1.5];
+        let a = m.add_atom("C".to_string(), out(p0), 0);
+        let b = m.add_atom("C".to_string(), mid, 0);
+        let c = m.add_atom("C".to_string(), out(p1), 0);
+        m.add_bond(ids[0], a, BondOrder::Single);
+        m.add_bond(a, b, BondOrder::Single);
+        m.add_bond(b, c, BondOrder::Single);
+        m.add_bond(c, ids[1], BondOrder::Single);
+        let fused = m.bond_between(ids[0], ids[1]).unwrap().id;
+        let mut offsets = offsets_toward(&m, fused, [0.0, 0.0]);
+        offsets.sort_by(f32::total_cmp);
+        assert!(offsets[0].abs() < 1e-3 && offsets[1] > 1.0, "into the benzene: {offsets:?}");
+    }
+
+    /// A double bond out of a ring (a carbonyl on a ring) is placed as before, by its
+    /// neighbours: the rings it touches do not count.
+    #[test]
+    fn a_double_bond_leaving_a_ring_is_placed_by_its_neighbours() {
+        let mut m = Molecule::default();
+        let ids = kekule_benzene(&mut m);
+        let o = m.add_atom("O".to_string(), [2.0, 0.0], 0);
+        let carbonyl = m.add_bond(ids[0], o, BondOrder::Double);
+        let index = MolIndex::new(&m);
+        assert!(rings_through(&index, ids[0], o).is_empty());
+        let mut offsets = offsets_toward(&m, carbonyl, [0.0, 1.0]);
+        offsets.sort_by(f32::total_cmp);
+        // Both ring neighbours of the carbon are on either side: the lines are centred.
+        assert!((offsets[0] + offsets[1]).abs() < 1e-3, "centred: {offsets:?}");
+    }
+
+    #[test]
+    fn ring_side_prefers_the_only_ring_then_the_more_kekule_then_the_six_membered() {
+        let ring = |size, doubles| Some(RingSide { size, doubles });
+        assert_eq!(ring_side(ring(6, 3), None), Some(1.0));
+        assert_eq!(ring_side(None, ring(5, 1)), Some(-1.0));
+        assert_eq!(ring_side(ring(5, 1), ring(6, 3)), Some(-1.0), "more double bonds");
+        assert_eq!(ring_side(ring(6, 2), ring(5, 2)), Some(1.0), "then the six-membered");
+        assert_eq!(ring_side(ring(5, 1), ring(7, 1)), Some(1.0), "then the smaller");
+        assert_eq!(ring_side(ring(6, 2), ring(6, 2)), None);
+        assert_eq!(ring_side(None, None), None);
+    }
+
     fn lone_bond(order: BondOrder, stereo: BondStereo, position: DoublePosition) -> SceneBond {
         let mut m = Molecule::default();
         let a = m.add_atom("C".to_string(), [0.0, 0.0], 0);
