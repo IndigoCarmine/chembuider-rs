@@ -1,15 +1,7 @@
-//! Clipboard inspector — a small tool to see exactly what is on the Windows clipboard.
+//! Clipboard inspector: lists every format on the Windows clipboard and writes each one's raw
+//! bytes to `clipboard_dump/`, unpacking CDX and OLE compound documents.
 //!
-//! Usage: copy something (e.g. select a structure in ChemDraw and Ctrl+C), then run:
-//!     cargo run --bin clipdump
-//!
-//! It lists every clipboard format (numeric id + name + byte size), writes each format's raw
-//! bytes to `clipboard_dump/`, and special-cases the chemistry ones:
-//!   * CDX (starts with "VjCD0100")          → saved as `structure.cdx`
-//!   * OLE compound document (D0 CF 11 E0 …) → lists its streams and extracts a CONTENTS CDX
-//!
-//! Share the printed list and the `clipboard_dump/` files (especially the .cdx) and we can
-//! verify/fix the CDX read/write against what ChemDraw actually produces.
+//! Usage: copy something (e.g. a structure in ChemDraw), then `cargo run --bin clipdump`.
 
 fn main() {
     #[cfg(windows)]
@@ -41,9 +33,8 @@ mod imp {
 
         for fmt in formats {
             let name = format_name(fmt);
-            // Only read HGLOBAL-backed formats: registered (>= 0xC000) or known global predefined.
-            // Handle-based ones (CF_BITMAP, CF_METAFILEPICT, CF_ENHMETAFILE, …) can corrupt
-            // clipboard-win's get_vec, so we skip them.
+            // Only HGLOBAL-backed formats: handle-based ones (CF_BITMAP, CF_ENHMETAFILE, …) can
+            // corrupt clipboard-win's get_vec.
             let readable = fmt >= 0xC000 || matches!(fmt, 1 | 7 | 8 | 13 | 16 | 17);
             let mut data = Vec::new();
             if readable {

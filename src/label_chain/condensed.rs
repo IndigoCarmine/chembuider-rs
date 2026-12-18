@@ -30,8 +30,8 @@
 //!   continues *through* a fragment only when that is unambiguous — a lone atom (`Me`), a plain
 //!   chain (`Et`, from its far end) or a plain ring (`Ph`, from the opposite atom). A group with
 //!   one point of attachment (`Ac`, `Boc`, `Ts`, `Bn`, `OH`) ends its branch.
-//! * **An element with no standard valence** (`Na`, `Sn`, …) takes single bonds, as it did when
-//!   labels were plain chains: `NaOMe` is Na–O–CH3.
+//! * **An element with no standard valence** (`Na`, `Sn`, …) takes single bonds: `NaOMe` is
+//!   Na–O–CH3.
 
 use super::{element_atom, token_names};
 use crate::config::Config;
@@ -108,9 +108,7 @@ pub(super) fn plain(label: &str) -> String {
         .to_string()
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Units
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Units ---
 
 /// One piece of a label as written. A count of 1 is no count.
 #[derive(Clone, Copy)]
@@ -318,9 +316,7 @@ pub(super) fn reversed(config: &Config, label: &str) -> Option<String> {
     Some(out)
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Steps
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Steps ---
 
 /// What a unit stands for.
 #[derive(Clone)]
@@ -416,9 +412,7 @@ fn steps(config: &Config, items: &[Item], out: &mut Vec<Step>) -> Option<()> {
     Some(())
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The tree
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The tree ---
 
 #[derive(Clone)]
 struct Node {
@@ -700,9 +694,7 @@ fn read_with(
     None
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Layout
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Layout ---
 
 /// Lays the tree out as a fragment: each atom's neighbours spread evenly around it, a chain in
 /// a zigzag, a fragment turned so the bond it hangs from points away from its own bonds.

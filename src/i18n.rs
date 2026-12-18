@@ -17,11 +17,11 @@
 //!
 //! # Default
 //!
-//! Until a host calls [`set_language`], the widgets keep their old behaviour: English, or
-//! Japanese where the host asked for it with the older per-widget flags
+//! Until a host calls [`set_language`], the widgets show English, or Japanese where the host
+//! asked for it with the per-widget flags
 //! ([`AnalysisPanel::ja`](crate::widget::analysis::AnalysisPanel::ja),
 //! [`bond_menu`](crate::widget::bond_menu::bond_menu)'s `ja`). Once a language is set it is
-//! used everywhere, those flags included. [`language`] is [`Language::En`] while unset.
+//! used everywhere, those flags included.
 //!
 //! # Catalog
 //!
@@ -170,7 +170,7 @@ impl std::fmt::Display for UnknownLanguage {
 
 impl std::error::Error for UnknownLanguage {}
 
-// ─── The setting ─────────────────────────────────────────────────────────────
+// --- The setting ---
 
 /// The language set, as its index plus one; `0` while none is.
 static LANGUAGE: AtomicU8 = AtomicU8::new(0);
@@ -199,8 +199,7 @@ pub fn language() -> Language {
     explicit_language().unwrap_or(Language::En)
 }
 
-/// The language set, or `fallback` while none is: what a widget with its own older language
-/// flag shows (`fallback` being what the flag says).
+/// The language set, or `fallback` while none is (for a widget with its own language flag).
 pub fn language_or(fallback: Language) -> Language {
     explicit_language().unwrap_or(fallback)
 }
@@ -269,7 +268,7 @@ pub fn placeholders(template: &str) -> Vec<&str> {
     names
 }
 
-// ─── The catalog ─────────────────────────────────────────────────────────────
+// --- The catalog ---
 
 macro_rules! catalog {
     ($(

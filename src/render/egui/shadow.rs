@@ -12,13 +12,8 @@
 //! | colour | the texture is white in the blurred alpha; the shadow's colour tints it when painted |
 //!
 //! The mask is drawn at the painter's pixels per point, coarser when the blur is wide (no finer
-//! than two pixels a standard deviation: the blur would take the finer detail away) or the
-//! texture would be too big (it is scaled up when painted).
-//!
-//! The textures are kept in the context ([`Cache`]), by a hash of what each is drawn from,
-//! taken relative to the mask's own corner ([`Plan::key`]): panning paints the same texture
-//! elsewhere, and only a change of the shape, the zoom or the blur draws it again (dragging an
-//! atom does, every frame; see [`texture`]). A texture no pass painted is let go.
+//! than two pixels a standard deviation) or the texture would be too big (it is scaled up when
+//! painted). Textures are cached by [`Plan::key`], which ignores panning (see [`texture`]).
 
 use super::super::display::{DisplayList, Prim, Shadow};
 use ::egui::{Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureId, TextureOptions, Vec2};
@@ -398,7 +393,7 @@ fn convolve_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, weights: &
     }
 }
 
-// ─── Glyph coverage from egui's font atlas ───────────────────────────────────
+// --- Glyph coverage from egui's font atlas ---
 
 /// A glyph as egui placed it in its font atlas: its character, where its bitmap is (texels),
 /// the size and offset it is drawn at (points), and the pixels per point it was rasterized at.
@@ -518,7 +513,7 @@ impl Glyphs {
     }
 }
 
-// ─── The textures, kept in the context ───────────────────────────────────────
+// --- The textures, kept in the context ---
 
 /// A shadow's texture and when it was last painted.
 struct Entry {
@@ -541,13 +536,12 @@ fn cache(ctx: &Context) -> Arc<Mutex<Cache>> {
 }
 
 /// The texture of `shadow` (white in its blurred alpha) and where it goes (points, before the
-/// offset), from the context's cache or drawn now ([`rasterize`]): drawn again whenever its
-/// [`Plan::key`] changes. Dragging an atom changes it every frame: about 2 ms (optimized build)
-/// for a fifty-atom structure with the default shadow at any zoom (the mask is coarser the wider
-/// the blur), more for a sharp one, whose mask is as fine as the screen. So while textures are drawn pass after
-/// pass, a missing one is drawn with at most [`MAX_PIXELS_BUSY`] pixels, and once the shape
-/// settles a pass later at full size (a repaint is asked for). Textures no pass painted in the
-/// last two are let go. `None` when nothing casts it.
+/// offset), from the context's cache or drawn now ([`rasterize`]) whenever its [`Plan::key`]
+/// changes. Dragging an atom changes it every frame (about 2 ms for a fifty-atom structure with
+/// the default shadow), so while textures are drawn pass after pass, a missing one is drawn with
+/// at most [`MAX_PIXELS_BUSY`] pixels, and at full size once the shape settles (a repaint is
+/// asked for). Textures not painted in the last two passes are let go. `None` when nothing
+/// casts it.
 pub(crate) fn texture(painter: &Painter, list: &DisplayList, shadow: &Shadow) -> Option<(TextureId, Rect)> {
     let ctx = painter.ctx();
     let ppp = painter.pixels_per_point();
@@ -631,9 +625,7 @@ mod tests {
     }
 
     /// The shadow is of the alpha of everything casting it, as one picture (the SVG's
-    /// `SourceAlpha`): two opaque things overlapping cast no darker a shadow than one, a
-    /// translucent thing a fainter one, two translucent ones over each other a darker one, as
-    /// they look; what is transparent casts none. The colour of what casts it does not matter.
+    /// `SourceAlpha`): overlapping opaque things are no darker, translucent ones compose.
     #[test]
     fn the_shadow_is_of_the_alpha_of_what_casts_it_as_one_picture() {
         let (a, b, c, d) = (square(0.0, 0.0), square(10.0, 0.0), square(0.0, 40.0), square(10.0, 40.0));
@@ -795,9 +787,7 @@ mod tests {
         );
     }
 
-    /// The canvas: a shadowed structure paints one texture under it, kept from frame to frame
-    /// while it is panned (no upload, the same texture moved), and drawn again when an atom
-    /// moves.
+    /// The canvas keeps a shadow's texture while panning and draws it again when an atom moves.
     #[test]
     fn the_canvas_keeps_the_texture_while_panning() {
         let mut editor = crate::widget::ChemStructEditor::default();
@@ -846,11 +836,8 @@ mod tests {
         assert!(uploaded.contains_key(&moved[0].0) && moved[0].0 != first[0].0, "drawn again");
     }
 
-    /// The point of the canvas's real blur: its shadow is the exported picture's. The shadow of a
-    /// ring-filled structure with labels, on the canvas at zoom 1, against the PNG export's (its
-    /// shadow filter alone, rasterized by resvg as the PNG is), pixel for pixel in the export's
-    /// frame: as much shadow (summed alpha, ±15%), as dark at its darkest (±15%), in the same
-    /// place (its centroid within half a pixel), and close everywhere.
+    /// The canvas's shadow matches the PNG export's (rasterized by resvg), pixel for pixel in
+    /// the export's frame: summed alpha and darkest point within 15%, the same centroid.
     #[cfg(windows)]
     #[test]
     fn the_canvas_shadow_is_the_png_exports() {

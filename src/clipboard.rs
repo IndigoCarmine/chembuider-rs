@@ -1,7 +1,6 @@
 //! Windows clipboard publishing. Like ChemDraw, a copy puts several formats on the clipboard
-//! at once: Unicode text (our own JSON structure format) plus the registered
-//! "ChemDraw Interchange Format" carrying CDX bytes, so the structure can be pasted into
-//! ChemDraw (and our own format round-trips for in-app paste).
+//! at once (OLE object, EMF, PNG/DIB, CDX and our own JSON under a private format), so the
+//! structure pastes into ChemDraw and Office and round-trips for in-app paste.
 
 #![cfg(windows)]
 
@@ -18,8 +17,7 @@ unsafe extern "system" {
 }
 
 /// Publish a copy with several flavors in one clipboard session (none clobbers another).
-/// ORDER MATTERS: apps pick by clipboard-enumeration order, so the rich flavors go first and
-/// plain `text` LAST — otherwise PowerPoint/Word paste our JSON text instead of the object/image.
+/// Order matters: apps pick by clipboard-enumeration order, so the OLE object goes first.
 /// For OLE embedding, "Object Descriptor" + "Embed Source" must both be present.
 pub fn set_clipboard(
     text: &str,
@@ -40,8 +38,7 @@ pub fn set_clipboard(
         Ok(())
     };
 
-    // 1) OLE object FIRST so a plain paste embeds an editable ChemDraw object: Object Descriptor
-    //    + Embed Source storage, plus CF_ENHMETAFILE as the object's on-page presentation.
+    // 1) OLE object first, so a plain paste embeds an editable ChemDraw object.
     if let (Some(od), Some(em)) = (object_descriptor, embed) {
         set_named("Object Descriptor", od)?;
         set_named("Embed Source", em)?;
@@ -65,10 +62,8 @@ pub fn set_clipboard(
     if let Some(bytes) = cdx {
         set_named("ChemDraw Interchange Format", bytes)?;
     }
-    // 5) Our own structure JSON under a PRIVATE format name — deliberately NOT CF_UNICODETEXT.
-    //    If any "text" format is on the clipboard, PowerPoint/Word default-paste it instead of
-    //    the picture. With no text format, a plain paste becomes the picture; we still read this
-    //    private format back for full-fidelity in-app paste.
+    // 5) Our JSON under a private format, not CF_UNICODETEXT: with any text format on the
+    //    clipboard, PowerPoint/Word paste the text instead of the picture.
     set_named(APP_FORMAT, text.as_bytes())?;
     let _ = CF_UNICODETEXT;
     Ok(())
