@@ -1,28 +1,12 @@
-//! Compositional names of inorganic compounds (IUPAC 2005, the Red Book): elements (IR-3.4.3,
-//! IR-5.2), binary compounds (IR-5.2) and salts of the cations and anions of the tables
-//! (IR-5.3, IR-5.4, IR-8.5), drawn as separate ions or with the metal bonded to the anion.
+//! Compositional names of inorganic compounds (Red Book, IUPAC 2005): elements, binary
+//! compounds and table salts, drawn as ions or with the metal bonded to the anion.
 //!
-//! The reference names are Wikipedia's (en) where it has the compound; where its name differs
-//! from the Red Book's, the Red Book's is expected and Wikipedia's noted beside it:
+//! Reference names are Wikipedia's (en); where they differ, the Red Book's is expected:
 //!
-//! - "hydrogencarbonate", one word: the accepted abbreviated hydrogen names of IR-8.5 are "all
-//!   in one word" (IR-8.4: "hydrogen" is joined with no space to the anion name), and the Red
-//!   Book's own salt is "calcium bis(hydrogencarbonate)" (IR-5.4.2.1, Example 11). Wikipedia
-//!   writes "sodium hydrogen carbonate", the 1990 spelling (IR-8.4 keeps the separate word only
-//!   for salts of organic polyvalent acids: "potassium hydrogen phthalate").
-//! - The proportions are stated by multiplying prefixes: "calcium dichloride", not Wikipedia's
-//!   "calcium chloride". IR-5.2 lets them be left out "if there is no ambiguity about the
-//!   stoichiometry" ("tricalcium diphosphide, or calcium phosphide"), but the full name is the
-//!   one the Red Book gives first everywhere (IR-5.2, IR-5.4.2.1), it is never ambiguous —
-//!   "calcium phosphate" is (Example 9 keeps "tricalcium bis(phosphate)"), and with two kinds of
-//!   cation the prefixes cannot go ("magnesium potassium trichloride", Example 4) — and it is
-//!   what the namer gives the salts of carboxylic acids ("calcium diacetate", "disodium
-//!   butanedioate", P-65.6.2.1). The short names are other names (OPE-24).
-//! - Oxoanion names are multiplied with "bis", "tris" and parentheses ("tricalcium
-//!   bis(phosphate)", IR-5.4.2.1, Example 9; "aluminium potassium bis(sulfate)", IR-5.5,
-//!   Example 11): "diphosphate", "disulfate" and "dinitrate" name other anions. IR-5.4.2.1 asks
-//!   for "bis" "when ambiguity could otherwise arise", and Table IX has dinitrate(N–N)(2−), so
-//!   "calcium bis(nitrate)" — though IR-2.6, Example 2, writes "sodium thallium(I) dinitrate".
+//! - "hydrogencarbonate" in one word (IR-8.4, IR-8.5), not "hydrogen carbonate";
+//! - every proportion by a multiplying prefix, "calcium dichloride" (IR-5.2, IR-5.4.2.1), not
+//!   "calcium chloride" (an alternative name);
+//! - oxoanions multiplied with "bis", "tris": "tricalcium bis(phosphate)" (IR-5.4.2.1).
 
 use super::{NameResult, iupac_name};
 use crate::molecule::smiles::parser::parse;
@@ -54,14 +38,12 @@ fn check_refused(cases: &[(&str, &str)]) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Elements (IR-3.4.3, IR-5.2): the multiplying prefix of the atoms in the molecule, then the
-/// element name; one atom is the bare name.
+/// Elements (IR-3.4.3, IR-5.2): "trioxygen"; one atom the bare name.
 #[test]
 fn elements() {
     check_names(&[
-        // Wikipedia "Ozone": IUPAC name "ozone", systematic "trioxygen" (Red Book IR-1.5.3.2,
-        // Example 1; "ozone" is a traditional name, OPE-24). The neutral O3 is drawn with its
-        // formal charges, a ring of three oxygens is cyclo-O3; both are O3.
+        // Wikipedia: "ozone"; systematic "trioxygen" (IR-1.5.3.2). Charged and ring forms are
+        // both O3.
         ("O=[O+][O-]", "trioxygen"),
         ("O1OO1", "trioxygen"),
         ("O=O", "dioxygen"),
@@ -94,8 +76,7 @@ fn every_element_is_named() {
     assert_eq!(super::inorganic::element_name("Ph"), None);
 }
 
-/// Salts drawn as separate ions (IR-5.4): the cations in alphabetical order, then the anion,
-/// each with the multiplying prefix of its count in the formula unit.
+/// Salts drawn as separate ions (IR-5.4).
 #[test]
 fn salts_of_separate_ions() {
     check_names(&[
@@ -119,8 +100,7 @@ fn salts_of_separate_ions() {
         ("[Na+].[OH-]", "sodium hydroxide"),
         ("[Ca+2].[OH-].[OH-]", "calcium dihydroxide"),
         ("[Na+].[C-]#N", "sodium cyanide"), // IR-1.5.3.2, Example 6
-        // The organic anion keeps its name from the substitutive engine (IR-1.5.3.2, Example 8;
-        // P-65.6.2.1), now with the divalent cations too.
+        // An organic anion is named by the substitutive engine (P-65.6.2.1).
         ("[Na+].CC([O-])=O", "sodium acetate"),
         ("[Ca+2].CC([O-])=O.CC([O-])=O", "calcium diacetate"),
         // Two formula units drawn: one name.
@@ -145,8 +125,7 @@ fn several_cations() {
     ]);
 }
 
-/// The oxoanions of the table (IR-8, Table IR-8.1) and the hydrogen names of IR-8.5, whatever
-/// the drawing puts the charges on.
+/// Oxoanions (Table IR-8.1, IR-8.5), wherever the charges are drawn.
 #[test]
 fn oxoanions() {
     check_names(&[
@@ -156,8 +135,7 @@ fn oxoanions() {
         ("[Ca+2].OC([O-])=O.OC([O-])=O", "calcium bis(hydrogencarbonate)"), // IR-5.4.2.1, Ex. 11
         ("[Na+].[O-][N+]([O-])=O", "sodium nitrate"),
         ("[Na+].[O-]N(=O)=O", "sodium nitrate"),
-        // "bis": Table IX has dinitrate(N–N)(2−), so "dinitrate" is ambiguous (IR-5.4.2.1),
-        // though IR-2.6, Example 2, writes "sodium thallium(I) dinitrate".
+        // "bis": "dinitrate" would be ambiguous with dinitrate(N–N)(2−) (IR-5.4.2.1).
         ("[Ca+2].[O-][N+]([O-])=O.[O-][N+]([O-])=O", "calcium bis(nitrate)"),
         ("[Na+].[O-]N=O", "sodium nitrite"),
         ("[Na+].[Na+].[O-]S([O-])(=O)=O", "disodium sulfate"),
@@ -183,10 +161,8 @@ fn oxoanions() {
     ]);
 }
 
-/// A salt drawn with the metal bonded to its anion ("Na–Cl") is named as the salt: a
-/// compositional name says nothing of the bonding (IR-5.2), and the metals of the cation table
-/// have one charge, which is the number of their bonds. Only inorganic anions: a metal bonded to
-/// an organic structure is refused (it may be an organometallic compound).
+/// A salt drawn with bonds ("Na–Cl") is named as the salt (IR-5.2); a metal bonded to an
+/// organic structure is refused.
 #[test]
 fn salts_drawn_with_bonds() {
     check_names(&[
@@ -210,11 +186,8 @@ fn salts_drawn_with_bonds() {
     ]);
 }
 
-/// A salt drawn with bonds is neutral and complete: one formula unit, named on its own (IR-5.4),
-/// in drawing order like any neutral structure ("ethanol; sodium chloride"). Only the charged
-/// structures of a drawing are put together as one salt; pooling neutral ones would name a
-/// double salt that was not drawn ("magnesium potassium trichloride" is KMgCl₃, IR-5.4.2.1,
-/// Example 4).
+/// A bonded salt is named on its own in drawing order; only charged structures are pooled into
+/// one salt, so no undrawn double salt is named.
 #[test]
 fn bonded_salts_are_named_one_by_one() {
     check_names(&[
@@ -298,8 +271,7 @@ fn refusals() {
     ]);
 }
 
-/// A multiplying prefix is spelt up to 9999 ("nonanonacontanonactanonalia"); a larger count
-/// is refused rather than written in digits ("12000sulfur").
+/// Multiplying prefixes are spelt up to 9999; a larger count is refused.
 #[test]
 fn counts_beyond_the_numerals_are_refused() {
     let ring = |n: usize| format!("S1{}S1", "S".repeat(n - 2));

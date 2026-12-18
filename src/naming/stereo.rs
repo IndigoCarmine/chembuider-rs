@@ -1,32 +1,20 @@
 //! Stereogenic units of a drawn structure and their CIP descriptors (P-93): R/S for tetrahedral
-//! carbon centres from the wedges and hashes drawn at them, E/Z for C=C double bonds from the
-//! drawn geometry.
+//! carbon centres from the wedges drawn at them, E/Z for C=C double bonds from the drawn
+//! geometry.
 //!
-//! A unit gets a descriptor only when the drawing fixes it; otherwise the reason is kept, and
+//! A unit gets a descriptor only when the drawing fixes it; otherwise the reason is kept and
 //! the name leaves the unit undescribed rather than guess:
 //!
-//! - a centre is read only from wedges whose narrow end is at it (IUPAC 2006 graphical
-//!   representation, ST-1.2): solid (toward the viewer) or hashed (away). No wedge, a wavy bond
-//!   (configuration unspecified), a bold, hollow, dashed or plain hashed bond, or a drawing
-//!   whose wedges leave the sense of rotation undecided (all ligands nearly in a line) gives
-//!   no descriptor;
-//! - a double bond needs its two ends and a ligand on each end drawn off the line through
-//!   them; a wavy bond on either end atom, a straight (collinear) drawing or two ligands of an
-//!   end drawn on one side gives no descriptor;
-//! - double bonds in rings of fewer than eight members are not stereogenic units for naming
-//!   (P-93: their geometry is fixed), nor are the Z double bonds of an eight-membered ring with
-//!   more than one (P-91.2.2: "cycloocta-1,3,5,7-tetraene");
-//! - out of scope, with no descriptor: centres on atoms other than carbon, ligands that tie under
-//!   CIP Rule 1a but may differ by Rules 1b–5 (pseudoasymmetric centres, r/s; reported when the
-//!   tied ligands carry stereo bonds or stereogenic double bonds of their own, unless the
-//!   descriptors found show them alike), allenes (axial chirality, reported),
-//!   longer cumulenes, atropisomeric axes and planar chirality (not detected), relative
-//!   configuration (rel-, rac-, R*/S*: a drawing's wedges are read as absolute).
+//! - a centre is read only from solid or hashed wedges whose narrow end is at it (ST-1.2);
+//! - a double bond needs a ligand on each end drawn off the line through it;
+//! - double bonds in rings of fewer than eight members are not units (P-93), nor the Z double
+//!   bonds of an eight-membered ring with more than one (P-91.2.2);
+//! - out of scope: non-carbon centres, pseudoasymmetry (Rules 1b–5), allenes, atropisomers,
+//!   planar chirality, and relative configuration (wedges are read as absolute).
 
 use super::cip::{self, Ligand, Unranked};
 use super::graph::{El, End, Graph, Wedge};
 
-/// A CIP stereodescriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Descriptor {
     R,
@@ -49,9 +37,7 @@ impl std::fmt::Display for Descriptor {
 /// Where a stereogenic unit is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Site {
-    /// A tetrahedral centre.
     Centre(usize),
-    /// A double bond between two atoms.
     Double(usize, usize),
     /// The axis of an allene, between its two terminal atoms.
     Axis(usize, usize),
@@ -64,7 +50,6 @@ pub(crate) struct Unit {
     pub descriptor: Result<Descriptor, String>,
 }
 
-/// The atomic number of an element of the namer.
 fn atomic_number(e: El) -> u8 {
     match e {
         El::C => 6,
@@ -78,7 +63,6 @@ fn atomic_number(e: El) -> u8 {
     }
 }
 
-/// The stereogenic units of `g`.
 pub(crate) fn units(g: &Graph) -> Vec<Unit> {
     let z: Vec<u8> = g.el.iter().map(|&e| atomic_number(e)).collect();
     let atoms = cip::Atoms::new(z, &g.h, &g.adj);
@@ -140,8 +124,6 @@ fn centre(g: &Graph, atoms: &cip::Atoms, c: usize, known: Option<&[Unit]>) -> Op
     let descriptor = match cip::rank(atoms, c, &ligs) {
         Ok(order) => centre_descriptor(g, c, &ligs, &order),
         Err(Unranked::Tie(i, j)) => {
-            // Alike constitutionally; they may still differ in their own configuration
-            // (Rules 3–5).
             let (Ligand::Atom(a), Ligand::Atom(b)) = (ligs[i], ligs[j]) else {
                 return None;
             };
@@ -194,10 +176,9 @@ fn branch_marked(g: &Graph, atoms: &cip::Atoms, from: &[usize], a: usize) -> boo
     false
 }
 
-/// Whether the branches through `a` and `b` away from the centre `c`, alike under Rule 1a, have
-/// the same configuration: they share no atom (no ring), and their stereogenic units in `known`,
-/// by distance from `c`, have the same descriptors. Only one unit at each distance, all of them
-/// described, is decided; anything else is taken to differ.
+/// Whether the branches through `a` and `b` from the centre `c`, alike under Rule 1a, have the
+/// same configuration: no shared atom, and the same descriptors in `known` by distance from `c`.
+/// Anything undecided (two units at one distance, a unit without descriptor) counts as different.
 fn alike_configurations(g: &Graph, known: &[Unit], c: usize, a: usize, b: usize) -> bool {
     // The distance from `c` of each atom of the branch through `top`.
     let distances = |top: usize| {
@@ -335,7 +316,7 @@ fn smallest_ring(g: &Graph, a: usize, b: usize) -> Option<Vec<usize>> {
     None
 }
 
-/// The double bonds of `ring` (its atoms in order around it).
+/// The number of double bonds of `ring` (its atoms in order around it).
 fn ring_doubles(g: &Graph, ring: &[usize]) -> usize {
     (0..ring.len())
         .filter(|&i| {
@@ -388,8 +369,7 @@ fn double_bond(g: &Graph, atoms: &cip::Atoms, a: usize, b: usize) -> Option<Unit
         match cip::rank(atoms, x, &ligs) {
             Ok(order) => ends.push((x, [ligs[order[0]], ligs[order[1]]])),
             Err(Unranked::Tie(..)) => {
-                // Alike constitutionally (no stereogenic unit), or only in their own
-                // configuration (Rules 3–5).
+                // Alike constitutionally, or differing only in their own configuration (Rules 3–5).
                 let marked = ligs.iter().any(|&l| match l {
                     Ligand::Atom(m) => branch_marked(g, atoms, &[a, b], m),
                     Ligand::H => false,
@@ -411,8 +391,7 @@ fn double_bond(g: &Graph, atoms: &cip::Atoms, a: usize, b: usize) -> Option<Unit
         Some(why) => Err(why.to_string()),
         None => double_descriptor(g, &ends),
     };
-    // The Z double bonds of an eight-membered ring need no descriptor when the ring has more
-    // than one (P-91.2.2).
+    // P-91.2.2: no Z descriptor in an eight-membered ring with more than one double bond.
     if descriptor == Ok(Descriptor::Z) && ring.is_some_and(|r| r.len() == 8 && ring_doubles(g, &r) > 1) {
         return None;
     }

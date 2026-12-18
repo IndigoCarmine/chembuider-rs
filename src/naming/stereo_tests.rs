@@ -1,18 +1,12 @@
 //! Stereodescriptors (P-9): E/Z from the drawn geometry of double bonds, R/S from wedges and
 //! hashes, ranked by the CIP rules (P-92).
 //!
-//! The structures are drawn here with explicit coordinates, as a textbook figure: x to the
-//! right, y *upward* (the molecule stores y downward, so a reading that forgot to flip it would
-//! name every centre's mirror image), bonds one unit long. Each expected descriptor was worked
-//! out by hand from the figure: the ligands' CIP ranks, then the sense of rotation 1 → 2 → 3 seen
-//! with the lowest-ranked ligand away from the viewer.
+//! Structures are drawn with explicit coordinates: x to the right, y *upward* (the molecule
+//! stores y downward; forgetting the flip names every centre's mirror image), bonds one unit
+//! long. Each expected descriptor was worked out by hand from the figure.
 //!
-//! IUPAC 2013 cites a descriptor with the locant of its unit whenever the name cites that locant
-//! — "(2R)-butan-2-ol (PIN)", "(2Z)-but-2-ene (PIN)" (P-93.4.1.1) — where Wikipedia and many
-//! textbooks write the shorter "(E)-pent-2-ene", "(R)-butan-2-ol" for a compound with one
-//! stereogenic unit. Where the name cites no locant for the unit, the descriptor has none either:
-//! "(R)-bromo(chloro)(fluoro)methane (PIN)" (P-91.3), "(E)-cyclooctene (PIN)" (P-93.5.1.4.1).
-//! The names here follow 2013.
+//! Descriptors carry their unit's locant whenever the name cites it, "(2R)-butan-2-ol", and
+//! none otherwise, "(E)-cyclooctene" (P-93.4.1.1), as in IUPAC 2013, not Wikipedia.
 
 use super::{NameResult, iupac_name, iupac_name_with_notes};
 use crate::molecule::{BondOrder, BondStereo, Molecule};
@@ -105,8 +99,7 @@ fn butan_2_x(x: &'static str, kind: char) -> Molecule {
     chain_with(4, &[], &[(x, 0.866, 1.5, 1, kind)])
 }
 
-/// The textbook example: the hydroxy group on a solid wedge, C1 lower left, C3 lower right, the
-/// hydrogen behind: O → C3 → C1 is clockwise, R.
+/// Hydroxy on a solid wedge, C1 lower left, C3 lower right: R.
 #[test]
 fn butan_2_ol() {
     assert_eq!(name(&butan_2_x("O", 'w')), "(2R)-butan-2-ol"); // Wikipedia: "(R)-butan-2-ol"
@@ -119,8 +112,7 @@ fn bromobutane() {
     assert_eq!(name(&butan_2_x("Br", 'h')), "(2S)-2-bromobutane");
 }
 
-/// The hydrogen drawn as an atom, on a hashed wedge, the hydroxy group on a plain bond: O (upper
-/// left) → C3 → C1 clockwise with H behind, R.
+/// The hydrogen drawn as an atom on a hashed wedge, the hydroxy group plain: R.
 #[test]
 fn drawn_hydrogen_on_a_wedge() {
     let (c2x, c2y) = zz(1);
@@ -142,9 +134,7 @@ fn reversed_wedges_invert_the_descriptor() {
     }
 }
 
-/// The alanine skeleton (the retained name "alanine" is not produced): N > COOH > CH3 > H. With
-/// the amino group hashed, the hydrogen is toward the viewer and N → COOH → CH3, clockwise as
-/// drawn, is S — L-alanine.
+/// L-alanine (not named "alanine"): N > COOH > CH3 > H, amino group hashed: S.
 fn alanine(kind: char) -> Molecule {
     // C3 (methyl), C2, C1 (carboxy), with the oxygens on C1 and the nitrogen on C2.
     let (c1x, c1y) = zz(2);
@@ -159,8 +149,7 @@ fn alanine_skeleton() {
     assert_eq!(name(&alanine('w')), "(2R)-2-aminopropanoic acid"); // D-alanine
 }
 
-/// An ester's descriptors go before its acid part, after the alkyl group: ethyl
-/// lactate drawn like L-alanine, the hydroxy group hashed (O > CO2Et > CH3 > H): S.
+/// An ester's descriptors go after the alkyl group: "ethyl (2S)-2-hydroxypropanoate".
 #[test]
 fn ester() {
     let (c1x, c1y) = zz(2);
@@ -204,9 +193,7 @@ fn double_bond_geometry() {
     assert_eq!(name(&cis(5)), "(2Z)-pent-2-ene"); // Wikipedia: "(Z)-pent-2-ene"
 }
 
-/// [n]annulene (OPE-24) for an annulene drawn as a polygon, whose drawing fixes its ring double
-/// bonds as Z and whose name cites their descriptors: the annulene name states no
-/// configuration, so it is given all the same.
+/// \[n\]annulene is given even when the polygon fixes the ring double bonds as Z.
 #[test]
 fn drawn_annulenes() {
     use super::{NameKind, iupac_alternatives};
@@ -219,10 +206,7 @@ fn drawn_annulenes() {
     }
 }
 
-/// cis/trans for a double bond whose two atoms each carry one hydrogen (OPE-24): there the
-/// higher-ranked ligand of each end is its only other one, so Z is cis and E trans. Elsewhere —
-/// a trisubstituted double bond, several stereogenic units, an ester whose descriptor stands
-/// inside the name — no cis/trans name is given.
+/// cis/trans only for one double bond whose atoms each carry one hydrogen (Z is cis).
 #[test]
 fn cis_trans_alternatives() {
     use super::{NameKind, iupac_alternatives};
@@ -270,9 +254,7 @@ fn cis_trans_alternatives() {
     assert!(iupac_alternatives(&straight).is_empty());
 }
 
-/// E/Z and R/S together, in ascending order of their locants (P-93): C3 has O >
-/// C4 (a vinylic carbon: C, C, H with its duplicate) > C2 > H; the hydroxy group on a solid
-/// wedge, below the chain, gives O → C4 → C2 counterclockwise, S.
+/// E/Z and R/S together, in ascending order of their locants (P-93).
 #[test]
 fn descriptors_in_order_of_locants() {
     let mol = chain_with(6, &[3], &[("O", zz(2).0, -1.0, 2, 'w')]);
@@ -280,28 +262,21 @@ fn descriptors_in_order_of_locants() {
     assert_eq!(name(&mirrored(mol)), "(3R,4E)-hex-4-en-3-ol");
 }
 
-/// Duplicate atoms (P-92.1): the vinyl group's double bond counts its carbon twice, so
-/// –CH=CH2 (C, C, H) outranks –CH2CH3 (C, H, H). Without the duplicate the ethyl group would
-/// win and the descriptor would be the opposite one. Vinyl (upper left) → ethyl (upper right) →
-/// methyl (on a wedge, below): clockwise, R.
+/// Duplicate atoms (P-92.1): vinyl (C, C, H) outranks ethyl (C, H, H): R.
 #[test]
 fn duplicate_atoms() {
     let mol = chain_with(5, &[0], &[("C", zz(2).0, -1.0, 2, 'w')]);
     assert_eq!(name(&mol), "(3R)-3-methylpent-1-ene");
 }
 
-/// Vinyl against isopropyl: both (C, C, H) at the first sphere; at the next, the vinyl group's
-/// real CH2 (C, H, H — the duplicate of C2) beats the isopropyl group's methyls (H, H, H), the
-/// branches explored in order of their rank (P-92.1). Vinyl > isopropyl > methyl > H.
+/// Vinyl > isopropyl, decided at the second sphere (P-92.1).
 #[test]
 fn duplicate_atoms_one_sphere_further() {
     let mol = chain_with(5, &[0], &[("C", zz(2).0, -1.0, 2, 'w'), ("C", zz(3).0, 1.5, 3, '-')]);
     assert_eq!(name(&mol), "(3R)-3,4-dimethylpent-1-ene");
 }
 
-/// A comparison decided only at the fourth sphere: from C4 of 4-methyloctane, butyl and propyl
-/// are alike (C; C, H, H; C, H, H) until the propyl group ends: butyl > propyl. Butyl (lower
-/// right) → propyl (lower left) → methyl (on a wedge, above): clockwise, R.
+/// Butyl > propyl on C4 of 4-methyloctane, decided at the fourth sphere: R.
 #[test]
 fn deep_comparison() {
     let mol = chain_with(8, &[], &[("C", zz(3).0, 1.5, 3, 'w')]);
@@ -309,9 +284,7 @@ fn deep_comparison() {
     assert_eq!(name(&mirrored(mol)), "(4S)-4-methyloctane");
 }
 
-/// Tartaric acid: C2 has O > C1 (O, O, O) > C3 (O, C, H) > H. Both hydroxy groups hashed:
-/// (2R,3R), the natural L-(+)-tartaric acid. The meso acid is (2R,3S), not (2S,3R): the two
-/// numberings tie on everything else and the lower locant goes to R (P-14.4 (j)).
+/// Tartaric acid (2R,3R); the meso acid is (2R,3S), the lower locant going to R (P-14.4 (j)).
 #[test]
 fn tartaric_acid() {
     let tartaric = |k2: char, k3: char| {
@@ -347,11 +320,7 @@ fn tartaric_acid() {
     assert_eq!(name(&tartaric('h', 'w')), "(2R,3S)-2,3-dihydroxybutanedioic acid");
 }
 
-/// Penicillin G, drawn the usual way: the β-lactam on the left, the thiazolidine on the right,
-/// sharing the bond C5–N1 (C5 above). C2 (N1 > C3 (S, C, C) > COOH (O, O, O) > H) with the
-/// carboxy group hashed: S. C5 (S > N1 > C6 > H) with its hydrogen drawn and hashed: R. C6
-/// (N > C5 (S, N, H) > C7 (O, O, N) > H) with the amide nitrogen on a solid wedge: R. The two
-/// hydrogens on C5 and C6 are both behind: cis, as in the natural compound.
+/// Penicillin G drawn the usual way (β-lactam left, C5 above the shared bond): (2S,5R,6R).
 fn penicillin_g(c2: char, c5: char, c6: char) -> Molecule {
     let atoms = [
         ("N", 0.0, -0.5),     // 0: N1
@@ -410,8 +379,7 @@ fn penicillin_g(c2: char, c5: char, c6: char) -> Molecule {
     draw(&atoms, &bonds)
 }
 
-/// The full name of penicillin G: OPE-22 settled the constitution (the acylamino prefix is the
-/// amide's "amido" name, P-66.1.1.4.3, not Wikipedia's "[(phenylacetyl)amino]").
+/// The full name of penicillin G (acylamino prefix per P-66.1.1.4.3).
 #[test]
 fn penicillin_g_full_name() {
     let constitution = "3,3-dimethyl-7-oxo-6-(2-phenylacetamido)-4-thia-1-azabicyclo[3.2.0]heptane-2-carboxylic acid";
@@ -468,10 +436,8 @@ fn undetermined_configurations_get_no_descriptor() {
     }
 }
 
-/// An end of a double bond whose two ligands are alike but for their own configuration: the
-/// two 1-hydroxyethyl groups on C3 of 3-ethylidenepentane-2,4-diol, one hydroxy group on a
-/// solid wedge, the other hashed. Rule 1a ties them; Rules 3–5 are not implemented, so the
-/// double bond gets no descriptor, with a note rather than silently.
+/// A double-bond end whose ligands differ only in their own configuration (Rules 3–5): no
+/// descriptor, with a note.
 #[test]
 fn double_bond_end_with_ligands_alike_but_for_configuration() {
     let mol = draw(
@@ -492,9 +458,7 @@ fn double_bond_end_with_ligands_alike_but_for_configuration() {
     assert!(notes.iter().any(|t| t.contains("double bond") && t.contains("own configuration")), "{notes:?}");
 }
 
-/// Where there is no stereogenic unit there is nothing to describe, and nothing to note: two
-/// alike ligands on the centre or on an end of the double bond, a double bond in a ring of fewer
-/// than eight members (P-93), a terminal double bond.
+/// No stereogenic unit, no descriptor and no note (alike ligands, small rings, P-93).
 #[test]
 fn no_stereogenic_unit() {
     let pentan_3_ol = chain_with(5, &[], &[("O", zz(2).0, -1.0, 2, 'w')]);
@@ -534,10 +498,8 @@ fn polygon(n: usize, r: f32, doubles: &[usize]) -> (Atoms, Bonds) {
     (atoms, bonds)
 }
 
-/// In a ring of eight or more members a double bond is stereogenic (P-93.5.1.4.1). A regular
-/// polygon draws it cis. The name "cyclooctene" cites no locant (P-31.1.3.1: a lone locant 1
-/// is omitted), so neither does its descriptor (P-93.4.1.1): "(E)-cyclooctene (PIN)",
-/// "(Z)-cyclooctene" (P-91.2.2). Wikipedia: "(Z)-cyclooctene".
+/// A double bond in a ring of eight or more is stereogenic (P-93.5.1.4.1); "(Z)-cyclooctene"
+/// cites no locant (P-93.4.1.1).
 #[test]
 fn double_bond_in_a_large_ring() {
     let (a, b) = polygon(8, 1.3, &[0]);
@@ -546,9 +508,7 @@ fn double_bond_in_a_large_ring() {
     assert_eq!(name(&draw(&a, &b)), "(Z)-cyclodecene");
 }
 
-/// An eight-membered ring needs its descriptor for one double bond, but not for "the
-/// corresponding di-, tri-, or tetraene, i.e. 'cycloocta-1,3,5,7-tetraene'" (P-91.2.2): their
-/// Z double bonds get none, and no note.
+/// Eight-membered rings with several double bonds: no Z descriptor and no note (P-91.2.2).
 #[test]
 fn cis_double_bonds_of_an_eight_membered_polyene() {
     for (doubles, expected) in [
@@ -562,8 +522,7 @@ fn cis_double_bonds_of_an_eight_membered_polyene() {
     }
 }
 
-/// The trans isomer: cyclododecene with C12 (atom 11) moved across the line through the double
-/// bond C1=C2, so that C12 and C3 are on opposite sides of it: E.
+/// Cyclododecene with C12 (atom 11) moved across the double bond C1=C2: E.
 #[test]
 fn trans_double_bond_in_a_large_ring() {
     let (mut a, b) = polygon(12, 1.9, &[0]);
@@ -576,18 +535,15 @@ fn trans_double_bond_in_a_large_ring() {
     assert_eq!(name(&draw(&a, &b)), "(E)-cyclododecene");
 }
 
-/// Where the name cites the locants of the ring, the descriptors carry them: the regular decagon
-/// draws both double bonds of cyclodeca-1,3-diene cis.
+/// Where the name cites ring locants, so do the descriptors: (1Z,3Z)-cyclodeca-1,3-diene.
 #[test]
 fn ring_descriptors_with_locants() {
     let (a, b) = polygon(10, 1.6, &[0, 2]);
     assert_eq!(name(&draw(&a, &b)), "(1Z,3Z)-cyclodeca-1,3-diene");
 }
 
-/// Cyclonon-4-en-1-ol, C1 (atom 0) on the right of a regular nonagon, the hydroxy group on a
-/// solid wedge pointing outward (right). C1 has O > C2 (toward the double bond: the third
-/// sphere holds C4 with its duplicate, (C, C, H), against C7's (C, H, H)) > C9 > H; O (right) →
-/// C2 (upper left) → C9 (lower left) counterclockwise with H behind: S. The double bond is cis.
+/// Cyclonon-4-en-1-ol, hydroxy on a solid wedge pointing outward: C1 is S (C2 > C9 at the
+/// third sphere), the double bond Z.
 #[test]
 fn ring_centre_and_double_bond() {
     let (mut a, mut b) = polygon(9, 1.5, &[3]);
@@ -598,9 +554,7 @@ fn ring_centre_and_double_bond() {
     assert_eq!(name(&mirrored(mol)), "(1R,4Z)-cyclonon-4-en-1-ol");
 }
 
-/// A one-carbon parent cites no locant, so neither does its descriptor: "(R)-bromo(chloro)
-/// (fluoro)methane (PIN)" (P-91.3, P-93.4.1.1). Br (on a solid wedge, up) > Cl (lower left) > F
-/// (lower right) > H (implicit, behind): counterclockwise, S.
+/// A one-carbon parent cites no locant, nor does its descriptor (P-91.3, P-93.4.1.1).
 #[test]
 fn one_carbon_parent() {
     let methane = |x: &'static str, y: &'static str, z: &'static str| {
@@ -618,14 +572,8 @@ fn one_carbon_parent() {
     assert_eq!(name(&mirrored(mol)), "(R)-chloro(fluoro)methanol");
 }
 
-/// 1,2-Dichloroethene. The name of ethene cites no locant for its double bond ("ethene", not
-/// "eth-1-ene": the locants of a two-carbon parent are left out); the "1,2" locate the chlorine
-/// atoms. The descriptor belongs to the stereogenic unit, the double bond, which the name
-/// locates by no locant, so it is cited alone (P-93.4.1.1: "When no locant is required in the
-/// name …, no locant is necessary before the stereodescriptor"; the examples
-/// "(E)-2-…ethen-1-yl" of P-93.6 likewise cite none, the locant 1 of the double bond being
-/// implied): "(E)-1,2-dichloroethene". A zigzag Cl–CH=CH–Cl is trans; with the second chlorine
-/// below C2, cis.
+/// "(E)-1,2-dichloroethene": ethene cites no locant for its double bond, so neither does the
+/// descriptor (P-93.4.1.1).
 #[test]
 fn ethene_double_bond() {
     let ethene = |cl2: (f32, f32)| {
@@ -638,9 +586,7 @@ fn ethene_double_bond() {
     assert_eq!(name(&ethene((zz(2).0, -1.0))), "(Z)-1,2-dichloroethene");
 }
 
-/// 1-Phenylethan-1-ol cites its locant: O (upper left, on a solid wedge) > phenyl (right) >
-/// methyl (lower left) > H (behind): clockwise, R. The benzene ring gives the same ranking in
-/// either Kekulé structure (P-92.1.4.4: for mancude hydrocarbons it is immaterial).
+/// (1R)-1-phenylethan-1-ol, the same in either Kekulé structure (P-92.1.4.4).
 #[test]
 fn phenylethanol_in_either_kekule_structure() {
     for first in [0, 1] {
@@ -657,14 +603,8 @@ fn phenylethanol_in_either_kekule_structure() {
     }
 }
 
-/// Pyridin-2-yl–C*H(OH)–C(CH3)(NMe2)–CH2OH, the hydroxy group on C* on a solid wedge (up), the
-/// pyridyl group lower left, C2 lower right. In a mancude heterocycle each duplicate atom has
-/// the mean of the atomic numbers it would have for every position of the double bonds
-/// (P-92.1.4.4): C2' of pyridine is doubly bonded either to N1' or to C3', so its duplicate
-/// counts 6½, and the pyridyl group (N, 6½, C) outranks C2 (N, C, C) whichever Kekulé structure
-/// is drawn (drawn C2'=C3', the duplicate alone would make it (N, C, C), and C2 would win at
-/// the next sphere). O → pyridyl → C2 counterclockwise with H behind: S. (C2 is a stereocentre
-/// too, drawn without a wedge.)
+/// Pyridin-2-yl–C*H(OH)–C(CH3)(NMe2)–CH2OH: the mean duplicate (P-92.1.4.4) makes pyridyl
+/// outrank C2 in either Kekulé structure, so C* is S.
 #[test]
 fn mancude_heterocycle_in_either_kekule_structure() {
     let mol = |c2_n: bool| {
@@ -710,11 +650,8 @@ fn mancude_heterocycle_in_either_kekule_structure() {
     }
 }
 
-/// Ring double bonds that are no Kekulé structure keep their drawn duplicates (P-92.1.4.2):
-/// cumulated in cyclonona-1,2-diene, they cannot be rearranged, so the cyclononadienyl C1' is
-/// (C, C, C) with the duplicate of C2', like that of cyclonon-1-en-1-yl, and outranks the
-/// isopropyl group (C, C, H). C1 at the right of the ring, the hydroxy group on a solid wedge
-/// (up), the isopropyl group lower right: O → ring → isopropyl counterclockwise with H behind: S.
+/// Cumulated ring double bonds keep their drawn duplicates (P-92.1.4.2): cyclonona-1,2-dienyl
+/// outranks isopropyl, S.
 #[test]
 fn cumulated_ring_double_bonds_keep_their_duplicates() {
     let mol = |doubles: &[usize]| {
@@ -736,12 +673,8 @@ fn cumulated_ring_double_bonds_keep_their_duplicates() {
     }
 }
 
-/// A centre whose alike ligands hold no stereogenic unit of their own is no stereogenic unit,
-/// and gets no note about Rules 3–5: a double bond that cannot be one (aromatic, C=O) does not
-/// count, nor do ligands whose own centres have the same configuration. C2 of
-/// 1,3-diphenylpropan-2-ol, C4 of 4-hydroxycyclohexan-1-one (hydroxy groups on a solid wedge,
-/// their names unchanged), C3 of (2R,4R)-pentane-2,3,4-triol. In the meso triol, (2R,4S), C3 is
-/// pseudoasymmetric (r/s, not supported), and the note stays.
+/// Alike ligands without stereogenic units of their own (or with the same configurations) make
+/// no unit and no Rules 3–5 note; the meso triol's pseudoasymmetric C3 keeps its note.
 #[test]
 fn no_pseudoasymmetric_note_without_a_stereogenic_unit_in_the_ligands() {
     let hexagon = |cx: f32, cy: f32| -> Atoms {
@@ -810,8 +743,7 @@ fn stereocentre_in_a_substituent() {
     assert!(notes.iter().any(|t| t.contains("substituent")), "{notes:?}");
 }
 
-/// The CIP digraph is grown without recursion: a centre at the end of a long chain is ranked
-/// without exhausting the stack, its ligand toward the chain explored to the far end.
+/// A centre at the end of a long chain is ranked without exhausting the stack.
 #[test]
 fn long_chain() {
     let mol = chain_with(1500, &[], &[("Br", 0.866, 1.5, 1, 'w')]);

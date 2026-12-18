@@ -1,40 +1,29 @@
-//! CIP priority rules (P-92): the ranking of the ligands of a stereogenic centre or of an end of
-//! a double bond, by atomic number over the hierarchical digraph (Rule 1a, P-92.1).
+//! CIP priority rules (P-92): ranks the ligands of a stereocentre or a double-bond end by
+//! atomic number over the hierarchical digraph (Rule 1a, P-92.1).
 //!
-//! The digraph is grown from the root atom along every path that does not revisit an atom. A
-//! ring closure ends in a duplicate of the atom it closes on, and a multiple bond adds a
-//! duplicate of each of its atoms to the other (P-92.1: C=O counts as C(O)(O) and O(C)).
-//! Duplicates carry only phantom atoms (atomic number 0) further out. In a mancude ring the
-//! double bonds drawn are one Kekulé structure of several; each atom of such a ring bears a
-//! single duplicate whose atomic number is the mean over every Kekulé structure of the atom it
-//! is then doubly bonded to (P-92.1.4.4: 6½ for C2 of pyridine, doubly bonded to N1 or C3), so
-//! the ranking does not depend on the structure drawn. Two branches are compared
-//! sphere by sphere; in each sphere the sets of atoms are compared in the order of the branches
-//! they come from, the higher-ranked branch first (P-92.1), each set from its highest atom
-//! down.
+//! The digraph grows from the root along every path that does not revisit an atom. A ring
+//! closure ends in a duplicate of the atom it closes on; a multiple bond adds duplicates (C=O
+//! counts as C(O)(O) and O(C)); duplicates carry only phantom atoms (Z = 0). In a mancude ring
+//! each atom bears one duplicate whose atomic number is the mean over every Kekulé structure
+//! (P-92.1.4.4: 6½ for C2 of pyridine), so the Kekulé structure drawn does not matter. Branches
+//! are compared sphere by sphere, each sphere's sets in the order of the branches they come
+//! from, highest first.
 //!
-//! Not implemented, and reported as a tie: Rule 1b (duplicate atoms' distance to the root), Rule 2
-//! (mass numbers: isotopes are refused by the namer anyway) and Rules 3–5 (ligands that differ
-//! only in their own stereo configuration: pseudoasymmetric centres, like/unlike pairs).
-//!
-//! The ranking only needs atomic numbers, hydrogen counts and bonds, so it works on any
-//! structure given in that form ([`Atoms`]).
+//! Not implemented, reported as a tie: Rule 1b, Rule 2 (isotopes) and Rules 3–5
+//! (pseudoasymmetry, like/unlike).
 
 use std::cmp::Ordering;
 
 /// A structure as the CIP rules see it.
 pub(crate) struct Atoms<'a> {
-    /// Atomic number of each atom.
     z: Vec<u8>,
     /// The hydrogens on each atom (not drawn as atoms of `adj`).
     h: &'a [u8],
     /// Neighbours with the bond order to each.
     adj: &'a [Vec<(usize, u8)>],
-    /// The duplicate atom of each atom of a mancude ring.
     dup: Vec<Dup>,
-    /// The neighbours of each atom across the bonds of its mancude ring system, whose double
-    /// bonds the drawing places in one Kekulé structure of several (empty where the duplicates
-    /// are as drawn, [`Dup::Drawn`]).
+    /// Each atom's neighbours across the bonds of its mancude ring system (empty where the
+    /// duplicates are as drawn, [`Dup::Drawn`]).
     kekule: Vec<Vec<usize>>,
 }
 
@@ -87,7 +76,6 @@ impl PartialEq for Z {
 impl Eq for Z {}
 
 impl<'a> Atoms<'a> {
-    /// The structure of atoms with atomic numbers `z`, hydrogens `h` and bonds `adj`.
     pub(crate) fn new(z: Vec<u8>, h: &'a [u8], adj: &'a [Vec<(usize, u8)>]) -> Self {
         let n = z.len();
         // Whether the bond a–b is in a ring: b is reached from a without it.
@@ -410,9 +398,7 @@ mod tests {
         assert_eq!(rank_of(&atoms, &bonds, 2, &ligands), Ok(vec![1, 0, 2, 3]));
     }
 
-    /// Phenyl (C, C, C with its duplicates) outranks tert-butyl? No: both are (C, C, C); at the
-    /// next sphere phenyl's ring carbons bear (C, C, H) — one duplicate each — against the
-    /// methyls' (H, H, H). Phenyl > tert-butyl.
+    /// Phenyl > tert-butyl: both (C, C, C), then phenyl's (C, C, H) beat the methyls' (H, H, H).
     #[test]
     fn phenyl_against_tert_butyl() {
         // 0 the root CH, 1–6 benzene, 7 quaternary C, 8–10 its methyls, 11 a methyl on the root.
@@ -437,11 +423,8 @@ mod tests {
         assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![1, 0, 2, 3]));
     }
 
-    /// The sets of a sphere are compared in the order of the branches they come from:
-    /// –CH(CH3)CH2OH against –CH(CH2CH3)2 (pentan-3-yl). Both are (C, C, H), then the first
-    /// group's higher branch, CH2OH (O, H, H), meets one of the ethyl groups' CH2 (C, H, H):
-    /// O > C, so –CH(CH3)CH2OH ranks higher, although its methyl (H, H, H), bonded first, is
-    /// lower than either CH2.
+    /// Sets of a sphere are compared in branch order: –CH(CH3)CH2OH > pentan-3-yl, because
+    /// CH2OH (O, H, H) meets a CH2 (C, H, H) first, though its methyl is lower.
     #[test]
     fn sets_in_the_order_of_their_branches() {
         // 0 the root CH, 1 CH (methyl 2 first, then 3 CH2 with 4 OH), 5 CH with 6–7 and 8–9
@@ -463,11 +446,8 @@ mod tests {
         assert_eq!(rank_of(&atoms, &bonds, 0, &ligands), Ok(vec![1, 0, 2, 3]));
     }
 
-    /// Pyridin-2-yl against –C(CH3)(NMe2)CH2OH: drawn C2'=N1', the pyridyl group is (N, N, C)
-    /// at the first sphere; drawn C2'=C3', (N, C, C) as the other group, which then wins further
-    /// out (N1' (C, C) ties with NMe2 (C, C), and CH2OH (O, H, H) beats C3' (C, C, H)). With the
-    /// mean duplicate (P-92.1.4.4) it is (N, 6½, C) either way, and the pyridyl group ranks
-    /// higher.
+    /// Pyridin-2-yl > –C(CH3)(NMe2)CH2OH whichever Kekulé structure is drawn: the mean
+    /// duplicate (P-92.1.4.4) makes it (N, 6½, C).
     #[test]
     fn mancude_heterocycle() {
         for c2_n in [true, false] {
@@ -495,8 +475,7 @@ mod tests {
         }
     }
 
-    /// Cumulated ring double bonds are no Kekulé structure: they give their duplicates as drawn
-    /// (P-92.1.4.2). Cyclonona-1,2-dien-1-yl (C, C, C) > isopropyl (C, C, H).
+    /// Cumulated ring double bonds keep their duplicates as drawn (P-92.1.4.2).
     #[test]
     fn cumulated_ring_double_bonds() {
         // 0 the root CH(OH), 1 O; 2–10 the ring, C1'=C2'=C3'; 11 the isopropyl CH, 12–13.
