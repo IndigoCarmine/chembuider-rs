@@ -1,33 +1,20 @@
 //! Compositional names of inorganic compounds (IUPAC 2005, the Red Book): elements, the
 //! anions of the tables, and salts drawn with their metal bonded to the anion.
 //!
-//! A structure is the namer's here when it has a metal, or no carbon, or is one of the
-//! carbon-containing anions of the tables (carbonate, hydrogencarbonate, cyanide); everything
-//! else goes to the substitutive engine. What comes out is kept in parts — an element and its
-//! count, ions of the tables by their English names — so that a translation can render them.
+//! A structure is handled here when it has a metal, or no carbon, or is one of the
+//! carbon-containing table anions; everything else goes to the substitutive engine. Results are
+//! kept in parts (element and count, ions by English name) so that a translation can render them.
 //!
-//! - An element (IR-3.4.3, IR-5.2): every atom of one element and no hydrogen, the charges
-//!   drawn summing to zero (ozone as O=O⁺–O⁻), named with the multiplying prefix of the atoms
-//!   ("trioxygen", "octasulfur"); one atom is the bare element name ("argon", "iron").
-//! - An anion of [`ANIONS`] or [`OXOANIONS`] (IR-5.3.3, Table IR-8.1, and the hydrogen names of
-//!   IR-8.5, a list the Red Book asks to be read as limiting): recognised by its atoms, their
-//!   bonds and hydrogens and its net charge, wherever the drawing puts the charges.
-//! - A metal of the cation table bonded to anions ("Na–Cl", "Cl–Ca–Cl"): the metals have one
-//!   charge each, which is the number of their single bonds, so the structure is the salt of
-//!   that cation and of the anions left when the bonds are cut. A compositional name says
-//!   nothing of the bonding (IR-5.2). The anions must be of the tables: a metal bonded to an
-//!   organic structure may be an organometallic compound (CH₃–Li, CH₃–Mg–Br), and a salt of
-//!   an organic anion is to be drawn as ions.
+//! - Element (IR-3.4.3, IR-5.2): one element, no hydrogen, net charge zero: "trioxygen", "argon".
+//! - Anion of [`ANIONS`] or [`OXOANIONS`] (IR-5.3.3, Table IR-8.1, IR-8.5, a limiting list):
+//!   recognised by atoms, bonds, hydrogens and net charge, wherever the charges are drawn.
+//! - Cation-table metal bonded to table anions ("Cl–Ca–Cl"): each metal's charge is its number
+//!   of single bonds, so the structure is that salt (IR-5.2 ignores bonding). A metal bonded to
+//!   an organic structure is refused: it may be organometallic.
 //!
-//! Refused, with the reason: metals outside the fixed-charge set of the cation table (the
-//! transition metals other than zinc and cadmium, gallium, indium, tin, lead, thallium, the
-//! lanthanoids and actinoids…), whose salts may need an oxidation or charge number ("iron(II)
-//! chloride", IR-5.4.2.2) — a judgement the namer does not make, even for those of one common
-//! charge such as silver and gallium —, and their coordination compounds (IR-9); an element
-//! molecule of more atoms than the multiplying prefixes count (9999); a cation-table metal
-//! with another charge or number of bonds; ions outside the tables; and molecular compounds other than elements — hydrides (water,
-//! ammonia, hydrogen chloride), oxoacids and binary compounds of nonmetals, whose names need the
-//! parent hydrides of IR-6 or the element sequence of Table VI.
+//! Refused: metals outside the fixed-charge cation table, whose salts may need an oxidation
+//! number (IR-5.4.2.2), and coordination compounds (IR-9); molecular compounds other than
+//! elements (they need IR-6 parent hydrides or the Table VI element sequence).
 
 use crate::molecule::charged_valence;
 use crate::molecule::elements::atomic_number;

@@ -492,19 +492,9 @@ pub(crate) fn polygon_area2(points: &[Pos2]) -> f32 {
 /// [`MARGIN_PX`] all round, as the SVG of the list is drawn ([`super::svg::to_svg`]); the
 /// HENHMETAFILE handle, owned by the caller, or `None` if GDI fails.
 ///
-/// The picture is an EMF+ dual metafile: every item is drawn by EMF+ records with its colour's
-/// own alpha for EMF+ players such as Office's, then by GDI records (which they skip, there
-/// being no GetDC) with translucent colours blended over white for GDI's players and the
-/// Windows metafile it converts to. The shadows come first, under everything: GDI has neither
-/// blur nor alpha, so they are one bitmap, laid over white and ANDed onto the page for GDI, and
-/// with its alpha (a PNG) for EMF+. Then the items, in the list's order: those that the labels
-/// cut ([`Layer::is_cut`](super::display::Layer::is_cut): ring fills, then bonds' lines at
-/// their own widths with flat ends and their wedges), with every cut taken out of the shapes
-/// themselves (Word misplaces a GDI clip region in this metafile's units); the labels' glyphs,
-/// each at egui's layout position as the filled outline of the font the raster path uses (so
-/// sub- and superscripts, named fonts and faux bold come out as on-screen, whatever fonts the
-/// reader has); and each page object's lines, shapes and text, so that one drawn over another
-/// covers it as in the SVG.
+/// The label cuts are taken out of the shapes of the layers they cut
+/// ([`Layer::is_cut`](super::display::Layer::is_cut)) rather than clipped: Word misplaces a GDI
+/// clip region in this metafile's units.
 pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
     #[repr(C)]
     struct Point_ {
@@ -605,22 +595,16 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             SetBkMode(hdc, 1); // TRANSPARENT
         };
 
-        // Every picture is an EMF+ dual metafile: each item is drawn twice, by EMF+ records with
-        // its colour's alpha for EMF+ players (Office's and GDI+, which skip GDI records outside
-        // a GetDC section, and there is none), then by GDI records with it blended over white
-        // for GDI's players (and the Windows metafile the picture converts to), which skip the
-        // EMF+ records (they are comments).
+        // EMF+ players skip GDI records outside a GetDC section (there is none); GDI's players
+        // skip the EMF+ records (they are comments).
         comment(&emf_plus::header(GetDeviceCaps(hdc, 88), GetDeviceCaps(hdc, 90)));
 
-        // The shadows, under every structure's ring fills, bonds and labels. GDI has no blur
-        // and its one way to blend by alpha (an AlphaBlend) is dropped by the conversion to a
-        // Windows metafile and drawn hard-edged (or not at all) by players other than GDI's, so
-        // for GDI's players they are their pixels laid over white and ANDed onto the page
-        // (SRCAND: the page stays as it is where they are white); for EMF+ players, the bitmap
-        // with its alpha (a PNG). Should that not encode, GetDC hands EMF+ players the GDI
-        // bitmap instead. A bitmap of `w` × `h` pixels over `dest` (picture pixels).
-        // With `halved`, GDI's copy is at half the bitmap's resolution: it is stored
-        // uncompressed, and only GDI's players (and the Windows metafile) draw it.
+        // A bitmap of `w` × `h` pixels over `dest` (picture pixels). GDI has no blur, and an
+        // AlphaBlend is dropped by the conversion to a Windows metafile and drawn hard-edged by
+        // other players, so for GDI the pixels are laid over white and ANDed onto the page
+        // (SRCAND); for EMF+ it is the bitmap with its alpha (a PNG), or, should that not
+        // encode, GetDC hands EMF+ players the GDI bitmap. With `halved`, GDI's copy is at half
+        // resolution, as it is stored uncompressed.
         let bitmap = |dest: [f32; 4], [w, h]: [u32; 2], bgra: &[u8], halved: bool| {
             match emf_plus::image(dest, [w, h], bgra) {
                 Some(payloads) => payloads.iter().for_each(|p| {
@@ -811,13 +795,8 @@ pub fn to_emf(list: &DisplayList, bounds: Rect) -> Option<isize> {
             }
         };
 
-        // The items in the list's order: ring fills (backmost), then bonds' lines and wedges, cut
-        // away under each label (rather than covered with white), so the background stays
-        // transparent there; the labels; and each page object's lines, shapes and text.
-        // The textured items are one bitmap (GDI and EMF+ have no texture to fill with, short
-        // of a brush of the texture's one tile, which neither turns nor scales with the grain),
-        // drawn where the first of them is in the order: their pixels over white ANDed onto the
-        // page for GDI, as the shadows are, and with their alpha for EMF+.
+        // The items in the list's order. The textured items are one bitmap, drawn where the
+        // first of them is (GDI and EMF+ have no brush that turns and scales with the grain).
         let mut textured = textured.as_ref();
         for (item, outlines) in list.items.iter().zip(&outlines) {
             match item.prim {

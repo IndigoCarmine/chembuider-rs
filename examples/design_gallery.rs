@@ -1,5 +1,4 @@
-//! Caffeine drawn in every design ([`PRESETS`]), one picture each, for eyeballing the designs
-//! and the line styles they draw in whenever their drawing changes:
+//! Caffeine drawn in every design ([`PRESETS`]), one picture each, for eyeballing the designs:
 //!
 //! ```text
 //! cargo run --example design_gallery                # into target/design_gallery
@@ -56,7 +55,6 @@ fn write_picture(stem: &str, mol: &Molecule, style: &StyleConfig) -> String {
     path
 }
 
-/// `mol`'s picture written to `stem` (with its extension added): the path written.
 #[cfg(not(windows))]
 fn write_picture(stem: &str, mol: &Molecule, style: &StyleConfig) -> String {
     let path = format!("{stem}.svg");

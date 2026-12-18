@@ -1,9 +1,9 @@
-use crate::molecule::fragment::{FragAtom, FragBond, Fragment, ring_positions};
+use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
 use crate::molecule::{BondOrder, BondStereo};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
 
-// ─── JSON-serializable shortcut/action types ──────────────────────────────────
+// --- JSON-serializable shortcut/action types ---
 
 /// Action that applies to a hovered atom.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -71,7 +71,7 @@ pub struct SelectionShortcut {
     pub action: SelectionAction,
 }
 
-// ─── Fragment definition (JSON-portable mirror of fragment.rs) ────────────────
+// --- Fragment definition (JSON-portable mirror of fragment.rs) ---
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FragmentDef {
@@ -110,13 +110,13 @@ impl FragmentDef {
         }
     }
 
-    /// [`Fragment::validate`] for this definition — the same check, not a second copy of it.
+    /// [`Fragment::validate`] for this definition.
     pub fn validate(&self) -> Result<(), String> {
         self.to_fragment().validate()
     }
 }
 
-// ─── Drawing style (user-tunable appearance) ──────────────────────────────────
+// --- Drawing style (user-tunable appearance) ---
 
 /// All values are in screen pixels. Every field has a `#[serde(default)]`, so a user
 /// config may set only the parameters they care about (or omit the whole `style` block).
@@ -133,7 +133,6 @@ pub struct StyleConfig {
     #[serde(default = "def_double_bond_offset")]
     pub double_bond_offset: f32,
     /// Base radius of the hover/selection/hotspot rings drawn around atoms.
-    /// (Label backgrounds are now tight rectangles; see `label_bg_pad`.)
     #[serde(default = "def_atom_bg_radius")]
     pub atom_bg_radius: f32,
     /// Half-width of the wide end of a stereo wedge (solid/hash).
@@ -166,10 +165,7 @@ pub struct StyleConfig {
 /// reads and writes coordinates at.
 const PT: f32 = crate::widget::SCALE_FACTOR * crate::widget::DEFAULT_BOND_LENGTH / 14.4;
 
-// ChemDraw's drawing style (its ACS-like default: 10 pt labels and 0.6 pt lines on a 14.4 pt
-// bond). Text, lines and arrowheads are written to a document at ChemDraw's sizes, and
-// ChemDraw's own documents are drawn in them; drawn in these, a structure looks the same here
-// and in ChemDraw.
+// ChemDraw's drawing style (see `StyleConfig::chemdraw`).
 fn def_label_size() -> f32 {
     10.0 * PT
 }
@@ -231,7 +227,7 @@ impl Default for StyleConfig {
     }
 }
 
-// ─── Top-level Config ─────────────────────────────────────────────────────────
+// --- Top-level Config ---
 
 /// The name of the file, inside a config directory, that holds the shortcuts and the drawing
 /// style ([`Config::load_from`], [`Config::save_to`]).
@@ -242,13 +238,10 @@ pub const FRAGMENTS_DIR_NAME: &str = "fragments";
 
 /// The shortcuts, drawing style and fragments the editor works with.
 ///
-/// Read from a saved `chembuilder_config.json`, each list (`atom_shortcuts`,
-/// `bond_shortcuts`, `selection_shortcuts`, `fragments`) keeps the entries this version reads
-/// and skips, with a warning on stderr, each one it does not: a shortcut with an action, a
-/// selection action, a bond order or a stereo that a newer version added (or a typo), an
-/// inline fragment with a bond order it does not know. So a config saved by a newer version
-/// still loads, short of what this one cannot do, instead of falling back to the defaults
-/// whole. Saving such a config again writes only the entries that were read.
+/// Read from a saved `chembuilder_config.json`, each list skips (with a warning on stderr) the
+/// entries this version cannot read, such as a shortcut action a newer version added, so a
+/// newer config still loads instead of falling back to the defaults whole. Saving it again
+/// writes only the entries that were read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default, deserialize_with = "skip_unreadable")]
@@ -260,18 +253,16 @@ pub struct Config {
     /// User-tunable drawing appearance (label size, bond width, …).
     #[serde(default)]
     pub style: StyleConfig,
-    /// Inline fragments (legacy / override). Normally empty; loaded from fragments/ dir.
+    /// Fragments, built-in and the user's (see [`Config::load_from`]). Saved to `fragments/`,
+    /// so normally empty in the config file.
     #[serde(default, deserialize_with = "skip_unreadable")]
     pub fragments: Vec<FragmentDef>,
 }
 
 /// A list of a config read entry by entry: each entry that does not read as a `T` is skipped,
 /// with a warning on stderr, instead of failing the whole config. The list itself must still be
-/// a list.
-///
-/// This is what lets a config written by a newer version load: a shortcut whose action (or
-/// whose [`SelectionAction`], [`BondOrder`] or [`BondStereo`]) is new is left out rather than
-/// bound to some other action, which no fallback value could do correctly.
+/// a list. A shortcut with an unknown action is left out rather than bound to some other
+/// action, which no fallback value could do correctly.
 fn skip_unreadable<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -291,9 +282,9 @@ where
 }
 
 impl Default for Config {
-    /// The built-in defaults compiled into the crate — shortcuts and fragments, but **no file
-    /// I/O**. This is what [`ChemStructEditor`](crate::ChemStructEditor) uses unless you assign
-    /// it a config of your own. Use [`Config::load`] to additionally read user files from disk.
+    /// The built-in defaults compiled into the crate, with **no file I/O**: what
+    /// [`ChemStructEditor`](crate::ChemStructEditor) uses unless you assign it a config of your
+    /// own. Use [`Config::load`] to also read user files from disk.
     fn default() -> Self {
         Self::embedded()
     }
@@ -308,11 +299,8 @@ impl Config {
     }
 
     /// [`Config::load_from`] the current working directory: `./chembuilder_config.json` and
-    /// `./fragments/`.
-    ///
-    /// What it reads depends on where the program was started. A program that keeps the
-    /// user's settings in a directory of its own should call [`Config::load_from`] with that
-    /// directory instead (and [`Config::save_to`] to save there).
+    /// `./fragments/`. A program that keeps the user's settings in a directory of its own
+    /// should call [`Config::load_from`] with that directory instead.
     pub fn load() -> Self {
         Self::load_from(std::path::Path::new("."))
     }
@@ -322,14 +310,11 @@ impl Config {
     /// `dir/fragments/` ([`FRAGMENTS_DIR_NAME`]), the same layout [`Config::save_to`] writes.
     ///
     /// Nothing here fails. Without a readable `chembuilder_config.json` the shortcuts and style
-    /// are the embedded defaults; one that does not parse is reported on stderr and the
-    /// embedded defaults are used instead. The built-in fragments are always there, overridden
-    /// by name by the fragments inline in the config file and then by those in `fragments/`; a
-    /// fragment file that does not read, or a fragment that does not validate, is skipped with
-    /// a warning. Use [`Config::is_saved_in`] to tell whether `dir` holds a config at all, for
-    /// example to fall back to another directory when it does not.
+    /// are the embedded defaults (one that does not parse is reported on stderr). The built-in
+    /// fragments are always there, overridden by name by the fragments inline in the config
+    /// file and then by those in `fragments/`; a fragment that does not read or validate is
+    /// skipped with a warning. Use [`Config::is_saved_in`] to tell whether `dir` holds a config.
     pub fn load_from(dir: &std::path::Path) -> Self {
-        // ── Shortcuts ────────────────────────────────────────────────────────
         let path = dir.join(CONFIG_FILE_NAME);
         let mut cfg: Config = if let Ok(text) = std::fs::read_to_string(&path) {
             Self::from_saved(&text).unwrap_or_else(|e| {
@@ -340,8 +325,7 @@ impl Config {
             serde_json::from_str(DEFAULT_SHORTCUTS).expect("embedded shortcuts valid")
         };
 
-        // ── Fragments ────────────────────────────────────────────────────────
-        // Priority: fragments/ directory > inline fragments in JSON > embedded defaults
+        // Fragments. Priority: fragments/ directory > inline fragments in JSON > embedded defaults
         let inline = std::mem::take(&mut cfg.fragments);
         cfg.fragments = load_fragments(inline, &dir.join(FRAGMENTS_DIR_NAME));
         cfg
@@ -362,14 +346,9 @@ impl Config {
         Ok(cfg)
     }
 
-    /// Give a config saved while `3` on an atom added three carbons the benzene `3` draws now,
-    /// the same as `a`.
-    ///
-    /// A saved config replaces the defaults whole, so without this `3` would go on adding a chain
-    /// for anyone who had ever saved. Only the old default itself, a plain `3` bound to a chain of
-    /// three, is changed: any other binding of `3` on an atom is the user's own and stays. There
-    /// is no telling the old default kept on purpose from one never touched, so to keep the chain
-    /// bind it to another key. `3` on a bond (a triple bond) is not touched.
+    /// Rebind the old default `3` on an atom (a plain `3` adding a chain of three) to the
+    /// benzene `a` draws, as a saved config replaces the defaults whole. Any other binding of
+    /// `3` on an atom is the user's own and stays; `3` on a bond is not touched.
     fn make_3_on_atoms_benzene(&mut self) {
         for s in &mut self.atom_shortcuts {
             if s.key == "3" && !s.ctrl && !s.alt && matches!(s.action, AtomAction::Chain { chain: 3 }) {
@@ -378,13 +357,9 @@ impl Config {
         }
     }
 
-    /// Give a config saved before `A` drew a benzene on a bond that binding.
-    ///
-    /// A saved config replaces the defaults whole, so without this `A` on a bond would do nothing
-    /// for anyone who had ever saved. Only a config that still has the default `a` gets it: `A` is
-    /// the same press as `a`, and with `a` rebound or `A` taken the keys are the user's own. There
-    /// is no telling a binding that was never there from one deleted by hand, so deleting this one
-    /// from the file does not stick; bind `A` to something else instead.
+    /// Add the default `A` on a bond (the benzene, as `a`) to a saved config that lacks it, as a
+    /// saved config replaces the defaults whole. Only a config that still has the default `a`
+    /// and no plain `A` gets it, so deleting this binding from the file does not stick.
     fn add_shift_a_on_bonds(&mut self) {
         let plain = |s: &&BondShortcut, key: &str| s.key == key && !s.ctrl && !s.alt;
         if self.bond_shortcuts.iter().any(|s| plain(&s, "A")) {
@@ -412,8 +387,7 @@ impl Config {
     ///
     /// Fails with [`InvalidInput`](std::io::ErrorKind::InvalidInput), before writing anything,
     /// if a fragment's name is not a plain file name ([`Fragment::validate_name`]): a name like
-    /// `../x` would otherwise write outside `fragments/`. Refusing the whole save (rather than
-    /// skipping that fragment) tells the caller, and leaves the files on disk as they were.
+    /// `../x` would otherwise write outside `fragments/`.
     pub fn save_to(&self, dir: &std::path::Path) -> std::io::Result<()> {
         for frag in &self.fragments {
             Fragment::validate_name(&frag.name)
@@ -485,7 +459,7 @@ pub enum ResolvedAtomAction {
     ModifyCharge(i8),
 }
 
-// ─── Fragment loading ─────────────────────────────────────────────────────────
+// --- Fragment loading ---
 
 /// Embedded fragment JSON strings (compile-time, one per file in assets/fragments/).
 const BUILTIN_FRAGMENT_STRS: &[&str] = &[
@@ -580,8 +554,8 @@ fn builtin_fragments() -> Vec<FragmentDef> {
     BUILTIN_FRAGMENT_STRS.iter().filter_map(|s| parse_fragment_def(s).ok()).collect()
 }
 
-/// Load fragments: embedded defaults as base, then merge inline + runtime dir (override by name).
-/// This ensures built-in fragments are always available even when a runtime `fragments/` dir exists.
+/// Load fragments: embedded defaults as base, then merge inline + runtime dir (override by name),
+/// so the built-ins stay available.
 fn load_fragments(inline: Vec<FragmentDef>, dir: &std::path::Path) -> Vec<FragmentDef> {
     let mut frags = builtin_fragments();
     let inline = inline
@@ -629,19 +603,9 @@ fn load_fragments_from_dir(dir: &std::path::Path) -> Vec<FragmentDef> {
     out
 }
 
-// ─── Embedded default shortcuts (no fragments section) ────────────────────────
+// --- Embedded default shortcuts (no fragments section) ---
 
 const DEFAULT_SHORTCUTS: &str = include_str!("../assets/default_config.json");
-
-// ─── Helper ───────────────────────────────────────────────────────────────────
-
-#[allow(dead_code)]
-pub fn ring_fragment_def(n: usize) -> FragmentDef {
-    let positions = ring_positions(n);
-    let atoms = positions.iter().map(|&p| FragAtomDef { element: "C".into(), pos: p, charge: 0 }).collect();
-    let bonds = (0..n).map(|k| FragBondDef { begin: k, end: (k + 1) % n, order: BondOrder::Single }).collect();
-    FragmentDef { name: format!("ring{n}"), atoms, bonds, attach_idx: 0 }
-}
 
 #[cfg(test)]
 mod tests {
@@ -652,10 +616,8 @@ mod tests {
         Config::embedded()
     }
 
-    /// Every label in a built-in fragment is written the way the label box writes a typed one
-    /// ([`subscript_counts`](crate::molecule::depict::subscript_counts): `OC_{12}H_{25}`, not
-    /// `OC12H25`), so once the fragment is put into a drawing its counts are drawn as
-    /// subscripts, as a typed label's are.
+    /// Every label in a built-in fragment has its counts as subscripts, as a typed one does
+    /// ([`subscript_counts`](crate::molecule::depict::subscript_counts): `OC_{12}H_{25}`).
     #[test]
     fn built_in_fragment_labels_have_subscript_counts() {
         use crate::molecule::depict::subscript_counts;
@@ -689,8 +651,7 @@ mod tests {
         cfg.bond_shortcuts.iter().filter(|s| s.key == key).map(|s| format!("{:?}", s.action)).collect()
     }
 
-    /// A saved config replaces the defaults whole, so a binding added to them after it was saved
-    /// would never reach whoever saved it. `A` on a bond is `a` for them too.
+    /// A config saved before `A` on a bond existed gets it, the same as `a`.
     #[test]
     fn a_config_saved_before_shift_a_gets_it() {
         let saved = Config::from_saved(&saved_without_bond_a().to_string()).unwrap();
@@ -707,8 +668,7 @@ mod tests {
         assert_eq!(bond_actions(&saved, "A"), vec![format!("{:?}", BondAction::Ring { ring: 5 })]);
     }
 
-    /// With `a` on a bond rebound or removed the config is not the old default, and what `A`
-    /// should do there is not ours to guess.
+    /// With `a` on a bond rebound or removed, `A` is not added.
     #[test]
     fn a_customised_a_on_a_bond_gets_no_shift_a() {
         let mut rebound = saved_without_bond_a();
@@ -765,8 +725,7 @@ mod tests {
         assert_eq!(bond_actions(&cfg, "3"), vec![format!("{:?}", BondAction::Order { order: BondOrder::Triple })]);
     }
 
-    /// A config saved while `3` on an atom was a chain of three gets the benzene, like the
-    /// defaults, and nothing else in it changes.
+    /// A config with the old `3` (a chain of three) gets the benzene; nothing else changes.
     #[test]
     fn a_config_saved_with_the_old_3_gets_benzene() {
         let old = saved_with_old_3_on_atoms(None);
@@ -812,9 +771,8 @@ mod tests {
         assert_eq!(atom_actions(&saved, "t"), vec![format!("{:?}", AtomAction::Chain { chain: 3 })]);
     }
 
-    /// The editor draws in ChemDraw's proportions — what a ChemDraw document holds: 10 pt
-    /// labels and 0.6 pt lines on a 14.4 pt bond — so a structure looks the same in both, and
-    /// the shipped config draws in the same style as the code's default.
+    /// The default style (and the shipped config's) is ChemDraw's: 10 pt labels and 0.6 pt
+    /// lines on a 14.4 pt bond.
     #[test]
     fn the_default_style_is_chemdraws_proportions() {
         let s = StyleConfig::default();
@@ -892,9 +850,8 @@ mod tests {
         assert_eq!(names, ["Good"]);
     }
 
-    /// Whatever the user puts in `fragments/` or inline in `chembuilder_config.json`, every
-    /// fragment the config can hand out indexes safely — so `insert_fragment`, `to_molecule`
-    /// and the editor's `frag.atoms[frag.attach_idx]` never see an out-of-range index.
+    /// Whatever the user puts in `fragments/` or inline, every fragment the config hands out
+    /// indexes safely.
     #[test]
     fn invalid_user_fragments_never_reach_insertion() {
         let dir = fragment_dir("insert", &[two_atom_def("BadBond", 0, 0, 99), two_atom_def("OH", 7, 0, 1)]);
@@ -979,9 +936,7 @@ mod tests {
         atoms.chain(bonds).chain(selection).collect()
     }
 
-    /// What `save_to` writes into a directory, `load_from` reads back from it: the shortcuts,
-    /// the style and the fragments, wherever the program was started. A directory that does not
-    /// exist yet is created.
+    /// `load_from` reads back what `save_to` wrote (creating the directory).
     #[test]
     fn load_from_reads_what_save_to_wrote() {
         let root = fragment_dir("load-from", &[]);
@@ -1002,7 +957,7 @@ mod tests {
     }
 
     /// A directory without a config, or with one that does not parse, gives the embedded
-    /// defaults, as `load` always has; its `fragments/` still count.
+    /// defaults; its `fragments/` still count.
     #[test]
     fn load_from_falls_back_to_the_embedded_defaults() {
         let empty = fragment_dir("load-empty", &[]);

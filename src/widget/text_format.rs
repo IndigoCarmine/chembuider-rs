@@ -1,29 +1,21 @@
 //! Formatting page text: fonts, sizes, bold/italic, sub/superscripts and ChemDraw's Symbol font,
 //! for a host's format bar and the text box's own shortcut (Ctrl+G toggles Symbol).
 //!
-//! A change ([`FormatChange`]) goes to what the user is working on, in this order:
-//! - the text box, when it is open: the characters selected in it, or the whole text when
-//!   nothing is selected. With nothing selected, toggling Symbol instead switches *Symbol
-//!   typing*: what is typed from then on is set in Symbol (typing `p` gives π);
-//! - otherwise every selected page text, as a whole, in one undo step. Bold, italic, the font
-//!   and the size go, in that same step, to the labels of the selected atoms too, whole ("OH",
-//!   "NH₂", "Ph" with their hydrogens, counts and charge:
-//!   [`Atom::label_style`](crate::molecule::Atom::label_style)); a label with no font or size of
-//!   its own is in the document's ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)),
-//!   and the default font or size from the bar (`None`) puts it back there. Symbol is no label
-//!   font (a label's letters would show as Greek): choosing it, or Symbol on, leaves labels
-//!   alone, and a font change keeps the Greek a label's markup sets in Symbol. Sub- and
-//!   superscript leave labels alone too: their scripts are their formula's.
+//! A change ([`FormatChange`]) goes to, in this order:
+//! - the open text box: its selected characters, or its whole text. With nothing selected,
+//!   toggling Symbol instead switches *Symbol typing* (typing `p` gives π);
+//! - otherwise every selected page text, whole, in one undo step. Bold, italic, font and size
+//!   also go to the selected atoms' labels, whole
+//!   ([`Atom::label_style`](crate::molecule::Atom::label_style)); `None` puts a label back in the
+//!   document's ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)). Symbol and
+//!   sub/superscript leave labels alone (a label's scripts are its formula's).
 //!
-//! Every font, size, bold and italic change also becomes the style new texts are given
-//! ([`ChemStructEditor::new_text_style`]), as a word processor's current format does; except
-//! on a selection of atoms' labels alone (no text box, no selected text), where the change is
-//! the labels' only: making an OH 14 pt does not make the next caption 14 pt. With only labels
-//! selected, the format shown ([`ChemStructEditor::text_format`]) is theirs.
+//! Font, size, bold and italic changes also become the style of new texts
+//! ([`ChemStructEditor::new_text_style`]), except on a selection of labels alone, where the
+//! change is the labels' only.
 //!
-//! The text box holds markup, so formatting rewrites it (see [`RichText::to_compact_markup`]),
-//! line by line so no group spans a line break, and puts the selection back over the same
-//! characters.
+//! The text box holds markup, so formatting rewrites it ([`RichText::to_compact_markup`]) line
+//! by line, so no group spans a line break, and keeps the selection over the same characters.
 
 use std::ops::Range;
 
@@ -213,11 +205,9 @@ impl ChemStructEditor {
             .collect()
     }
 
-    /// The style of every run of the selected atoms' labels as they are drawn (an "OH" made bold
-    /// is two bold runs; an `//t//Bu` an italic one and an upright one), the atom's font and size
-    /// on each run that sets none itself (`None`: the document's): with the runs of the selected
-    /// texts, what a format bar shows bold, italic, the font and the size of. Empty while the
-    /// text box is open.
+    /// The style of every run of the selected atoms' labels as drawn (a bold "OH" is two bold
+    /// runs), with the atom's font and size on runs that set none (`None`: the document's). Empty
+    /// while the text box is open.
     pub fn selected_label_styles(&self) -> Vec<SpanStyle> {
         let index = MolIndex::new(&self.molecule);
         self.selected_labels()
@@ -228,19 +218,13 @@ impl ChemStructEditor {
             .collect()
     }
 
-    /// The label style `atom` takes for `change` (bold or italic on or off, a font, a size), and
-    /// its markup when that changes too. `None` when nothing changes.
+    /// The label style `atom` takes for `change`, and its markup when that changes too. `None`
+    /// when nothing changes.
     ///
-    /// Off clears the atom-wide style only: an abbreviation's own markup keeps a style it gives
-    /// part of its text (the italic *t* of `//t//Bu`), so a tBu shown all italic goes back to its
-    /// italic *t* and shows mixed again, and the next press makes it all italic. A style the
-    /// markup gives the whole text (a typed `**Bn**`) is the atom-wide style written as markup:
-    /// off takes it out of the markup as well, or the label would stay all bold and the press do
-    /// nothing.
-    ///
-    /// A font or a size is the whole label's, as it is a whole selected text's
-    /// ([`apply_to`]): one the markup gives part of the label goes (but Symbol's Greek, which
-    /// a font change keeps), or that part would not follow. Symbol itself is no label font.
+    /// Off clears the atom-wide style only: an abbreviation's own partial markup stays (the
+    /// italic *t* of `//t//Bu`). But a style the markup gives the whole text (a typed `**Bn**`)
+    /// is taken out too, or the press would do nothing. A font or size is the whole label's: one
+    /// the markup gives part of it goes, except Symbol's Greek.
     fn restyled_label(atom: &crate::molecule::Atom, change: FormatChange) -> Option<(LabelStyle, Option<String>)> {
         let mut style = atom.label_style;
         let (on, has): (bool, fn(&SpanStyle) -> bool) = match change {
@@ -307,9 +291,8 @@ impl ChemStructEditor {
     /// Apply `change` to what the user is working on (see the [module docs](self)). Returns
     /// whether the molecule changed (the text box's text is not the molecule until committed).
     pub fn apply_text_format(&mut self, change: FormatChange) -> bool {
-        // Bold, italic, a font or a size for a selection of atoms' labels alone is theirs: new
-        // texts keep their style. With a text box or a selected text it is also new texts'
-        // style, as before.
+        // Bold, italic, a font or a size for a selection of atoms' labels alone is theirs only;
+        // otherwise it is also the style of new texts.
         let labels_only =
             self.text_edit.is_none() && self.selected_texts().is_empty() && !self.selected_labels().is_empty();
         match change {
@@ -428,8 +411,7 @@ impl ChemStructEditor {
     }
 
     /// Keep the text box open when the pointer is pressed inside `rect` (a host's format bar).
-    /// Call it every frame the bar is shown; a press anywhere else on the screen still commits
-    /// the text, as before.
+    /// Call it every frame the bar is shown.
     pub fn keep_text_edit_open_over(&mut self, rect: egui::Rect) {
         self.text_ui_rects.push(rect);
     }
@@ -631,8 +613,8 @@ mod tests {
         assert!(e.selected_label_styles().iter().all(|s| !s.bold));
     }
 
-    /// Bold, italic, a font or a size for atoms' labels alone leaves the style of new texts;
-    /// with a selected text, or in the text box, it is new texts' style too, as before.
+    /// A style change for atoms' labels alone leaves the style of new texts; with a selected
+    /// text, or in the text box, it is new texts' style too.
     #[test]
     fn labels_alone_leave_the_style_of_new_texts() {
         let (mut e, [o, ..], text) = labelled();
@@ -651,16 +633,15 @@ mod tests {
         assert!(e.new_text_style.bold);
         assert!(e.apply_text_format(FormatChange::Size(Some(14.0))));
         assert_eq!(e.new_text_style.size, Some(14.0));
-        // Atoms with no label (a carbon) leave the change to new texts, as before.
+        // Atoms with no label (a carbon) leave the change to new texts.
         e.selected_objects.clear();
         e.selected_atoms = e.molecule.atoms.iter().filter(|a| a.element == "C").map(|a| a.id).collect();
         assert!(!e.apply_text_format(FormatChange::Size(Some(9.0))));
         assert_eq!(e.new_text_style.size, Some(9.0));
     }
 
-    /// The font and the size go to the selected labels whole, with the selected texts, in one
-    /// undo step; the label is drawn in them, and the format shown is theirs, mixed where the
-    /// labels differ.
+    /// The font and size go to the selected labels whole, with the selected texts, in one undo
+    /// step; the format shown is theirs, mixed where the labels differ.
     #[test]
     fn font_and_size_go_to_the_selected_labels_in_one_undo_step() {
         let (mut e, [o, n, ph], text) = labelled();
@@ -735,9 +716,8 @@ mod tests {
         assert!(large.contains(at));
     }
 
-    /// A label's markup keeps Symbol's Greek through a font change, loses any other font and
-    /// any size it gives part of the label (the whole label is in the new ones), and Symbol is
-    /// no font a label takes.
+    /// A label's markup keeps Symbol's Greek through a font change but loses other partial fonts
+    /// and sizes; Symbol is no label font.
     #[test]
     fn a_font_or_size_is_the_whole_labels() {
         let (mut e, [_, _, ph], _) = labelled();
@@ -777,9 +757,8 @@ mod tests {
         );
     }
 
-    /// Styled labels come back from CDXML and CDX as they went (ChemDraw's face bits: bold 1,
-    /// italic 2, on the formula face of an element's label) and from the clipboard, meaning
-    /// the same.
+    /// Styled labels round-trip through CDXML, CDX (face bits: bold 1, italic 2, on the formula
+    /// face) and the clipboard.
     #[test]
     fn styled_labels_round_trip_through_cdxml_cdx_and_the_clipboard() {
         use crate::molecule::cdx;
@@ -815,10 +794,8 @@ mod tests {
         assert_eq!(styles(&pasted.molecule), want);
     }
 
-    /// Labels in a font and a size of their own come back from CDXML and CDX (the font named in
-    /// the document's font table, the size on each run, the label's box as large), from a
-    /// ChemDraw document they were merged into, from the clipboard and from the editor's own
-    /// JSON; JSON written before labels had them still reads.
+    /// Labels with their own font and size round-trip through CDXML, CDX, a merged ChemDraw
+    /// document, the clipboard and JSON; older JSON without them still reads.
     #[test]
     fn label_fonts_and_sizes_round_trip_through_every_format() {
         use crate::molecule::cdx;

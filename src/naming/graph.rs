@@ -71,8 +71,7 @@ impl El {
 }
 
 /// Rounds of colour refinement `Graph::automorphic` runs at most. Refinement only prunes the
-/// exact mapping search, and a round costs a pass over the whole structure while a long chain
-/// needs one round per pair of its atoms to settle.
+/// exact search, and a long chain would need one round per pair of its atoms to settle.
 pub(crate) const MAX_REFINEMENT_ROUNDS: usize = 64;
 
 #[cfg(test)]
@@ -161,18 +160,14 @@ impl Graph {
         self.adj[a].iter().chain(free).map(|(_, o)| *o as i16).sum()
     }
 
-    /// The number of free valences on `a`.
     pub(crate) fn free_on(&self, a: usize) -> usize {
         self.free.iter().filter(|(f, _)| *f == a).count()
     }
 
-    /// Whether a symmetry of the structure (an automorphism) maps atom `a` to atom `b`, atoms
-    /// being told apart by `kind` and by their charge, hydrogens and free valences, bonds by
-    /// `bond` (from the two atoms and the drawn order: the bonds of a Kekulé ring all alike).
-    /// Colour refinement prunes an exact backtracking search for the mapping. Colours that
-    /// differ after any round of refinement already rule a mapping out, so refinement stops
-    /// there, once the colours settle, or after `MAX_REFINEMENT_ROUNDS`; `None` when the search
-    /// runs out of steps before it finds the answer.
+    /// Whether an automorphism maps atom `a` to atom `b`, atoms told apart by `kind`, charge,
+    /// hydrogens and free valences, bonds by `bond(x, y, drawn order)` (so a Kekulé ring's bonds
+    /// can be made alike). Colour refinement prunes an exact backtracking search; `None` when
+    /// the search runs out of steps.
     pub(crate) fn automorphic(
         &self,
         a: usize,
@@ -293,7 +288,6 @@ impl Graph {
         }
     }
 
-    /// The net charge of the structure.
     pub(crate) fn net_charge(&self) -> i32 {
         self.charge.iter().map(|&c| c as i32).sum()
     }
@@ -346,7 +340,6 @@ pub(crate) enum Class {
     Aldehyde,
     Nitrile,
     Amide,
-    /// Acyl halides: "acetyl chloride", "butanedioyl dichloride".
     AcidHalide,
     Ester,
     /// Acyclic anhydrides of carboxylic acids, –C(=O)–O–C(=O)–: named by functional class
@@ -358,9 +351,8 @@ pub(crate) enum Class {
 }
 
 impl Class {
-    /// Groups whose carbon atom belongs to the group (and so ends a chain, or is expressed by
-    /// a "-carbo…" suffix on a ring): acids and their anions, esters, acid halides, amides,
-    /// nitriles and aldehydes.
+    /// Groups whose carbon atom belongs to the group, so it ends a chain or takes a "-carbo…"
+    /// suffix on a ring.
     pub(crate) fn has_carbon(self) -> bool {
         matches!(
             self,
@@ -410,7 +402,6 @@ pub(crate) struct Ring {
     pub hetero: Option<Hetero>,
     /// For two rings sharing atoms: the von Baeyer system.
     pub poly: Option<Poly>,
-    /// Its seniority as a parent.
     pub rank: Rank,
 }
 
@@ -423,9 +414,7 @@ pub(crate) struct Poly {
     /// Every numbering the system's rules allow (P-23.2.3, P-24.2.1), each its atoms in the
     /// order of their locants; the other criteria choose among them.
     pub numberings: Vec<Vec<usize>>,
-    /// The bond orders of the system's bonds, keyed by (lower, higher atom index): as drawn,
-    /// then every other Kekulé form of the same compound (a benzene ring of
-    /// bicyclo[4.1.0]hepta-1,3,5-triene drawn either way).
+    /// Bond orders keyed by (lower, higher atom index): as drawn, then every other Kekulé form.
     pub forms: Vec<BTreeMap<(usize, usize), u8>>,
 }
 
@@ -455,7 +444,6 @@ pub(crate) struct RingParent {
     pub rings: Vec<usize>,
     /// The bond from each ring to the next: (atom in `rings[i]`, atom in `rings[i + 1]`).
     pub joins: Vec<(usize, usize)>,
-    /// All its atoms.
     pub atoms: Vec<usize>,
 }
 
@@ -927,9 +915,8 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
         }
         let hetero: Vec<usize> =
             g.adj[c].iter().filter(|&&(m, o)| o == 1 && g.el[m] != El::C).map(|&(m, _)| m).collect();
-        // A ring C=O carbon's other bonds are its two ring bonds. Next to a ring heteroatom it
-        // is a pseudoketone (a lactone, lactam, cyclic anhydride or imide: oxolan-2-one,
-        // pyrrolidine-2,5-dione), with the same seniority as a ketone (P-64.3.1, P-64.7.2).
+        // A ring C=O next to a ring heteroatom is a pseudoketone (lactone, lactam, cyclic
+        // anhydride or imide), with the seniority of a ketone (P-64.3.1, P-64.7.2).
         if in_ring[c] {
             ketone[c] = true;
             continue;
@@ -1282,10 +1269,8 @@ fn two_rings(g: &Graph, nb: &[Vec<usize>], system: &[usize]) -> Result<Poly, Uns
         }
     }
     let forms = kekule_forms(g, nb, system, &cycles);
-    // P-31.1.4.2 gives the von Baeyer name ("bicyclo[10.2.2]hexadeca-1(14),12,15-triene"), but
-    // a mancude six-membered ring bridged at its 1,4-positions is a phane-type structure
-    // (P-52.2.5.1(1)), whose phane name ("1(1,4)-benzenacyclotridecaphane") IUPAC 2013 labels
-    // the PIN; the 1,3-bridged ring keeps the von Baeyer name (P-52.2.5.2.1).
+    // A mancude six-membered ring bridged at its 1,4-positions takes a phane name as PIN
+    // (P-52.2.5.1(1)); the 1,3-bridged ring keeps the von Baeyer name (P-52.2.5.2.1).
     let mancude = |c: &[usize]| {
         forms.iter().any(|f| {
             (0..c.len())

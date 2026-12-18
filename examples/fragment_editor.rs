@@ -2,18 +2,9 @@
 //!
 //! Run with: `cargo run --example fragment_editor`
 //!
-//! A fragment is a small structure plus one *attach atom* (`attach_idx`) — the atom that bonds
-//! to the host structure when the fragment is inserted. This example wraps the library's
-//! [`ChemStructEditor`] widget and adds host-side glue to:
-//!   * draw / edit a structure (Select / Bond / Eraser tools, Clean Up),
-//!   * mark one atom as the attach point ("🎯 Set Attach"),
-//!   * save the whole canvas as `fragments/<name>.json`, and
-//!   * load an existing `fragments/*.json` back for editing.
-//!
-//! The whole canvas is treated as a single fragment. Saving/loading goes through the
-//! `Fragment` JSON/Molecule interop methods (`Fragment::load` / `to_molecule` /
-//! `from_molecule` / `save`), so files round-trip with the `fragments/` directory the widget
-//! loads at startup.
+//! A fragment is a small structure plus one *attach atom* (`attach_idx`), the atom that bonds to
+//! the host structure when the fragment is inserted. The whole canvas is one fragment, saved to
+//! and loaded from `fragments/<name>.json`.
 
 use chembuider_rs::molecule::fragment::Fragment;
 use chembuider_rs::widget::FitOptions;
@@ -74,7 +65,6 @@ impl App for FragmentEditorApp {
         let mut loaded = false;
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                // ── Tools ──────────────────────────────────────────────────────
                 ui.label("Tool:");
                 if ui.selectable_label(self.editor.tool == Tool::Select, "⬚ Select").clicked() {
                     self.editor.set_tool(Tool::Select);
@@ -88,7 +78,6 @@ impl App for FragmentEditorApp {
 
                 ui.separator();
 
-                // ── Clean Up ───────────────────────────────────────────────────
                 let cleaning = self.editor.is_cleaning();
                 let button = if cleaning {
                     egui::Button::new(egui::RichText::new("⛔ Stop").color(egui::Color32::WHITE))
@@ -102,7 +91,6 @@ impl App for FragmentEditorApp {
 
                 ui.separator();
 
-                // ── Attach point ───────────────────────────────────────────────
                 if ui.button("🎯 Set Attach").clicked() {
                     self.set_attach_from_selection();
                 }
@@ -113,7 +101,6 @@ impl App for FragmentEditorApp {
 
                 ui.separator();
 
-                // ── Save ───────────────────────────────────────────────────────
                 ui.label("Name:");
                 ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("fragment name").desired_width(90.0));
                 if ui.button("💾 Save Fragment").clicked() {
@@ -125,7 +112,6 @@ impl App for FragmentEditorApp {
             });
 
             ui.horizontal_wrapped(|ui| {
-                // ── Load ───────────────────────────────────────────────────────
                 ui.label("Load:");
                 let current = self.fragments.get(self.selected_load).cloned().unwrap_or_default();
                 egui::ComboBox::from_id_salt("load_fragment")
@@ -242,11 +228,9 @@ impl FragmentEditorApp {
         Ok(format!("Loaded '{}' ({} atoms); attach = atom #{attach_id}.", frag.name, frag.atoms.len()))
     }
 
-    /// Save the whole canvas as `fragments/<name>.json`, recentered on the attach atom.
-    ///
-    /// The attach atom is optional: it defaults to the explicit 🎯 choice if still present,
-    /// else the hotspot, else the lowest-id atom — the same fallback the library's
-    /// `save_selection_as_fragment` uses — so a freshly drawn fragment saves without an extra step.
+    /// Save the whole canvas as `fragments/<name>.json`, recentered on the attach atom: the
+    /// 🎯 choice if still present, else the hotspot, else the lowest-id atom (as
+    /// `save_selection_as_fragment` does).
     fn save_fragment(&mut self) -> Result<String, String> {
         let name = self.name.trim().to_string();
         if name.is_empty() {
@@ -275,8 +259,7 @@ impl FragmentEditorApp {
 
         let mut frag = Fragment::from_molecule(&self.editor.molecule, attach_idx);
         frag.name = name.clone();
-        // Recenter on the attach atom so saved files match the fragments/ convention (attach
-        // near origin). Cosmetic — `insert_fragment` orients relative to the attach atom anyway.
+        // Attach atom at the origin, as in the other fragments/ files (cosmetic).
         let base = frag.atoms[attach_idx].pos;
         for a in &mut frag.atoms {
             a.pos[0] -= base[0];

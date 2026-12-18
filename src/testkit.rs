@@ -1,28 +1,15 @@
 //! Test-only harness for driving [`ChemStructEditor`] through synthetic egui frames.
 //!
-//! This module is `#[cfg(test)]`, so nothing here reaches the public API.
-//!
-//! The central concern is **keyboard-only fidelity**. [`ChemStructEditor::ui`] reads the
-//! pointer as `response.hover_pos().unwrap_or(egui::Pos2::ZERO)` and then asks whether the
-//! canvas rect contains that point. When no pointer exists, that fallback reports screen
-//! (0, 0) — so a canvas anchored at the origin silently hovers its own top-left corner and
-//! "keyboard-only" tests quietly become keyboard-plus-a-phantom-cursor tests.
-//!
-//! Two things defend against that: [`CANVAS`] is offset away from the origin, and
-//! [`kbd_frame`] asserts after every frame that no hover was fabricated.
+//! Keyboard-only tests must not see a phantom cursor: with no pointer, the hover position
+//! falls back to screen (0, 0), so [`CANVAS`] is kept off the origin and [`kbd_frame`] asserts
+//! after every frame that no hover was fabricated.
 
 use crate::widget::ChemStructEditor;
 
-/// A canvas that does **not** contain `Pos2::ZERO`.
-///
-/// See the module docs: this offset is what keeps the no-pointer fallback in
-/// `ChemStructEditor::ui` from fabricating a hover at the screen origin.
+/// A canvas that does **not** contain `Pos2::ZERO` (see the module docs).
 pub(crate) const CANVAS: egui::Rect = egui::Rect::from_min_max(egui::pos2(100.0, 100.0), egui::pos2(900.0, 700.0));
 
 /// Drive one frame with an arbitrary event list.
-///
-/// This is the shared version of the helper that was previously duplicated verbatim in
-/// `widget::interact::tests` and `widget::mod::undo_redo_tests`.
 pub(crate) fn run_frame(
     ctx: &egui::Context,
     screen_rect: egui::Rect,
@@ -32,10 +19,8 @@ pub(crate) fn run_frame(
     run_frame_with_modifiers(ctx, screen_rect, editor, events, egui::Modifiers::default());
 }
 
-/// Run one headless frame.
-///
-/// egui (0.37+) debug-asserts that a frame's texture uploads were applied before its output is
-/// dropped. Tests have no renderer to apply them to, so they are discarded here.
+/// Run one headless frame, discarding its texture uploads (egui debug-asserts they were
+/// applied before the output is dropped, and tests have no renderer).
 pub(crate) fn run_ui(ctx: &egui::Context, raw: egui::RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
     let mut output = ctx.run_ui(raw, f);
     output.textures_delta.clear();
@@ -65,12 +50,9 @@ pub(crate) fn run_ui_with_images(
     (output, images)
 }
 
-/// As [`run_frame`], but also sets the frame-level modifier state.
-///
-/// Some handlers read the *frame-level* modifier state rather than the per-event copy —
-/// `ChemStructEditor::ui`'s Ctrl+Z/Ctrl+Y path does exactly that — so a chord carrying
-/// modifiers has to set both or it will be seen as unmodified. egui keeps that state across
-/// frames and only changes it on `Event::ModifiersChanged`, so every frame starts with one.
+/// As [`run_frame`], but also sets the frame-level modifier state, which some handlers (undo,
+/// redo) read instead of the per-event copy. egui keeps it across frames and changes it only on
+/// `Event::ModifiersChanged`, so every frame starts with one.
 pub(crate) fn run_frame_with_modifiers(
     ctx: &egui::Context,
     screen_rect: egui::Rect,
@@ -88,22 +70,11 @@ pub(crate) fn run_frame_with_modifiers(
 /// Parse a chord spec into an egui key event plus its modifier set.
 ///
 /// Grammar: zero or more of `Ctrl+` / `Alt+` / `Shift+` (case-insensitive), then one key
-/// token. Key tokens mirror `interact::key_to_str`, which is what the shortcut tables are
-/// matched against:
+/// token as `interact::key_to_str` spells it. An uppercase letter or a shifted digit-row symbol
+/// implies Shift, except after `Ctrl+` or `Alt+` (so `Ctrl+Z` is undo, `Ctrl+Shift+Z` redo).
 ///
-/// - `a`..`z` — the letter, unshifted
-/// - `A`..`Z` — the letter, **shift implied** (how a user thinks of "press A")
-/// - `0`..`9` — the digit row, unshifted
-/// - `!@#$%^&*()` — the digit row, shift implied
-/// - `` ` ``, `-`, `_`, `=`, `+`
-/// - `Enter`, `Space`, `Tab`, `ArrowUp/Down/Left/Right`, `Delete`, `Backspace`, `Escape`
-///
-/// A `Ctrl+` or `Alt+` prefix suppresses the implied shift on an uppercase letter, so
-/// `Ctrl+Z` is undo and `Ctrl+Shift+Z` is redo — matching conventional notation.
-///
-/// Returns a **press followed by a release**. The release is not optional: egui marks a
-/// press as `repeat: true` when the key is already down, and the canvas drops repeats (but
-/// for the arrows) — so a held key makes the second and later frames of `c 1 1 1` silently no-op.
+/// Returns a press followed by a release: without the release egui marks the next press of the
+/// same key `repeat: true`, and the canvas drops repeats.
 pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
     let mut ctrl = false;
     let mut alt = false;
@@ -233,38 +204,21 @@ fn digit_key(c: char) -> egui::Key {
 }
 
 /// Marks a token as *typed text* rather than a key chord: `text:P` types "P".
-///
-/// Deliberately unlike any chord — [`chord`] panics on unrecognized tokens, so a mistyped
-/// prefix fails loudly instead of being silently read as a keypress.
 pub(crate) const TEXT_PREFIX: &str = "text:";
 
-/// Drive the frames that deliver `text` to whatever text field currently has focus.
-///
-/// Key events alone cannot do this: `egui::TextEdit` inserts from [`egui::Event::Text`], which
-/// [`chord`] never emits. Without it the label editor — the app's route to any element with no
-/// shortcut of its own, such as a bare P or Si — is unreachable from the harness, which reads
-/// as a missing product feature when it is really a missing test capability.
+/// Drive the frames that deliver `text` to whatever text field currently has focus
+/// (`egui::TextEdit` inserts from [`egui::Event::Text`], which [`chord`] never emits).
 ///
 /// Two frames: an idle one, as a real user's typing has between keystrokes, then the text.
-/// (The idle frame used to be load-bearing: the label editor only took focus a frame after it
-/// appeared and dropped anything typed before. It no longer does — see
-/// `text_on_the_label_editors_first_frame_is_not_dropped` — and
-/// `widget::frame_timing_tests` drives typing with no idle frames at all.)
 pub(crate) fn text_frames(ctx: &egui::Context, editor: &mut ChemStructEditor, text: &str) {
     run_frame(ctx, CANVAS, editor, Vec::new());
     run_frame(ctx, CANVAS, editor, vec![egui::Event::Text(text.to_string())]);
 }
 
 /// Drive exactly one chord — or one [`TEXT_PREFIX`] token — with **no pointer events at all**,
-/// then assert that the frame really was keyboard-only.
+/// then assert that the frame fabricated no hover.
 ///
-/// The post-condition is the point of this helper: if a future change to the hover path
-/// resurrects the phantom-cursor behaviour, every keyboard test fails loudly instead of
-/// silently testing the mouse path.
-///
-/// One chord per frame is required, not stylistic: the canvas drops key presses marked
-/// `repeat: true`, which egui marks a press of a key still down. (A `text:` token spends two
-/// frames; see [`text_frames`].)
+/// One chord per frame is required: the canvas drops presses egui marks `repeat: true`.
 pub(crate) fn kbd_frame(ctx: &egui::Context, editor: &mut ChemStructEditor, spec: &str) {
     match spec.strip_prefix(TEXT_PREFIX) {
         Some(text) => text_frames(ctx, editor, text),
@@ -286,16 +240,11 @@ pub(crate) fn kbd_frame(ctx: &egui::Context, editor: &mut ChemStructEditor, spec
 
 /// Run a whitespace-separated chord sequence against a fresh editor, keyboard only.
 ///
-/// A token may also be `text:<s>` ([`TEXT_PREFIX`]), which types `<s>` into an open text field
-/// — so `` "c 1 ` text:P Enter" `` labels the second atom "P" through the real label editor.
-/// Text tokens cannot contain whitespace, the sequence being whitespace-separated; element
-/// symbols never do.
+/// A token may also be `text:<s>` ([`TEXT_PREFIX`]): `` "c 1 ` text:P Enter" `` labels the
+/// second atom "P" through the label editor.
 ///
-/// The editor uses [`Config::default`](crate::Config::default), which is
-/// [`Config::embedded`](crate::Config::embedded) — compiled-in shortcuts and fragments, no
-/// file I/O. Never switch this to `Config::load`: that reads `chembuilder_config.json` and
-/// `fragments/` from the current directory, so a developer's local config would silently
-/// change test outcomes.
+/// The editor uses [`Config::default`](crate::Config::default) (compiled in, no file I/O).
+/// Never switch this to `Config::load`: a developer's local config would change test outcomes.
 pub(crate) fn type_keys(seq: &str) -> ChemStructEditor {
     let mut editor = ChemStructEditor::default();
     type_keys_into(&mut editor, seq);
@@ -310,30 +259,19 @@ pub(crate) fn type_keys_into(editor: &mut ChemStructEditor, seq: &str) {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Fixtures
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Fixtures ---
 
-/// The two fixtures in `tests/fixtures/rendering/` that `gen_test_structures.py` does not
-/// produce. They are hand-made geometry edge cases for the render gallery, not chemistry
-/// targets, so they are excluded from the keyboard-reachability goal.
+/// The fixtures in `tests/fixtures/rendering/` that `gen_test_structures.py` does not produce:
+/// geometry edge cases for the render gallery, excluded from the keyboard-reachability goal.
 pub(crate) const NON_SCRIPT_FIXTURES: [&str; 2] = ["bent_alkyne", "short_bond"];
 
-/// Absolute path to the fixture directory.
-///
-/// Resolved from `CARGO_MANIFEST_DIR` rather than the process CWD: the existing integration
-/// tests read fixtures through relative paths and break when run from anywhere but the repo
-/// root, which is a trap worth not repeating.
+/// Absolute path to the fixture directory (from `CARGO_MANIFEST_DIR`, not the CWD).
 pub(crate) fn fixture_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rendering")
 }
 
-/// Load one fixture by bare name (no `.json`).
-///
-/// Fixtures are stored as bare `ClipMol` JSON — the `chembuilder-mol:` marker is added by
-/// the consumer, as `examples/render_gallery.rs` does — so they are parsed through the same
-/// public `paste_from_string` path the app uses. Positions get recentred on paste; that is
-/// irrelevant here because comparison ignores coordinates.
+/// Load one fixture by bare name (no `.json`), through the app's own paste path. Fixtures are
+/// bare `ClipMol` JSON without the `chembuilder-mol:` marker; positions get recentred.
 pub(crate) fn load_fixture(name: &str) -> crate::molecule::Molecule {
     let path = fixture_dir().join(format!("{name}.json"));
     let json = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read fixture {}: {e}", path.display()));
@@ -365,34 +303,20 @@ pub(crate) fn all_fixtures() -> Vec<(String, crate::molecule::Molecule)> {
         .collect()
 }
 
-/// The goal set: every structure `scripts/gen_test_structures.py` generates.
-///
-/// This is the definition of "any structure" for the keyboard-only objective.
+/// The keyboard-only goal set: every structure `scripts/gen_test_structures.py` generates.
 pub(crate) fn script_fixtures() -> Vec<(String, crate::molecule::Molecule)> {
     all_fixtures().into_iter().filter(|(n, _)| !NON_SCRIPT_FIXTURES.contains(&n.as_str())).collect()
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Shape fingerprints
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Shape fingerprints ---
 
-/// A line-per-shape text fingerprint of a frame's painted shapes, in paint order.
+/// A line-per-shape text fingerprint of a frame's painted shapes, in paint order, to pin what
+/// the editor draws. `Shape::Vec` groups are flattened, `Noop` is skipped, and a `clip` line is
+/// emitted whenever the clip rect changes. Coordinates are rounded to 3 decimals; text is
+/// recorded by string, format and position, not glyph geometry.
 ///
-/// Used to pin what the editor draws so a restructuring of the draw path can show that the
-/// output did not change. `Shape::Vec` groups are flattened (grouping is not visible on
-/// screen), `Noop` is skipped, and a `clip` line is emitted whenever the clip rect changes.
-///
-/// Coordinates are rounded to 3 decimals so the fingerprint does not hinge on the last bits
-/// of float arithmetic. Text is recorded by its string, section colours, font sizes and
-/// families, its rounded position and the shape-level paint attributes (override colour,
-/// opacity, angle, fallback colour, underline), not by its glyph geometry, so it does not
-/// depend on how the font is rasterized. Rects and paths carry every attribute that changes
-/// what they paint (corner radius, stroke kind, blur, pixel rounding, angle, brush).
-///
-/// One ordering is deliberately not pinned: within a run of consecutive unstroked rects of
-/// the same fill colour, the lines are sorted. Painting one colour over itself gives the same
-/// pixels in any order, and the editor paints its white label backgrounds by iterating a
-/// `HashMap`, so their order varies from run to run without any visible effect.
+/// Within a run of consecutive unstroked rects of the same fill the lines are sorted: they
+/// paint the same pixels in any order, and label backgrounds come from a `HashMap`.
 pub(crate) fn shape_fingerprint(shapes: &[egui::epaint::ClippedShape]) -> String {
     let mut lines = Vec::new();
     let mut clip = None;
@@ -554,8 +478,7 @@ fn fp_shape(shape: &egui::Shape, out: &mut Vec<FpLine>) {
                 fp_stroke(t.underline),
             )
         }
-        // An image (a drop shadow's texture): where, which part of it and in what tint. Its
-        // pixels are not here (see `run_ui_with_images`).
+        // An image (a drop shadow's texture); its pixels come from `run_ui_with_images`.
         Shape::Mesh(m) if m.texture_id != egui::TextureId::default() => {
             let uv = m.vertices.iter().fold(egui::Rect::NOTHING, |r, v| r.union(egui::Rect::from_min_max(v.uv, v.uv)));
             format!(
@@ -631,8 +554,7 @@ mod tests {
         assert!(!chord("6").1.shift);
     }
 
-    /// The harness must reproduce what the widget's own key parser would see, otherwise
-    /// tests would exercise a key vocabulary the app does not actually have.
+    /// The harness's key tokens round-trip through the widget's own key parser.
     #[test]
     fn chord_agrees_with_the_widgets_key_parser() {
         for (spec, expected) in [
@@ -661,25 +583,15 @@ mod tests {
         }
     }
 
-    /// A chord must be delivered on *every* frame, including when the same key repeats.
-    ///
-    /// egui stamps `repeat: true` on a press whose key is still down, and
-    /// the canvas drops repeats — so without the release event in [`chord`], the
-    /// second `o` here is silently swallowed and the test reads as "the app cannot place two
-    /// oxygens", which is false. Any golden sequence with a doubled key depends on this.
+    /// A chord is delivered on every frame, including when the same key repeats (the release
+    /// in [`chord`] keeps egui from marking the second press a repeat).
     #[test]
     fn a_repeated_key_is_delivered_on_every_frame() {
         let editor = type_keys("o o");
         assert_eq!(editor.molecule.atoms.len(), 2, "the second `o` must not be swallowed as an auto-repeat",);
     }
 
-    /// A `text:` token must actually reach a text field, not just tick a frame.
-    ///
-    /// The whole point of [`text_frames`] is that `egui::TextEdit` inserts from
-    /// `Event::Text`, which [`chord`] cannot produce — so a harness built only on chords
-    /// silently cannot drive the label editor, and the feature looks broken when it is only
-    /// untestable. This pins the capability itself, independently of what the widget does
-    /// with it.
+    /// A `text:` token reaches the label editor as typed characters.
     #[test]
     fn a_text_token_types_into_the_label_editor() {
         let editor = type_keys("c ` text:Xx Enter");
@@ -690,11 +602,7 @@ mod tests {
         );
     }
 
-    /// Text sent on the frame the label editor first appears must land in it.
-    ///
-    /// The editor used to request focus only after showing its `TextEdit`, which egui applies
-    /// from the next frame on, so this text was dropped — a user typing `` `Si `` quickly got
-    /// "i". The settling frame in [`text_frames`] was there to work round exactly that.
+    /// Text sent on the frame the label editor first appears lands in it.
     #[test]
     fn text_on_the_label_editors_first_frame_is_not_dropped() {
         let ctx = egui::Context::default();
@@ -710,13 +618,8 @@ mod tests {
         );
     }
 
-    /// No pointer means no hover — even when the canvas contains the screen origin.
-    ///
-    /// This is the regression guard for `ChemStructEditor::ui`'s hover fallback. It
-    /// deliberately uses an origin-anchored canvas (not [`CANVAS`]) so that it tests the
-    /// widget rather than the harness's offset. Before the fix, the second `o` here found a
-    /// phantom cursor sitting on the atom the first `o` had just placed, and was routed into
-    /// `dispatch_atom_key` instead of placing a second atom.
+    /// No pointer means no hover, even on a canvas containing the screen origin (so this tests
+    /// the widget, not the harness's [`CANVAS`] offset).
     #[test]
     fn no_pointer_means_no_hover_even_on_an_origin_canvas() {
         let ctx = egui::Context::default();
@@ -739,12 +642,8 @@ mod tests {
         );
     }
 
-    /// Empirical validation of the canonicaliser against 125 real, distinct molecules.
-    ///
-    /// [`canonical_key`](crate::molecule::canonical::canonical_key) is a WL refinement, so
-    /// collisions are possible in principle. These fixtures are all chemically different, so
-    /// any pair sharing a key is a genuine false positive — a far stronger check than
-    /// hand-written cases can give.
+    /// [`canonical_key`](crate::molecule::canonical::canonical_key) (a WL refinement, so
+    /// collisions are possible) tells all 125 distinct fixtures apart.
     #[test]
     fn every_fixture_has_a_distinct_canonical_key() {
         use crate::molecule::canonical::canonical_key;
@@ -759,8 +658,8 @@ mod tests {
         assert_eq!(seen.len(), 125, "expected 125 fixtures on disk");
     }
 
-    /// Identity must survive re-ordering, which is the whole reason this comparison exists:
-    /// a keyboard-built structure never shares atom ids or ordering with a fixture.
+    /// Identity survives re-ordering: a keyboard-built structure never shares atom ids or
+    /// ordering with a fixture.
     #[test]
     fn fixtures_are_isomorphic_to_their_own_reordering() {
         use crate::molecule::canonical::{canonical_key, is_isomorphic};

@@ -4,7 +4,7 @@
 //! | | how |
 //! |---|---|
 //! | cuts | white rects, with the shadows painted again inside each ([`paint_cuts`]) |
-//! | shadows | a texture of the blurred alpha, as the export blurs it ([`paint_shadows`], [`shadow`]) |
+//! | shadows | a texture of the blurred alpha, as the export blurs it ([`paint_shadows`], `shadow`) |
 //! | polygons | a path when convex, otherwise a mesh of the inside ([`polygon`]) |
 //! | textured polygons | a mesh with the texture, repeating, each vertex at the page's place on it ([`textured`]) |
 //! | text | the galleys, from egui's font atlas |
@@ -142,12 +142,8 @@ pub fn paint_cuts(painter: &Painter, list: &DisplayList) {
     }
 }
 
-/// The drop shadows of `list`, under everything else, as the exported pictures draw them: the
-/// alpha of what casts each ([`DisplayList::casting`]) as one shape, blurred, moved by its
-/// offset and in its colour ([`shadow`]): what is transparent casts none, a translucent thing a
-/// fainter one, and where two things overlap the shadow is no darker. Each is a texture, kept
-/// from frame to frame while its structure only pans. A shadow wholly outside the painter's
-/// clip rect is skipped.
+/// The drop shadows of `list`, under everything else, as the exported pictures draw them
+/// (see `shadow`). A shadow wholly outside the painter's clip rect is skipped.
 pub fn paint_shadows(painter: &Painter, list: &DisplayList) {
     for s in &list.shadows {
         if s.rgba[3] == 0 || !shadow_extent(list, s).intersects(painter.clip_rect()) {

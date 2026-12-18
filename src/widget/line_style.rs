@@ -1,28 +1,11 @@
 //! A bond's [`LineStyle`] as plain geometry: its scene lines and polygons ([`SceneBond`])
 //! turned into those of the drawing tool, still only lines and polygons, so that every backend
-//! draws them as it draws any bond.
+//! draws them as it draws any bond. Each tool's method is on its function (`fountain`,
+//! `ink_brush`, ...).
 //!
-//! Each tool is drawn by the method that suits it:
-//!
-//! | tool | method |
-//! |---|---|
-//! | ballpoint | a fixed-width stroke |
-//! | fountain pen | a slanted nib swept along the line (anisotropic): a parallelogram |
-//! | brush pen | a variable-width path, tapering to its free ends |
-//! | ink brush (毛筆) | many strands, the outer ones running dry |
-//! | pencil | several stochastic paths, each fine and faint |
-//! | coloured pencil | layers of strokes cut into cells whose strength is noise |
-//! | chalk | particles scattered about the line |
-//! | crayon | a broad stroke through a texture mask: cells of it left out |
-//! | watercolour | layers of low opacity with noisy edges, pigment pooled at the edge |
-//! | oil paint | bristles side by side, each its own shade |
-//! | highlighter | a transparent polygon with chisel ends |
-//! | ink pen | a variable-width path with noise on its edges |
-//!
-//! Sizes are in proportion to the line's own width, so a look keeps its proportions at any
-//! zoom and in the exported pictures. The randomness is a pseudo-random sequence of the bond's
-//! id, from integer hashing and plain arithmetic only: the same drawing comes out the same on
-//! every platform.
+//! Sizes are in proportion to the line's own width, so a look keeps its proportions at any zoom
+//! and in exports. The randomness is seeded by the bond's id and uses integer arithmetic only,
+//! so the same drawing comes out the same on every platform.
 
 use super::scene::{SceneBond, SceneStroke, Wash};
 use crate::molecule::{LineParams, LineStyle};

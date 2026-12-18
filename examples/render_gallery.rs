@@ -12,10 +12,8 @@
 //! ```
 //!
 //! Rendering goes through the full production path (`ChemStructEditor::ui` in an
-//! `egui::Context::run` frame), then the emitted meshes are rasterized on the CPU:
-//! barycentric triangle fill with 2×2 supersampling and font-atlas texture sampling.
-//! Use this to eyeball label anchoring, H-side flips, bond trimming and overlaps
-//! whenever the drawing code changes.
+//! `egui::Context::run` frame), then the emitted meshes are rasterized on the CPU with 2×2
+//! supersampling and font-atlas texture sampling.
 
 use chembuider_rs::widget::FitOptions;
 use chembuider_rs::{ChemStructEditor, egui};
@@ -26,15 +24,11 @@ const CELL_H: usize = 280;
 /// How each structure is framed in its cell: a 14 px margin, and a zoom between 0.2 and
 /// 1.3 so small molecules are drawn a little larger than the editor's natural size.
 const FIT: FitOptions = FitOptions { margin: 14.0, min_zoom: 0.2, max_zoom: 1.3, keep_zoom: false };
-/// Height of the strip at the top of each cell that the editor's canvas leaves out, so the
-/// drawing stays below the caption (drawn at y = 4 in a 13 px font; its glyphs end by
-/// y = 18). The fitted drawing starts `FIT.margin` below the canvas top, at y = 24, and
-/// bond strokes reach a pixel or two above that, still clear of the caption rows.
+/// Height of the strip at the top of each cell left out of the canvas. With `FIT.margin` the
+/// drawing starts at y = 24, clear of the caption (13 px font at y = 4, glyphs end by y = 18).
 const CAPTION_BAND_H: f32 = 10.0;
 
 fn main() {
-    // Args: `--single` picks the compact one-cell-per-fixture mode; the first
-    // non-flag argument is the output directory.
     let args: Vec<String> = std::env::args().skip(1).collect();
     let single = args.iter().any(|a| a == "--single");
     let out_dir =
@@ -126,7 +120,6 @@ impl CellRenderer {
         // drawing is centered in it and its margin keeps it clear of the caption.
         let canvas = egui::Rect::from_min_max(egui::pos2(0.0, CAPTION_BAND_H), cell.max);
         let frame = |editor: &mut ChemStructEditor, ui: &mut egui::Ui| {
-            // Fit the whole drawing, labels included, into the canvas before drawing it.
             editor.fit_view_with(ui.ctx(), canvas, FIT);
             ui.scope_builder(egui::UiBuilder::new().max_rect(canvas), |ui| {
                 editor.ui(ui);

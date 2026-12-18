@@ -2,20 +2,15 @@
 //! ChemDraw document. Tables are ChemDraw's stoichiometry grids; [`cdx_table`] reads and writes
 //! those, [`cdx_bracket`] the bracketed groups.
 //!
-//! Reading turns the arrows and texts on a document's pages into page objects, each remembering
-//! the id of the ChemDraw object it came from (`source`). An arrow is ChemDraw's `arrow` object
-//! (ChemDraw 9 and later), usually with the older line `graphic` it supersedes beside it, or a
-//! lone line graphic in an older file; both stand for one arrow. Only what the editor can show
-//! faithfully is taken — a straight solid reaction arrow or equilibrium arrow, and any text —
-//! so curved, hollow, crossed-out, dipole and resonance arrows stay in the document untouched.
+//! Each object read remembers the id of the ChemDraw object it came from (`source`). An arrow
+//! is ChemDraw's `arrow` object (ChemDraw 9+), usually with the older line `graphic` it
+//! supersedes beside it, or a lone graphic in an older file; both stand for one arrow. Only
+//! straight solid reaction and equilibrium arrows are taken; hollow, crossed-out, dipole and
+//! resonance arrows stay in the document untouched.
 //!
-//! Writing puts new objects on the page the way ChemDraw 25 writes them (an `arrow` and the line
-//! `graphic` it supersedes; a caption `t` in 10 pt Arial). Saving into the document they were
-//! read from ([`take_owned`] + [`write_objects`]) first removes every object reading took, then
-//! writes the current ones: an object that came from the file goes back as its original
-//! ChemDraw object — under the same id, so reaction steps and chemical properties that point at
-//! it still do — with only what the editor changed (its position, its text) rewritten. One the
-//! user deleted is simply not written again.
+//! Saving into the source document ([`take_owned`] + [`write_objects`]) writes each read object
+//! back under its id (reaction steps and chemical properties point at it), rewriting only what
+//! was edited.
 
 use std::collections::{HashMap, HashSet};
 
@@ -84,7 +79,7 @@ fn hundredths(v: f32) -> u16 {
     (v * 100.0).round() as u16
 }
 
-// ─── Reading ─────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 /// A page object read from a document, and the ids of the ChemDraw objects it stands for
 /// (an arrow's `arrow` and the `graphic` it supersedes; a text's `t`).
@@ -209,9 +204,8 @@ fn markup_lines(rich: &RichText) -> String {
     lines.iter().map(cdx::compact_markup).collect::<Vec<_>>().join("\n")
 }
 
-/// The arrows and texts on `page` that become page objects, in document order (an arrow where
-/// its `arrow` object, or its lone graphic, stands). `fonts` and `colors` are the document's font
-/// and colour tables, which name the texts' fonts and colours.
+/// The objects on `page` that become page objects, in document order. `fonts` and `colors` are
+/// the document's tables.
 pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTable) -> Vec<Converted> {
     let mut objects = Vec::new();
     page_level(page, &mut objects);
@@ -347,7 +341,7 @@ pub(crate) fn link_table(
         .and_then(|s| id_array(s, PROP_STEP_ARROWS).into_iter().find_map(|a| object_of.get(&a).copied()));
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 /// Whether the grid `read` came from still shows what `table` shows on `mol`: the same
 /// entries, and columns with the same formulas as the file printed. Then the file's own grid
@@ -587,11 +581,8 @@ fn same_point(a: (f64, f64), b: (f64, f64)) -> bool {
 
 /// The ChemDraw objects for `mol`'s page objects, moved by `shift` (CDX units), with new ids
 /// from `next`. An object whose source is in `owned` is written as its original objects with
-/// what changed rewritten; any other is written new. `ids` are what the atoms and bonds were
-/// written as: a table names the fragments of its columns, a curly arrow the nodes and bonds
-/// its ends are on. Texts name their fonts in
-/// `fonts`, the document's font table, which gains the fonts it lacked, and their colours in
-/// `colors`, its colour table, likewise.
+/// what changed rewritten; any other is written new. `ids` maps atoms and bonds to what they
+/// were written as. `fonts` and `colors` gain any entries the texts need.
 pub(crate) fn write_objects(
     mol: &Molecule,
     ids: &cdx::WrittenIds,
@@ -691,10 +682,8 @@ mod tests {
     }
 
     /// The ChemDraw 25 reaction (`Reaction.cdx` of Open DrawChemistry): two structures, one
-    /// reaction arrow (an `arrow` 92 superseding the line `graphic` 89; 89 and 81 in the CDXML
-    /// save of the same drawing) and the compound labels
-    /// "(I)" under each structure (texts 83 and 85, centred), plus a reaction scheme and two
-    /// chemical properties.
+    /// reaction arrow (`arrow` 92 superseding `graphic` 89; 89 and 81 in the CDXML save), the
+    /// centred labels "(I)" (texts 83 and 85), a reaction scheme and two chemical properties.
     const ARROW: u32 = 92;
     const GRAPHIC: u32 = 89;
 
@@ -936,9 +925,8 @@ mod tests {
         assert_eq!(arrows(&read_cdx(&bytes).unwrap().molecule).len(), 1);
     }
 
-    /// Arrows the editor cannot draw (a hollow retrosynthetic head, a resonance arrow) stay
-    /// ChemDraw's: counted as other objects and written back unchanged. A curved arrow is the
-    /// editor's now: a curly arrow, written back as one.
+    /// Hollow and resonance arrows are other objects, written back unchanged; a curved arrow is
+    /// read as a curly arrow.
     #[test]
     fn arrows_the_editor_cannot_draw_are_left_alone() {
         let mut doc = cdx_codec::parse(&molecule_to_cdx_document(&drawn())).unwrap();
@@ -972,10 +960,8 @@ mod tests {
         assert!(again.prop(PROP_ARROWHEAD_HEAD).is_some());
     }
 
-    /// The ChemDraw 25 reaction with one more text, made after the CDX specification (no
-    /// ChemDraw file with Symbol text was at hand): text 900, "60 μL, Δ, cat.", where μ and Δ
-    /// are `m` and `D` in the Symbol font (id 4, character set Symbol) and ", cat." is 12 pt
-    /// italic Times New Roman (id 5).
+    /// The ChemDraw 25 reaction plus text 900, "60 μL, Δ, cat." (hand-made from the spec): μ and
+    /// Δ are `m` and `D` in Symbol (font 4), ", cat." 12 pt italic Times New Roman (font 5).
     fn symbol_cdx() -> Vec<u8> {
         let xml = String::from_utf8(fixture("chemdraw_symbol_text.cdxml")).unwrap();
         cdx_codec::write(&crate::molecule::cdx::cdxml_document(&xml).unwrap())

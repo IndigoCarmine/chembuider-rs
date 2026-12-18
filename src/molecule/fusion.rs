@@ -1,23 +1,19 @@
 //! Whether a ring can be fused onto a bond at a given place.
 //!
-//! Regular hexagons tile the plane, so on a polycyclic system a ring drawn on one bond routinely
-//! lands on more of what is already there: the next bond round, an atom of a neighbouring ring.
-//! That is fusion, and it is how pyrene and coronene grow. The same is true of the side a ring
-//! already occupies, though, where every vertex lands on an atom and there is nothing to draw.
-//! Telling these apart takes more than how close the new atoms come to the old ones, which is
-//! zero both ways; it takes asking what the placement would actually add, and whether that fits.
+//! On a polycyclic system a ring drawn on one bond often lands on more of what is there; that
+//! is fusion (how pyrene grows). On the side a ring already occupies every vertex lands on an
+//! atom too, so the test is what the placement would add, and whether that fits.
 
 use super::{Molecule, charged_max_valence, fragment};
 
 /// How close a new atom or bond may come to what is drawn, as a fraction of the bond length.
 ///
-/// Out in the open this only refuses a real overlap, so a ring beside a strained four-ring stays
-/// drawable (its vertex comes within about half a bond of the neighbour).
+/// Only refuses a real overlap, so a ring beside a strained four-ring stays drawable (its
+/// vertex comes within about half a bond of the neighbour).
 const CLEARANCE: f32 = 0.45;
 
-/// The same, inside a ring. The hexagon on a bond of an eight-ring fits inside it with no atom
-/// on another, yet is no structure; on a hexagonal lattice, where a hole a ring belongs in has
-/// everything a full bond length away, this is still met.
+/// The same, inside a ring: refuses a hexagon inside an eight-ring, while a hole in a
+/// hexagonal lattice (everything a full bond away) still fits.
 const CLEARANCE_INSIDE_A_RING: f32 = 0.75;
 
 /// Distance from `p` to the segment `a`–`b`.
@@ -73,8 +69,7 @@ impl Molecule {
 
     /// The atom a fragment's vertex at `pos` merges with, if any.
     ///
-    /// A group hydrogen ([`Atom::group_h`](super::Atom::group_h)) is a label's hydrogen with
-    /// no vertex of its own to speak of, so a ring takes no notice of where it happens to sit.
+    /// Group hydrogens ([`Atom::group_h`](super::Atom::group_h)) are part of a label and ignored.
     pub(crate) fn fusion_snap(&self, pos: [f32; 2]) -> Option<u32> {
         self.atoms
             .iter()
@@ -88,10 +83,8 @@ impl Molecule {
     /// Whether `frag`, placed at `positions` with the bond `shared` as its edge from `edge.0` to
     /// `edge.1`, can be drawn: it adds something, and what it adds overlaps nothing.
     ///
-    /// Vertices within [`SNAP_RADIUS`](Self::SNAP_RADIUS) of an atom merge with it and bonds
-    /// already there are reused, so those are never in the way. Everything else has to keep clear
-    /// of what is drawn. A placement that adds nothing is the side of the bond a ring is already
-    /// on. Valence is a separate question, since it depends on the bond orders that result.
+    /// Vertices within [`SNAP_RADIUS`](Self::SNAP_RADIUS) of an atom merge with it and existing
+    /// bonds are reused; everything else must keep clear. Valence is not checked here.
     pub(crate) fn fusion_fits(
         &self,
         frag: &fragment::Fragment,
@@ -188,15 +181,9 @@ impl Molecule {
     /// are more than the two ends of the bond `shared`. The arguments are as for
     /// [`fusion_fits`](Self::fusion_fits).
     ///
-    /// Placed from the shared bond alone, a ring's far side swings with whatever error that one
-    /// short bond has, a little further out than the bond itself. The next ring is placed from
-    /// the far side of this one, so the error grows by a constant factor per ring: on a spiral of
-    /// fused hexagons the rounding of `f32` had a bond 4% out by the thirteenth ring, and by the
-    /// seventeenth rings no longer met the atoms they should have merged with. Where a ring
-    /// lands on more atoms it is held by all of them, and what is new sits between what is there.
-    ///
-    /// This is the similarity (rotation, scale, translation) with the least squared distance,
-    /// which for the two ends of a bond alone is the placement already given.
+    /// Placed from the shared bond alone, `f32` error grows by a constant factor per fused ring
+    /// until rings miss the atoms they should merge with; held by all the atoms it lands on, it
+    /// cannot drift. This is the least-squares similarity (rotation, scale, translation).
     pub(crate) fn fit_to_atoms(
         &self,
         positions: &[[f32; 2]],
@@ -243,9 +230,8 @@ impl Molecule {
     /// Whether the side of the bond `shared` that `point` lies on is the inside of a ring: walking
     /// the bonds round that side comes back to the bond having enclosed an area.
     ///
-    /// Each step takes the sharpest turn towards that side, which is what traces a face of a
-    /// planar drawing. On the outside of a molecule the same walk goes round it the other way,
-    /// and the area comes out negative.
+    /// Each step takes the sharpest turn towards that side, tracing a face of the planar
+    /// drawing; on the outside the area comes out negative.
     fn ring_beside(&self, shared: (u32, u32), point: [f32; 2]) -> bool {
         let at = |id: u32| self.atom_by_id(id).map(|a| a.pos);
         let (Some(p), Some(q)) = (at(shared.0), at(shared.1)) else {

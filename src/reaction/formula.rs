@@ -1,15 +1,12 @@
 //! Molecular formula (Hill notation) and molecular weight, **derived from the drawn
 //! structure**.
 //!
-//! The hydrogen count is the same one the renderer displays: explicit (folded) H neighbours
-//! plus the implicit H that fills the atom's valence, i.e.
-//! [`crate::molecule::depict::displayed_h_count`]. Formula and picture therefore never disagree —
-//! if the structure shows `OH`, the formula counts that H.
+//! The hydrogen count is the one the renderer displays
+//! (`displayed_h_count`), so formula and picture never disagree.
 //!
 //! Element ordering is [Hill notation](https://en.wikipedia.org/wiki/Chemical_formula#Hill_system):
-//! carbon first, hydrogen second, everything else alphabetically; with no carbon present,
-//! *all* elements go alphabetically (`H2O`, `KI`). That is what ChemDraw prints — which is why
-//! potassium carbonate reads `CK2O3` and not `K2CO3`.
+//! C, H, then the rest alphabetically; with no carbon, *all* elements go alphabetically. That
+//! is what ChemDraw prints, so potassium carbonate reads `CK2O3`.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -22,12 +19,10 @@ use crate::widget::rich_text::{RichText, Script, SpanStyle};
 use super::label_formula::LabelFormulaError;
 
 /// Standard atomic weight in g/mol (IUPAC conventional values, 2021), or `None` for a symbol
-/// that is not a plain element — a group label such as `OMe`, `Ts` or `CO2Et`, which the atom
-/// editor also allows.
+/// that is not a plain element (a group label such as `OMe`).
 ///
-/// `D` (deuterium) is included because the editor treats it as its own element symbol.
-/// Elements with no standard atomic weight (Tc, Pm, Po–Ac, …) are absent; `Ac` and `Ts` would
-/// clash with the acetyl and tosyl group labels anyway.
+/// `D` (deuterium) is included as its own element. Elements with no standard atomic weight
+/// (Tc, Pm, Po–Ac, …) are absent; `Ac` and `Ts` would clash with the acetyl and tosyl labels.
 pub fn atomic_weight(element: &str) -> Option<f64> {
     Some(match element {
         "H" => 1.008,
@@ -127,22 +122,16 @@ pub struct MolecularFormula {
 }
 
 impl MolecularFormula {
-    /// Count the atoms of `mol`, including the hydrogens the renderer displays.
+    /// Count the atoms of `mol`, including the hydrogens the renderer displays. Folded
+    /// terminal hydrogens (the `H` of an `OH` label) are counted once, not twice.
     ///
-    /// Folded terminal hydrogens (the `H` of an `OH` label) are counted once, through their
-    /// heavy neighbour's displayed H count — never twice.
+    /// Brackets ([`crate::molecule::bracket`]) count as they read: a multiple group or a repeat
+    /// unit labelled with a number as many times as it repeats; a unit labelled `n` once, so
+    /// the formula is that of `n = 1` (see [`PolymerFormula`]). End groups always count.
     ///
-    /// Brackets ([`crate::molecule::bracket`]) count as they read: the atoms of a multiple group,
-    /// or of a repeat unit labelled with a number, as many times as it repeats
-    /// (`Me–[CH2–CH2–O]3–Me` is C8H18O3); a repeat unit labelled `n` once — with no hydrogen
-    /// where a bond crosses its brackets — so the formula is that of `n = 1`. The atoms outside
-    /// the brackets, the end groups, always count: a bare carbon at a crossing bond's end is a
-    /// methyl (see [`PolymerFormula`] for writing the formula `CH3(C2H4)nCH3`'s way,
-    /// `C2H6(C2H4)n`).
-    ///
-    /// An atom labelled with a written formula rather than an element (`NaH`, `CN`, `CH_3`)
-    /// counts as the atoms its label spells — see [`MolecularFormula::of_label`]. Any other label (`OMe`,
-    /// `Ts`) stays a symbol with no weight, as does a whole formula whose counts overflow.
+    /// An atom labelled with a written formula counts as the atoms it spells
+    /// ([`MolecularFormula::of_label`]). Any other label stays a symbol with no weight, as does
+    /// a whole formula whose counts overflow.
     pub fn of(mol: &Molecule) -> Self {
         counts_of(mol, |_| true)
     }
@@ -164,15 +153,10 @@ impl MolecularFormula {
         Self { counts: out }
     }
 
-    /// Read a written formula such as `K2CO3`, `NaHCO3` or `Ca(OH)2` — the text of a reagent
-    /// written over an arrow — into Hill order (`CK2O3`). `None` unless the whole string is
-    /// a formula of known elements: element symbols (with a weight, see [`atomic_weight`]),
-    /// counts, and parenthesised groups with a count. So `cat.`, `rt`, `THF`, `Et3N`, `MeOH`
-    /// or `24 h` are not formulas.
-    ///
-    /// A few reagent abbreviations happen to spell valid element symbols (`NBS` is N-B-S,
-    /// `DCC` is D-C-C, `Ar` is argon, not aryl); those are refused rather than given a
-    /// meaningless weight.
+    /// Read a written formula such as `K2CO3` or `Ca(OH)2` (a reagent written over an arrow)
+    /// into Hill order. `None` unless the whole string is element symbols with a weight,
+    /// counts and parenthesised groups, so `rt` or `Et3N` are not formulas. Reagent
+    /// abbreviations that happen to spell element symbols (`NBS`, `Ar`) are refused too.
     pub fn parse(text: &str) -> Option<Self> {
         if ABBREVIATIONS.contains(&text) || ABBREVIATION_SYMBOLS.contains(&text) {
             return None;
@@ -186,23 +170,18 @@ impl MolecularFormula {
         Some(Self::from_counts(counts))
     }
 
-    /// The formula an atom label spells, when the label is a written formula rather than an
-    /// element symbol: `NaH` → HNa, `CH_3` (a label with a subscript count) → CH3, and, read
-    /// with the process's [groups](super::label_formula), `Pd(OAc)_2` → C4H6O4Pd or
-    /// `PdCl2(amphos)2` → C32H56Cl2N2P2Pd.
+    /// The formula an atom label spells, when it is a written formula rather than an element
+    /// symbol: `NaH` → HNa, `CH_3` → CH3, and with the [groups](super::label_formula),
+    /// `Pd(OAc)_2` → C4H6O4Pd.
     ///
-    /// What the label spells is all it counts — no implicit hydrogens are added, because a
-    /// label writes its hydrogens out. That is what keeps `CN` a nitrile and `CHO` a formyl
-    /// group: reading them as single-bonded chains (C–N, C–H–O) and filling valences would
-    /// give CH2NH2 and a divalent hydrogen, a wrong weight with nothing to show it is wrong.
+    /// No implicit hydrogens are added: a label writes its hydrogens out. That keeps `CN` a
+    /// nitrile and `CHO` a formyl group instead of chains with valences filled.
     ///
-    /// [`LabelFormulaError::NotAFormula`] for a plain element (which a molecule counts with its
-    /// hydrogens), a label with a superscript (a charge), and anything that is not a formula
-    /// (`R`, `NBS`) — nor a label with more than [`MAX_GROUP_DEPTH`] braces: every markup group
-    /// opens at a `{`, so that bounds how deeply groups nest, and with it the rich-text parser's
-    /// per-character work. [`LabelFormulaError::UnknownGroup`] when one unit of an otherwise
-    /// well-formed formula is neither an element nor a known group, and
-    /// [`LabelFormulaError::UnbalancedBrackets`] when its brackets do not match.
+    /// [`LabelFormulaError::NotAFormula`] for a plain element, a label with a superscript (a
+    /// charge), anything that is not a formula, or a label with more than `MAX_GROUP_DEPTH`
+    /// braces (bounds the rich-text parser's work). [`LabelFormulaError::UnknownGroup`] when a
+    /// unit is neither an element nor a known group; [`LabelFormulaError::UnbalancedBrackets`]
+    /// when the brackets do not match.
     pub fn of_label(label: &str) -> Result<Self, LabelFormulaError> {
         use crate::molecule::elements::GROUP_LABELS;
         // `Ac`, `Pr` and `Ts` are acetyl, propyl and tosyl in a label, never the elements.
@@ -235,7 +214,7 @@ impl MolecularFormula {
     }
 
     /// Styled text with the counts as true subscripts (`C₆H₆O`). `style` is applied to the
-    /// element symbols; the counts get the same style plus [`Script::Sub`](crate::Script::Sub).
+    /// element symbols; the counts get the same style plus [`Script::Sub`].
     pub fn rich_styled(&self, style: SpanStyle) -> RichText {
         let sub = SpanStyle { script: Script::Sub, ..style };
         let mut rich = RichText::new();
@@ -248,7 +227,6 @@ impl MolecularFormula {
         rich
     }
 
-    /// Styled text in the default (regular) style.
     pub fn rich(&self) -> RichText {
         self.rich_styled(SpanStyle::default())
     }
@@ -263,7 +241,7 @@ impl MolecularFormula {
         Some(sum)
     }
 
-    /// Symbols with no atomic weight — group labels like `OMe` or `Ts` typed into the editor.
+    /// Symbols with no atomic weight, such as unknown group labels.
     pub fn unknown_elements(&self) -> Vec<&str> {
         self.counts.iter().filter(|(el, _)| atomic_weight(el).is_none()).map(|(el, _)| el.as_str()).collect()
     }
@@ -402,8 +380,7 @@ pub(crate) const ABBREVIATION_SYMBOLS: [&str; 2] = ["Ar", "Pr"];
 pub(super) const ABBREVIATIONS: [&str; 8] = ["NBS", "NCS", "NIS", "DCC", "DIC", "PCC", "PDC", "NMO"];
 
 /// How deeply `( … )` groups may nest in a written formula. Real formulas nest two or three
-/// levels (`Ca((OH)2)3`, `[Co(NH3)6]` written with parentheses); a label nested deeper than
-/// this is no formula a chemist writes, and is left unknown rather than read.
+/// levels; anything deeper is left unknown rather than read.
 pub(super) const MAX_GROUP_DEPTH: usize = 64;
 
 /// The counts [`MolecularFormula::parse`] reads: element symbols with counts, and `( … )n`
@@ -467,11 +444,6 @@ fn parse_group(chars: &[char], pos: &mut usize) -> Option<BTreeMap<String, usize
     }
     // A group still open at the end of the text is unclosed.
     if open.len() == 1 { open.pop() } else { None }
-}
-
-/// Convenience: [`MolecularFormula::of`].
-pub fn formula_of(mol: &Molecule) -> MolecularFormula {
-    MolecularFormula::of(mol)
 }
 
 /// Convenience: molecular weight of a drawn structure, in g/mol.
@@ -561,7 +533,6 @@ mod tests {
         format!("{:.2}", MolecularFormula::of(mol).weight().unwrap())
     }
 
-    /// The four species of the reference figure: Hill formula and MW to two decimals.
     #[test]
     fn figure_species_formulas_and_weights() {
         for (mol, formula, mw) in [
@@ -575,7 +546,6 @@ mod tests {
         }
     }
 
-    /// Written formulas read into Hill order; text that is not a formula is refused.
     #[test]
     fn parse_written_formulas() {
         let p = |t: &str| MolecularFormula::parse(t).map(|f| f.plain());
@@ -596,8 +566,6 @@ mod tests {
         }
     }
 
-    /// Hill order: C first, H second, the rest alphabetical — but with no carbon at all,
-    /// every element (H included) is ordered alphabetically.
     #[test]
     fn hill_order() {
         // Carbonate: C, then K before O. No hydrogens at all.
@@ -626,12 +594,9 @@ mod tests {
         assert_eq!(plain(&m), "CHBrClF");
     }
 
-    /// Implicit hydrogens are counted exactly as the renderer displays them, and an
-    /// explicitly drawn (folded) H is counted once, not twice.
     #[test]
     fn implicit_hydrogen_counting() {
-        // A lone atom carries no implicit H — the editor draws a bare "O", so the formula
-        // is "O" and not "H2O". (Consistent with `displayed_h_count`.)
+        // A lone atom carries no implicit H: the editor draws a bare "O".
         let mut m = Molecule::default();
         m.add_atom("O".into(), [0.0, 0.0], 0);
         assert_eq!(plain(&m), "O");
@@ -709,9 +674,7 @@ mod tests {
         assert_eq!(flat, "CH3I");
     }
 
-    /// A label that is no element, no formula and no known group (`R`, `Xyz`) has no atomic
-    /// weight, so the MW is unknown rather than silently wrong. A group label that is a
-    /// fragment's name (`OMe`, `Ts`) counts as the substituent it expands into.
+    /// Unknown labels (`R`) leave the MW unknown; known group labels count as what they expand into.
     #[test]
     fn group_labels_weigh_what_they_expand_into_and_unknown_ones_nothing() {
         let on_methyl = |label: &str| {
@@ -734,9 +697,7 @@ mod tests {
         assert_eq!(on_methyl("OPr").plain(), "C4H10O");
     }
 
-    /// A label written with ligand and group abbreviations counts as the compound it spells;
-    /// one with a unit that is neither an element nor a group has no weight, and the formula
-    /// names that unit.
+    /// Labels with ligand abbreviations count as what they spell; an unknown unit means no weight.
     #[test]
     fn complex_labels_count_their_groups() {
         let lone = |label: &str| {
@@ -771,9 +732,7 @@ mod tests {
         assert_eq!(MolecularFormula::of_label("((Ph3P)2Pd(OAc)2"), Err(LabelFormulaError::UnbalancedBrackets));
     }
 
-    /// An atom label that reads as a written formula (`NaH`, `CN`, `CH_3`) counts as the atoms
-    /// it spells, exactly as [`MolecularFormula::parse`] reads arrow text — and, like a label,
-    /// carries no implicit hydrogen: the hydrogens it has are the ones it writes.
+    /// A formula label (`NaH`, `CN`) counts what it spells, with no implicit hydrogens.
     #[test]
     fn formula_labels_count_as_the_atoms_they_spell() {
         let lone = |label: &str| {
@@ -808,9 +767,7 @@ mod tests {
         assert_eq!(lone("NBS").weight(), None, "an abbreviation, as for arrow text");
     }
 
-    /// Counts too large for `usize` make a formula unknown — no panic, no wrapped count, no
-    /// weight — whether they overflow inside one written formula (a repeated element, a
-    /// parenthesised group's count, nested groups) or only once atoms are added together.
+    /// Counts too large for `usize` make a formula unknown, without panicking or wrapping.
     #[test]
     fn overflowing_counts_are_unknown() {
         let lone = |label: &str| {
@@ -848,10 +805,8 @@ mod tests {
         assert_eq!(molecular_weight(&m), None);
     }
 
-    /// Atom labels are user input, so a pathological one must leave the formula unknown, not
-    /// overflow the stack: parentheses nested far past [`MAX_GROUP_DEPTH`] are refused, on a
-    /// thread whose stack is much smaller than the main thread's, while ordinary nesting
-    /// still counts.
+    /// Parentheses nested far past [`MAX_GROUP_DEPTH`] leave the formula unknown without
+    /// overflowing a small stack.
     #[test]
     fn deeply_nested_labels_are_unknown_without_recursion() {
         let deep = format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000));
@@ -880,9 +835,7 @@ mod tests {
         assert_eq!(MolecularFormula::parse("Ca((OH)2)3").map(|f| f.plain()).as_deref(), Some("CaH6O6"));
     }
 
-    /// Markup groups nested past [`MAX_GROUP_DEPTH`] (`_{C_{C…}}`) leave a label unknown
-    /// before it reaches the rich-text parser, whose cost grows with nesting depth; markup
-    /// up to the limit, and ordinary subscripts, still count.
+    /// Markup groups nested past [`MAX_GROUP_DEPTH`] (`_{C_{C…}}`) leave a label unknown.
     #[test]
     fn deeply_nested_markup_labels_are_unknown() {
         let lone = |label: &str| {
@@ -907,9 +860,7 @@ mod tests {
         assert_eq!(MolecularFormula::of_label("NH_{4}^{+}").ok(), None, "a charge is still refused");
     }
 
-    /// Every element up to uranium that has an IUPAC standard atomic weight has one in the
-    /// table — the lanthanides of Lewis acids such as Er(OTf)3 or Dy(OTf)3 included. The
-    /// elements skipped here have no standard atomic weight (no stable isotope).
+    /// Every element up to uranium with an IUPAC standard atomic weight is in the table.
     #[test]
     fn every_element_with_a_standard_weight_has_one() {
         const NO_STANDARD_WEIGHT: [&str; 8] = ["Tc", "Pm", "Po", "At", "Rn", "Fr", "Ra", "Ac"];

@@ -1,45 +1,32 @@
-//! What the canvas does with the pointer and the keyboard: one **default behaviour** that every
-//! tool shares, and the few gestures each tool does its own way.
+//! What the canvas does with the pointer and the keyboard: one default behaviour shared by every
+//! tool, and the gestures each tool does its own way.
 //!
-//! A tool is a [`ToolBehavior`]. Each of its methods has the default behaviour as its default
-//! implementation ([`default`]), so a tool writes only what it does differently, and can still
-//! call the default (`default::on_click(...)`) for the cases it leaves alone. The default is what
-//! the Select tool does; the Select tool overrides nothing.
+//! A tool is a [`ToolBehavior`]; each method defaults to [`default`] (what the Select tool does),
+//! so a tool writes only what it does differently and can still call `default::on_click(...)`.
 //!
 //! | input | default | overridden by |
 //! |---|---|---|
-//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond (draw), Eraser (erase), Arrow (place), Text (type), Curly arrow (select one) |
-//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow (a second click) |
-//! | double-click on empty canvas | fit the whole drawing to the view, as Ctrl+0 | Bond, Arrow, Text (a second click: their click there draws; [`ToolBehavior::draws_on_empty_click`]) |
-//! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one), 3D rotate (turn in space) |
-//! | Shift+drag | with something selected, from wherever it starts: move the selection (but from the rotation handle, the selected arrow's end or a curly arrow's handle, which Shift steers); with nothing selected: as a drag | Arrow, Curly arrow (Shift steers what they draw; [`ToolBehavior::uses_shift_in_drags`]) |
-//! | keys | the drawing shortcuts, Delete, arrows; Escape gives up a drag in progress, and else clears the selection | — |
+//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond, Eraser, Arrow, Text, Curly arrow |
+//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow |
+//! | double-click on empty canvas | fit the drawing to the view, as Ctrl+0 | tools that [draw there](ToolBehavior::draws_on_empty_click) |
+//! | drag | from an atom, object, arrow end or curly handle: move it; from empty canvas: lasso | Bond, Arrow, Curly arrow, 3D rotate |
+//! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
+//! | keys | drawing shortcuts, Delete, arrows; Escape aborts a drag, else clears the selection | — |
 //!
-//! Some things belong to no tool and are not overridable: the selection's rotation handle and
-//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, the pan by a middle- or
-//! right-button drag, and wheel zoom (in [`ChemStructEditor::show`]). A right-button drag pans only
-//! once it has gone past egui's drag threshold, so a right click is still a click (the host's
-//! context menu), and a drag never is.
+//! Not overridable by tools: the rotation handle and flip button, Alt+drag rotation, Ctrl+drag
+//! (⌘+drag) rectangle selection, middle/right-button pan and wheel zoom. A right-button drag pans
+//! only past egui's drag threshold, so a right click stays a click (the host's context menu).
+//! A drag's modifiers are read at its start, in this order: rotation handle or Alt (with atoms
+//! selected), Ctrl, Shift, and only then the tool.
 //!
-//! A drag's modifiers are read at its start, in this order: the rotation handle or Alt (with
-//! atoms selected) turns the selection, Ctrl draws a rectangle, Shift moves the selection, and
-//! only then is the drag the tool's.
+//! Undo steps are taken here, not by the tools: each click, each key and each whole drag is one
+//! step if it changed the drawing.
 //!
-//! # Undo
-//!
-//! Undo steps are taken here, not by the tools: each click and each key is one step if it
-//! changed the drawing, and so is each drag, from its start to its end. A tool that changes
-//! nothing leaves no empty step behind.
-//!
-//! # When the canvas takes input
-//!
-//! [`dispatch`] is given two switches by [`ChemStructEditor::show`]:
-//! - `pointer`: off while one of the editor's own boxes is open (a label, a text, a table cell,
-//!   the angle box) — a click outside the box closes it and is spent doing so — and while a
-//!   cleanup runs. A text field of the host does *not* stop the pointer.
-//! - `keys`: off while any text field (the editor's or the host's) has the keyboard, in the
-//!   frame one of the editor's boxes closes in (its Enter or Escape is spent closing it), and
-//!   while a cleanup runs.
+//! [`dispatch`] gets two switches from [`ChemStructEditor::show`]:
+//! - `pointer`: off while one of the editor's own boxes is open (a click outside closes it and
+//!   is spent doing so) and during a cleanup. A host's text field does *not* stop the pointer.
+//! - `keys`: off while any text field has the keyboard, in the frame one of the editor's boxes
+//!   closes in (its Enter or Escape is spent closing it), and during a cleanup.
 
 mod arrow;
 mod bond;
@@ -116,7 +103,6 @@ pub(crate) enum KeyFlow {
 
 /// A tool: the default behaviour, with what it does differently.
 pub(crate) trait ToolBehavior: Sync {
-    /// A click (press and release without moving) on `hit` at `at`.
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, hit: Hit) {
         default::on_click(editor, cx, at, hit)
     }
@@ -160,7 +146,6 @@ pub(crate) trait ToolBehavior: Sync {
 }
 
 impl Tool {
-    /// How this tool handles input.
     pub(crate) fn behavior(&self) -> &'static dyn ToolBehavior {
         match self {
             Tool::Select => &default::Select,
@@ -174,9 +159,7 @@ impl Tool {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Gestures: the drags in progress
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Gestures: the drags in progress ---
 
 /// A primary-button drag in progress. Which one starts is the tool's choice
 /// ([`ToolBehavior::on_drag_start`]); how it goes on and ends is the gesture's own, whatever the
@@ -232,7 +215,6 @@ pub(crate) struct ActiveGesture {
 }
 
 impl ChemStructEditor {
-    /// The drag in progress, if any.
     pub(crate) fn gesture(&self) -> Option<&Gesture> {
         self.gesture.as_ref().map(|g| &g.gesture)
     }
@@ -265,7 +247,6 @@ impl ChemStructEditor {
         }
     }
 
-    /// The rotation in progress.
     pub(crate) fn rotate_drag(&self) -> Option<&RotateDrag> {
         match self.gesture() {
             Some(Gesture::Rotate(rot)) => Some(rot),
@@ -273,7 +254,6 @@ impl ChemStructEditor {
         }
     }
 
-    /// The page-object drag in progress.
     pub(crate) fn object_drag(&self) -> Option<&ObjectDrag> {
         match self.gesture() {
             Some(Gesture::Object(drag)) => Some(drag),
@@ -307,14 +287,11 @@ impl ChemStructEditor {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The frame
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The frame ---
 
-/// Do one change as one undo step: run `change`, and if the drawing is not what it was, record
-/// what it was (aimed where the keyboard was aiming). A change that pushed its own step leaves
-/// the same one, which this then does not repeat. Returns what `change` did, and whether the
-/// drawing changed.
+/// Do one change as one undo step: run `change`, and if the drawing changed, record what it was
+/// (aimed where the keyboard was aiming). A change that pushed its own step is not recorded
+/// twice. Returns what `change` returned, and whether the drawing changed.
 pub(crate) fn as_one_step<R>(
     editor: &mut ChemStructEditor,
     change: impl FnOnce(&mut ChemStructEditor) -> R,
@@ -328,8 +305,7 @@ pub(crate) fn as_one_step<R>(
     (result, changed)
 }
 
-/// Record `molecule`, the drawing before a change already made, as an undo step aimed at
-/// `target`.
+/// Record `molecule`, the drawing before a change already made, as an undo step.
 fn record_step(editor: &mut ChemStructEditor, molecule: Molecule, target: KeyboardTarget) {
     let after = std::mem::replace(&mut editor.molecule, molecule);
     editor.push_undo_aimed_at(target);
@@ -393,8 +369,7 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         cx.ui.ctx().set_cursor_icon(if turning { egui::CursorIcon::Grabbing } else { egui::CursorIcon::AllScroll });
     }
 
-    // A press on the canvas, this frame: what makes the clicks and drags that follow this
-    // editor's.
+    // A press on the canvas this frame makes the clicks and drags that follow this editor's.
     if cx.ui.input(|i| i.pointer.any_pressed())
         && cx.ui.input(|i| i.pointer.press_origin()).is_some_and(|p| response.rect.contains(p))
     {
@@ -494,27 +469,23 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         editor.press_seen = false;
     }
 
-    // Keyboard focus comes to the canvas pressed on: away from a host's text field, and onto
-    // the canvas, so a Tab or an arrow does not move it on to a button that Space or Enter would
-    // then press.
+    // Keyboard focus comes to the canvas pressed on, so a Tab or an arrow does not move it on
+    // to a button that Space or Enter would then press.
     canvas_focus(cx);
     (aborted, changed)
 }
 
 /// Whether a double-click at screen point `at` fits the drawing to the view: it is on empty
-/// canvas, where nothing else (an arrow's end) is to be grabbed, and the tool does not draw
-/// there.
+/// canvas, with no arrow end there, and the tool does not draw there.
 fn fits_on_double_click(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, at: egui::Pos2) -> bool {
     !tool.draws_on_empty_click()
         && editor.hit_at(at, cx.center) == Hit::Empty
         && interact::arrow_end_at(editor, at, cx.center).is_none()
 }
 
-/// Whether a Shift+drag pressed at screen point `origin` moves the selection: there is one (atoms
-/// or page objects), the tool gives Shift no meaning of its own in a drag, and the press is not
-/// on what Shift steers (the selected arrow's end, frees its direction; a curly arrow's handle,
-/// puts its head between two atoms). The rotation handle, where Shift turns freely, is taken
-/// before this.
+/// Whether a Shift+drag pressed at screen point `origin` moves the selection: there is one, the
+/// tool gives Shift no meaning of its own, and the press is not on what Shift steers (the
+/// selected arrow's end, a curly arrow's handle). The rotation handle is taken before this.
 fn shift_moves_selection(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, origin: egui::Pos2) -> bool {
     (!editor.selected_atoms.is_empty() || !editor.selected_objects.is_empty())
         && !tool.uses_shift_in_drags()
@@ -522,12 +493,10 @@ fn shift_moves_selection(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBeha
         && interact::curly_handle_at(editor, origin, cx.center).is_none()
 }
 
-/// Whether a curly arrow is what is under screen point `at`.
 fn is_curly_at(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
     matches!(editor.hit_at(at, center), Hit::Object(id) if editor.molecule.object_by_id(id).is_some_and(|o| o.as_curly().is_some()))
 }
 
-/// The pointer moved to `at` during the drag.
 fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
     let delta = editor.view(cx.center).screen_delta_to_mol(cx.response.drag_delta());
     let shift = cx.shift();
@@ -577,7 +546,7 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
     }
 }
 
-/// The drag ended (the button was released): finish `gesture`.
+/// The button was released: finish `gesture`.
 fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
     match gesture {
         Gesture::DrawBond { from, end } => interact::finish_bond(editor, from, end, cx.center),
@@ -597,11 +566,9 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
 }
 
 /// Give the canvas egui's keyboard focus when it is pressed, and keep Tab, the arrows and
-/// Escape from moving it on (they are the canvas's keys).
-///
-/// A host therefore cannot read "the canvas has no keyboard" from
-/// [`egui_wants_keyboard_input`](egui::Context::egui_wants_keyboard_input): whether a text
-/// field is typing is [`text_edit_focused`](egui::Context::text_edit_focused).
+/// Escape from moving it on. So a host cannot use
+/// [`egui_wants_keyboard_input`](egui::Context::egui_wants_keyboard_input) to tell whether a
+/// text field is typing; use [`text_edit_focused`](egui::Context::text_edit_focused).
 fn canvas_focus(cx: &Cx) {
     let id = cx.response.id;
     let pressed_here = cx.response.is_pointer_button_down_on();
@@ -618,8 +585,8 @@ fn canvas_focus(cx: &Cx) {
     });
 }
 
-/// The keys, each in the order it was pressed, with the hover where the pointer was at that
-/// press, each one undo step. Returns whether the drawing changed.
+/// The keys in the order pressed, each with the hover where the pointer was at that press and
+/// each one undo step. Returns whether the drawing changed.
 fn key_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, aborted: bool) -> bool {
     let mut changed = false;
     let end_hover = interact::Hover::of(editor);

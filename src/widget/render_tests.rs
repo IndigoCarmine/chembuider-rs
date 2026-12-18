@@ -1,16 +1,9 @@
 //! Characterization tests for what [`ChemStructEditor::ui`] paints.
 //!
-//! These pin the editor canvas's shape list — paint order, coordinates, colours and label
-//! text — as a [`shape_fingerprint`], so that restructuring the draw path (scene building,
-//! decorations, renderer) can be shown not to change the picture. The expected fingerprints
-//! record the current behaviour; they are not a spec of what the drawing *should* be.
-//!
-//! Each scene is chosen to reach a different part of the draw path: ring fills, bond kinds,
-//! label backgrounds, rich labels, the per-atom ring order (hotspot → selection → hover →
-//! over-valence → label, also all on one atom), hovered bonds under a non-default camera,
-//! solid and hashed wedges (the bond `fills` path, plain and hovered), the bond-preview
-//! and lasso overlays, and a soft drop shadow (its texture, summed up, and its repaint inside a
-//! label's background).
+//! These pin the canvas's shape list (paint order, coordinates, colours, label text) as a
+//! [`shape_fingerprint`], so a restructured draw path can be shown not to change the picture.
+//! The fingerprints record current behaviour, not a spec. Each scene reaches a different part
+//! of the draw path.
 
 use super::ChemStructEditor;
 use crate::molecule::{BondOrder, BondStereo, Shadow};
@@ -77,10 +70,9 @@ fn assert_fingerprint(name: &str, actual: &str, expected: &str) {
     }
 }
 
-/// A small molecule that reaches every static layer: a ring fill, single/double/triple
-/// bonds, a charged rich label ("NH3+"), a plain label, and an over-valence atom.
-///
-/// Returns the editor, the id of the charged nitrogen and the id of the carbon bonded to it.
+/// A small molecule that reaches every static layer: a ring fill, single/double/triple bonds, a
+/// charged rich label, a plain label and an over-valence atom. Returns the editor, the charged
+/// nitrogen and the carbon bonded to it.
 fn decorated_molecule() -> (ChemStructEditor, u32, u32) {
     let mut editor = ChemStructEditor::default();
     let m = &mut editor.molecule;
@@ -229,10 +221,8 @@ fn overlays_fingerprint() -> String {
     format!("# bond preview\n{preview}\n# lasso\n{lasso}")
 }
 
-/// A structure with a blurred drop shadow, a ring fill and labels, one of its bonds selected:
-/// the shadow's texture (summed up at the end), the ring fill, the bonds trimmed at the labels,
-/// the label backgrounds with the shadow painted again inside each, and the labels, all built
-/// from one frame's scene parts.
+/// A structure with a blurred drop shadow, a ring fill and labels, one bond selected: the
+/// shadow is also repainted inside each label background.
 fn shadowed_ring_with_labels_fingerprint() -> String {
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();
@@ -287,10 +277,8 @@ fn shadowed_ring_with_labels_is_pinned_for_one_scene() {
     );
 }
 
-/// An oxirene — a filled three-membered ring with a double bond and a labelled oxygen — casting
-/// the default drop shadow, soft-edged: the shadow's texture under the ring fill, the bonds and
-/// the label, and painted again inside the label's background, so the canvas's shadows are
-/// pinned (the texture summed up at the end: drawn in the first frame, kept in the second).
+/// An oxirene (filled three-ring, double bond, labelled O) casting the default soft drop shadow,
+/// which is also repainted inside the label's background.
 fn shadowed_fingerprint() -> String {
     let ctx = egui::Context::default();
     let mut editor = ChemStructEditor::default();

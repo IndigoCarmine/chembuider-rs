@@ -19,26 +19,16 @@ pub struct FragBond {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Fragment {
-    #[allow(dead_code)]
     pub name: String,
     pub atoms: Vec<FragAtom>,
     pub bonds: Vec<FragBond>,
     pub attach_idx: usize,
 }
 
-/// Fragments the crate builds in code rather than reading from JSON.
-///
-/// These are the *parametric* ones — an n-gon or an n-carbon chain is a formula, not a table of
-/// coordinates, so there is nothing here for a JSON file to duplicate. Every named group
-/// (OH, NH₂, CF₃, SiH₃, Boc, Cbz, …) lives in `assets/fragments/*.json` and reaches the editor
-/// through [`Config::resolve_fragment`](crate::Config::resolve_fragment), which consults its
-/// fragment list *first* and only falls through to [`Fragment::ring`] and [`Fragment::benzene`].
-///
-/// Hand-written copies of those groups used to sit here as well, and being unreachable is
-/// exactly how they went wrong: they were still spaced 1.0 apart long after the JSON moved to
-/// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH), and nothing failed, because
-/// nothing called them. They are gone; `assets/fragments/` is the single source.
-#[allow(dead_code)]
+/// Parametric fragments built in code (n-gons, chains). Every named group (OH, Boc, …) lives
+/// only in `assets/fragments/*.json` and is reached through
+/// [`Config::resolve_fragment`](crate::Config::resolve_fragment), which consults that list
+/// first and only falls through to [`Fragment::ring`] and [`Fragment::benzene`].
 impl Fragment {
     /// Regular n-membered carbocycle.
     pub fn ring(n: usize) -> Self {
@@ -64,12 +54,9 @@ impl Fragment {
         Fragment { name: "benzene".into(), atoms, bonds, attach_idx: 0 }
     }
 
-    /// Linear chain of `n` carbons. atom[0] is attach point at origin.
-    ///
-    /// Spaced by [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH), like everything
-    /// else the editor draws — fragment coordinates are absolute molecular units and are never
-    /// rescaled on insertion, so a unit step here would draw a chain two thirds the size of the
-    /// ring beside it.
+    /// Linear chain of `n` carbons, spaced by
+    /// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH). `atom[0]` is attach point at
+    /// origin.
     pub fn chain(n: usize) -> Self {
         assert!(n >= 1);
         let l = crate::widget::DEFAULT_BOND_LENGTH;
@@ -98,17 +85,14 @@ impl Fragment {
     }
 }
 
-// ─── JSON I/O and Molecule interop ────────────────────────────────────────────
+// --- JSON I/O and Molecule interop ---
 
 impl Fragment {
-    /// Check that every index in the fragment points at one of its atoms: there is at least one
-    /// atom, `attach_idx` is one of them, and each bond joins two distinct atoms that exist.
+    /// Check that every index points at one of the atoms: at least one atom, `attach_idx` in
+    /// range, each bond joining two distinct existing atoms.
     ///
-    /// Fragment JSON is user-editable, and the code that places a fragment
-    /// ([`Molecule::insert_fragment`], [`Fragment::to_molecule`], the editor) indexes `atoms` by
-    /// these values directly. They are checked once, here, where the JSON is read
-    /// ([`Fragment::from_json`] and [`Config`](crate::Config)'s fragment loading), so that a
-    /// fragment which got past loading is safe to index.
+    /// Fragment JSON is user-editable and placing code indexes `atoms` directly, so this is
+    /// checked once where JSON is read; a loaded fragment is safe to index.
     pub fn validate(&self) -> Result<(), String> {
         let n = self.atoms.len();
         if n == 0 {
@@ -131,19 +115,15 @@ impl Fragment {
         Ok(())
     }
 
-    /// Check that `name` can be used as is for the file `fragments/<name>.json` on every
-    /// platform, so the file lands inside `fragments/` and nowhere else.
+    /// Check that the user-supplied `name` is safe as `fragments/<name>.json` on every platform,
+    /// so the file lands inside `fragments/` and nowhere else.
     ///
-    /// The name is user data (typed into the editor, or the `"name"` field of a shared fragment
-    /// JSON), and the code that saves fragments builds their path from it. Refused: the empty
-    /// name; path separators (`/`, `\`), `:` (a Windows drive or stream) and `..`; control
-    /// characters; a trailing `.` or whitespace (Windows drops them, so the file would not be
-    /// the one named); and the Windows device names `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
-    /// `CONOUT$`, `COM1`–`COM9`, `COM¹`–`COM³`, `LPT1`–`LPT9`, `LPT¹`–`LPT³`, also with an
-    /// extension (`NUL.x`) or trailing spaces before it (`CON .x`), in any case.
+    /// Refused: empty; `/`, `\`, `:` (Windows drive or stream) and `..`; control characters; a
+    /// trailing `.` or whitespace (Windows drops them); Windows device names (`CON`, `NUL`,
+    /// `COM1`–`COM9`, `COM¹`–`COM³`, `LPT…`, `CONIN$`, …) in any case, also with an extension
+    /// (`NUL.x`) or trailing spaces before it (`CON .x`).
     ///
-    /// Every place that writes `fragments/<name>.json` calls this first, and fragments whose
-    /// name fails it are skipped when loading.
+    /// Every writer of `fragments/<name>.json` calls this first; loading skips failing names.
     pub fn validate_name(name: &str) -> Result<(), String> {
         if name.is_empty() {
             return Err("fragment name is empty".into());
@@ -186,13 +166,11 @@ impl Fragment {
         serde_json::to_string_pretty(self)
     }
 
-    /// Load a fragment from a JSON file.
     pub fn load(path: impl AsRef<Path>) -> std::io::Result<Self> {
         let text = std::fs::read_to_string(path)?;
         Self::from_json(&text).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
     }
 
-    /// Save the fragment to a JSON file.
     pub fn save(&self, path: impl AsRef<Path>) -> std::io::Result<()> {
         let json = self.to_json().map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         std::fs::write(path, json)
@@ -301,15 +279,11 @@ pub fn ring_membership(frag: &Fragment) -> Vec<bool> {
     alive
 }
 
-/// Regular n-gon positions: atom[0]=(0,0), atom[1]=(L,0), ring below, where L is
-/// [`DEFAULT_BOND_LENGTH`].
+/// Regular n-gon positions: `atom[0]` = (0,0), `atom[1]` = (L,0), ring below, where L is
+/// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH).
 ///
-/// The edge length is not decorative. Fragment coordinates are *absolute* molecular units —
-/// [`Molecule::insert_fragment`] places a fragment on an atom by translation and rotation
-/// only, with no scaling — so whatever this returns is the size the ring appears on screen.
-/// Every hand-authored fragment (`assets/fragments/*.json`) spaces its bonds by 1.5, and so
-/// do chains and [`crate::widget::interact`]'s ring fusion; a **unit** n-gon here therefore
-/// drew ring-key rings at two thirds the size of everything beside them.
+/// Fragment coordinates are absolute molecule units: [`Molecule::insert_fragment`] only
+/// translates and rotates, never scales, so this edge length is the size drawn on screen.
 pub fn ring_positions(n: usize) -> Vec<[f32; 2]> {
     use std::f32::consts::{PI, TAU};
     let l = crate::widget::DEFAULT_BOND_LENGTH;
@@ -337,8 +311,7 @@ mod tests {
         )
     }
 
-    /// Every index in fragment JSON is user data; one that points past `atoms` must be refused
-    /// when the JSON is read, not panic later in `to_molecule` / `insert_fragment`.
+    /// Out-of-range indices are refused when the JSON is read, not panic later.
     #[test]
     fn from_json_rejects_indices_that_do_not_fit_the_atoms() {
         let cases = [

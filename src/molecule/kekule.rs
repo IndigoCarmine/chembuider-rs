@@ -1,23 +1,16 @@
 //! Re-deriving the double bonds of an aromatic system a ring has just been fused onto.
 //!
-//! A fragment's double bonds describe a free-standing ring. Fused onto a system that already
-//! has double bonds they can clash with it, and where the new ring shares more than one bond
-//! (peri fusion) no local patch will do: naphthalene's pattern has to change at the far end of
-//! the molecule for pyrene's to exist at all.
+//! With peri fusion no local patch will do: naphthalene's pattern has to change at the far end
+//! of the molecule for pyrene's to exist.
 //!
-//! A Kekulé pattern is a matching on the carbon skeleton, each double bond pairing two atoms, so
-//! that is how it is solved here. The pattern already drawn is the starting matching and only
-//! augmenting paths change it, which keeps the double bonds where they are wherever they can
-//! stay. Blossoms are handled because a system with a five-membered ring is not bipartite. Where
-//! no perfect matching exists (phenalene's 13 carbons) the result is a maximum one: an atom left
-//! over simply has single bonds, which is a valid CH₂ and never an over-bonded carbon.
+//! A Kekulé pattern is a matching on the carbon skeleton. The pattern already drawn is the
+//! starting matching and only augmenting paths change it, so double bonds stay where they can.
+//! Blossoms are handled because a five-membered ring is not bipartite. Without a perfect
+//! matching (phenalene) an atom is left with single bonds, a valid CH₂.
 //!
-//! Which atoms the matching gets to touch is the other half of it. A ring atom the drawing leaves
-//! without a double bond is one of two things, and the graph cannot tell them apart: fluorene's
-//! CH₂ is as unpairable as phenalene's leftover. One was drawn saturated and stays that way, even
-//! as a vertex of the new ring; the other is what a press left over, and the next ring may be what
-//! pairs it, on the way to pyrene. So the press writes down what it leaves over, in
-//! [`press_leftovers`](Molecule::press_leftovers), and everything else stays out.
+//! The graph cannot tell a ring atom drawn saturated (fluorene's CH₂) from one a press left
+//! over that the next ring may pair, so the press records the latter in
+//! [`press_leftovers`](Molecule::press_leftovers) and everything else stays out.
 
 use super::{BondOrder, BondStereo, Molecule, charged_valence};
 use std::collections::{HashMap, HashSet};
@@ -43,16 +36,12 @@ impl Molecule {
     /// double before anything else, so a ring fused on one edge comes out as the walk along them
     /// gives it. Returns the atoms a bond order changed on.
     ///
-    /// The system is `ring` plus the aromatic rings connected to it through shared bonds
-    /// ([`aromatic_system`](Self::aromatic_system)). Inside it, what may change is a single or
-    /// double bond between atoms that can carry a double bond (see
-    /// [`takes_double_bond`](Self::takes_double_bond)). Left as they are: anything outside the
-    /// system, the atoms of `saturated` (see
-    /// [`saturated_ring_atoms`](Self::saturated_ring_atoms)), any bond with stereo, and any double
-    /// bond to a heteroatom. A heteroatom's own ring (a pyridine fused in) therefore keeps its
-    /// C=N, and the carbon of it is simply spoken for.
-    ///
-    /// What the press leaves over goes in [`press_leftovers`](Self::press_leftovers).
+    /// The system is `ring` plus the aromatic rings sharing bonds with it
+    /// ([`aromatic_system`](Self::aromatic_system)); only bonds between atoms that
+    /// [take a double bond](Self::takes_double_bond) may change. Left as they are: the atoms of
+    /// `saturated` ([`saturated_ring_atoms`](Self::saturated_ring_atoms)), bonds with stereo, and
+    /// double bonds to a heteroatom (a fused pyridine keeps its C=N). What the press leaves over
+    /// goes in [`press_leftovers`](Self::press_leftovers).
     pub(crate) fn rekekulize(&mut self, ring: &[u32], new_bonds: &[(u32, u32)], saturated: &HashSet<u32>) -> Vec<u32> {
         let Some(&seed) = ring.first() else {
             return Vec::new();
@@ -135,11 +124,8 @@ impl Molecule {
     }
 
     /// `ring` plus every aromatic ring reachable from it through rings that share a bond.
-    ///
-    /// Aromatic is a judgement on the drawing as it stood before the press, which is why
-    /// `new_bonds` have to be set aside: every carbon of the ring has to be
-    /// [conjugated](Self::conjugated_atoms). The atoms of `ring` itself are in whatever they were,
-    /// because the press has just made them part of a new aromatic ring.
+    /// Aromatic (every carbon [conjugated](Self::conjugated_atoms)) is judged on the drawing
+    /// before the press, with `new_bonds` set aside; `ring`'s own atoms are always in.
     fn aromatic_system(&self, ring: &[u32], seed: u32, new_bonds: &[(u32, u32)]) -> HashSet<u32> {
         let (before, mut rings) = self.before_press(seed, new_bonds);
         let conjugated = before.conjugated_atoms();
@@ -397,9 +383,8 @@ mod tests {
         assert_at_most_one_double_each(&m);
     }
 
-    /// A five-membered ring makes the system non-bipartite, which is what a plain alternating
-    /// search gets wrong. Ring 0–4 with 0=1 and 2=3 drawn, atom 5 hanging off 0: atoms 4 and 5
-    /// are free, and pairing them means going round the odd ring to reach 0 from the far side.
+    /// A five-membered ring is non-bipartite: pairing free atoms 4 and 5 means going round the
+    /// odd ring to reach 0 from the far side.
     #[test]
     fn an_odd_ring_is_searched_through() {
         let (mut m, ids) =
@@ -483,9 +468,8 @@ mod tests {
         assert_eq!(doubles(&m), 4, "the new ring's six pair off among themselves");
     }
 
-    /// A cyclohexadiene is not aromatic, for all that only two of its atoms lack a double bond:
-    /// they could have had one between them and were drawn without it. Fused onto 0–1, the new
-    /// ring pairs off among its own atoms and neither of the two gains a bond to the other.
+    /// A cyclohexadiene is not aromatic: fused onto it, the new ring pairs off among its own
+    /// atoms and the two saturated carbons stay single.
     #[test]
     fn a_cyclohexadiene_keeps_its_saturated_carbons() {
         let (mut m, ids) = skeleton(

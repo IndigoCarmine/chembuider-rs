@@ -1,22 +1,9 @@
 //! Table-driven tests: SMILES (Kekulé, read by the test-only parser) → expected name.
 //!
-//! The reference names were obtained from PubChem (`IUPACName`, computed by OpenEye Lexichem)
-//! for each SMILES. Where the expected name differs, the PubChem name is noted beside it; the
-//! differences are all IUPAC 2013 rules Lexichem does not follow:
-//!
-//! - retained names that are not preferred IUPAC names: acetylene, cumene, styrene,
-//!   chloroform, terephthalic acid, phthalaldehyde, oxaldehyde, oxaldehydic acid,
-//!   cyclooctatetraene (→ ethyne, (propan-2-yl)benzene, ethenylbenzene, trichloromethane,
-//!   benzene-1,4-dicarboxylic acid, benzene-1,2-dicarbaldehyde, ethanedial, oxoacetic acid,
-//!   cycloocta-1,3,5,7-tetraene);
-//! - locants that 2013 cites and Lexichem drops: "ethan-1-ol" when a second feature is present,
-//!   "ethan-1-one", "cyclohex-1-ene"; and locants 2013 omits that Lexichem cites: substituted
-//!   acetic acid, acetaldehyde and acetonitrile ("chloroacetic acid", P-65.1.1.1), fully
-//!   substituted parents ("hexachloroethane", "tetrachloroethene");
-//! - simple prefixes after the first one enclosed when no locants are cited
-//!   ("hydroxy(phenyl)acetic acid", P-16.5.1.3.1; Lexichem: "2-hydroxy-2-phenylacetic acid");
-//! - enclosing marks around prefixes that contain locants or are compound ("(propan-2-yl)",
-//!   "(chloromethyl)"), and "pentyloxy" for the C5 alkoxy group (Lexichem: "pentoxy").
+//! Reference names come from PubChem (OpenEye Lexichem); where the expected name differs, the
+//! PubChem name is noted beside it. The differences are IUPAC 2013 rules Lexichem does not
+//! follow: non-preferred retained names (chloroform → trichloromethane), locants cited or
+//! omitted ("chloroacetic acid", P-65.1.1.1), and enclosing marks (P-16.5.1.3.1).
 
 use super::{NameResult, iupac_name, iupac_names};
 use crate::molecule::smiles::parser::parse;
@@ -638,9 +625,8 @@ fn unsupported_ring_combinations_say_why() {
     }
 }
 
-/// Monocyclic heterocycles (P-22.2): retained and Hantzsch–Widman names, their fixed
-/// numbering, indicated hydrogen, suffixes, prefixes, seniority over carbocycles (P-44.2.1.2)
-/// and ring assemblies of heterocycles (P-28).
+/// Monocyclic heterocycles (P-22.2): names, numbering, seniority over carbocycles
+/// (P-44.2.1.2) and assemblies (P-28).
 const HETEROCYCLES: &[(&str, &str)] = &[
     // Six-membered, fully unsaturated.
     ("C1=CC=NC=C1", "pyridine"),
@@ -831,11 +817,8 @@ fn check_refused(cases: &[(&str, &str)]) {
     }
 }
 
-/// Every example of acyclic compounds and their characteristic groups in Wikipedia (ja)
-/// "IUPAC命名法" (oldid 111380645), structure → preferred IUPAC name. Where Wikipedia gives a
-/// name that is not the 2013 preferred name, the PIN is expected and Wikipedia's name noted;
-/// functional class names and retained names it lists beside the PIN (butyl chloride, methyl
-/// alcohol, glycerol, propylene…) are alternatives (`alternatives_tests.rs`).
+/// Wikipedia (ja) "IUPAC命名法" (oldid 111380645) acyclic examples → PIN, Wikipedia's name noted
+/// where it differs; its non-PIN names are tested in `alternatives_tests.rs`.
 const WIKIPEDIA_ACYCLIC: &[(&str, &str)] = &[
     // CH3–CH2–CH2–CH(C2H5)–CH3: the longest chain (not 2-ethylpentane).
     ("CCCC(CC)C", "3-methylhexane"),
@@ -844,8 +827,7 @@ const WIKIPEDIA_ACYCLIC: &[(&str, &str)] = &[
     ("CCC=CC=CC", "hepta-2,4-diene"),
     ("CCCCCl", "1-chlorobutane"),
     ("ClCC(Cl)Cl", "1,1,2-trichloroethane"),
-    // Wikipedia: "perbromoethane". "per" is no longer recommended (P-14.3.4.5); all locants
-    // are omitted for a fully substituted parent.
+    // Wikipedia: "perbromoethane"; "per" is no longer recommended (P-14.3.4.5).
     ("BrC(Br)(Br)C(Br)(Br)Br", "hexabromoethane"),
     ("OCC(O)CO", "propane-1,2,3-triol"),
     ("CC(O)C=O", "2-hydroxypropanal"),
@@ -857,9 +839,7 @@ const WIKIPEDIA_ACYCLIC: &[(&str, &str)] = &[
     // Wikipedia: "benzenecarboxylic acid"; benzoic acid is the retained PIN (P-65.1.1.1).
     ("OC(=O)C1=CC=CC=C1", "benzoic acid"),
     ("OC(=O)CC(CC(O)=O)C(O)=O", "propane-1,2,3-tricarboxylic acid"),
-    // Wikipedia: "2-(carboxymethyl)heptanedioic acid" for HOOC–(CH2)2–CH(CH2COOH)–(CH2)2–COOH;
-    // the branch is on C-4 of that heptanedioic acid from either end. (IUPAC 2013's example
-    // 3-(carboxymethyl)heptanedioic acid is in `polycarboxylic_acids`.)
+    // Wikipedia: "2-(carboxymethyl)heptanedioic acid", but the branch of its structure is on C-4.
     ("OC(=O)CCC(CC(O)=O)CCC(O)=O", "4-(carboxymethyl)heptanedioic acid"),
     ("CCC(=O)[O-].[K+]", "potassium propanoate"),
     ("CCC(=O)OCC", "ethyl propanoate"),
@@ -871,21 +851,17 @@ const WIKIPEDIA_ACYCLIC: &[(&str, &str)] = &[
     ("CN", "methanamine"),
     ("CCC(CC)C#N", "2-ethylbutanenitrile"),
     ("CC(S)CCC", "pentane-2-thiol"),
-    // Wikipedia: "2-sulfanyl pentan-1-ol"; a substitutive name is one word, the prefixes
-    // joined to the parent name without a space.
+    // Wikipedia: "2-sulfanyl pentan-1-ol"; a substitutive name is one word.
     ("OCC(S)CCC", "2-sulfanylpentan-1-ol"),
     ("C1CCC1", "cyclobutane"),
     // Substituent groups, drawn with attachment points.
     ("*CCCCC", "pentyl"),
-    // Wikipedia: "propylene"; propane-1,3-diyl is the preferred prefix (P-29.3.2.2; not
-    // trimethylene). Propylene is –CH(CH3)–CH2–, propane-1,2-diyl (a traditional name of the
-    // 1979 and 1993 rules; P-29.6.2.3 lists ethylene only): Wikipedia's name is not an
-    // alternative of this group (`alternatives_tests.rs`).
+    // Wikipedia: "propylene"; propane-1,3-diyl is the preferred prefix (P-29.3.2.2), and
+    // propylene is –CH(CH3)–CH2–, a different group.
     ("*CCC*", "propane-1,3-diyl"),
     ("*C(=O)CCCCC", "hexanoyl"),
     ("*OCCCCC", "pentyloxy"),
-    // Wikipedia: "1-chloro-2-propyl" (to show isopropyl cannot be substituted); the 2013 form
-    // cites the locant of the free valence before "yl".
+    // Wikipedia: "1-chloro-2-propyl"; the 2013 form cites the free valence's locant before "yl".
     ("*C(C)CCl", "1-chloropropan-2-yl"),
 ];
 
@@ -894,11 +870,8 @@ fn wikipedia_acyclic_examples() {
     check_names(WIKIPEDIA_ACYCLIC);
 }
 
-/// Wikipedia's order of the characteristic groups (carboxy > anhydride > ester > amide >
-/// nitrile > aldehyde > ketone > alcohol > amine > imine; ether, nitro and halogeno as
-/// prefixes only), on structures with two of them: the senior one is the suffix. Its list
-/// lacks acid halides and thiols; P-41 ranks acid halides between esters and amides and
-/// thiols after alcohols (class 17: OH > SH), before amines.
+/// Wikipedia's seniority of characteristic groups, pairwise: the senior one is the suffix.
+/// Acid halides and thiols, missing from its list, are placed by P-41.
 #[test]
 fn wikipedia_seniority_of_groups() {
     check_names(&[
@@ -934,9 +907,8 @@ fn wikipedia_seniority_of_groups() {
     ]);
 }
 
-/// Wikipedia's table of alkanes, each drawn as an unbranched chain, and its example of how
-/// the numerical terms combine (2567). Wikipedia writes the C500 alkane "pentacane": IUPAC
-/// 2013 Table 1.4 gives "pentacta" for 500, so the name is "pentactane".
+/// Wikipedia's table of alkanes as unbranched chains; C500 is "pentactane" (Table 1.4), not
+/// Wikipedia's "pentacane".
 #[test]
 fn alkane_names_up_to_9999() {
     let table = [
@@ -1010,9 +982,8 @@ fn alkane_names_up_to_9999() {
     ));
 }
 
-/// Thiols (P-63.1.5): the suffix "thiol" (the "e" of the parent kept), the prefix "sulfanyl"
-/// when an alcohol or a higher group is principal (OH > SH, P-41 class 17; "mercapto" is no
-/// longer used). IUPAC 2013 examples are marked.
+/// Thiols (P-63.1.5): suffix "thiol", or prefix "sulfanyl" under a higher group. IUPAC 2013
+/// examples are marked.
 #[test]
 fn thiols() {
     check_names(&[
@@ -1040,10 +1011,8 @@ fn thiols() {
     ]);
 }
 
-/// Acyl halides (P-65.5.1): the acyl group, then the halide(s) as separate words in
-/// alphabetical order. They rank after esters and before amides (P-41): an amide or a
-/// nitrile becomes a prefix, an acid or ester makes the halide a prefix, which is refused
-/// ("carbonochloridoyl" or "chloro…oxo", P-65.5.4). IUPAC 2013 examples are marked.
+/// Acyl halides (P-65.5.1), ranked between esters and amides (P-41); as a prefix they are
+/// refused (P-65.5.4). IUPAC 2013 examples are marked.
 #[test]
 fn acyl_halides() {
     check_names(&[
@@ -1078,10 +1047,8 @@ fn acyl_halides() {
     ]);
 }
 
-/// Acyclic anhydrides (P-65.7.1, P-65.7.2): symmetric ones replace "acid" by "anhydride",
-/// substituted or not; mixed ones cite both acids in alphanumerical order. IUPAC 2013
-/// examples are marked. Cyclic anhydrides are named as pseudoketones (oxolane-2,5-dione, in
-/// `lactones_and_lactams`).
+/// Acyclic anhydrides (P-65.7.1, P-65.7.2), symmetric and mixed. IUPAC 2013 examples are
+/// marked.
 #[test]
 fn anhydrides() {
     check_names(&[
@@ -1102,10 +1069,8 @@ fn anhydrides() {
     ]);
 }
 
-/// Salts of carboxylic acids (P-65.6.2): the cations in alphabetical order, then the anion.
-/// The cations are those of `ions.rs` (metals of one charge, ammonium), drawn as separate
-/// ions; a partly neutralised acid names its free acid groups as "carboxy" (P-65.6.2.3.1,
-/// method 1). IUPAC 2013 examples are marked.
+/// Salts of carboxylic acids drawn as ions (P-65.6.2), partial salts with "carboxy"
+/// (P-65.6.2.3.1). IUPAC 2013 examples are marked.
 #[test]
 fn carboxylate_salts() {
     check_names(&[
@@ -1135,8 +1100,7 @@ fn carboxylate_salts() {
         ("[Na+].CC([O-])=O.[Na+].CC([O-])=O", "sodium acetate"),
         // A neutral compound beside the salt keeps its own name.
         ("CCO.[Na+].CC([O-])=O", "ethanol; sodium acetate"),
-        // A divalent cation multiplies the anion (P-65.6.2.1; Ca²⁺ is in the table since
-        // OPE-25).
+        // A divalent cation multiplies the anion (P-65.6.2.1).
         ("[Ca+2].CC([O-])=O.CC([O-])=O", "calcium diacetate"),
     ]);
     check_refused(&[
@@ -1150,9 +1114,8 @@ fn carboxylate_salts() {
     ]);
 }
 
-/// More than two acid (nitrile, aldehyde…) groups: on one unbranched chain all are expressed
-/// by the "carboxylic acid" kind of suffix (P-65.1.2.2.1); otherwise two end the chain and the
-/// others are prefixes (P-65.1.2.2.3). IUPAC 2013 examples are marked.
+/// More than two acid groups: all suffixes on one unbranched chain (P-65.1.2.2.1), otherwise
+/// two end the chain (P-65.1.2.2.3). IUPAC 2013 examples are marked.
 #[test]
 fn polycarboxylic_acids() {
     check_names(&[
@@ -1182,11 +1145,8 @@ fn polycarboxylic_acids() {
     ]);
 }
 
-/// Substituent groups drawn with attachment points ("*"), named with their free valences
-/// (P-29, P-63.2.2): alkyl, acyl and alkoxy groups — the contracted methoxy to butoxy,
-/// tert-butoxy and phenoxy, "pentyloxy" and longer ones by concatenation — and divalent
-/// groups: methylene and the phenylenes are retained (P-29.6.1), the others are "-diyl"
-/// ("propane-1,3-diyl", not trimethylene or propylene; "ethane-1,2-diyl", not ethylene).
+/// Substituent groups drawn with attachment points ("*") (P-29, P-63.2.2): alkyl, acyl,
+/// alkoxy and divalent groups (P-29.6.1).
 #[test]
 fn substituent_groups() {
     check_names(&[
@@ -1246,8 +1206,7 @@ fn substituent_groups() {
     ]);
 }
 
-/// Alkoxy prefixes on whole molecules (P-63.2.2): contracted up to butoxy, "pentyloxy" and
-/// longer by concatenation, enclosed as compound prefixes.
+/// Alkoxy prefixes on whole molecules (P-63.2.2): "butoxy", then "pentyloxy".
 #[test]
 fn alkoxy_prefixes() {
     check_names(&[
@@ -1261,10 +1220,8 @@ fn alkoxy_prefixes() {
     ]);
 }
 
-/// Substituent groups with several free valences that are not all on one parent chain or
-/// ring: IUPAC 2013 names them as compound or multiplied groups ("1,4-phenylenebis(methylene)",
-/// "oxydi(ethane-2,1-diyl)", P-29.4.2), which this namer does not produce. Naming the parent
-/// alone would drop a free valence and name a different, monovalent group.
+/// Groups whose free valences are not all on one parent need compound names (P-29.4.2):
+/// refused, since the parent alone would drop a free valence.
 #[test]
 fn free_valences_off_the_parent_are_refused() {
     let reason = "free valences not all on one parent";
@@ -1280,9 +1237,8 @@ fn free_valences_off_the_parent_are_refused() {
     ]);
 }
 
-/// Divalent acyl groups (P-65.1.7): "carbonyl" (P-65.2.1.5), "oxalyl" (P-65.1.7.2.1), the
-/// "-dioyl" groups of chain diacids (P-65.1.7.3.1) and the "-dicarbonyl" groups of rings and
-/// of chains with more than two acid groups (P-65.1.7.2.2).
+/// Divalent acyl groups (P-65.1.7): "carbonyl" (P-65.2.1.5), "oxalyl", "-dioyl" and
+/// "-dicarbonyl".
 #[test]
 fn diacyl_groups() {
     check_names(&[
@@ -1303,9 +1259,8 @@ fn diacyl_groups() {
     ]);
 }
 
-/// Acyl halides with different halides (P-65.5.1) cite them without locants, so the name fits
-/// one structure only when the acyl halide groups are interchangeable; otherwise the namer
-/// refuses rather than give two isomers one name.
+/// Mixed acyl halides (P-65.5.1, no locants) are named only when the groups are
+/// interchangeable, otherwise refused.
 #[test]
 fn mixed_acyl_halides() {
     check_names(&[
@@ -1333,10 +1288,8 @@ fn mixed_acyl_halides() {
     ]);
 }
 
-/// A one-carbon acid, nitrile or acyl parent takes no prefix on its carbon: carboxy- and
-/// cyanoformic acid are named otherwise (P-65.1.8: hydrogen oxalate, carbonocyanidic acid).
-/// The partial salt of an acid with more than two acid groups is "hydrogen …tricarboxylate"
-/// (P-65.6.2.3), not produced here.
+/// Refused: prefixes on a one-carbon acid parent (P-65.1.8) and partial salts of acids with
+/// more than two acid groups (P-65.6.2.3).
 #[test]
 fn substituted_formic_acid_and_hydrogen_salts_are_refused() {
     check_refused(&[
@@ -1347,8 +1300,7 @@ fn substituted_formic_acid_and_hydrogen_salts_are_refused() {
     ]);
 }
 
-/// A free valence is a bond: an atom drawn with more bonds and attachment points than its
-/// valence allows is refused, not named as a group with fewer free valences.
+/// An atom with more bonds and attachment points than its valence allows is refused.
 #[test]
 fn free_valences_count_toward_valence() {
     let reason = "more bonds than its valence allows";
@@ -1374,10 +1326,8 @@ fn free_valences_count_toward_valence() {
     ]);
 }
 
-/// The symmetry check of mixed acyl halides refines atom colours a bounded number of rounds,
-/// not one per pair of chain atoms (a 400-carbon chain would take 200): on long chains it stops as soon as the two acyl halide
-/// carbons differ, and otherwise leaves the rest to the exact mapping search. The names are
-/// those of the matching diacids, as on short chains.
+/// The symmetry check of mixed acyl halides on long chains stays within the bounded number of
+/// refinement rounds.
 #[test]
 fn mixed_acyl_halides_on_long_chains_refine_few_rounds() {
     use super::graph::{MAX_REFINEMENT_ROUNDS, REFINEMENT_ROUNDS};
@@ -1404,11 +1354,7 @@ fn mixed_acyl_halides_on_long_chains_refine_few_rounds() {
     assert!(n <= MAX_REFINEMENT_ROUNDS, "{n} rounds");
 }
 
-/// Monospiro compounds of two monocycles (P-24.2.1): numbered from a ring atom next to the
-/// spiro atom in the smaller ring, around it, through the spiro atom and around the larger
-/// ring; then low locants for heteroatoms (P-24.2.4.1), principal groups, multiple bonds and
-/// prefixes. Heteroatoms are cited by 'a' prefixes in the order O, S, N. IUPAC 2013 examples
-/// are marked.
+/// Monospiro compounds (P-24.2.1, heteroatoms P-24.2.4.1). IUPAC 2013 examples are marked.
 #[test]
 fn spiro_compounds() {
     check_names(&[
@@ -1436,12 +1382,8 @@ fn spiro_compounds() {
     ]);
 }
 
-/// Bicyclic von Baeyer hydrocarbons (P-23.2): bicyclo[x.y.z] with the bridges in decreasing
-/// size; numbered from a main bridgehead along the largest bridge to the other bridgehead,
-/// back along the second, then the main bridge from the atom next to bridgehead 1 (P-23.2.3).
-/// Double bonds between non-consecutive locants take compound locants, as few as possible
-/// (P-31.1.4.2). Ortho-fused bicycles with a ring of fewer than five members are named this
-/// way (P-52.2.4.1). IUPAC 2013 examples are marked.
+/// Bicyclic von Baeyer hydrocarbons (P-23.2, numbering P-23.2.3, compound locants
+/// P-31.1.4.2). IUPAC 2013 examples are marked.
 #[test]
 fn von_baeyer_bicycles() {
     check_names(&[
@@ -1464,13 +1406,11 @@ fn von_baeyer_bicycles() {
         // The suffix before the double bond (P-31.1.4.3.4).
         ("OC1CC2CCC1C=C2", "bicyclo[2.2.2]oct-5-en-2-ol"),
         ("OC1C=CC2CC1CC2", "bicyclo[3.2.1]oct-3-en-2-ol"),
-        // The main bridge is numbered from the atom next to bridgehead 1: methyls next to the
-        // same bridgehead on the two two-atom bridges are 6 and 9 (not 6,8 or 7,8).
+        // The main bridge is numbered from the atom next to bridgehead 1: 6,9, not 6,8 or 7,8.
         ("C12CCCC(C(C)C1)C(C)C2", "6,9-dimethylbicyclo[3.2.2]nonane"),
         // Compound locants: as few as possible (P-31.1.4.2).
         ("C1CCC2=CCC2C1", "bicyclo[4.2.0]oct-6-ene"), // P-31.1.4.2, not oct-1(8)-ene
-        // Both Kekulé forms of the benzene ring name the same compound (P-31.1.4.2, not
-        // hepta-1(6),2,4-triene).
+        // Both Kekulé forms give the same name (P-31.1.4.2).
         ("C1=CC=C2CC2=C1", "bicyclo[4.1.0]hepta-1,3,5-triene"), // P-31.1.4.2
         ("C1=CC2=C(C2)C=C1", "bicyclo[4.1.0]hepta-1,3,5-triene"),
         ("C1=CC=C2CCC2=C1", "bicyclo[4.2.0]octa-1,3,5-triene"),
@@ -1482,9 +1422,8 @@ fn von_baeyer_bicycles() {
     ]);
 }
 
-/// Heteroatoms in von Baeyer systems by skeletal replacement (P-23.3): low locants for the
-/// heteroatoms together, then in the order O > S > N (P-23.3.2); the prefixes are cited in
-/// that order. IUPAC 2013 examples are marked.
+/// Heteroatoms in von Baeyer systems by replacement (P-23.3, P-23.3.2). IUPAC 2013 examples are
+/// marked.
 #[test]
 fn replacement_names() {
     check_names(&[
@@ -1501,8 +1440,7 @@ fn replacement_names() {
     ]);
 }
 
-/// Fully conjugated monocyclic hydrocarbons: the PIN is the cycloalkapolyene name (P-22.1.2);
-/// "[n]annulene" is a name for general nomenclature only (OPE-24).
+/// Fully conjugated monocycles take the cycloalkapolyene name (P-22.1.2).
 #[test]
 fn annulenes() {
     check_names(&[
@@ -1513,12 +1451,8 @@ fn annulenes() {
     ]);
 }
 
-/// Lactones, lactams, cyclic anhydrides and imides are heterocyclic pseudoketones (P-64.3.1,
-/// P-65.6.3.5.1, P-66.1.5.1): "oxolan-2-one", not butano-4-lactone. Pseudoketones and ketones
-/// have the same seniority (P-64.7.2). Names such as "hexano-6-lactone" (method (2) of
-/// P-65.6.3.5.1; Wikipedia's "6-hexanelactone") are other names (OPE-24). Only saturated
-/// monocycles are supported: on a fully unsaturated ring the C=O needs indicated hydrogen
-/// (pyridin-2(1H)-one, refused). IUPAC 2013 examples are marked.
+/// Lactones, lactams, cyclic anhydrides and imides as pseudoketones (P-64.3.1, P-65.6.3.5.1,
+/// P-66.1.5.1), with a ketone's seniority (P-64.7.2). IUPAC 2013 examples are marked.
 #[test]
 fn lactones_and_lactams() {
     check_names(&[
@@ -1547,9 +1481,8 @@ fn lactones_and_lactams() {
     ]);
 }
 
-/// Acylamino substituents (P-66.1.1.4.3): the amide name with its final "e" changed to "o"
-/// gives the preferred prefix ("acetamido", not "acetylamino"). IUPAC 2013 examples are
-/// marked.
+/// Acylamino prefixes (P-66.1.1.4.3): "acetamido", not "acetylamino". IUPAC 2013 examples
+/// are marked.
 #[test]
 fn acylamino_prefixes() {
     check_names(&[
@@ -1563,12 +1496,8 @@ fn acylamino_prefixes() {
     ]);
 }
 
-/// A prefix that contains the name of a parent hydride is enclosed even when it is simple
-/// (P-16.5.1.4): "4-(cyclohexanecarbonyl)benzene-1-carbothioic acid (PIN)", "3-(methane-
-/// sulfonamido)propanoic acid (PIN)". The acyl and acylamino prefixes of rings end in
-/// "carbonyl" and "carboxamido" after the ring's whole name; those of chains ("acetyl",
-/// "propanamido", "4,4'-butanediamidodibenzoic acid (PIN)") and the retained "benzoyl" and
-/// "benzamido" are not built on a parent hydride name and stay unenclosed.
+/// A prefix containing a parent hydride's name ("cyclohexanecarbonyl") is enclosed even when
+/// simple (P-16.5.1.4); chain and retained acyl prefixes ("acetyl", "benzoyl") are not.
 #[test]
 fn prefixes_with_a_parent_hydride_name_are_enclosed() {
     check_names(&[
@@ -1584,56 +1513,41 @@ fn prefixes_with_a_parent_hydride_name_are_enclosed() {
     ]);
 }
 
-/// The ring examples of Wikipedia (ja) "IUPAC命名法" (oldid 111380645), structure → preferred
-/// IUPAC name, with the Penicillin G walk-through (constitution only: SMILES read by the test
-/// parser carry no stereo; the full name, "(2S,5R,6R)-…", is `stereo_tests::penicillin_g_full_name`).
-/// Where Wikipedia's name is not the 2013 PIN, the PIN is expected and the difference noted.
+/// Wikipedia (ja) "IUPAC命名法" (oldid 111380645) ring examples and the Penicillin G
+/// walk-through (constitution only) → PIN, Wikipedia's name noted where it differs.
 #[test]
 fn wikipedia_ring_examples() {
     check_names(&[
         ("C1CCC2(C1)CCCCC2", "spiro[4.5]decane"),
         // Wikipedia: "[14]annulene"; the PIN is the cycloalkapolyene name (P-22.1.2).
         ("C1=CC=CC=CC=CC=CC=CC=C1", "cyclotetradeca-1,3,5,7,9,11,13-heptaene"),
-        // Wikipedia: "6-hexanelactone" (ε-caprolactone) and "oxepane-2-one"; the PIN is the
-        // pseudoketone name (P-65.6.3.5.1), the "e" elided before "one" (P-16.7.1).
+        // Wikipedia: "6-hexanelactone", "oxepane-2-one"; "e" elided before "one" (P-16.7.1).
         ("O=C1CCCCCO1", "oxepan-2-one"),
-        // Wikipedia: "6-hexanelactam" (ε-caprolactam) and "azocan-2-one". The formula given,
-        // –NH–CO–(CH2)5– in a ring, is a seven-membered ring: azepan-2-one (P-64.3.1); azocane
-        // is the eight-membered ring.
+        // Wikipedia: "azocan-2-one", but its formula is a seven-membered ring (P-64.3.1).
         ("O=C1CCCCCN1", "azepan-2-one"),
         // Penicillin G, step 1: the parent hydrocarbon.
         ("C12CCCC1CC2", "bicyclo[3.2.0]heptane"),
         // Step 2: thia and aza by replacement, N lowest (P-23.3.2).
         ("N12CCSC1CC2", "4-thia-1-azabicyclo[3.2.0]heptane"),
-        // Step 2's figure, the lactam. Wikipedia: "…heptane-7-one"; the final "e" of the
-        // parent is elided before the vowel of the suffix (P-16.7.1).
+        // Step 2's lactam. Wikipedia: "…heptane-7-one"; the "e" is elided (P-16.7.1).
         ("O=C1CC2SCCN12", "4-thia-1-azabicyclo[3.2.0]heptan-7-one"),
-        // Step 3: 6-aminopenicillanic acid. The figure's name, "6-amino-2-carboxy-2,2-
-        // dimethyl-…heptane-7-one", keeps the lactam as the suffix; the carboxylic acid is
-        // senior (P-41), as the walk-through itself concludes, and the methyl groups are on
-        // C-3.
+        // Step 3: 6-aminopenicillanic acid; the acid is the suffix (P-41), methyls on C-3.
         (
             "CC1(C)SC2C(N)C(=O)N2C1C(O)=O",
             "6-amino-3,3-dimethyl-7-oxo-4-thia-1-azabicyclo[3.2.0]heptane-2-carboxylic acid",
         ),
-        // Step 4's figure (step 5 adds the stereodescriptors). Wikipedia: "6-phenylacetylamino-
-        // 2,2-dimethyl-7-oxo-…". Its step 3 puts the two methyl groups on C-3 (C-2 carries the carboxy
-        // group): 3,3-dimethyl. The acylamino prefix is the amide name ending in "amido"
-        // (P-66.1.1.4.3: "Method (1) generates preferred IUPAC names", "4-formamidobenzoic
-        // acid (PIN)"), with the locant of 2-phenylacetamide; the prefixes are in
-        // alphanumerical order.
+        // Step 4. Wikipedia: "6-phenylacetylamino-2,2-dimethyl-7-oxo-…"; methyls on C-3, and
+        // the acylamino prefix ends in "amido" (P-66.1.1.4.3).
         (
             "CC1(C)SC2C(NC(=O)CC3=CC=CC=C3)C(=O)N2C1C(O)=O",
             "3,3-dimethyl-7-oxo-6-(2-phenylacetamido)-4-thia-1-azabicyclo[3.2.0]heptane-2-carboxylic acid",
         ),
     ]);
     check_refused(&[
-        // DBU (1,8-diazabicyclo[5.4.0]undec-7-ene): two fused rings of five or more members
-        // take a fusion name (P-52.2.4.1), which is not supported.
+        // DBU: two fused rings of five or more members take a fusion name (P-52.2.4.1).
         ("C1CCC2=NCCCN2CC1", "fusion nomenclature"),
-        // The replacement example's figure: "bicycloundecene" and "diazabicycloundecene",
-        // the C=N in the seven-membered ring (an isomer of DBU, whose amidine is in the
-        // six-membered ring; Wikipedia's octahydropyrido[2,1-b][1,3]diazepine is this one).
+        // The replacement example's figure: an isomer of DBU with the C=N in the
+        // seven-membered ring.
         ("C1CCC2CCCCC=C2C1", "fusion nomenclature"),
         ("C1CCN2CCCCN=C2C1", "fusion nomenclature"),
     ]);
@@ -1655,10 +1569,7 @@ fn unsupported_ring_systems_say_why() {
         ("C1CC2CC1CC2C1CC2CCC1C2", "ring assembly of bicyclic or spiro"),
         // A spiro atom other than carbon would be charged (spiro ammonium): refused as such.
         ("C1CC[N+]2(C1)CCCC2", "charged"),
-        // A benzene ring bridged at its 1,4-positions by a chain ([n]paracyclophanes): the
-        // von Baeyer name "bicyclo[10.2.2]hexadeca-1(14),12,15-triene" (P-31.1.4.2) and the
-        // phane name "1(1,4)-benzenacyclotridecaphane" (P-52.2.5.1(1)) compete, and the 2013
-        // recommendations label the phane name the PIN for such analogues.
+        // A benzene ring bridged at its 1,4-positions: the PIN is a phane name (P-52.2.5.1(1)).
         ("C1CCCCCCCC2=CC=C(CC1)C=C2", "paracyclophane"),
         ("C1CCCCCCCCCC2=CC=C1C=C2", "paracyclophane"),
         ("C1CCCCCCCCCC2=CC=C1C=C2C", "paracyclophane"),

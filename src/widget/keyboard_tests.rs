@@ -1,12 +1,10 @@
-//! Keyboard-only reachability: can every structure be drawn without touching the mouse?
+//! Keyboard-only reachability: every structure `scripts/gen_test_structures.py` generates (the
+//! 123 fixtures in `tests/fixtures/rendering/`, not
+//! [`NON_SCRIPT_FIXTURES`](crate::testkit::NON_SCRIPT_FIXTURES)) must be buildable with the
+//! keyboard alone.
 //!
-//! The objective this file measures is concrete: **every structure
-//! `scripts/gen_test_structures.py` generates must be buildable with the keyboard alone.**
-//! That is the 123 fixtures in `tests/fixtures/rendering/` (the other two,
-//! [`NON_SCRIPT_FIXTURES`](crate::testkit::NON_SCRIPT_FIXTURES), are hand-made geometry cases).
-//!
-//! Every test here drives the real widget through [`crate::testkit`], which sends key events
-//! and *no pointer events at all*, and asserts after each frame that no hover was fabricated.
+//! Every test drives the real widget through [`crate::testkit`], which sends key events and no
+//! pointer events, and asserts after each frame that no hover was fabricated.
 
 use crate::molecule::canonical::is_isomorphic;
 use crate::molecule::{BondOrder, Molecule};
@@ -18,15 +16,10 @@ fn count_order(mol: &Molecule, order: BondOrder) -> usize {
     mol.bonds.iter().filter(|b| b.order == order).count()
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Bootstrap
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Bootstrap ---
 
 /// On an empty canvas only keys that `place_element_at_cursor` accepts can start a structure:
-/// with no atom to hover and no hotspot to build from, everything else has no target.
-///
-/// This is the single most important thing to know when writing a key sequence, so it is
-/// pinned here rather than left to be rediscovered.
+/// with no atom to hover and no hotspot, everything else has no target.
 #[test]
 fn only_single_atom_keys_can_start_a_structure() {
     for key in ["c", "o", "n", "s", "f", "b"] {
@@ -44,15 +37,9 @@ fn only_single_atom_keys_can_start_a_structure() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Bond targeting (Shift+arrow)
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Bond targeting (Shift+arrow) ---
 
-/// No atom may carry more than one double bond — that would be a pentavalent carbon.
-///
-/// This is a chemistry invariant, not a keyboard one: it caught `fuse_fragment_onto_bond`
-/// adopting a free-standing ring's Kekulé pattern verbatim when fusing onto a bond whose
-/// atoms already had double bonds, which produced impossible ring-fusion carbons.
+/// No atom may carry more than one double bond (a pentavalent carbon).
 fn assert_no_overvalent_atom(mol: &Molecule, what: &str) {
     for a in &mol.atoms {
         let doubles =
@@ -69,8 +56,8 @@ fn shift_arrow_targets_a_bond() {
     assert_eq!(editor.molecule.bonds.len(), 1, "`c 1` should build one bond");
     assert!(editor.hotspot_bond.is_none(), "no bond targeted yet");
 
-    // The chain grows up-and-right and the hotspot advances to the new atom, so the bond
-    // now lies back to the left.
+    // The chain grows up-and-right and the hotspot advances to the new atom, so the bond lies
+    // back to the left.
     let editor = type_keys("c 1 Shift+ArrowLeft");
     assert!(
         editor.hotspot_bond.is_some(),
@@ -97,12 +84,9 @@ fn space_clears_the_bond_target() {
     assert!(editor.hotspot_atom.is_none());
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The two capabilities the goal actually requires
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The two capabilities the goal requires ---
 
-/// Bond order. 271 of the goal set's bonds are double and 7 are triple, spread across most
-/// of the 123 structures, so this is the single most load-bearing capability.
+/// Bond order: the goal set has 271 double and 7 triple bonds.
 #[test]
 fn bond_order_is_reachable_by_keyboard() {
     let editor = type_keys("c 1 Shift+ArrowLeft 2");
@@ -112,8 +96,7 @@ fn bond_order_is_reachable_by_keyboard() {
     assert_eq!(count_order(&editor.molecule, BondOrder::Triple), 1, "`3` on a targeted bond should make it triple",);
 }
 
-/// Ring fusion. 20 of the goal set are polycyclic (naphthalene, indole, caffeine, purine,
-/// quinoline, …) and every one of them needs a ring fused onto an existing bond.
+/// Ring fusion: every polycyclic structure in the goal set (naphthalene, indole, ...) needs it.
 #[test]
 fn ring_fusion_is_reachable_by_keyboard() {
     // Benzene from a seed carbon, then fuse a second benzene onto one of its bonds.
@@ -129,9 +112,7 @@ fn ring_fusion_is_reachable_by_keyboard() {
     );
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Ring geometry
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Ring geometry ---
 
 /// Every bond length in the molecule, in molecular units.
 fn bond_lengths(mol: &Molecule) -> Vec<f32> {
@@ -145,11 +126,7 @@ fn bond_lengths(mol: &Molecule) -> Vec<f32> {
         .collect()
 }
 
-/// A ring key must draw its ring at the same scale as everything else the editor draws.
-///
-/// `Fragment::ring` was built from a **unit** n-gon (side 1.0) while chains, the JSON
-/// fragments and `fuse_ring_onto_bond` all work in `DEFAULT_BOND_LENGTH` (1.5) — so `6`
-/// produced a cyclohexane two thirds the size of a `a`-built benzene sitting right next to it.
+/// A ring key draws its ring at `DEFAULT_BOND_LENGTH`, the same scale as everything else.
 #[test]
 fn ring_keys_use_the_standard_bond_length() {
     const L: f32 = crate::widget::DEFAULT_BOND_LENGTH;
@@ -163,10 +140,7 @@ fn ring_keys_use_the_standard_bond_length() {
     }
 }
 
-/// The two routes to a six-ring — the ring key and the benzene fragment — must agree.
-///
-/// They are drawn side by side all the time (a cyclohexane hung off a benzene), so any
-/// mismatch is immediately visible as one ring being smaller than the other.
+/// The ring key and the benzene fragment draw six-rings of the same size.
 #[test]
 fn ring_key_and_benzene_fragment_build_the_same_hexagon() {
     let ring = bond_lengths(&type_keys("c 6").molecule);
@@ -176,8 +150,8 @@ fn ring_key_and_benzene_fragment_build_the_same_hexagon() {
     assert!((r - b).abs() < 0.01, "`6` builds edges of {r:.3} but `a` builds {b:.3} — the same ring at two scales",);
 }
 
-/// Fusing a *saturated* ring must leave the fragment's own orders alone — the Kekulé repair
-/// is a fallback for invalid patterns, not a licence to invent double bonds.
+/// Fusing a *saturated* ring leaves the fragment's own orders alone: the Kekulé repair is a
+/// fallback for invalid patterns, not a licence to invent double bonds.
 #[test]
 fn fusing_a_saturated_ring_adds_no_double_bonds() {
     let fused = type_keys("c 6 Shift+ArrowRight 6");
@@ -188,17 +162,8 @@ fn fusing_a_saturated_ring_adds_no_double_bonds() {
     );
 }
 
-/// `c` seeds a carbon on an empty canvas but *branches* once a hotspot exists.
-///
-/// These two behaviours share one key, and the cursor-placement path runs first, so an
-/// unconditional carbon there made a methyl branch unreachable by keyboard: `c` dropped a
-/// disconnected atom next to the structure instead.
-/// A heteroatom must be able to *join* the structure, not just land beside it.
-///
-/// With no pointer there is no cursor to aim at, so dropping the atom at `last_mouse_mol`
-/// left it as its own component: `c 1 o` produced a loose oxygen rather than an alcohol.
-/// Since almost every structure in the goal set hangs a heteroatom off a carbon skeleton,
-/// this single behaviour gated most of the objective.
+/// A heteroatom key on the hotspot joins the structure (`c 1 O` is ethanol); with no hotspot it
+/// seeds a separate atom.
 #[test]
 fn heteroatom_keys_join_the_structure() {
     let e = type_keys("c 1 O");
@@ -212,9 +177,7 @@ fn heteroatom_keys_join_the_structure() {
     assert_eq!(loose.molecule.bonds.len(), 1, "with no hotspot, `O` seeds a separate component");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Heteroatom survival
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Heteroatom survival ---
 
 /// How many atoms of each element the molecule has.
 fn elements(mol: &Molecule) -> std::collections::BTreeMap<&str, usize> {
@@ -225,11 +188,7 @@ fn elements(mol: &Molecule) -> std::collections::BTreeMap<&str, usize> {
     out
 }
 
-/// A skeleton fragment grows *from* the hotspot atom; it does not replace it.
-///
-/// Every carbon-rooted fragment used to overwrite the atom it was grown from, so `a` on a
-/// nitrogen erased the nitrogen and built plain benzene. The whole point of standing on an
-/// N and pressing the benzene key is pyridine.
+/// A skeleton fragment grows *from* the hotspot atom without replacing it: `N a` is pyridine.
 #[test]
 fn a_carbon_rooted_fragment_keeps_the_heteroatom_it_grows_from() {
     for (keys, elem) in [("N a", "N"), ("O a", "O"), ("s a", "S")] {
@@ -259,9 +218,6 @@ fn a_carbon_rooted_fragment_keeps_the_heteroatom_it_grows_from() {
 }
 
 /// Charge belongs to the atom, not to the fragment grown off it.
-///
-/// Element and charge are set together, so preserving one while resetting the other would
-/// silently neutralise an N⁺ the moment a ring was grown from it.
 #[test]
 fn growing_a_skeleton_keeps_the_atoms_charge() {
     let e = type_keys("N + a");
@@ -276,11 +232,8 @@ fn a_carbon_rooted_fragment_on_a_carbon_is_unchanged() {
     assert_eq!(elements(&e.molecule), std::collections::BTreeMap::from([("C", 6)]));
 }
 
-/// A *heteroatom-rooted* fragment still retargets the atom — that is what the key means.
-///
-/// `o` is "make this an OH", not "hang an OH off this carbon"; the same for `n` (NH2) and
-/// the halogens. Keeping the old element here would give C–O–H where the user asked for a
-/// two-atom alcohol.
+/// A *heteroatom-rooted* fragment retargets the atom: `o` means "make this an OH", not "hang an
+/// OH off this carbon".
 #[test]
 fn a_heteroatom_rooted_fragment_still_retargets_the_atom() {
     let e = type_keys("c 1 o");
@@ -316,8 +269,7 @@ fn hydrogen_is_not_preserved_by_a_skeleton_fragment() {
     );
 }
 
-/// Fusing onto a bond never touched the shared atoms' elements — this pins that, because the
-/// atom path's fix would be pointless if the bond path still flattened heteroatoms.
+/// Fusing onto a bond keeps the shared atoms' elements.
 #[test]
 fn fusing_onto_a_bond_keeps_both_shared_atoms() {
     let e = type_keys("N 1 Shift+ArrowLeft a");
@@ -330,15 +282,10 @@ fn fusing_onto_a_bond_keeps_both_shared_atoms() {
     );
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Parity gaps: reachable without a pointer, but not needed by the goal set
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Parity gaps: reachable without a pointer, but not needed by the goal set ---
 
-/// A second, *disconnected* component needs the insertion cursor to move — otherwise every
-/// seeded atom lands on the same coordinate and snaps into the first component.
-///
-/// `ammonium_acetate` is the only structure in the goal set that needs this, but "all 123"
-/// means it is required.
+/// A second, disconnected component needs the insertion cursor to move, or the seeded atom snaps
+/// into the first component (needed by `ammonium_acetate`).
 #[test]
 fn a_disconnected_component_can_be_placed_apart() {
     // Seed an oxygen, drop the hotspot, walk the insertion cursor away, seed a nitrogen.
@@ -367,15 +314,9 @@ fn delete_is_reachable_by_keyboard() {
     assert!(after.molecule.bonds.is_empty(), "the targeted bond should be gone");
 }
 
-/// The label editor, driven entirely from the keyboard.
-///
-/// This is the app's escape hatch for any element with no shortcut of its own — bare P and Si
-/// have none, so it is the *only* route to `triphenylphosphine` or `tms_ether`. It had no test
-/// at all until the harness learned to emit [`egui::Event::Text`]; before that the feature
-/// looked like a product gap when it was really a gap in what the tests could drive.
-///
-/// `` ` `` opens the editor on the hotspot atom with its current element pre-selected, typing
-/// replaces that selection, and Enter commits it straight into `atom.element`.
+/// The label editor, driven from the keyboard: the only route to elements with no key (P, Si).
+/// `` ` `` opens it on the hotspot with its element pre-selected, typing replaces that, and
+/// Enter commits it into `atom.element`.
 #[test]
 fn label_editing_is_reachable_by_keyboard() {
     let e = type_keys("c 1 ` text:P Enter");
@@ -388,22 +329,19 @@ fn label_editing_is_reachable_by_keyboard() {
     );
     assert!(e.label_edit.is_none(), "Enter must close the editor");
 
-    // Typing replaces the pre-selected element rather than appending to it — otherwise every
-    // label would come out as "CP".
+    // Typing replaces the pre-selected element rather than appending to it ("CP").
     assert!(
         !e.molecule.atoms.iter().any(|a| a.element.len() > 2),
         "the pre-filled element must be selected, so typing overwrites it",
     );
 
-    // The hotspot survives the round trip, so a structure can keep growing afterwards. Without
-    // this, a label edit would be a one-way door for a keyboard user.
+    // The hotspot survives the round trip, so the structure can keep growing.
     let grown = type_keys("c 1 ` text:P Enter 1");
     assert_eq!(grown.molecule.atoms.len(), 3, "building must continue after a label edit");
     assert!(grown.molecule.atoms.iter().any(|a| a.element == "P"), "and keep the new label");
 }
 
-/// A label the editor cannot resolve is still just text, so multi-character symbols work —
-/// which is what `tms_ether` needs.
+/// A label the editor cannot resolve is still just text, so multi-character symbols work.
 #[test]
 fn label_editing_accepts_a_two_letter_element() {
     let e = type_keys("c 1 ` text:Si Enter");
@@ -464,16 +402,10 @@ fn selection_is_reachable_by_keyboard() {
     assert!(!editor.selected_atoms.is_empty(), "`g` must add the hotspot atom to the selection with no pointer",);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Hydrogens
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Hydrogens ---
 
-/// Nothing the user cannot see may change what the user *can* see.
-///
-/// A folded hydrogen is drawn nowhere — no vertex, no bond line, no label — so it must
-/// never be the reason its heavy neighbour wears the red over-valence ring. When it was,
-/// the warning had no visible cause and no reachable fix: the offending atom could only be
-/// found by lassoing empty space.
+/// A folded hydrogen is drawn nowhere, so it must never be why its heavy neighbour wears the
+/// red over-valence ring.
 fn assert_no_invisible_atom_inflates_a_valence(mol: &Molecule, what: &str) {
     for a in &mol.atoms {
         if !draw::is_folded_h(mol, a.id) {
@@ -489,11 +421,7 @@ fn assert_no_invisible_atom_inflates_a_valence(mol: &Molecule, what: &str) {
     }
 }
 
-/// A hydrogen the user asked for by name must appear on the canvas.
-///
-/// `h` retargets the hotspot atom to hydrogen. Folding *every* terminal hydrogen into its
-/// neighbour's label made that atom vanish outright — the key looked like it did nothing at
-/// all, leaving only the orange hotspot ring floating a bond length from the structure.
+/// A hydrogen the user asked for with `h` appears on the canvas rather than being folded away.
 #[test]
 fn a_hydrogen_placed_on_purpose_is_drawn() {
     let e = type_keys("c 1 h");
@@ -504,11 +432,8 @@ fn a_hydrogen_placed_on_purpose_is_drawn() {
     );
 }
 
-/// Nothing may be over-valence, and no atom may be sitting somewhere the user cannot see it.
-///
-/// Together with [`assert_no_invisible_atom_inflates_a_valence`] this is what "the structure
-/// came out clean" means: no red ring anywhere, and every atom either drawn on the canvas or
-/// legitimately folded into a neighbour's label.
+/// No over-valence anywhere, and every atom either drawn or legitimately folded into a
+/// neighbour's label.
 fn assert_no_valence_warning(mol: &Molecule, what: &str) {
     for a in &mol.atoms {
         assert!(
@@ -520,15 +445,9 @@ fn assert_no_valence_warning(mol: &Molecule, what: &str) {
     }
 }
 
-/// Azobenzene, Ph–N=N–Ph, drawn the way the `n` key invites: each nitrogen arrives as an
-/// NH₂ group and then grows the bonds that leave its label no hydrogen to show.
-///
-/// A group's hydrogen stands in for spare valence (see [`crate::molecule::Atom::group_h`]),
-/// so once the azo double bond and the second aryl bond have taken that valence there is
-/// nothing left for it to stand in for, and it goes. Before that, this sequence produced two
-/// pentavalent nitrogens: two red rings, and two hydrogens that appeared nowhere on the
-/// canvas — the structure from the bug report. What has to come out is plain azobenzene:
-/// twelve carbons, two nitrogens, no hydrogen atoms at all and no warning.
+/// Azobenzene, Ph–N=N–Ph, drawn via `n` (NH₂ groups): the group hydrogens stand in for spare
+/// valence ([`crate::molecule::Atom::group_h`]), so the azo and aryl bonds consume them. The
+/// result is plain azobenzene with no hydrogen atoms and no warning.
 #[test]
 fn azobenzene_from_the_n_key_needs_no_hand_cleanup() {
     let e = type_keys("c a ArrowLeft 1 n ArrowDown 1 n ArrowRight Shift+ArrowRight 2 ArrowRight ArrowDown 1 a");
@@ -552,12 +471,8 @@ fn azobenzene_from_the_n_key_needs_no_hand_cleanup() {
     assert_no_invisible_atom_inflates_a_valence(&e.molecule, "azobenzene built with `n`");
 }
 
-/// The same rule reached through a fragment rather than a bond key: growing a ring off an
-/// `n`-inserted nitrogen is pyridine.
-///
-/// The benzene fragment gives the nitrogen two ring bonds (one of them the Kekulé double), so
-/// with the group hydrogen still attached it would stand at 1 + 1 + 2 = 4 — a pentavalent N
-/// wearing a warning ring, over a hydrogen that had already stopped being drawn.
+/// The same rule through a fragment: a benzene grown off an `n`-inserted nitrogen is pyridine,
+/// not a pentavalent N over a hidden hydrogen.
 #[test]
 fn a_ring_grown_on_a_group_nitrogen_is_pyridine() {
     let e = type_keys("c n ArrowLeft a");
@@ -570,15 +485,8 @@ fn a_ring_grown_on_a_group_nitrogen_is_pyridine() {
     assert_no_valence_warning(&e.molecule, "pyridine grown on an NH2 nitrogen");
 }
 
-/// Inserting a group is not itself a reason to lose a hydrogen: nothing is consumed until a
-/// bond actually arrives.
-///
-/// This is the other half of the rule, and the half a too-eager version breaks — an `s` that
-/// dropped its hydrogen on sight would make S–H unreachable, and with it every thiol.
-///
-/// `S` (SiH₃) used to be listed here with two hydrogens rather than three. That was never this
-/// rule's doing, nor the fragment's: see
-/// [`a_fragment_never_lands_an_atom_on_an_existing_one`].
+/// Inserting a group does not itself lose a hydrogen: nothing is consumed until a bond arrives,
+/// or S–H (and every thiol) would be unreachable.
 #[test]
 fn an_untouched_group_keeps_every_hydrogen_it_brought() {
     for (key, heavy, hydrogens) in [("n", "N", 1), ("o", "O", 1), ("s", "S", 1), ("p", "P", 2), ("S", "Si", 3)] {
@@ -601,26 +509,12 @@ fn an_untouched_group_keeps_every_hydrogen_it_brought() {
     }
 }
 
-/// A fragment must not drop one of its own atoms on top of an atom that is already there.
+/// No fragment drops one of its own atoms onto an existing one on a chain end.
 ///
-/// `best_new_bond_angle` puts a new bond 120° away from the one the atom already carries, and a
-/// three-fold group (SiH₃, CF₃, TMS, TBS) branches ±120° off its own axis — so one branch points
-/// straight back down the existing bond and lands *exactly* on the neighbour, one bond-length
-/// out. `insert_fragment`'s snap then merges the two and the group silently arrives an atom
-/// short: `c 1 S` drew SiH₂, with the missing hydrogen sitting 0.0001 from the carbon.
-///
-/// Note what this is *not*. The geometry only became coincident when the JSON fragments moved
-/// to the editor's 1.5 bond length: at the old 1.0 spacing the stray branch landed 0.5 from the
-/// neighbour, outside `SNAP_RADIUS` (0.4), and nothing merged. Widening the fragment is what
-/// exposed the placement bug, so "the fragment is drawn too small" is exactly backwards.
-///
-/// Checked over every built-in fragment rather than just the four that trip it, because the
-/// rule is about placement and not about any one group's shape.
-///
-/// A chain end is the case to check because it is the one with nothing to fuse to. Landing a
-/// *ring* vertex on an existing atom is a wanted move elsewhere — it is how `5` on a benzene
-/// carbon draws an indole — so the editor allows it; here there is no second ring in sight and
-/// every fragment must arrive whole.
+/// `best_new_bond_angle` puts a new bond 120° from the existing one, so a three-fold group
+/// (SiH₃, CF₃, TMS) has a branch pointing straight back down that bond, one bond length out,
+/// where `insert_fragment`'s snap would merge it. Checked over every built-in fragment. (Landing
+/// a ring vertex on an existing atom is wanted elsewhere: it is how `5` on benzene draws indole.)
 #[test]
 fn a_fragment_never_lands_an_atom_on_an_existing_one() {
     let config = crate::Config::embedded();
@@ -654,7 +548,7 @@ fn a_fragment_never_lands_an_atom_on_an_existing_one() {
     assert!(failures.is_empty(), "fragments lost atoms to the insertion snap:\n{}", failures.join("\n"),);
 }
 
-/// The same rule seen from the keyboard, on the group that actually shipped broken.
+/// The same rule seen from the keyboard, on SiH₃.
 #[test]
 fn sih3_arrives_with_three_hydrogens() {
     let e = type_keys("c 1 S");
@@ -681,12 +575,8 @@ fn sih3_arrives_with_three_hydrogens() {
     }
 }
 
-/// A hydrogen the user placed by hand is an ordinary atom, and no amount of bonding removes it.
-///
-/// `c 1 h ArrowLeft N a` puts an H on an atom, turns that atom into a nitrogen and then grows
-/// a benzene from it — the exact shape of the pyridine case above, except that the hydrogen
-/// was typed rather than delivered by a group. The nitrogen therefore really is over-valence,
-/// and that is the correct outcome: the warning is about an atom the user can see and delete.
+/// A hydrogen the user placed by hand is an ordinary atom that bonding never removes: here the
+/// nitrogen really is over-valence, and the warning is about an atom the user can see.
 #[test]
 fn a_hydrogen_placed_on_purpose_survives_any_amount_of_bonding() {
     let e = type_keys("c 1 h ArrowLeft N a");
@@ -703,9 +593,7 @@ fn a_hydrogen_placed_on_purpose_survives_any_amount_of_bonding() {
     assert_no_invisible_atom_inflates_a_valence(&e.molecule, "a hand-placed hydrogen on a ring N");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Golden key sequences
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Golden key sequences ---
 
 /// A structure from the goal set, and a key sequence that builds it.
 struct Golden {
@@ -713,34 +601,19 @@ struct Golden {
     keys: &'static str,
 }
 
-/// Executable witnesses that a structure really is keyboard-reachable.
+/// Executable witnesses that each of the 123 goal structures is keyboard-reachable.
 ///
-/// Each entry is a genuine proof for one structure, and together they document the keyboard
-/// language. **All 123 of the goal set are covered** — that is the objective, met.
+/// Lowercase `o`/`n` insert the *group* (OH, NH2) while uppercase `O`/`N` place the bare atom;
+/// the fixtures have no explicit hydrogens, so goldens use the uppercase forms. Idioms:
 ///
-/// Note the case distinction on heteroatom keys: lowercase `o`/`n` insert the *group* (OH,
-/// NH2, with explicit hydrogens) while uppercase `O`/`N` place the bare atom. The fixtures
-/// carry no explicit hydrogens, so goldens use the uppercase forms.
+/// - `s Delete` places a bare sulfur (`s` inserts S–H, `Delete` strips the H and the hotspot
+///   returns to the S). On an already full S(VI) centre plain `s` is enough: the group H is
+///   consumed on arrival and a `Delete` would remove the sulfur.
+/// - `` ` text:P Enter `` sets an element through the label editor (P and Si have no key).
+/// - A heteroatom seed survives the ring grown from it: `N a` is pyridine, `O 5` THF.
 ///
-/// Three idioms are worth recognising when reading these:
-///
-/// - `s Delete` is how a sulfur is placed. There is no bare-S key, so `s` inserts S–H and
-///   `Delete` strips the hydrogen; the hotspot lands back on the sulfur, so building continues
-///   normally (see `dimethyl_disulfide`, which does it twice). On a centre that is *already*
-///   full — the S(VI) of a sulfone, sulfonamide or sulfate — plain `s` is enough and the
-///   `Delete` must be left off: the group hydrogen has nowhere to sit, so it is consumed the
-///   moment it arrives and the `Delete` would fall through onto the sulfur itself.
-/// - `` ` text:P Enter `` sets an element through the label editor. P and Si have no binding at
-///   all, and this is the app's general escape hatch for exactly that.
-/// - **A heteroatom seed survives the ring grown from it**, so a heterocycle is seeded rather
-///   than retrofitted: `N a` is pyridine, `N 6` piperidine, `O 5` tetrahydrofuran. Every one of
-///   these used to lay down an all-carbon ring and walk back to retarget an atom, which is why
-///   so many of these sequences are shorter than they once were.
-///
-/// The first five are hand-authored. The rest were found by
-/// [`keyboard_solver`](super::keyboard_solver), which searches key sequences against the real
-/// widget; they are kept verbatim rather than tidied, because their value is as a regression
-/// record of what the editor accepted, not as pretty prose. Regenerate with
+/// The first five are hand-authored; the rest were found by
+/// [`keyboard_solver`](super::keyboard_solver) and are kept verbatim. Regenerate with
 /// `cargo test --lib solve_all_fixtures -- --ignored --nocapture`.
 const GOLDENS: &[Golden] = &[
     Golden { fixture: "benzene", keys: "c a" },
@@ -988,8 +861,7 @@ const GOLDENS: &[Golden] = &[
     Golden { fixture: "vanillin", keys: "O 1 ArrowLeft 1 a 1 O ArrowLeft ArrowLeft ArrowLeft ArrowUp 1 2" },
 ];
 
-/// The goal set must be *entirely* witnessed — that is the acceptance criterion, and a
-/// structure that quietly went unexamined would look exactly like one that passed.
+/// The goal set is *entirely* witnessed.
 #[test]
 fn every_goal_structure_has_a_golden() {
     use std::collections::HashSet;
@@ -1026,14 +898,10 @@ fn golden_key_sequences_build_their_structures() {
     assert!(failures.is_empty(), "golden sequences failed:\n{}", failures.join("\n"));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Label expansion, including chained fragment names (`MeOPh` = Me–O–Ph)
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Label expansion, including chained fragment names (`MeOPh` = Me–O–Ph) ---
 
-/// Type `label` onto a fresh atom and press `x` to expand it.
-///
-/// `prefix` builds whatever the atom should already be attached to; `""` leaves it bare.
-/// `` ` `` opens the label editor on the hotspot, Enter commits, `x` runs `expand_label`.
+/// Type `label` onto a fresh atom and press `x` to expand it. `prefix` builds whatever the atom
+/// should already be attached to; `""` leaves it bare.
 fn expand(prefix: &str, label: &str) -> Molecule {
     let seed = if prefix.is_empty() { "c".to_string() } else { format!("c {prefix}") };
     type_keys(&format!("{seed} ` text:{label} Enter x")).molecule
@@ -1056,8 +924,8 @@ fn alkyl_labels_expand_to_their_carbon_count() {
     assert_eq!(carbons("C2H5"), carbons("Et"), "C2H5 and Et are both ethyl");
 }
 
-/// The headline case: three fragment names run together expand to the three fragments bonded
-/// in that order. On a bare atom `MeOPh` is exactly anisole, CH3–O–C6H5.
+/// Three fragment names run together expand to the three fragments bonded in that order:
+/// `MeOPh` on a bare atom is anisole.
 #[test]
 fn a_chained_label_expands_into_a_chain() {
     let mol = expand("", "MeOPh");
@@ -1071,11 +939,8 @@ fn a_chained_label_expands_into_a_chain() {
     );
 }
 
-/// The same label on an atom that already has a bond gives the same chain with one more
-/// neighbour on its leading carbon — `–CH2–O–Ph` rather than `CH3–O–Ph`.
-///
-/// Hydrogens are never stored (they are counted from valence when the label is drawn), so the
-/// observable difference is exactly this: the leading carbon's heavy degree goes 1 → 2.
+/// The same label on an atom that already has a bond gives `–CH2–O–Ph`: the leading carbon's
+/// heavy degree goes 1 → 2 (hydrogens are never stored).
 #[test]
 fn a_chained_label_expands_the_same_way_on_a_bonded_atom() {
     let bare = expand("", "MeOPh");
@@ -1102,8 +967,7 @@ fn a_chained_label_expands_the_same_way_on_a_bonded_atom() {
     assert_eq!(leading(&bonded), 2, "–CH2– has the oxygen and the prefix carbon");
 }
 
-/// Single fragment names must expand exactly as they always did — the chain reading is only
-/// consulted for labels that are not names.
+/// Single fragment names expand as plain names; the chain reading is only for non-names.
 #[test]
 fn a_single_fragment_label_still_expands_on_its_own() {
     for (label, atoms, bonds) in
@@ -1151,12 +1015,8 @@ fn expand_between_two_carbons(label: &str) -> (Molecule, u32) {
     (editor.molecule, x)
 }
 
-/// A fragment whose attach atom has no room for the label atom's bonds is not expanded.
-///
-/// `Ph` is a monovalent group: its ipso carbon already has three bond orders inside the ring,
-/// so a `Ph` written between two carbons used to become a pentavalent ipso carbon (or, with
-/// the ring snapped onto the second neighbour, a broken ring). Like a label with no reading,
-/// it is now left as it is.
+/// A fragment whose attach atom has no room for the label atom's bonds is not expanded: `Ph`
+/// between two carbons would make a pentavalent ipso carbon.
 #[test]
 fn a_label_with_more_bonds_than_its_fragment_takes_is_left_alone() {
     for label in ["Ph", "OMe", "CO2Me"] {
@@ -1165,7 +1025,7 @@ fn a_label_with_more_bonds_than_its_fragment_takes_is_left_alone() {
         assert_eq!((mol.atoms.len(), mol.bonds.len()), (3, 2), "{label}");
         assert_eq!(element, label, "{label}: the label survives");
     }
-    // Room for both bonds: still expanded as before.
+    // Room for both bonds: still expanded.
     for (label, atoms) in [("Me", 3), ("NH", 3), ("Et", 4)] {
         let (mol, x) = expand_between_two_carbons(label);
         let heavy = mol.atoms.iter().filter(|a| a.element != "H").count();
@@ -1204,9 +1064,7 @@ fn multi_character_fragment_names_are_not_split() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Condensed formulas and abbreviations as labels
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Condensed formulas and abbreviations as labels ---
 
 /// The orders of the bonds between two elements, sorted.
 fn orders_between(mol: &Molecule, a: &str, b: &str) -> Vec<i16> {
@@ -1233,7 +1091,7 @@ fn over_bonded(mol: &Molecule) -> Vec<String> {
 }
 
 /// `CN`, `CHO` and `COOH` on the end of a chain are a nitrile, an aldehyde and a carboxylic
-/// acid — not the single-bonded chains C–N, C–H–O and C–O–O–H they used to expand into.
+/// acid, not single-bonded chains.
 #[test]
 fn cn_cho_and_cooh_expand_with_their_multiple_bonds() {
     let nitrile = expand("1", "CN");
@@ -1278,9 +1136,8 @@ fn expanded_groups_arrive_whole_and_within_valence() {
     }
 }
 
-/// An abbreviation joins the structure through the atom its name implies: the sulfur of `Ts`,
-/// the boron of `BPin`, the CH2 of `Bn` — the labelled atom becomes that atom, and no carbon
-/// is put in between.
+/// An abbreviation joins through the atom its name implies (the S of `Ts`, the B of `BPin`, the
+/// CH2 of `Bn`), with no carbon in between.
 #[test]
 fn abbreviations_attach_through_their_own_atom() {
     for (label, element, atoms) in
@@ -1354,9 +1211,7 @@ fn undo_takes_an_expansion_back_to_its_label() {
     assert_eq!(editor.molecule, expanded);
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// `3` on an atom is `a`
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- `3` on an atom is `a` ---
 
 /// Everything a press leaves behind that the next press, or undo, reads.
 fn after(seq: &str) -> (Molecule, Option<u32>, Option<u32>, usize, Option<u32>) {
@@ -1417,7 +1272,7 @@ fn three_off_an_atom_is_as_it_was() {
     assert_eq!(type_keys("c z").molecule.atoms.len(), 3);
 }
 
-/// A `chembuilder_config.json` saved while `3` on an atom added three carbons replaces the
+/// An old `chembuilder_config.json` (where `3` on an atom added three carbons) replaces the
 /// defaults whole; read in, its `3` draws the benzene too.
 #[test]
 fn a_saved_config_with_the_old_3_draws_benzene() {

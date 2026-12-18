@@ -1,8 +1,7 @@
 //! Display rules for a molecule drawing, independent of any UI or rendering backend: which atoms
 //! get a label, what the label says (folded hydrogens, implicit-H count, charge, the side the
-//! hydrogens go on), and which atoms are over-bonded. The editor, the reaction figure and the
-//! file writers (CDX, images) all draw from these rules, so they live with the molecule model.
-//! The widget's `draw` module re-exports them under their old paths.
+//! hydrogens go on), and which atoms are over-bonded. The editor and the file writers all draw
+//! from these rules.
 
 use super::lookup::AtomLookup;
 use super::{charged_max_valence, charged_valence};
@@ -17,11 +16,9 @@ pub(crate) enum HSide {
     Left,
 }
 
-/// Averages the unit directions from the atom toward its (non-folded) neighbors: when
-/// they point right (x-sum above a small deadzone) the free side is the left, so the
-/// hydrogens flip there. Near-vertical sums inside the deadzone and unbonded atoms keep
-/// the default `Right`. (Vertical H placement — H above/below for straight-up bonds, as
-/// ChemDraw does in crowded rings — is a possible future refinement.)
+/// Averages the unit directions from the atom toward its (non-folded) neighbors: when they
+/// point right (x-sum above a small deadzone) the hydrogens flip to the left. Near-vertical
+/// sums and unbonded atoms keep the default `Right`.
 pub(crate) fn h_side(mol: &impl AtomLookup, atom_id: u32) -> HSide {
     const H_FLIP_DEADZONE: f32 = 0.1;
     let Some(atom) = mol.atom_by_id(atom_id) else { return HSide::Right };
@@ -64,13 +61,9 @@ fn element_token_len(flat: &str) -> usize {
 }
 
 /// A condensed label written mirrored, for when its bonds come from the right: its formula
-/// units in reverse, so the first one — the attachment atom — ends on the atom and the rest
-/// extend into the free space on the left, as ChemDraw writes them. A unit is an element token
-/// (an uppercase letter on the baseline and its lowercase letters), its count, and the hydrogens
-/// that follow it; a unit of one heavy atom with hydrogens is mirrored too, the hydrogens going
-/// first as on a plain element label. So `OC_2H_5` → `C₂H₅O`, `OCH_3` → `H₃CO`, `CH_2OH` →
-/// `HOH₂C`, `CO_2Et` → `EtO₂C`, `NO_2` → `O₂N`. Every character keeps the style it was typed
-/// with, so counts stay subscripts.
+/// units in reverse, so the attachment atom ends on the atom, as ChemDraw writes them. A unit
+/// is an element token, its count and the hydrogens after it; one heavy atom with hydrogens is
+/// mirrored too (`OC_2H_5` → `C₂H₅O`, `CH_2OH` → `HOH₂C`). Characters keep their style.
 ///
 /// Returns the mirrored text and the char index the attachment atom's symbol starts at, or
 /// `None` when there is nothing to mirror (a single unit: `Ph`, `Cl`) or the label is not a
@@ -139,12 +132,10 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
     Some((rich, anchor_start))
 }
 
-/// Build the styled atom label: hydrogen count as a true subscript (CH₃, NH₂), the charge
-/// as a trailing superscript (N⁺, SO₄²⁻), and the label mirrored toward the atom's free
-/// side when the bonds come from the right: the hydrogens first ("HO", "H₂N"), and a condensed
-/// label unit by unit in reverse (`OC₂H₅` → `C₂H₅O`, see [`mirrored_condensed_label`]). The
-/// element text itself goes through the rich-text markup parser, so custom labels typed into
-/// the editor can use `_`/`^` scripts, `**bold**` and `//italic//` (e.g. `CO_2Et`, `//t//Bu`).
+/// Build the styled atom label: hydrogen count as a subscript (CH₃), the charge as a trailing
+/// superscript (N⁺), and the label mirrored toward the free side when the bonds come from the
+/// right ("H₂N", [`mirrored_condensed_label`]). The element text is rich-text markup
+/// (`CO_2Et`, `//t//Bu`).
 pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) -> AtomLabel {
     let element = RichText::parse(&atom.element);
     let element_flat: String = element.spans.iter().map(|s| s.text.as_str()).collect();
@@ -182,8 +173,7 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
             rich = rich.subscript(h.to_string());
         }
     }
-    // The charge stays a trailing superscript in both orders (top-right, ChemDraw-style;
-    // the strict-ChemDraw leading variant "⁺H₃N" is a possible future refinement).
+    // The charge stays a trailing superscript in both orders.
     match atom.charge {
         0 => {}
         1 => rich = rich.superscript("+"),
@@ -192,10 +182,8 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
         c => rich = rich.superscript(format!("{}-", -c)),
     }
 
-    // The atom's own style covers the whole label, hydrogens, counts and charge included. Its
-    // font and size go where the label's markup sets none (a Greek letter stays in Symbol), so
-    // whatever lays the label out (the canvas, bond trimming, hit testing, images) or reads its
-    // runs (a format bar, ChemDraw's files) sees them.
+    // The atom's own style covers the whole label, hydrogens and charge included; its font and
+    // size apply where the markup sets none (a Greek letter stays in Symbol).
     let style = atom.label_style;
     if !style.is_plain() {
         for span in &mut rich.spans {
@@ -215,17 +203,10 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
 /// A hydrogen that is drawn inside its heavy neighbour's label instead of on the canvas,
 /// so it gets no vertex of its own and its bond is suppressed (N–H renders as "NH2").
 ///
-/// Three conditions, and the last two are what keep the folding honest:
-///
-/// - Exactly one bond, to a heavy (non-H) atom. Deuterium ("D") is a normal atom, never folded.
-/// - It came in with a group ([`Atom::group_h`](crate::molecule::Atom::group_h)) — `n` inserts
-///   NH₂, whose hydrogen is really just the "2" in the label. A hydrogen the user asked for by
-///   name is an atom like any other; folding it made it vanish outright.
-/// - Its neighbour's label still has room for it. [`displayed_h_count`] derives the label's
-///   hydrogens from the *heavy* bond sum, so once those fill the valence the label shows no
-///   hydrogen at all and there is nothing left to fold into. An invisible hydrogen was the
-///   sole cause of the over-valence ring on both nitrogens of a Ph–N=N–Ph drawn from two `n`
-///   keys: a warning the user could neither see the reason for nor delete.
+/// It must have exactly one bond, to a heavy atom (deuterium is never folded); have come in
+/// with a group ([`Atom::group_h`](crate::molecule::Atom::group_h)), not be placed by hand; and
+/// still fit in its neighbour's label, whose hydrogens `displayed_h_count` derives from the
+/// heavy bond sum (otherwise it would be an invisible cause of an over-valence warning).
 pub fn is_folded_h(mol: &crate::molecule::Molecule, atom_id: u32) -> bool {
     folded_h(mol, atom_id)
 }
@@ -250,9 +231,7 @@ pub(crate) fn folded_h(mol: &impl AtomLookup, atom_id: u32) -> bool {
     let Some(valence) = charged_valence(&heavy.element, heavy.charge) else { return false };
 
     // Room left on the neighbour: its valence, minus every bond that is not a group hydrogen,
-    // minus the group hydrogens folded ahead of this one. Ordering those by id makes the
-    // choice stable when a group brings more hydrogens than the atom can show (SiH₃ on a
-    // silicon that has since grown a second bond).
+    // minus the group hydrogens folded ahead of this one (by id, so the choice is stable).
     let used: i16 = mol
         .bonds_for_atom(other)
         .iter()
@@ -269,7 +248,6 @@ pub(crate) fn folded_h(mol: &impl AtomLookup, atom_id: u32) -> bool {
 
 pub(crate) fn should_show_label(mol: &impl AtomLookup, atom_id: u32) -> bool {
     let Some(atom) = mol.atom_by_id(atom_id) else { return false };
-    // Folded hydrogens are merged into their heavy neighbor's label.
     if folded_h(mol, atom_id) {
         return false;
     }
@@ -280,16 +258,10 @@ pub(crate) fn should_show_label(mol: &impl AtomLookup, atom_id: u32) -> bool {
     true
 }
 
-/// True when an atom is over-bonded: its total bond order exceeds what its element/charge
-/// allows (e.g. a carbon with more than 4 bond-orders, an oxygen with more than 2). Such
-/// atoms are marked with a red dashed warning ring. Under-bonded atoms are valid — the
-/// missing valence is shown as implicit H — and elements with no standard valence aren't checked.
-///
-/// The warning threshold is the element's *highest* common valence, moved by its charge the
-/// same way the label's hydrogens are ([`charged_max_valence`]), so hypervalent-but-ordinary
-/// S and P (sulfones, sulfates, phosphates) are not flagged, a borate's four bonds are not
-/// either, and a carbocation's fourth bond is; implicit-H counting keeps using the lowest
-/// ([`charged_valence`]).
+/// True when an atom is over-bonded (marked with a red dashed warning ring): its bond-order
+/// sum exceeds `charged_max_valence`, the element's highest common valence moved by its
+/// charge, so sulfones and borates are not flagged. Elements with no standard valence aren't
+/// checked.
 pub fn is_valence_invalid(mol: &crate::molecule::Molecule, atom_id: u32) -> bool {
     let Some(atom) = mol.atom_by_id(atom_id) else { return false };
     let Some(limit) = charged_max_valence(&atom.element, atom.charge) else { return false };
@@ -319,14 +291,11 @@ pub(crate) fn displayed_h_count(mol: &impl AtomLookup, atom_id: u32) -> u8 {
     (effective - bond_sum_heavy).max(0) as u8
 }
 
-/// A label as typed into the label box, its counts made subscripts as in a formula: a run of
-/// digits after a letter or a closing bracket (`CH2OH`, `C6H5`, `(CH3)3`, `Ph3P`, `R1`) is
-/// written as one, `_2` or `_{12}`. Digits the markup already places are left as they are: in a
-/// script (`SO_4^{2-}`) or escaped to stay on the baseline (`R\1`). So are digits that count
-/// nothing, leading the label or after a sign or a space (`13C`, `2,4-DNP`). A charge at the
-/// end is a superscript (`NH4+` → `NH_4^+`). Anything else is kept as typed, so a label already
-/// in markup comes back unchanged. A lone ion (`Fe2+`) is no label but an atom with a charge:
-/// see [`typed_ion`].
+/// A label as typed into the label box, its counts made subscripts: a run of digits after a
+/// letter or a closing bracket (`CH2OH`, `(CH3)3`) becomes `_2` or `_{12}`, and a trailing
+/// charge a superscript (`NH4+` → `NH_4^+`). Digits the markup already places (`SO_4^{2-}`,
+/// `R\1`) or that count nothing (`13C`, `2,4-DNP`) stay, so markup comes back unchanged. A
+/// lone ion (`Fe2+`) is an atom with a charge: see [`typed_ion`].
 pub fn subscript_counts(typed: &str) -> String {
     let chars: Vec<char> = typed.chars().collect();
     // The index of the `}` closing the group whose `{` is at `open`, escapes skipped.

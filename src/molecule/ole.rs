@@ -2,11 +2,9 @@
 //! `oleObject1.bin` ChemDraw embeds into Office documents. The CDX is stored in a `CONTENTS`
 //! stream (the location extraction tools read), alongside a minimal `\x01Ole` stream.
 //!
-//! LIMITATION: full OLE *activation* (double-click in Word/PowerPoint opens ChemDraw) also
-//! needs the root storage CLSID set to ChemDraw's class id — an installation-specific registry
-//! value not available here — and ideally delivery via OleSetClipboard/IDataObject
-//! (TYMED_ISTORAGE). This builds a structurally valid compound document with the CDX payload;
-//! it has not been validated against ChemDraw/Office.
+//! LIMITATION: full OLE activation (double-click opens ChemDraw) also needs an
+//! installation-specific CLSID and ideally delivery via OleSetClipboard/IDataObject
+//! (TYMED_ISTORAGE). Not validated against ChemDraw/Office.
 
 use super::Molecule;
 use std::io::{Cursor, Write};
@@ -19,8 +17,7 @@ pub const CHEMDRAW_USER_TYPE: &str = "CS ChemDraw 64-bit Drawing";
 /// ChemDraw's ProgID (64-bit ChemDraw, as Office writes it into documents).
 pub const CHEMDRAW_PROG_ID: &str = "ChemDraw_x64.Document.6.0";
 
-/// ChemDraw's `\x01CompObj` stream verbatim (identifies the embedded object's server: CLSID,
-/// user-type "CS ChemDraw 64-bit Drawing", clipboard format, ProgID "ChemDraw_x64.Document.6.0").
+/// ChemDraw's `\x01CompObj` stream verbatim (CLSID, user type, clipboard format, ProgID).
 const CHEMDRAW_COMPOBJ_HEX: &str = "0100feff030a0000ffffffff216dba412ea0ce118fd90020afd1f20c1b0000004353204368656d447261772036342d6269742044726177696e67001c0000004368656d4472617720496e7465726368616e676520466f726d6174001a0000004368656d447261775f7836342e446f63756d656e742e362e3000f439b271000000000000000000000000";
 
 /// HIMETRIC (0.01 mm) units per molecule unit (CDX 629145 units/mol scaled to HIMETRIC).
@@ -141,7 +138,7 @@ mod tests {
         // ChemDraw's CLSID (raw CFBF byte order) must appear verbatim in the directory entry.
         let raw = CHEMDRAW_CLSID;
         let reordered = [
-            // what we'd get if cfb wrote a field-swapped GUID
+            // A field-swapped GUID.
             0x41, 0xba, 0x6d, 0x21, 0xa0, 0x2e, 0x11, 0xce, 0x8f, 0xd9, 0x00, 0x20, 0xaf, 0xd1, 0xf2, 0x0c,
         ];
         let has_raw = bytes.windows(16).any(|w| w == raw);

@@ -1,12 +1,10 @@
 //! What a [`ReactionTable`] on the page shows: which structures are its columns, and the
 //! stoichiometry computed for them.
 //!
-//! The columns are found from the drawing, the way a chemist reads a scheme: the structures
-//! before the table's arrow (and the reagents drawn over or under it) are the reactants, the
-//! ones after it the products. The table keeps only what was entered for each column
-//! ([`TableEntry`]), tied to its structure by one of its atoms, and the numbers come from
-//! [`reaction::stoich`](crate::reaction::stoich) — the same computation and the same cells
-//! ([`reaction::table`](crate::reaction::table)) as the reaction-scheme figure.
+//! Columns are found from the drawing: structures before the arrow (and reagents over or under
+//! it) are reactants, those after it products. The table stores only the entered values
+//! ([`TableEntry`]), each tied to its structure by one atom; the numbers come from
+//! [`reaction::stoich`](crate::reaction::stoich), as in the reaction-scheme figure.
 
 use std::collections::{HashMap, HashSet};
 
@@ -96,7 +94,6 @@ fn along(arrow: &PageArrow, u: [f32; 2], n: [f32; 2], p: [f32; 2]) -> (f32, f32)
 }
 
 impl Molecule {
-    /// The reaction arrows on the page.
     fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
         self.objects.iter().filter_map(PageObject::as_arrow)
     }
@@ -117,11 +114,9 @@ impl Molecule {
         self.arrows().min_by(|a, b| dist(a).total_cmp(&dist(b)))
     }
 
-    /// The structures `arrow` turns into which: before its tail (and drawn over or under its
-    /// shaft) the reactants, after its head the products — each only as far as the next arrow
-    /// along the same line, so a two-step scheme's intermediate is the first step's product and
-    /// the second step's reactant, and nothing further. With no arrow, every structure is a
-    /// reactant.
+    /// Reactants (before the tail, or over/under the shaft) and products (after the head) of
+    /// `arrow`, each side reaching only to the next arrow on the same line. With no arrow,
+    /// every structure is a reactant.
     pub fn reaction_sides(&self, arrow: Option<&PageArrow>) -> TableColumns {
         let all = structures(self);
         let pos = |id: u32| self.atom_by_id(id).map(|a| a.pos).unwrap_or_default();
@@ -174,7 +169,6 @@ impl Molecule {
         TableColumns { reactants, products: sorted(after) }
     }
 
-    /// The structures `table`'s columns stand for.
     pub fn reaction_table_columns(&self, table: &ReactionTable) -> TableColumns {
         self.reaction_sides(self.reaction_table_arrow(table))
     }
@@ -230,7 +224,6 @@ pub struct TableState {
 }
 
 impl TableState {
-    /// Resolve `table` against `mol`.
     pub fn of(mol: &Molecule, table: &ReactionTable) -> Self {
         let columns = mol.reaction_table_columns(table);
         let reactants = match_entries(mol, &table.reactants, &columns.reactants);
@@ -367,10 +360,9 @@ pub fn edit_cell(
     Ok(Some(ReactionTable { reactants: state.reactants, products: state.products, ..table.clone() }))
 }
 
-/// A new table for the reaction of `arrow` (or of the first reaction arrow, or of every
-/// structure when there is no arrow), placed under it: its left edge at the reaction's, its top
-/// 1.5 units (a bond) below the lowest structure. The first reactant is the limiting reagent, as in
-/// a new ChemDraw table. `None` when the drawing has no structure to tabulate.
+/// A new table for the reaction of `arrow` (else the first reaction arrow, else every
+/// structure), placed a bond length below the reaction and its captions. The first reactant is
+/// limiting, as in ChemDraw. `None` when there is no structure to tabulate.
 pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
     let arrow = arrow
         .and_then(|id| mol.object_by_id(id))
@@ -500,8 +492,7 @@ mod tests {
         assert!(t.reactants[0].limiting && !t.reactants[1].limiting);
     }
 
-    /// `NaH` written over the arrow as an atom label is sodium hydride in the table: a formula
-    /// of real elements and an MW, so its equivalents turn into moles and a mass (OPE-5).
+    /// An `NaH` label over the arrow gets a real formula and MW, so equivalents give a mass.
     #[test]
     fn a_reagent_label_over_the_arrow_has_a_weight() {
         let mut m = Molecule::default();

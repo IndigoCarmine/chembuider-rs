@@ -1,11 +1,9 @@
 //! ChemDraw-style "Analysis" values of a drawn structure: chemical formula, exact mass,
 //! molecular weight, the isotope pattern (m/z) and the elemental analysis.
 //!
-//! Everything starts from the [`MolecularFormula`] the structure shows (implicit hydrogens
-//! included, see [`formula`](super::formula)), so the values never disagree with the
-//! picture. Average quantities (molecular weight, elemental analysis) use the standard atomic
-//! weights of [`atomic_weight`]; isotope-resolved ones (exact mass, m/z) use the natural
-//! isotopic compositions of [`isotopes`].
+//! Everything starts from the [`MolecularFormula`] the structure shows. Average quantities
+//! use the standard atomic weights of [`atomic_weight`]; isotope-resolved ones (exact mass,
+//! m/z) the natural isotopic compositions of [`isotopes`].
 //!
 //! The formula carries no charge, so no electron-mass correction is applied: the masses are
 //! those of the neutral formula, as ChemDraw prints them.
@@ -126,23 +124,20 @@ pub struct FormulaAnalysis {
 }
 
 impl FormulaAnalysis {
-    /// Analyse the structure as drawn.
     pub fn of(mol: &Molecule) -> Self {
         Self::of_formula(MolecularFormula::of(mol))
     }
 
-    /// Analyse the structure as drawn, with the m/z line for `ion` (`[M+Na]+`, …). Formula,
-    /// exact mass, MW and elemental analysis stay those of the neutral molecule.
+    /// With the m/z line for `ion`. Formula, exact mass, MW and elemental analysis stay those
+    /// of the neutral molecule.
     pub fn with_ion(mol: &Molecule, ion: Ion) -> Self {
         Self::of_formula_with_ion(MolecularFormula::of(mol), Some(ion))
     }
 
-    /// Analyse a formula directly.
     pub fn of_formula(formula: MolecularFormula) -> Self {
         Self::of_formula_with_ion(formula, None)
     }
 
-    /// Analyse a formula directly, with the m/z line for `ion` when one is given.
     pub fn of_formula_with_ion(formula: MolecularFormula, ion: Option<Ion>) -> Self {
         let isotope_pattern = match &ion {
             Some(ion) => formula.ion_pattern(ion, REPORT_MIN_RELATIVE),
@@ -241,8 +236,7 @@ mod tests {
         assert!(peaks.iter().any(|p| format!("{:.4}", p.mz) == "156.9608"));
     }
 
-    /// Fine structure is not merged: the ¹³C and ¹⁵N isotopologues of acetonitrile are two
-    /// peaks 0.006 u apart.
+    /// The ¹³C and ¹⁵N isotopologues of acetonitrile stay two peaks 0.006 u apart.
     #[test]
     fn fine_structure_stays_resolved() {
         let f = formula(&[("C", 2), ("H", 3), ("N", 1)]);
@@ -260,8 +254,7 @@ mod tests {
         assert_eq!(f.isotope_pattern(0.1).unwrap()[0].mz, f.exact_mass().unwrap());
     }
 
-    /// A label that is no element and no group makes the isotope-dependent values unknown,
-    /// without panicking.
+    /// An unknown label makes the isotope-dependent values unknown, without panicking.
     #[test]
     fn group_labels_are_unknown() {
         let mut m = Molecule::default();

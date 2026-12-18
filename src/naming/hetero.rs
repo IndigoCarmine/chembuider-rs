@@ -1,13 +1,9 @@
 //! Monocyclic heterocycles: the rings the namer knows by name, and how to recognise them.
 //!
-//! A heterocycle is named from a fixed table (IUPAC 2013, P-22.2): the retained names that are
-//! preferred IUPAC names (pyridine, furan, thiophene, pyrrole, imidazole, pyrazole, the
-//! diazines, piperidine, pyrrolidine, piperazine, morpholine) and Hantzsch–Widman names
-//! (oxirane, oxolane, oxane, thiolane, 1,3-oxazole, 1,3,5-triazine, 1,4-dioxane, …). Each entry
-//! fixes the numbering of the ring: the heteroatom at each locant, from 1 up. A ring is either
-//! fully unsaturated (mancude: as many non-cumulative double bonds as it can have, drawn in
-//! Kekulé form) or saturated; partly hydrogenated rings ("2,3-dihydrofuran"), rings with
-//! indicated hydrogen on carbon ("2H-pyran") and any ring not in the table are refused.
+//! Names come from a fixed table (P-22.2): retained preferred names ("pyridine") and
+//! Hantzsch–Widman names ("oxolane"). Each entry fixes the ring's numbering. A ring must be
+//! mancude (drawn in Kekulé form) or saturated; partly hydrogenated rings, indicated hydrogen on
+//! carbon ("2H-pyran") and rings outside the table are refused.
 
 use super::graph::{El, Graph, Unsupported};
 
@@ -25,7 +21,6 @@ pub(crate) struct HeteroRing {
 }
 
 impl HeteroRing {
-    /// The locants of the heteroatoms.
     pub(crate) fn hetero_locants(&self) -> Vec<usize> {
         (1..=self.atoms.len()).filter(|&l| self.atoms[l - 1] != El::C).collect()
     }
@@ -41,7 +36,6 @@ const fn ring_h(name: &'static str, atoms: &'static [El]) -> HeteroRing {
 
 use El::{C, N, O, S};
 
-/// The heterocycles the namer knows.
 pub(crate) const RINGS: &[HeteroRing] = &[
     // Six-membered, fully unsaturated.
     ring("pyridine", &[N, C, C, C, C, C], true),

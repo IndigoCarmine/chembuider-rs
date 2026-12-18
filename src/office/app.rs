@@ -128,7 +128,6 @@ impl Tab {
         }
     }
 
-    /// What becomes of an edit, for the status bar.
     fn edits_status(&self, lang: Language) -> &'static str {
         edits_status(
             matches!(self.source, Source::Office { .. }),
@@ -169,11 +168,9 @@ impl Tab {
                     return Ok(());
                 }
                 if let Err(e) = std::fs::write(&path, &cdx_bytes) {
-                    // A write that fails after truncating (disk full, a network drive gone)
-                    // leaves the file empty or half written. That is ours, not another
-                    // program's change, so it is what the next try compares against and
-                    // writes over in full. If it cannot be read either, `on_disk` is left
-                    // alone: the next try fails to read it too and reports that instead.
+                    // A failed write may leave the file truncated. That is our change, not
+                    // another program's, so the next try compares against it and writes over
+                    // it. If it cannot be read, `on_disk` stays and the next try reports that.
                     match std::fs::read(&path) {
                         Ok(bytes) => *on_disk = Some(bytes),
                         Err(r) if r.kind() == std::io::ErrorKind::NotFound => *on_disk = None,
@@ -295,7 +292,6 @@ impl OfficeApp {
         if let Some(path) = file {
             app.tabs.push(Tab::open_file(path, app.lang));
         } else if !office {
-            // In the current directory, as `untitled.cdx` always was.
             app.tabs.push(Tab::untitled(Path::new(""), app.lang));
         }
         app
@@ -402,9 +398,7 @@ impl OfficeApp {
 }
 
 /// What the status bar says becomes of an edit to an object from ibisOffice (`to_office`) or
-/// to a file. An unreadable drawing (or a file another program changed) can still be drawn
-/// on, but its edits are never sent or written (see [`Tab::flush`]) and are lost with the tab,
-/// so it must not say they are kept.
+/// to a file. Edits to an `unreadable` drawing are never sent or written (see [`Tab::flush`]).
 fn edits_status(to_office: bool, unreadable: bool, lang: Language) -> &'static str {
     let msg = match (to_office, unreadable) {
         (true, false) => Msg::EditsSentBack,
@@ -489,8 +483,7 @@ impl eframe::App for OfficeApp {
         egui::CentralPanel::default().show(ui, |ui| {
             let Some(tab) = self.tabs.get_mut(self.active) else { return };
             let out = tab.editor.show(ui);
-            // Right-click on a bond: ChemDraw's bond menu, applied once the closure is done
-            // with the editor.
+            // Right-click on a bond: ChemDraw's bond menu, applied after the closure.
             let mut chosen = None;
             let menu = out.response.context_menu(|ui| {
                 match tab.editor.context_bond().and_then(|id| tab.editor.molecule.bond_by_id(id)) {

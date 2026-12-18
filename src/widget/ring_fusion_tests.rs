@@ -1,13 +1,12 @@
-//! Ring fusion on polycyclic systems, driven through the real key path (OPE-32).
+//! Ring fusion on polycyclic systems, driven through the real key path.
 //!
-//! `a` on a bond has to add a ring wherever a regular hexagon fits. On a polycyclic aromatic
-//! that hexagon often shares more than the bond it was asked for: it can coincide with the next
-//! bond round the molecule, and its far vertices can land on atoms already there (peri fusion,
-//! the way phenalene, pyrene, coronene and graphene grow).
+//! `a` on a bond adds a ring wherever a regular hexagon fits. On a polycyclic aromatic that
+//! hexagon can share more than the bond asked for: the next bond round, and far vertices landing
+//! on existing atoms (peri fusion, as phenalene, pyrene and coronene grow).
 //!
-//! The geometry here is an exact hexagonal lattice, so what a key press must produce can be
-//! worked out independently of the code under test: [`Lattice::census`] says how many atoms and
-//! bonds a set of rings has, and [`max_double_bonds`] how many double bonds they can carry.
+//! The geometry is an exact hexagonal lattice, so the expected result is worked out
+//! independently of the code under test: [`Lattice::census`] gives atom and bond counts, and
+//! [`max_double_bonds`] the most double bonds.
 
 use crate::molecule::{BondOrder, BondStereo, Molecule};
 use crate::testkit::{CANVAS, chord, kbd_frame, run_frame, run_frame_with_modifiers, type_keys};
@@ -16,9 +15,7 @@ use std::collections::{BTreeSet, HashMap};
 
 const L: f32 = DEFAULT_BOND_LENGTH;
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Driving the editor
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Driving the editor ---
 
 /// Press `key` with `bond_id` targeted from the keyboard (Shift+arrow's `hotspot_bond`).
 fn press_on_bond(e: &mut ChemStructEditor, bond_id: u32, key: &str) {
@@ -90,7 +87,7 @@ fn peri_bond(mol: &Molecule) -> u32 {
 }
 
 /// Naphthalene with its fusion bond lying `tilt` degrees off horizontal; at 0 the two rings
-/// stand one above the other with flat sides, the drawing the report is about.
+/// stand one above the other with flat sides.
 fn naphthalene(tilt: f32) -> ChemStructEditor {
     let mut e = type_keys("c a Shift+ArrowRight a");
     centre(&mut e.molecule);
@@ -105,9 +102,7 @@ fn naphthalene(tilt: f32) -> ChemStructEditor {
     e
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// What a sound drawing looks like
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- What a sound drawing looks like ---
 
 fn count_doubles(mol: &Molecule) -> usize {
     mol.bonds.iter().filter(|b| b.order == BondOrder::Double).count()
@@ -193,9 +188,7 @@ fn max_double_bonds(mol: &Molecule) -> usize {
         .count()
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// A hexagonal lattice to aim at
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- A hexagonal lattice to aim at ---
 
 /// Axial coordinates of a hexagon on the lattice.
 type Hex = (i32, i32);
@@ -316,12 +309,10 @@ fn benzene() -> (ChemStructEditor, Lattice) {
     (e, lattice)
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The report
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Peri fusion on naphthalene ---
 
-/// The reported press: flat-sided naphthalene, pointer on the bond from a fusion atom to its
-/// outer neighbour. The new ring shares two bonds and gives phenalene.
+/// Flat-sided naphthalene, pointer on the bond from a fusion atom to its outer neighbour: the
+/// new ring shares two bonds and gives phenalene.
 #[test]
 fn a_on_the_bond_beside_a_fusion_atom_adds_a_peri_ring() {
     for tilt in [0.0, 90.0] {
@@ -402,9 +393,7 @@ fn linear_and_angular_fusion_give_anthracene_and_phenanthrene() {
     assert_eq!((linear, angular), (2, 4));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Graphene
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Graphene ---
 
 /// `a` on outer bonds walks through phenalene and pyrene to coronene.
 #[test]
@@ -493,9 +482,7 @@ fn any_order_of_outer_bonds_grows_a_sound_flake() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Undo
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Undo ---
 
 /// One press is one undo step, peri fusion included, and undo restores the bond orders the
 /// re-derived pattern changed.
@@ -535,9 +522,7 @@ fn a_press_with_nowhere_to_go_is_no_undo_step() {
     assert_eq!(e.redo_stack.len(), 1, "and nothing was lost");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Sides
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Sides ---
 
 /// Toluene from `c 1 a`, with its methyl carbon and the ring carbon that carries it.
 fn toluene() -> (ChemStructEditor, u32, u32) {
@@ -699,9 +684,7 @@ fn a_ring_closes_across_a_hole_that_fits_it() {
     assert_eq!(count_doubles(&e.molecule), max_double_bonds(&e.molecule));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// What must not change
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- What must not change ---
 
 /// Elements, wedges and the double bonds of a heteroatom stay as they were when the pattern
 /// around them is re-derived.
@@ -785,9 +768,7 @@ fn a_vertex_on_a_full_carbon_is_no_fit() {
     assert_eq!(e.molecule, base.molecule, "no room for the ring, so no ring");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// On an atom
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- On an atom ---
 
 /// Press `key` with `atom_id` targeted from the keyboard.
 fn press_on_atom(e: &mut ChemStructEditor, atom_id: u32, key: &str) {
@@ -834,9 +815,8 @@ const NAPHTHALENE: &[Hex] = &[(0, 0), (1, 0)];
 const PYRENE: &[Hex] = &[(0, 0), (1, 0), (0, 1), (1, -1)];
 const CORONENE: &[Hex] = &[(0, 0), (1, 0), (0, 1), (-1, 1), (-1, 0), (0, -1), (1, -1)];
 
-/// The reported press: `a` on any atom of a polycyclic. Where a ring can go it goes, as soundly
-/// as on a bond; where it cannot (an atom with rings all round it) nothing happens and undo has
-/// nothing to spend a press on.
+/// `a` on any atom of a polycyclic: where a ring can go it goes, as soundly as on a bond; where
+/// it cannot, nothing happens and no undo step is taken.
 #[test]
 fn a_on_every_atom_of_a_polycyclic() {
     for (name, hexes) in [("naphthalene", NAPHTHALENE), ("pyrene", PYRENE), ("coronene", CORONENE)] {
@@ -907,9 +887,8 @@ fn ring_keys_on_every_atom_of_a_polycyclic() {
     }
 }
 
-/// What was sound on an atom before stays. A chain end grows a phenyl (`c 1 1 a` is what the
-/// biphenyl and triphenylphosphine goldens are built with), and an aromatic CH does not make a
-/// biaryl and never did: its hexagon lies on the ring bond, so the result is a fused ring.
+/// What was sound on an atom stays: a chain end grows a phenyl (`c 1 1 a`), and an aromatic CH
+/// gets a fused ring (its hexagon lies on the ring bond), not a biaryl.
 #[test]
 fn a_keeps_what_was_sound_on_an_atom() {
     let (toluene, methyl, _) = toluene();
@@ -1006,8 +985,8 @@ fn a_where_no_ring_can_go_is_no_undo_step() {
     assert_eq!(e.redo_stack.len(), 1, "and nothing was lost");
 }
 
-/// A heteroatom is left as the key has always left it, but a carbon next to one is held to four:
-/// on quinoline's nitrogen, the ring goes on bonds the carbons can take, or nowhere.
+/// A heteroatom is left as the key leaves it, but a carbon next to one is held to four: on
+/// quinoline's nitrogen, the ring goes on bonds the carbons can take, or nowhere.
 #[test]
 fn a_on_a_ring_nitrogen_does_not_over_bond_its_carbons() {
     let (base, _) = flake(NAPHTHALENE);
@@ -1035,9 +1014,7 @@ fn a_on_an_atom_is_one_undo_step() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Shift+A
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Shift+A ---
 
 /// `A` on a bond is `a`, whichever way the bond is targeted.
 #[test]
@@ -1071,9 +1048,7 @@ fn shift_a_on_an_atom_is_still_acetyl() {
     assert_eq!(e.molecule.atoms.len(), 4, "the end carbon is now the C=O of C(=O)CH₃");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The keyboard target
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The keyboard target ---
 
 /// Press `key` `presses` times with nothing else in between, each one having to add a ring.
 fn press_repeatedly(e: &mut ChemStructEditor, key: &str, presses: usize) {
@@ -1111,8 +1086,8 @@ fn repeated_a_with_no_other_input_grows_a_sheet() {
     }
 }
 
-/// Far enough out that rounding would have ruined the lattice if each ring were placed from one
-/// bond: three shells round the first ring, with every bond still a bond long.
+/// Three shells round the first ring, with every bond still a bond long (no accumulated
+/// rounding).
 #[test]
 fn a_sheet_stays_on_its_lattice() {
     let (base, _) = benzene();
@@ -1212,9 +1187,7 @@ fn a_press_that_adds_no_ring_leaves_the_target_alone() {
     assert_eq!(e.hotspot_bond, Some(bond), "an order key draws no ring");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Partly saturated systems
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Partly saturated systems ---
 
 /// The atom at `p`.
 fn atom_at(mol: &Molecule, p: [f32; 2]) -> u32 {
@@ -1461,15 +1434,12 @@ fn a_rewrite_consumes_the_hydrogens_it_leaves_no_room_for() {
     assert_eq!(e.molecule.bond_order_sum(leftover), 4, "no pentavalent carbon");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Carbons drawn saturated
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Carbons drawn saturated ---
 
-/// Two benzene rings on a central ring, and what bridges them: a lone CH₂, and for a six-membered
-/// centre whatever the caller makes of `centre[2]`. The centre runs `centre[0]`, `centre[1]`, … and
-/// the rings stand on `centre[0]`–`centre[1]` and the bond opposite it. Each ring is listed as a
-/// walk starting along that bond backwards, so `rings[i][1]` is the lower-numbered centre atom and
-/// `rings[i][2]` the benzene atom beside it.
+/// Two benzene rings on a central ring, bridged by a lone CH₂ and, for a six-membered centre,
+/// whatever the caller makes of `centre[2]`. The rings stand on `centre[0]`–`centre[1]` and the
+/// opposite bond; each is a walk starting along that bond backwards, so `rings[i][1]` is the
+/// lower-numbered centre atom and `rings[i][2]` the benzene atom beside it.
 struct Bridged {
     mol: Molecule,
     centre: Vec<u32>,
@@ -1933,9 +1903,7 @@ fn a_leftover_is_not_saved() {
     assert_still_saturated(&e.molecule, &[leftover], "a CH2 read from a file");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The keyboard target from an atom, and undo
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The keyboard target from an atom, and undo ---
 
 /// The atom target goes on as the bond target does. The atom a ring ends on can be a ring-fusion
 /// atom with nowhere to go, and that must not be the end of the sheet.

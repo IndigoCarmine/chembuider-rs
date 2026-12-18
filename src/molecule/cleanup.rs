@@ -3,13 +3,10 @@ use std::collections::{HashMap, HashSet};
 
 const L: f32 = 1.5;
 
-// Convergence is based on motion, not force: stop once atoms have effectively stopped
-// moving.  Every MSD_WINDOW steps the mean squared displacement (MSD) of all atoms relative
-// to a reference snapshot taken MSD_WINDOW steps earlier is measured; when it drops below
-// MSD_THRESHOLD the structure is considered stationary.  Using a window rather than a single
-// step avoids false positives from momentary stalls (e.g. just after a FIRE velocity reset,
-// when dt is small and one step's drift is tiny regardless of the remaining force).
-// MSD_THRESHOLD = (1e-3)^2 ⇒ atoms move < ~1e-3 length-units over the whole window.
+// Convergence is based on motion, not force: every MSD_WINDOW steps the mean squared
+// displacement against a snapshot taken MSD_WINDOW steps earlier is compared with
+// MSD_THRESHOLD (= (1e-3)^2, i.e. < ~1e-3 length units over the window).  A window rather than
+// one step avoids false stops on momentary stalls, e.g. just after a FIRE velocity reset.
 const MSD_WINDOW: usize = 50;
 const MSD_THRESHOLD: f32 = 1e-6;
 
@@ -34,22 +31,18 @@ struct RelaxParams {
     angle_amp_max: f32,
 }
 
-// A dative bond (an arrow from a ligand's donor atom to a metal) is an order of magnitude
-// weaker than the ligands' own bonds, in its spring and in the bends it takes part in, so the
-// ligands keep their shape and the arrows give way instead. The dative bonds of one
-// structure pull towards a common length, their mean; that length pulls towards the standard
-// bond length another order of magnitude more weakly still, so the ligands' room decides it.
+// A dative bond (donor atom to metal) is an order of magnitude weaker than covalent bonds, in
+// its spring and its bends, so the ligands keep their shape and the arrows give way.  The
+// dative bonds of one structure pull towards their mean length, which pulls towards the
+// standard bond length another order of magnitude more weakly.
 const DATIVE_WEAKER: f32 = 0.1;
 const DATIVE_ANCHOR: f32 = 0.1;
 
-// Maximum per-atom speed: prevents velocity runaway when initial forces are large.
-// With dt_max=0.1, this limits per-step displacement to V_MAX*dt_max = 0.5 units/step.
+// Maximum per-atom speed (with dt_max = 0.1, at most 0.5 units per step).
 const V_MAX: f32 = 5.0;
 
-// Velocity friction per step: v *= FRICTION.  Strong overdamping (β=0.9) keeps v in the
-// friction-controlled regime (v_ss = F·dt/(1-β)) rather than V_MAX-clamped, so ring
-// oscillations damp rapidly (~5 half-periods → 1/200 amplitude) without butterfly-effect
-// divergence from near-zero friction.
+// Velocity friction per step: v *= FRICTION.  Strong overdamping keeps v friction-controlled
+// (v_ss = F·dt/(1-β)) rather than V_MAX-clamped, so ring oscillations damp quickly.
 const FRICTION: f32 = 0.9;
 
 const PARAMS: RelaxParams = RelaxParams {
@@ -60,10 +53,8 @@ const PARAMS: RelaxParams = RelaxParams {
     dt_max: 0.1,
     bond_cap: 3.0,
     rep_cap: 50.0,
-    // The L/r arm factor is exact physics, but only meaningful while the neighbour sits at
-    // a chemically sensible distance.  Below r = L/2 — the repulsion cutoff, i.e. the atoms
-    // are already on top of each other — the bond spring is the term that has to win, so
-    // the arm factor is frozen at its value there: L/(L/2) = 2.
+    // Below r = L/2 (the repulsion cutoff) the bond spring has to win, so the arm factor is
+    // frozen at its value there: L/(L/2) = 2.
     angle_amp_max: 2.0,
 };
 
@@ -170,12 +161,10 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
             continue;
         }
 
-        // Only fix rings that actually have crossing bonds.
         if !ring_has_crossing(pos, ring) {
             continue;
         }
 
-        // Centroid of ring atoms.
         let (cx, cy) = ring.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), &id| {
             let p = pos[&id];
             (ax + p[0], ay + p[1])
@@ -195,7 +184,6 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
         let mut sorted_idx: Vec<usize> = (0..n).collect();
         sorted_idx.sort_by(|&a, &b| angles[a].partial_cmp(&angles[b]).unwrap());
 
-        // The n angular-slot positions (sorted CCW).
         let angular_pos: Vec<[f32; 2]> = sorted_idx.iter().map(|&i| pos[&ring[i]]).collect();
         let current_pos: Vec<[f32; 2]> = ring.iter().map(|&id| pos[&id]).collect();
 
@@ -240,46 +228,36 @@ pub struct CleanupState {
     pos: HashMap<u32, [f32; 2]>,
     vel: HashMap<u32, [f32; 2]>,
     atom_ids: Vec<u32>,
-    // The atoms the relaxation moves, in `atom_ids` order: every atom for a whole-page
-    // cleanup.  For a selection cleanup only the selected ones; the others still pull on them
-    // through bonds, angles and repulsion but never move themselves.
+    // The atoms the relaxation moves, in `atom_ids` order: all of them, or for a selection
+    // cleanup the selected ones (the others still exert forces but never move).
     movable: Vec<u32>,
-    // The atoms nothing holds in place, each group kept from drifting or spinning about its
-    // centroid: for a whole-page cleanup every atom, as one group centred on the origin (see
-    // `drawn_centroid`); for a selection cleanup, the groups of selected atoms that no bond
-    // ties to an unselected atom, each at the centroid it was drawn at.
     free_groups: Vec<FreeGroup>,
-    // Whole-page cleanup: the centroid the drawing was drawn at.  The relaxation itself keeps
-    // the drawing centred on the origin from its first step on (so it does the same arithmetic
-    // wherever the drawing sits on the page); `positions` and `apply` move the result back
-    // here, so the cleaned-up drawing stays where it was drawn.  `None` for a selection
-    // cleanup, which relaxes in page coordinates (its unselected atoms never move).
+    // Whole-page cleanup: the centroid the drawing was drawn at.  The relaxation works centred
+    // on the origin (same arithmetic wherever the drawing sits); `positions` and `apply` move
+    // the result back here.  `None` for a selection cleanup, which relaxes in page coordinates.
     drawn_centroid: Option<[f32; 2]>,
     // Whether `pos` is centred on the origin rather than in page coordinates: set by the first
     // step of a whole-page cleanup.
     on_origin: bool,
-    // forces holds F(x_current) — used for the first half-kick of the next VV step.
+    // F(x_current), used for the first half-kick of the next VV step.
     forces: HashMap<u32, [f32; 2]>,
-    bonds: Vec<(u32, u32)>,      // cached from mol (immutable during relaxation)
-    adj: HashMap<u32, Vec<u32>>, // cached adjacency list
-    bonded: HashSet<(u32, u32)>, // both orderings, for O(1) repulsion filter
-    // The dative bonds, and the parts of the structure they join.
+    bonds: Vec<(u32, u32)>,
+    adj: HashMap<u32, Vec<u32>>,
+    bonded: HashSet<(u32, u32)>, // both orderings
     dative: Dative,
     // sp-hybridized centers that want linear (180°) geometry: a degree-2 atom with a
     // triple bond, or the central atom of two cumulated double bonds (allene).
     linear_atoms: HashSet<u32>,
-    // Fundamental cycles (for deferred ring-crossing fix in phase 2).
+    // Fundamental cycles, for the phase-2 ring-crossing fix.
     cycles: Vec<Vec<u32>>,
     // FIRE adaptive state
     dt: f32,
     alpha: f32,
     n_pos: usize,
-    // True when the molecular graph contains at least one cycle.
-    // Friction is applied only for cyclic molecules (ring oscillations need damping);
-    // acyclic spanning trees converge faster without friction.
+    // Friction is applied only when the graph has a cycle: ring oscillations need damping,
+    // acyclic trees converge faster without it.
     has_rings: bool,
-    // Motion-based convergence: reference snapshot (in atom_ids order) and steps elapsed
-    // since it was taken.  See MSD_WINDOW / MSD_THRESHOLD.
+    // Convergence snapshot (in `movable` order); see MSD_WINDOW.
     ref_pos: Vec<[f32; 2]>,
     steps_since_ref: usize,
 }
@@ -299,14 +277,13 @@ impl CleanupState {
         Self::build(mol, None)
     }
 
-    /// Clean up only the atoms in `movable`: every other atom keeps its exact position, and the
-    /// selected atoms are laid out against them (a bond from a selected atom to an unselected
-    /// one gets the standard length, the angles at the unselected atom the usual spread).  A
-    /// selected fragment bonded to nothing unselected is cleaned up as a whole and stays
-    /// centred where it was drawn.  Ids not in the molecule are ignored.
+    /// Clean up only the atoms in `movable`: every other atom keeps its exact position and the
+    /// selected atoms are laid out against them.  A selected fragment bonded to nothing
+    /// unselected is cleaned up as a whole and stays centred where it was drawn.  Ids not in
+    /// the molecule are ignored.
     ///
-    /// Like the whole-page cleanup this is a local relaxation: selected atoms drawn far on the
-    /// wrong side of the fixed ones can settle with a bond left stretched.
+    /// This is a local relaxation: selected atoms drawn far on the wrong side of the fixed
+    /// ones can settle with a bond left stretched.
     pub fn new_partial(mol: &Molecule, movable: &HashSet<u32>) -> Self {
         Self::build(mol, Some(movable))
     }
@@ -397,24 +374,14 @@ impl CleanupState {
         }
     }
 
-    /// Apply ring-crossing fix (phase-2 rescue): permute ring-atom positions into the
-    /// correct angular order for any ring that has actual bond crossings, then reset
-    /// velocities and FIRE state so the next step() starts fresh from the new positions.
+    /// Phase-2 rescue: permute the atoms of every ring whose bonds cross into a valid angular
+    /// order, then restart the relaxation from rest.
     pub fn apply_ring_fix(&mut self) {
         fix_ring_crossings(&mut self.pos, &self.cycles);
         self.restart_from_current_positions();
     }
 
-    /// Put the atoms back at a snapshot taken with `positions()` and restart from rest.
-    pub fn restore(&mut self, snapshot: &[(u32, [f32; 2])]) {
-        let relaxed: Vec<(u32, [f32; 2])> = match (self.on_origin, self.drawn_centroid) {
-            (true, Some(o)) => snapshot.iter().map(|&(id, p)| (id, [p[0] - o[0], p[1] - o[1]])).collect(),
-            _ => snapshot.to_vec(),
-        };
-        self.restore_relaxed(&relaxed);
-    }
-
-    /// `restore` from a `relaxed_positions` snapshot, bit for bit.
+    /// Put the atoms back at a `relaxed_positions` snapshot, bit for bit, and restart from rest.
     fn restore_relaxed(&mut self, snapshot: &[(u32, [f32; 2])]) {
         for &(id, p) in snapshot {
             if let Some(q) = self.pos.get_mut(&id) {
@@ -424,9 +391,8 @@ impl CleanupState {
         self.restart_from_current_positions();
     }
 
-    /// Positions jumped discontinuously: drop the accumulated velocity, put FIRE back to its
-    /// initial timestep/mixing, re-baseline the motion-convergence window, and recompute the
-    /// forces so the next `step` starts from a consistent state.
+    /// After a discontinuous jump: reset velocities, FIRE state and the convergence window,
+    /// and recompute the forces.
     fn restart_from_current_positions(&mut self) {
         for v in self.vel.values_mut() {
             *v = [0.0, 0.0];
@@ -451,15 +417,8 @@ impl CleanupState {
         );
     }
 
-    /// How many rings are currently drawn with their own bonds crossing each other — the one
-    /// defect `apply_ring_fix` repairs, and the score the rescue is accepted or rejected on.
-    ///
-    /// Whether to attempt the rescue used to be approximated by `has_rings && max_force() > 0.1`,
-    /// which only worked by accident: the bend term was not torque-free, so a relaxed cyclic
-    /// molecule always retained a residual force and the test was effectively always true.
-    /// Once the force field became conservative that proxy started reading "nothing wrong" for
-    /// tangled rings and the rescue stopped running.  Asking about the actual defect is both
-    /// correct and cheaper.
+    /// How many rings are drawn with their own bonds crossing: the defect `apply_ring_fix`
+    /// repairs, and the score a rescue pass is accepted or rejected on.
     pub fn ring_crossing_count(&self) -> usize {
         self.cycles.iter().filter(|ring| ring.len() >= 3 && ring_has_crossing(&self.pos, ring)).count()
     }
@@ -475,20 +434,8 @@ impl CleanupState {
             .sqrt()
     }
 
-    /// Run up to `n` FIRE steps using Velocity Verlet integration.
-    /// Returns `true` when converged — i.e. atoms have stopped moving (windowed MSD < MSD_THRESHOLD).
-    ///
-    /// VV layout per step (one force evaluation):
-    ///   1. half-kick:  v += F_stored * dt/2    (F_stored = forces from previous step)
-    ///   2. drift:      x += v * dt
-    ///   3. new forces: F_new = compute_forces(x)
-    ///   4. half-kick:  v += F_new * dt/2       (full velocity at new position)
-    ///   5. P = F_new · v  →  FIRE adaptation
-    ///   6. FIRE velocity mixing toward F_new
-    ///   7. Clamp per-atom |v| ≤ V_MAX
-    ///   8. Friction: v *= FRICTION  (damps ring oscillations)
-    ///
-    ///   (F_new stored in self.forces for next iteration)
+    /// Run up to `n` FIRE steps with Velocity Verlet integration (one force evaluation per
+    /// step).  Returns `true` once the atoms have stopped moving (see MSD_WINDOW).
     pub fn step(&mut self, n: usize) -> bool {
         let p = &PARAMS;
         for _ in 0..n {
@@ -535,9 +482,7 @@ impl CleanupState {
                 v[1] += f[1] * dt * 0.5;
             }
 
-            // 5. Convergence check (motion-based): every MSD_WINDOW steps, measure how far
-            //    atoms have moved from the reference snapshot.  Positions are already final
-            //    for this step (the second half-kick only updates velocity).
+            // 5. Convergence check; positions are final for this step.
             self.steps_since_ref += 1;
             if self.steps_since_ref >= MSD_WINDOW {
                 let n = self.movable.len().max(1) as f32;
@@ -556,7 +501,6 @@ impl CleanupState {
                 if msd < MSD_THRESHOLD {
                     return true;
                 }
-                // Not stationary yet: advance the reference window to the current positions.
                 for (k, &id) in self.movable.iter().enumerate() {
                     self.ref_pos[k] = self.pos[&id];
                 }
@@ -582,8 +526,8 @@ impl CleanupState {
                     self.alpha *= F_ALPHA;
                 }
             } else if power < 0.0 {
-                // Genuine overshoot: remove kinetic energy, shrink dt to reduce next overshoot.
-                // Floor at dt_init (not dt_init*0.1) for fast recovery — VV has few genuine P<0.
+                // Overshoot: remove kinetic energy and shrink dt, floored at dt_init for fast
+                // recovery (VV has few genuine P<0).
                 for v in self.vel.values_mut() {
                     *v = [0.0, 0.0];
                 }
@@ -623,7 +567,7 @@ impl CleanupState {
                 v[1] = (1.0 - alpha) * v[1] + alpha * ratio * f[1];
             }
 
-            // 9. Clamp per-atom speed to prevent velocity runaway with large initial forces.
+            // 9. Clamp per-atom speed.
             for &id in &self.movable {
                 let v = self.vel.get_mut(&id).unwrap();
                 let spd2 = v[0] * v[0] + v[1] * v[1];
@@ -634,7 +578,7 @@ impl CleanupState {
                 }
             }
 
-            // 10. Friction: damp ring oscillations (ring molecules only).
+            // 10. Friction (ring molecules only).
             if self.has_rings {
                 for &id in &self.movable {
                     let v = self.vel.get_mut(&id).unwrap();
@@ -648,17 +592,12 @@ impl CleanupState {
             for g in &self.free_groups {
                 remove_rigid_motion(&self.pos, &mut self.vel, &g.ids, g.centroid);
             }
-
-            // self.forces already holds F(x_new), ready for the next step's first half-kick.
         }
         false
     }
 
-    /// Write the current relaxed positions of the atoms that move back to the molecule (every
-    /// atom for a whole-page cleanup, the selected ones for a selection cleanup). They are laid
-    /// out flat anew, so a depth they had ([`Atom::z`](super::Atom::z)) goes.
-    /// Used through `CleanupSchedule::apply` by the synchronous `cleanup_2d`; the interactive
-    /// path streams positions through `CleanupJob` instead.
+    /// Write the positions of the atoms that move back to the molecule.  They are laid out flat
+    /// anew, so a depth they had ([`Atom::z`](super::Atom::z)) goes.
     pub fn apply(&self, mol: &mut Molecule) {
         for &id in &self.movable {
             if let Some(atom) = mol.atom_by_id_mut(id) {
@@ -668,11 +607,9 @@ impl CleanupState {
         }
     }
 
-    /// Snapshot of the current positions of the atoms that move (atom_ids order) for live
-    /// preview / publishing.  A selection cleanup leaves the unselected atoms out: the editor
-    /// copies these into the live molecule every frame, so listing an atom the run holds still
-    /// would snap it back to where it was when the run started — undoing, say, a drag of it
-    /// made while the run goes on.
+    /// Page positions of the atoms that move (atom_ids order), for live preview.  Unselected
+    /// atoms of a selection cleanup are left out: the editor copies these into the live
+    /// molecule every frame, and listing a held atom would undo a drag made during the run.
     pub fn positions(&self) -> Vec<(u32, [f32; 2])> {
         self.movable.iter().map(|&id| (id, self.on_page(self.pos[&id]))).collect()
     }
@@ -693,9 +630,7 @@ impl CleanupState {
 }
 
 // ─── One-shot synchronous entry point ────────────────────────────────────────
-// Blocking version, for callers that need the result right away: the reaction-scheme
-// layout (`reaction::edit`), tests and the fragment-cleanup script. The interactive editor
-// uses `CleanupJob` (background thread + cancel) instead so it never freezes.
+// Blocking; the interactive editor uses `CleanupJob` (background thread + cancel) instead.
 
 /// Clean up the whole drawing, which keeps its centroid (see [`CleanupState::new`]).
 pub fn cleanup_2d(mol: &mut Molecule) {
@@ -717,26 +652,17 @@ pub fn cleanup_2d_partial(mol: &mut Molecule, movable: &HashSet<u32>) {
 /// one go, between cancel checks on a worker thread, or one chunk per UI frame where nothing
 /// may block.
 ///
-/// Phase 1 relaxes the drawing.  Relaxation is local, so it happily settles into a minimum
-/// where a ring is drawn inside-out with its own bonds crossing; phase 2, the ring rescue, then
-/// runs `apply_ring_fix` (which permutes those ring atoms back into a valid angular order) and
-/// relaxes again from there.
+/// Phase 1 relaxes the drawing.  Relaxation is local and can settle with a ring drawn
+/// inside-out; phase 2, the ring rescue, runs `apply_ring_fix` and relaxes again.
 ///
 /// A rescue pass is kept only when it strictly reduced the number of crossed rings, and passes
-/// repeat while they keep helping.  Both halves of that rule are needed to leave `cleanup_2d`
-/// idempotent — the property `convergence_50_random` checks by cleaning twice:
+/// repeat while they keep helping.  Both halves keep `cleanup_2d` idempotent (checked by
+/// `convergence_50_random`): without the accept/reject a non-planar graph would be reshuffled
+/// on every cleanup; without the repeat an improvable one would move a bit more each time.
+/// At most one pass per ring can be accepted, so the loop ends quickly.
 ///
-///   * Without the accept/reject, a molecule that simply cannot be drawn crossing-free (a
-///     random 19-atom graph with 9 extra bonds is essentially never planar) would re-trigger
-///     the permutation on every cleanup and shuffle its ring atoms somewhere new each time.
-///   * Without the repeat, a molecule the rescue can still improve would be improved a bit
-///     more on each successive cleanup, which moves atoms just the same.
-///
-/// Repeating terminates quickly: an accepted pass strictly lowers the crossing count, so there
-/// can be at most one accepted pass per ring, and the run ends on the first rejected pass.
-///
-/// Each relaxation pass gets `JOB_PHASE_BUDGET` steps however it is chunked; `step` keeps all
-/// of its state between calls, so the coordinates do not depend on the chunk size.
+/// Each pass gets `JOB_PHASE_BUDGET` steps however it is chunked; `step` keeps its state
+/// between calls, so the coordinates do not depend on the chunk size.
 pub struct CleanupSchedule {
     state: CleanupState,
     stage: Stage,
@@ -848,7 +774,6 @@ impl CleanupSchedule {
         self.state.positions()
     }
 
-    /// Write the current positions back to the molecule.
     pub fn apply(&self, mol: &mut Molecule) {
         self.state.apply(mol);
     }
@@ -872,9 +797,8 @@ const JOB_PHASE_BUDGET: usize = 100_000;
 ///     call).
 ///   * Once `is_done` returns `true`, `latest` returns the final positions.
 ///   * After `cancel`, the run must still reach `is_done` (soon), so the editor can finish.
-///   * The run may be dropped without `join` (e.g. when the editor holding it is dropped, or
-///     `ChemStructEditor::cancel_cleanup` discards it, possibly before `is_done`); dropping it
-///     must stop any background work.
+///   * The run may be dropped without `join`, possibly before `is_done`; dropping it must stop
+///     any background work.
 ///
 /// Methods take `&self` because the editor holds the job behind a shared reference while it
 /// polls; a run that needs to mutate uses interior mutability.
@@ -916,8 +840,7 @@ impl CleanupEngine for DefaultCleanupEngine {
 /// A running cleanup computation: a thin wrapper around any [`CleanupRun`], so the editor's
 /// `cleanup_job: Option<CleanupJob>` can hold the built-in run or another engine's.
 ///
-/// The run must be `Send + Sync` so that `CleanupJob` — and with it `ChemStructEditor` —
-/// stays `Send + Sync` as it was when `CleanupJob` was the concrete threaded job.
+/// The run must be `Send + Sync` so that `ChemStructEditor` stays `Send + Sync`.
 pub struct CleanupJob {
     run: Box<dyn CleanupRun + Send + Sync>,
 }
@@ -939,7 +862,6 @@ impl CleanupJob {
         CleanupJob { run: Box::new(run) }
     }
 
-    /// Request the run to stop early.
     pub fn cancel(&self) {
         self.run.cancel();
     }
@@ -948,7 +870,6 @@ impl CleanupJob {
         self.run.is_done()
     }
 
-    /// Latest relaxed positions (for live preview each frame).
     pub fn latest(&self) -> Vec<(u32, [f32; 2])> {
         self.run.latest()
     }
@@ -975,9 +896,7 @@ mod job_native {
     /// The positions the worker last published: (atom id, position).
     type Preview = Vec<(u32, [f32; 2])>;
 
-    /// The built-in cleanup running on a background thread. The UI thread polls
-    /// `latest()` for a live preview and `is_done()` for completion, and may `cancel()`
-    /// at any time.
+    /// The built-in cleanup running on a background thread.
     pub struct ThreadedRun {
         cancel: Arc<AtomicBool>,
         done: Arc<AtomicBool>,
@@ -986,8 +905,8 @@ mod job_native {
     }
 
     impl ThreadedRun {
-        /// Spawn a worker that relaxes a snapshot of `mol` off the UI thread: all of it, or
-        /// only the atoms in `movable`.
+        /// Relax a snapshot of `mol` on a worker thread: all of it, or only the atoms in
+        /// `movable`.
         pub fn start(mol: &Molecule, movable: Option<&HashSet<u32>>) -> Self {
             let cancel = Arc::new(AtomicBool::new(false));
             let done = Arc::new(AtomicBool::new(false));
@@ -1027,12 +946,10 @@ mod job_native {
             self.done.load(Ordering::Acquire)
         }
 
-        /// Latest relaxed positions (for live preview each frame).
         fn latest(&self) -> Vec<(u32, [f32; 2])> {
             self.shared.lock().unwrap().clone()
         }
 
-        /// Join the worker thread (call once `is_done`).
         fn join(mut self: Box<Self>) {
             if let Some(h) = self.handle.take() {
                 let _ = h.join();
@@ -1042,21 +959,16 @@ mod job_native {
 
     impl Drop for ThreadedRun {
         fn drop(&mut self) {
-            // Make sure a still-running worker stops if the job is dropped without joining.
+            // Stop a still-running worker if the job is dropped without joining.
             self.cancel.store(true, Ordering::Relaxed);
         }
     }
 }
 
-// wasm32-unknown-unknown has no `std::thread::spawn` (it always returns an "unsupported"
-// error, and `thread::spawn` panics on that) — there's no Web Worker / SharedArrayBuffer
-// setup here for real background threads. Instead, `latest()` — already polled once per UI
-// frame by `ChemStructEditor::poll_cleanup` — advances the same `CleanupSchedule` as
-// `cleanup_2d` and the native worker by one `JOB_CHUNK` on each call, so the tab still
-// repaints between chunks instead of blocking on one huge synchronous relaxation.
-// wasm32-unknown-unknown is single-threaded, so the `Mutex` here is never contended; it (and
-// the `AtomicBool`) are used instead of `RefCell`/`Cell` only because `CleanupJob` requires its
-// run to be `Sync`, and a `RefCell` is not.
+// wasm32-unknown-unknown has no threads (`thread::spawn` panics), so `latest()`, polled once
+// per UI frame, advances the schedule by one `JOB_CHUNK` per call and the tab still repaints
+// between chunks.  The `Mutex` and `AtomicBool` are never contended; they stand in for
+// `RefCell`/`Cell` only because `CleanupJob` requires its run to be `Sync`.
 #[cfg(target_arch = "wasm32")]
 mod job_wasm {
     use super::{CleanupRun, CleanupSchedule, JOB_CHUNK, Molecule};
@@ -1091,8 +1003,7 @@ mod job_wasm {
         }
 
         /// Advance the schedule by one chunk (or stop it, once cancelled), then return the
-        /// positions.  On a finished schedule both `advance` and `cancel` do nothing, so this
-        /// then just returns the final positions.
+        /// positions; on a finished schedule, just the final positions.
         fn latest(&self) -> Vec<(u32, [f32; 2])> {
             let mut schedule = self.schedule.lock().unwrap();
             if self.cancelled.load(Ordering::Relaxed) {
@@ -1139,10 +1050,8 @@ fn run_cleanup_job(
 
 // ─── Force field ──────────────────────────────────────────────────────────────
 
-/// Atoms whose 2D geometry should be linear (180°): sp-hybridized centers. A degree-2
-/// atom is linear when it carries a triple bond (alkyne / nitrile carbon) or two
-/// cumulated double bonds (allene central carbon). Higher-degree atoms and terminal
-/// atoms are excluded — the bend term only acts on degree ≥ 2 anyway.
+/// sp centres, drawn linear (180°): a degree-2 atom with a triple bond or two cumulated
+/// double bonds (allene).
 fn linear_centers(mol: &Molecule) -> HashSet<u32> {
     use crate::molecule::BondOrder;
     let mut triples: HashMap<u32, u32> = HashMap::new();
@@ -1251,15 +1160,13 @@ fn compute_forces(
         bend(c_id, neighbors, dative.linear.contains(&c_id), at_arrow, pos, p, forces);
     }
 
-    // Non-bonded repulsion: soft 1/r² within half a bond length. The parts of a complex (its
-    // ligands, its metal) keep a whole bond length apart, so that a ligand the weak arrows
-    // let move is pushed off the others instead of being drawn across them.
+    // Non-bonded repulsion: soft 1/r² within half a bond length.  The parts of a complex (its
+    // ligands, its metal) keep a whole bond length apart, so a ligand the weak arrows let move
+    // is pushed off the others instead of being drawn across them.
     //
-    // The force is shifted to reach zero at the cutoff, k(1/r² − 1/reach²). Unshifted it
-    // dropped from k/reach² (2.7 at L/2) to nothing there: an atom pushed out to the cutoff
-    // fell back in, and a crowded drawing stalled with that force left on it, short of a
-    // minimum. A second cleanup, starting from rest, then settled it somewhere else, and
-    // where depended on the platform's rounding.
+    // The force is shifted to reach zero at the cutoff, k(1/r² − 1/reach²).  A jump there
+    // would let a crowded drawing stall short of a minimum, and a second cleanup would then
+    // move it (platform-dependently).
     for i in 0..atom_ids.len() {
         for j in (i + 1)..atom_ids.len() {
             let id_i = atom_ids[i];
@@ -1355,27 +1262,14 @@ fn bend(
         let ta = [-(na[1] - cp[1]) / ra, (na[0] - cp[0]) / ra];
         let tb = [-(nb[1] - cp[1]) / rb, (nb[0] - cp[0]) / rb];
 
-        // The bend acts as a torque τ = -∂E/∂gap = -k·err on the a–c–b wedge.  A torque
-        // is converted to a tangential force by dividing by the moment arm: |f| = τ/r.
-        // That 1/r is what makes the pair's torques about the centre cancel exactly
-        // (r_a·τ/r_a - r_b·τ/r_b = 0).  Applying the same |f| to both neighbours instead
-        // (the previous code) leaves a residual torque ∝ τ·(r_a - r_b), i.e. a
-        // non-conservative field that pumps angular momentum in forever: the molecule
-        // reaches its relaxed shape and then spins, so a motion-based convergence test
-        // never fires.  With the 1/r factor the angle term is exactly -∇E for
-        // E = Σ ½·(k_angle·L)·(gap-θ0)², hence torque-free by rotational invariance.
+        // The bend acts as a torque τ = -∂E/∂gap = -k·err on the a–c–b wedge, turned into a
+        // tangential force by dividing by the moment arm: |f| = τ/r.  The 1/r makes the pair's
+        // torques about the centre cancel exactly, so the term is -∇E for
+        // E = Σ ½·(k_angle·L)·(gap-θ0)² and torque-free; equal |f| on both neighbours would
+        // leave a residual torque that spins the molecule forever.  L only sets the scale.
         //
-        // The constant L only sets the scale (it cancels in the torque balance): it keeps
-        // the force magnitude at the equilibrium bond length identical to before, so the
-        // tuned k_angle/k_bond balance is unchanged for normal geometry.
-        //
-        // angle_amp_max bounds the 1/r blow-up for a neighbour collapsing onto the centre.
-        // The bound must rescale *both* magnitudes by the same factor: the torques cancel
-        // only while r_a·|f_a| = r_b·|f_b|, so flooring the two arms individually (or
-        // clipping just the larger force) would reintroduce exactly the spurious torque
-        // that the 1/r exists to remove.  A common positive rescale keeps the force
-        // parallel to the true gradient, so it still descends the energy — the same
-        // trust-region trick bond_cap / rep_cap already use.
+        // angle_amp_max bounds the 1/r blow-up for a neighbour collapsing onto the centre.  It
+        // must rescale *both* magnitudes by the same factor, or the spurious torque returns.
         let f = w * p.k_angle * err * L;
         let mut fa_mag = f / ra;
         let mut fb_mag = f / rb;
@@ -1478,11 +1372,10 @@ impl Dative {
         Dative { pairs, groups, part, linear, acceptors }
     }
 
-    /// Before a whole clean-up: move the ligands of each complex out from its metals, each
-    /// as it is drawn, until no bond of one part crosses a bond of another (or an arrow). The
-    /// relaxation cannot pull a ligand drawn across another back out through it; once apart,
-    /// the parts keep a bond length from each other (see `compute_forces`) as the weak arrows
-    /// draw them back in. A complex drawn without crossings is left as it is.
+    /// Before a whole clean-up: move the ligands of each complex out from its metals, each as
+    /// drawn, until no bond of one part crosses a bond of another (or an arrow).  The
+    /// relaxation cannot pull a ligand back out through another; once apart, the parts keep a
+    /// bond length from each other (see `compute_forces`).
     fn spread(&self, pos: &mut HashMap<u32, [f32; 2]>, bonds: &[(u32, u32)]) {
         if self.is_empty() {
             return;
@@ -1646,14 +1539,11 @@ fn free_groups_of(
 /// Two atoms closer than this (in each coordinate) count as drawn on top of each other.
 const COINCIDENT: f32 = 1e-4;
 
-/// Selection cleanup: move each selected atom drawn on top of another atom a short way off it,
-/// so the relaxation can pull the two apart.  At zero separation every force between them has
-/// no direction (the bond's, the repulsion's and the angle terms' tangents all vanish); in a
-/// whole-page cleanup the other bonds of the pair shift them off each other, but an unselected
-/// atom never moves, so a selected one sitting exactly on it would stay stuck there.  The
-/// selected atom is moved away from the other atom's remaining neighbours (where a new bond
-/// would be drawn), or, with none to go by, along a direction set by its place in `movable`:
-/// deterministic, so the job and `cleanup_2d_partial` agree.
+/// Selection cleanup: move each selected atom drawn on top of another atom a short way off it.
+/// At zero separation every force between them has no direction, and an unselected atom never
+/// moves, so the pair would stay stuck.  The atom moves away from the other's remaining
+/// neighbours, or with none along a direction set by its place in `movable` (deterministic, so
+/// the job and `cleanup_2d_partial` agree).
 fn separate_coincident(
     pos: &mut HashMap<u32, [f32; 2]>,
     adj: &HashMap<u32, Vec<u32>>,
@@ -1685,12 +1575,9 @@ fn separate_coincident(
     }
 }
 
-/// Project out rigid-body motion (net translation + net rotation) from the velocities.
-/// Whole-structure translation and rotation are zero-energy modes with no restoring force;
-/// the angle forces are not perfectly torque-free, so they keep pumping angular momentum into
-/// the rotation mode and the structure spins forever — which, with motion-based convergence,
-/// never settles.  Draining that net motion each step lets only the internal geometry relax,
-/// and keeps the result at the same orientation the user drew.  Assumes `ids` are centred on
+/// Project out rigid-body motion (net translation + rotation) from the velocities.  These are
+/// zero-energy modes; any residual spin would keep motion-based convergence from ever firing.
+/// Draining them also keeps the orientation the user drew.  Assumes `ids` are centred on
 /// `center`.
 fn remove_rigid_motion(pos: &HashMap<u32, [f32; 2]>, vel: &mut HashMap<u32, [f32; 2]>, ids: &[u32], center: [f32; 2]) {
     if ids.len() < 2 {
@@ -1927,18 +1814,8 @@ mod tests {
         (net, torque, scale)
     }
 
-    /// The relaxation potential depends only on the *shape* of the molecule — bond lengths and
-    /// the angles between a centre's neighbours — so it is invariant under rigid motion, and
-    /// its gradient must therefore have both zero net force and zero net torque.
-    ///
-    /// Regression test for a bend term that applied the same tangential force to both
-    /// neighbours regardless of how far each sat from the centre.  A torque becomes a force
-    /// only after dividing by the moment arm, so dropping that 1/r left a residual torque
-    /// ∝ k·err·(r_a − r_b): a non-conservative field that kept pumping angular momentum in.
-    /// Molecules reached their relaxed shape and then rotated forever, the motion-based
-    /// convergence test never fired, and two consecutive `cleanup_2d` calls returned the same
-    /// structure at different angles (`convergence_50_random` trials 22 / 27 / 39, which came
-    /// out as pure rotations of 45.9° / 134.2° with zero residual after de-rotation).
+    /// The potential depends only on the molecule's shape, so its gradient must have zero net
+    /// force and zero net torque (otherwise the molecule spins and never converges).
     #[test]
     fn force_field_has_no_net_force_or_torque() {
         let mut rng = Lcg(0x0BAD_F00D_1234_5678);
@@ -2029,18 +1906,11 @@ mod tests {
         }
     }
 
-    // ─── Characterization: today's cleanup result, pinned bit for bit ─────────
+    // ─── Characterization: today's cleanup result, pinned ─────────────────────
     //
-    // A safety net for restructuring how the two-phase schedule (relax → ring rescue) is
-    // driven: `cleanup_2d` and the native `CleanupJob` must keep producing exactly the
-    // coordinates they produce now.  The fingerprints below were recorded from the code as it
-    // stood, not derived from any expectation of what a "good" layout is.  They pin the
-    // relaxation, which keeps the drawing centred on the origin (they were recorded when
-    // `cleanup_2d` still returned it there); the result is that, moved back to the centroid
-    // the drawing was drawn at, which the test checks separately.  The f32 trig calls
-    // (`atan2`) come from the platform's libm, so the raw bits differ between platforms in their
-    // last places; the fingerprints are therefore taken on a 0.01 grid (`position_grid`),
-    // which every platform lands on alike.
+    // The fingerprints were recorded from the code, not derived from what a "good" layout is.
+    // They pin the relaxation, which works centred on the origin; the move back to the drawn
+    // centroid is checked separately.
 
     /// What phase 2 (the ring rescue in `CleanupSchedule`) ended up doing for a fixture.
     #[derive(Debug, PartialEq, Clone, Copy)]
@@ -2073,12 +1943,8 @@ mod tests {
         positions.iter().map(|&(id, p)| (id, [p[0].to_bits(), p[1].to_bits()])).collect()
     }
 
-    /// Positions on a 0.01 grid (the bond is 1.5), as words for [`fingerprint`].
-    ///
-    /// The recorded fingerprints must hold on every platform, and the platforms' maths libraries
-    /// round `sin`, `cos` and the like differently, so the raw bits of a relaxed coordinate
-    /// differ in their last places (about 1e-7) between Windows, Linux and macOS. A real change in
-    /// the cleanup moves atoms far more than the grid.
+    /// Positions on a 0.01 grid (the bond is 1.5), as words for [`fingerprint`].  Platform libm
+    /// rounding differs in the last places (~1e-7), so raw bits are not portable.
     fn position_grid(positions: &[(u32, [f32; 2])]) -> Vec<(u32, [u32; 2])> {
         let snap = |v: f32| (v * 100.0).round() as i32 as u32;
         positions.iter().map(|&(id, p)| (id, [snap(p[0]), snap(p[1])])).collect()
@@ -2249,10 +2115,8 @@ mod tests {
         }
     }
 
-    /// `cleanup_2d` still produces the recorded coordinates (to 0.01, [`position_grid`]; the
-    /// job and `cleanup_2d` agree bit for bit on one machine), and each fixture still
-    /// takes the recorded route through phase 2 — so every branch of the ring rescue (skipped,
-    /// rolled back, one pass kept, repeated passes kept) is pinned.
+    /// `cleanup_2d` still produces the recorded coordinates (to 0.01) and each fixture takes
+    /// the recorded route through the ring rescue, so every branch of it is pinned.
     #[test]
     fn cleanup_2d_matches_recorded_coordinates() {
         let fixtures = characterization_fixtures();
@@ -2469,9 +2333,8 @@ mod tests {
         assert_eq!(editor.undo_stack.len(), 1);
     }
 
-    /// Undo while a cleanup runs cancels it: the run is cancelled and dropped, the molecule is
-    /// back to its pre-cleanup structure, a later poll writes nothing over it, and neither
-    /// stack keeps the half-relaxed preview (the redo history is the one from before Cleanup).
+    /// Undo while a cleanup runs cancels and drops the run, restores the pre-cleanup molecule,
+    /// and leaves the half-relaxed preview on neither stack.
     #[test]
     fn undo_during_cleanup_cancels_it_and_restores_the_pre_cleanup_molecule() {
         use std::sync::atomic::Ordering;
@@ -2628,10 +2491,8 @@ mod tests {
         assert_eq!(editor.molecule, mol);
     }
 
-    /// A run that finishes between two calls of the editor's poll: its first `latest()` returns
-    /// the preview and, as a worker publishing its last chunk and setting `done` would, makes
-    /// `is_done()` true from then on; every later `latest()` returns the final positions (e.g.
-    /// the restore after a rejected rescue pass, or after a cancel mid-rescue).
+    /// A run that finishes between two polls: its first `latest()` returns the preview and sets
+    /// `is_done()`; every later `latest()` returns different, final positions.
     struct FinishesAfterFirstLatestRun {
         preview: Vec<(u32, [f32; 2])>,
         finished: Vec<(u32, [f32; 2])>,
@@ -2707,8 +2568,7 @@ mod tests {
         assert_eq!(editor.molecule, before);
     }
 
-    /// Wrapping the run in a trait object must not cost `CleanupJob` (and so the editor that
-    /// holds one) the `Send + Sync` it had as a concrete threaded job.
+    /// `CleanupJob`, and so the editor, stay `Send + Sync`.
     #[test]
     fn cleanup_job_and_editor_stay_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
@@ -2984,9 +2844,8 @@ mod tests {
         assert_eq!(editor.molecule.atom_by_id(chain[0]).unwrap().pos, dragged);
     }
 
-    /// A selected atom drawn exactly on an unselected neighbour (every force between the two
-    /// has no direction there) is moved off it and laid out at bond length, the other atoms
-    /// untouched — both when that neighbour has other bonds to steer by and when it has none.
+    /// A selected atom drawn exactly on an unselected neighbour is moved off it to bond length,
+    /// whether or not that neighbour has other bonds to steer by.
     #[test]
     fn selection_cleanup_separates_an_atom_drawn_on_its_fixed_neighbour() {
         for n in [4, 2] {
@@ -3150,9 +3009,8 @@ mod tests {
         shifted(&mol, [300.0 - c[0], 200.0 - c[1]])
     }
 
-    /// The whole-page cleanup redraws the structure where it was drawn: the centroid of its
-    /// atoms does not move.  Only the shape changes, and it is the shape the same drawing gets
-    /// when it sits on the origin (the cleanup does not depend on where the drawing is).
+    /// The whole-page cleanup keeps the centroid, and gives the same shape as for the drawing
+    /// moved to the origin.
     #[test]
     fn whole_cleanup_keeps_the_centroid() {
         let mol = toluene_far_from_the_origin();
@@ -3442,7 +3300,6 @@ mod tests {
                     mol.add_bond(ids[b.begin], ids[b.end], b.order.clone());
                 }
 
-                // Relax 2D coordinates.
                 cleanup_2d(&mut mol);
 
                 // Re-center so the attach atom sits at the origin (insert_fragment expects

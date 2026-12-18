@@ -1,21 +1,8 @@
-//! A minimal SMILES reader, for tests only.
+//! A minimal SMILES reader, for tests only: it checks [`to_smiles`](super::to_smiles) against
+//! the specification rather than against the writer.
 //!
-//! Reading SMILES is not a feature of this crate: [`to_smiles`](super::to_smiles) writes, and
-//! nothing else. This parser exists so that writing can be *checked* — a string is only correct
-//! if an independent reader recovers the molecule from it, and a reader written against the
-//! specification rather than against the writer is the closest thing to an independent one that
-//! fits in a test module.
-//!
-//! It deliberately covers only what a valid SMILES string may contain, not what this crate
-//! happens to emit: bracket atoms with isotopes, explicit hydrogen counts and charges; the
-//! organic subset with its inferred hydrogens; branches; ring closures including `%nn`;
-//! disconnected components. Aromatic lowercase atoms and stereo markers are *not* supported and
-//! panic loudly — the writer never produces them, and a parser that silently accepted them
-//! would hide the day it started to.
-//!
-//! Hydrogens are counted the way a reader counts them (bracket atoms say, organic-subset atoms
-//! infer), never the way the writer counted them, so [`formula`] is a genuinely separate
-//! opinion about how many hydrogens the string describes.
+//! Aromatic lowercase atoms and stereo markers panic: the writer must never produce them.
+//! Hydrogens are counted the way a reader counts them, so [`formula`] is an independent opinion.
 
 use super::{ELEMENT_SYMBOLS, smiles_implicit_h};
 use crate::molecule::{BondOrder, Molecule};
@@ -29,14 +16,13 @@ struct ReadAtom {
     /// `Some` for a bracket atom (which states its hydrogens), `None` for the organic subset
     /// (which leaves them to be inferred).
     stated_h: Option<u32>,
-    /// The SMILES symbol, needed to infer hydrogens for the organic subset.
     symbol: String,
 }
 
 /// Read `s` into a molecule plus the hydrogen count each atom carries.
 ///
-/// Hydrogens are *not* materialised as atoms — that is what makes the result comparable with a
-/// drawn structure whose hydrogens were folded away.
+/// Hydrogens are not materialised as atoms, so the result compares with a drawn structure whose
+/// hydrogens were folded away.
 pub fn parse(s: &str) -> (Molecule, Vec<u32>) {
     let src: Vec<char> = s.chars().collect();
     let mut atoms: Vec<ReadAtom> = Vec::new();
@@ -254,9 +240,7 @@ fn bracket_atom(body: &[char], whole: &str) -> ReadAtom {
     }
     assert_eq!(i, body.len(), "trailing junk in bracket atom of {whole:?}");
 
-    // SMILES writes hydrogen's isotopes as a mass number; the editor writes them as element
-    // labels, so they have to change back on the way in or a deuteration would look like an
-    // ordinary hydrogen.
+    // The editor writes hydrogen's isotopes as element labels.
     let element = match (symbol.as_str(), had_isotope.then_some(isotope)) {
         ("H", Some(2)) => "D".to_string(),
         ("H", Some(3)) => "T".to_string(),

@@ -13,13 +13,9 @@
 //!   groups), and one `bracketattachment` per graphic (`GraphicID`), each holding the
 //!   `crossingbond` it stands across (`BondID`, `InnerAtomID`).
 //!
-//! Reading takes the bracketed group (which [`cdx_page::convert_page`](super::cdx_page) marks as
-//! read), with the shape and label of its graphics, into a [`Bracket`] around the atoms its
-//! nodes became. Writing puts the whole set back as ChemDraw does — the graphics where the
-//! brackets stand now, the crossing bonds as the drawing has them now. A bracket read from a
-//! document keeps its group's id and the properties the editor does not know (`PolymerFlipType`,
-//! …); everything that refers to atoms, bonds or positions is rewritten, since the structures
-//! themselves are written anew.
+//! A bracket read from a document keeps its group's id and the properties the editor does not
+//! know (`PolymerFlipType`, …); everything referring to atoms, bonds or positions is rewritten,
+//! since the structures are written anew.
 
 use std::collections::HashMap;
 
@@ -185,7 +181,7 @@ pub(crate) fn link(bracket: &mut Bracket, atoms_of: &HashMap<u32, Vec<u32>>) {
     bracket.atoms = atoms;
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 fn cdx_point(p: [f32; 2], shift: (f64, f64)) -> (f64, f64) {
     (p[0] as f64 * SCALE + shift.0, p[1] as f64 * SCALE + shift.1)
@@ -223,18 +219,15 @@ fn label_tag(id: u32, label: &str, at: (f64, f64)) -> CdxObject {
     tag
 }
 
-/// Ids for a bracket's group, attachments, crossing bonds and graphics: the document's own
-/// group id when the bracket came from it, new ones otherwise.
 fn new_id(next: &mut u32) -> u32 {
     *next += 1;
     *next
 }
 
-/// The ChemDraw objects of every bracket of `mol`: each bracket's graphics go into
-/// `fragments` (into the fragment its first enclosed atom was written in, or onto the page
-/// when there is none), and the bracketed groups are returned, for the page. `ids` maps atoms
-/// and bonds to the nodes and bonds they were written as; `owned` holds what reading took from
-/// the document being saved into (see [`cdx_page::take_owned`](super::cdx_page::take_owned)).
+/// The ChemDraw objects of every bracket of `mol`: each bracket's graphics go into the fragment
+/// of its first enclosed atom in `fragments` (else onto the page), and the bracketed groups are
+/// returned for the page. `owned` holds what reading took from the document being saved into
+/// (see [`cdx_page::take_owned`](super::cdx_page::take_owned)).
 pub(crate) fn write_brackets(
     mol: &Molecule,
     ids: &cdx::WrittenIds,

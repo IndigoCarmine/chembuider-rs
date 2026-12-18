@@ -1,54 +1,25 @@
 //! SMILES generation from a drawn [`Molecule`].
 //!
-//! [`to_smiles`] turns whatever is on the canvas into a SMILES string. The output is
-//! **canonical**: it depends only on the chemical graph, never on atom ids, atom order or the
-//! route the structure was built by, so two drawings of the same molecule always give the same
-//! string and a test can pin that string exactly.
+//! [`to_smiles`] is **canonical**: it depends only on the chemical graph, never on atom ids or
+//! order, so a test can pin the string exactly. The canonical form is *the lexicographically
+//! smallest string over every depth-first traversal* (every root, every branch order), which is
+//! relabelling-invariant by construction. It does not order atoms by
+//! [`canonical_key`](super::canonical::canonical_key)'s colours: those use `DefaultHasher`,
+//! which is not stable across Rust releases. `TRAVERSAL_BUDGET` caps the search.
 //!
-//! # How canonical
-//!
-//! The canonical form is defined as *the lexicographically smallest SMILES string over every
-//! depth-first traversal of the structure* — every start atom, every branch ordering. A minimum
-//! over a set that is itself defined purely by the graph is invariant under relabelling by
-//! construction, which is a stronger and much simpler guarantee than deriving an atom ordering
-//! from a refinement colouring: [`canonical_key`](super::canonical::canonical_key) uses
-//! `DefaultHasher`, whose values std explicitly declines to keep stable across releases, so
-//! ordering atoms by those colours would silently change the output on a compiler upgrade.
-//! (The colouring is still the right tool for its own job; [`is_isomorphic`] verifies this
-//! module's round-trip tests.)
-//!
-//! Exhaustive enumeration is affordable because drawn structures are small and because a
-//! candidate is abandoned as soon as its first atom cannot beat the best string found so far.
-//! [`TRAVERSAL_BUDGET`] caps the search anyway; the fixtures use a low four-figure fraction of
-//! it, and a structure that hit it would still get a valid, deterministic-for-that-input string.
-//!
-//! # What is written, and what is not
-//!
-//! - **Kekulé, always.** The editor stores aromatic rings as alternating single/double bonds
-//!   and has no aromaticity flag, so benzene comes out as `C1=CC=CC=C1`, not `c1ccccc1`. Both
-//!   are valid SMILES and every toolkit perceives aromaticity when reading; writing lowercase
-//!   would mean *guessing* which rings are aromatic, and a wrong guess produces a string that
-//!   other software rejects outright as unkekulizable.
-//! - **Hydrogens are folded**, not written as atoms: a hydrogen that hangs off a heavy atom by
-//!   a single bond becomes part of that atom's hydrogen count, whether the fragment brought it
-//!   ([`Atom::group_h`](super::Atom::group_h)) or the user typed it. So an O–H drawn with the
-//!   hydrogen visible and an O whose hydrogen is only implied both give `O`, which is right:
-//!   they are the same molecule. Hydrogens that are *not* a heavy atom's substituent — H₂, a
-//!   bridging hydrogen, a bare H, an H⁺ — stay atoms and are written `[H]`.
-//! - **Deuterium is an isotope**, not a hydrogen: the `D` fragment is written `[2H]` (and `T`
-//!   as `[3H]`) and is never folded into a neighbour's count, because folding it would silently
-//!   turn a labelled compound into an unlabelled one.
+//! - **Kekulé, always** (`C1=CC=CC=C1`): the editor has no aromaticity flag, and guessing one
+//!   wrong gives a string other software rejects.
+//! - **Hydrogens on a heavy atom are folded** into its count, drawn or implied alike; H₂, a
+//!   bridging H, a bare H or H⁺ stay atoms (`[H]`).
+//! - **D and T are isotopes** (`[2H]`, `[3H]`) and are never folded.
 //! - **Stereochemistry is dropped.** See [`to_smiles`].
 
 use super::{BondOrder, Molecule};
 use std::collections::{HashMap, HashSet};
 
-/// How many complete traversals [`to_smiles`] will enumerate per connected component before
-/// settling for the best string it has found.
-///
-/// The search is exhaustive, so this is the only thing standing between a pathologically
-/// symmetric graph and an exponential blow-up. Every fixture in `tests/fixtures/rendering/`
-/// stays under 20 000, and `no_fixture_comes_near_the_traversal_budget` keeps it that way.
+/// How many complete traversals [`to_smiles`] enumerates per connected component before
+/// settling for the best string found. Every rendering fixture stays under 20 000
+/// (`no_fixture_comes_near_the_traversal_budget`).
 const TRAVERSAL_BUDGET: usize = 200_000;
 
 /// The canonical SMILES string for `mol`.
@@ -56,15 +27,10 @@ const TRAVERSAL_BUDGET: usize = 200_000;
 /// Empty for an empty molecule. Disconnected components are written smallest-string-first,
 /// separated by `.`.
 ///
-/// **Stereochemistry is not encoded.** [`BondStereo`](super::BondStereo) records a wedge, a
-/// hash, a wavy bond — 2D drawing marks — and turning those into `@`/`@@` or `/`…`\` means
-/// reading tetrahedral parity and double-bond geometry out of the 2D coordinates. This
-/// crate's own position on coordinates is that they are not chemistry: `canonical.rs` ignores
-/// them because "2D cleanup moves atoms freely without changing the chemistry", and
-/// [`cleanup`](super::cleanup) really does move them — a relaxation pass could flip a
-/// cis double bond's apparent geometry and, with it, the SMILES. Emitting stereo that a
-/// clean-up can silently invert is worse than emitting none, so enantiomers and E/Z isomers
-/// both come out as the same string. If you need stereo, export MOL2 and keep the coordinates.
+/// **Stereochemistry is not encoded.**  Wedges and E/Z geometry would have to be read from the
+/// 2D coordinates, which [`cleanup`](super::cleanup) moves freely (it could flip a cis double
+/// bond); stereo a clean-up can silently invert is worse than none. Enantiomers and E/Z
+/// isomers give the same string.
 pub fn to_smiles(mol: &Molecule) -> String {
     generate(mol).smiles
 }
@@ -94,15 +60,12 @@ fn generate(mol: &Molecule) -> Generated {
         exhausted |= search.exhausted;
     }
 
-    // Sorting makes component order in `mol.atoms` unobservable, the same reason
-    // `canonical_key` sorts its per-component parts.
+    // Sorting makes component order in `mol.atoms` unobservable.
     parts.sort();
     Generated { smiles: parts.join("."), traversals, exhausted }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Element knowledge
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Element knowledge ---
 
 /// Every real element symbol, so that a hand-typed atom label can be told apart from an
 /// element. A label the periodic table does not contain ("Ph", "Xx", a group abbreviation)
@@ -121,17 +84,15 @@ const ELEMENT_SYMBOLS: [&str; 118] = [
 /// then only when their hydrogen count is exactly what a reader would infer.
 const ORGANIC_SUBSET: [&str; 10] = ["B", "C", "N", "O", "P", "S", "F", "Cl", "Br", "I"];
 
-/// A hydrogen in any of its isotopic spellings. These never take implicit hydrogens of their
-/// own, and never fold into a neighbour's count as *its* hydrogens.
+/// A hydrogen in any of its isotopic spellings.
 fn is_hydrogenic(element: &str) -> bool {
     matches!(element, "H" | "D" | "T")
 }
 
 /// Split a drawn element label into the (symbol, isotope) pair SMILES needs.
 ///
-/// The editor has no isotope field; deuterium and tritium arrive as the *element labels* `D`
-/// and `T` (see `fragments/D.json`). SMILES has no such symbols — the mass number carries the
-/// meaning — so they become `H` with an isotope, which is what `[2H]` says.
+/// Deuterium and tritium arrive as the element labels `D` and `T`; they become `H` with an
+/// isotope. A label that is no element becomes the wildcard `*`.
 fn split_isotope(element: &str) -> (&str, Option<u16>) {
     match element {
         "D" => ("H", Some(2)),
@@ -144,12 +105,9 @@ fn split_isotope(element: &str) -> (&str, Option<u16>) {
 /// Hydrogens a SMILES *reader* will add to a bare organic-subset atom carrying `bond_sum`
 /// worth of bonds: the shortfall against the next standard valence at or above it.
 ///
-/// These are the OpenSMILES default valences, and they are not the same list as
-/// [`normal_valence`](super::normal_valence) — that one is deliberately the *lowest* common
-/// valence so a drawn S reads as H₂S, whereas a SMILES reader will happily take an `S` with
-/// four bonds as a sulfoxide. The two lists disagreeing is exactly why [`atom_token`] checks
-/// this function instead of assuming: where they differ, the atom gets brackets and says its
-/// hydrogen count out loud.
+/// These are the OpenSMILES default valences, not [`normal_valence`](super::normal_valence)
+/// (an `S` with four bonds is a sulfoxide to a reader); where they differ, [`atom_token`]
+/// brackets the atom with an explicit hydrogen count.
 fn smiles_implicit_h(symbol: &str, bond_sum: i16) -> u32 {
     let valences: &[i16] = match symbol {
         "B" => &[3],
@@ -167,9 +125,7 @@ fn smiles_implicit_h(symbol: &str, bond_sum: i16) -> u32 {
 /// One atom's SMILES spelling, brackets and all.
 ///
 /// The bare form is used only when a reader would reconstruct the atom exactly: no isotope, no
-/// charge, an organic-subset element, and a hydrogen count that matches what the reader infers
-/// from `bond_sum`. Anything else is bracketed, where the hydrogen count is stated explicitly
-/// and nothing is left to inference.
+/// charge, an organic-subset element, and the hydrogen count a reader infers from `bond_sum`.
 fn atom_token(symbol: &str, isotope: Option<u16>, charge: i8, h: u32, bond_sum: i16) -> String {
     if isotope.is_none() && charge == 0 && ORGANIC_SUBSET.contains(&symbol) && smiles_implicit_h(symbol, bond_sum) == h
     {
@@ -224,22 +180,14 @@ fn order_code(o: &BondOrder) -> u8 {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The written graph
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The written graph ---
 
 /// Which hydrogens [`to_smiles`] folds into a neighbour's hydrogen count instead of writing
 /// as atoms of their own.
 ///
-/// A hydrogen qualifies when it is a heavy atom's *substituent* and nothing more: uncharged,
-/// exactly one bond, that bond single, and the other end is not itself a hydrogen. Everything
-/// else is a hydrogen that carries information a count cannot hold — the two atoms of H₂, a
-/// hydrogen bridging two centres, a bare H, an H⁺ — and stays an atom.
-///
-/// This deliberately catches hand-placed hydrogens as well as
-/// [`group_h`](super::Atom::group_h) ones: SMILES has no notion of a hydrogen being "drawn",
-/// and `OH` and `O` with an implied hydrogen are the same molecule, so they must produce the
-/// same string.
+/// A hydrogen qualifies when it is uncharged with exactly one single bond to a non-hydrogen.
+/// Hand-placed hydrogens count as well as [`group_h`](super::Atom::group_h) ones: a drawn and an
+/// implied O–H are the same molecule.
 fn folded_hydrogens(mol: &Molecule) -> HashSet<u32> {
     mol.atoms
         .iter()
@@ -284,10 +232,8 @@ impl Skeleton {
         let mut bonds = Vec::new();
         let mut adj = vec![Vec::new(); kept.len()];
         for b in &mol.bonds {
-            // A dative bond is not written: SMILES has no such bond, and a plain one would
-            // read as a fourth bond on a pyridine nitrogen. The metal and its ligands are
-            // written as the separate components they are without it (`[Fe+2].n1…`), each
-            // atom with the hydrogens it has ([`Bond::valence`](super::Bond::valence)).
+            // A dative bond is not written: SMILES has no such bond, and a plain one would add
+            // a bond to the donor. Metal and ligands become separate components.
             if b.stereo == super::BondStereo::Dative {
                 continue;
             }
@@ -308,10 +254,8 @@ impl Skeleton {
         let mut token = Vec::with_capacity(kept.len());
         let mut h = Vec::with_capacity(kept.len());
         for a in &kept {
-            // Valence is spent on *every* bond the atom really has, folded hydrogens included —
-            // a hydrogen that has been folded still occupies the bond it came in on, so counting
-            // only the written bonds would hand an O–H drawn with its hydrogen visible a second,
-            // imaginary one.
+            // Valence is spent on every bond the atom has, folded hydrogens included, or a drawn
+            // O–H would get a second, implicit hydrogen.
             let bond_sum_all = mol.bond_order_sum(a.id);
             let folded_count = mol.neighbor_atom_ids(a.id).into_iter().filter(|n| folded.contains(n)).count() as u32;
             let bond_sum_written = bond_sum_all - folded_count as i16;
@@ -372,30 +316,20 @@ impl Skeleton {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The search for the smallest string
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The search for the smallest string ---
 
 /// How two candidate strings are compared, and therefore what "smallest" means.
 ///
-/// Plain byte order would be a perfectly good canonical form but a poor-looking one: `(` sorts
-/// below every letter, so the smallest string for ethanol is `C(C)O` rather than `CCO`, and a
-/// chemist reading that reasonably wonders what went wrong. Sorting `(` *above* everything the
-/// writer can emit says "branch as late as possible" instead, which recovers the shapes people
-/// write by hand — `CCO`, `CC(C)O`, `C[N+](C)(C)C` — while remaining a plain lexicographic
-/// order on a function of the string, so the minimum is just as well defined and just as
-/// independent of atom order.
+/// Byte order with `(` sorted above everything else, i.e. "branch as late as possible": plain
+/// byte order would give ethanol as `C(C)O` rather than `CCO`.
 fn collate(s: &str) -> Vec<u8> {
     s.bytes().map(|b| if b == b'(' { 0xff } else { b }).collect()
 }
 
 /// Backtracking enumeration of every depth-first traversal of one component.
 ///
-/// The depth-first stack is explicit, and so is the backtracking: a [`Step`] performs exactly
-/// one *step* — choose a child, or finish an atom and hand control back to its parent — and
-/// [`Search::search`] keeps the steps in progress on a stack of its own, undoing each one's
-/// choices on the way out. A traversal is complete when the depth-first stack empties; its
-/// string is rendered and kept if it is the smallest so far.
+/// Both the depth-first stack and the backtracking are explicit (see [`Search::search`]). A
+/// traversal is complete when the depth-first stack empties; its string is kept if smallest.
 struct Search<'a> {
     sk: &'a Skeleton,
     visited: Vec<bool>,
@@ -407,8 +341,7 @@ struct Search<'a> {
     /// Per atom, the ring-closure bonds touching it, in discovery order.
     rings: Vec<Vec<usize>>,
     root: usize,
-    /// Best string so far, with its [`collate`] key alongside so the comparison and the
-    /// prefix pruning do not have to recompute it.
+    /// Best string so far, with its [`collate`] key.
     best: Option<(Vec<u8>, String)>,
     traversals: usize,
     exhausted: bool,
@@ -447,9 +380,7 @@ impl<'a> Search<'a> {
     fn component_smiles(&mut self, comp: &[usize]) -> String {
         self.best = None;
 
-        // Every string starts with its root's token, so trying the smallest tokens first gets a
-        // tight bound immediately and `cannot_beat_best` then throws away most of the remaining
-        // roots without a single traversal.
+        // Smallest root tokens first, so `cannot_beat_best` prunes most other roots at once.
         let mut roots = comp.to_vec();
         roots.sort_by(|&a, &b| self.sk.token[a].cmp(&self.sk.token[b]).then(a.cmp(&b)));
 
@@ -469,9 +400,8 @@ impl<'a> Search<'a> {
 
     /// Whether every string rooted at `r` is bound to lose to the best one found so far.
     ///
-    /// Cheap and sound: the string starts with `token[r]`, so if that token already compares
-    /// greater than the corresponding prefix of the incumbent, so does everything built on it.
-    /// An atom token never contains `(`, so it is its own [`collate`] key.
+    /// The string starts with `token[r]`, which contains no `(` and so is its own [`collate`]
+    /// key.
     fn cannot_beat_best(&self, r: usize) -> bool {
         let Some((best, _)) = &self.best else { return false };
         let token = self.sk.token[r].as_bytes();
@@ -481,10 +411,8 @@ impl<'a> Search<'a> {
 
     /// Enumerate every traversal that continues from the current depth-first stack.
     ///
-    /// Each [`Step`] is one level of what would naturally be a recursion — begin a step, try
-    /// each of its choices with the next step nested inside, undo on the way out — but the
-    /// levels live in `steps` on the heap. A traversal takes about two steps per atom, so as
-    /// call frames they would exhaust the thread's stack on a structure of a few thousand atoms.
+    /// Each [`Step`] is one level of what would naturally be a recursion, kept on the heap: as
+    /// call frames (about two per atom) they would overflow the stack on a few thousand atoms.
     fn search(&mut self) {
         let mut steps: Vec<Step> = Vec::new();
         // Whether the next step, nested inside the innermost one in `steps`, is due to begin.
@@ -557,9 +485,8 @@ impl<'a> Search<'a> {
 
         let sk = self.sk;
 
-        // Every unused bond from `i` to an atom already visited closes a ring. Classifying them
-        // here — before each child choice, since a child's subtree can visit them — is what lets
-        // an atom's ring digits be known by the time it is written.
+        // Every unused bond from `i` to a visited atom closes a ring. Classified here, before
+        // the child choices, so an atom's ring digits are known when it is written.
         let mut closed: Vec<(usize, usize)> = Vec::new();
         for &b in &sk.adj[i] {
             if self.used[b] {
@@ -588,17 +515,13 @@ impl<'a> Search<'a> {
     }
 
     fn render(&self) -> String {
-        // Where each atom falls in the written order. An atom's ring digits are sorted by it,
-        // so that which digit an atom shows first is decided by the traversal and not by the
-        // order the bonds happen to sit in `Molecule::bonds` — a ring-fusion carbon carries two
-        // of them, and without this the same molecule built two ways writes `C2=CC=CC=C21` one
-        // time and `C2=CC=CC=C12` the next.
+        // Where each atom falls in the written order. Ring digits are sorted by it, so their
+        // order on a fusion carbon depends on the traversal, not on `Molecule::bonds`.
         let pos = self.number();
 
-        // Atoms are written in the same depth-first order they were numbered in, with the
-        // tree walked through an explicit stack (the tree can be as deep as the component is
-        // large). Each atom's work is pushed in reverse so that it pops in writing order:
-        // a branch is `(` bond atom-and-subtree `)`, and the last child is written unbranched.
+        // The tree is walked through an explicit stack (it can be as deep as the component is
+        // large), each atom's work pushed in reverse so it pops in writing order; the last
+        // child is written unbranched.
         let mut out = String::new();
         let mut open: HashMap<usize, u8> = HashMap::new();
         let mut free = [true; 100];
@@ -690,9 +613,7 @@ fn push_ring_number(out: &mut String, n: u8) {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Tests
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Tests ---
 
 #[cfg(test)]
 pub(crate) mod parser;
@@ -781,21 +702,9 @@ mod tests {
 
     // ── the round trip ─────────────────────────────────────────────────────────
 
-    /// The load-bearing test: write every fixture as SMILES, read it back with an independent
-    /// parser, and demand that what comes back is the same molecule.
-    ///
-    /// Three separate claims, because graph identity alone would not catch a hydrogen bug —
-    /// implicit hydrogens are not atoms, so a molecule with the wrong ones is still isomorphic
-    /// to the right one:
-    ///
-    /// 1. **Skeleton** — [`is_isomorphic`] against the original (minus folded hydrogens).
-    /// 2. **Hydrogens** — the formula the *parser* derives, applying SMILES' own valence rules
-    ///    to what was written, must equal the formula the *model* derives from
-    ///    [`charged_valence`](super::charged_valence). The two arrive at the
-    ///    count by different routes and different valence tables, so agreement on all 125
-    ///    structures is real evidence rather than a tautology.
-    /// 3. **Idempotence** — re-writing the parsed molecule reproduces the string, so the
-    ///    canonical form is a fixed point and not an artefact of how the fixture was stored.
+    /// Every fixture written as SMILES and read back by an independent parser has the same
+    /// skeleton, the same formula (implicit hydrogens are not atoms, so isomorphism alone would
+    /// miss them) and writes back to the same string.
     #[test]
     fn every_fixture_survives_a_round_trip_through_a_parser() {
         let fixtures = all_fixtures();
@@ -858,10 +767,8 @@ mod tests {
 
     // ── hydrogens ──────────────────────────────────────────────────────────────
 
-    /// SMILES must agree with what the canvas shows. For every bonded atom of every fixture —
-    /// none of which contain hydrogen atoms — the count written into the SMILES is exactly the
-    /// count [`displayed_h_count`](crate::molecule::depict::displayed_h_count) puts in the label,
-    /// so `CH₃` on screen and `C` with three implicit hydrogens are the same statement.
+    /// For every bonded atom of every fixture, the SMILES hydrogen count is the label's
+    /// ([`displayed_h_count`](crate::molecule::depict::displayed_h_count)).
     #[test]
     fn implicit_hydrogen_matches_the_drawn_label() {
         use crate::molecule::depict::displayed_h_count;
@@ -881,10 +788,7 @@ mod tests {
         }
     }
 
-    /// A hydrogen drawn as its own vertex and a hydrogen only implied are the same molecule, so
-    /// they must give the same string — whichever way the fragment library or the user produced
-    /// it. The relation to the label is exact: the SMILES count is the label's count plus the
-    /// hydrogens the label had no room to show.
+    /// A hydrogen drawn as its own vertex and one only implied give the same string.
     #[test]
     fn drawn_hydrogens_fold_into_their_neighbours_count() {
         use crate::molecule::depict::{displayed_h_count, is_folded_h};
@@ -921,19 +825,14 @@ mod tests {
         let proton = mol(&[("H", 1)], &[]);
         assert_eq!(to_smiles(&proton), "[H+]");
 
-        // A bridging hydrogen has two bonds, so no single neighbour can claim it. Each boron
-        // then carries the two hydrogens its own valence implies, which `B` already says.
-        // (Two bonds is over-valence for hydrogen and the editor draws its warning ring on it;
-        // the writer's job is to say so faithfully, not to quietly fold the bridge away.)
+        // A bridging hydrogen has two bonds, so no single neighbour can claim it.
         let bridge = mol(&[("B", 0), ("H", 0), ("B", 0)], &[(0, 1, BondOrder::Single), (1, 2, BondOrder::Single)]);
         assert_eq!(to_smiles(&bridge), "B[H]B");
     }
 
-    /// An atom with no bonds is a molecule, not a cursor decoration. The label deliberately
-    /// shows a lone O as "O" rather than "OH₂" — see
-    /// [`displayed_h_count`](crate::molecule::depict::displayed_h_count) — but SMILES has no such
-    /// thing as an unfinished drawing, and the counter-ion in the `ammonium_acetate` fixture is
-    /// a real ammonium. This is the one place the two counts part company, on purpose.
+    /// A lone atom gets its hydrogens in SMILES, although its label shows none
+    /// ([`displayed_h_count`](crate::molecule::depict::displayed_h_count)): the one place the two
+    /// counts differ, on purpose.
     #[test]
     fn a_lone_atom_still_gets_its_hydrogens() {
         use crate::molecule::depict::displayed_h_count;
@@ -1060,10 +959,8 @@ mod tests {
         assert_eq!(to_smiles(&Molecule::default()), "");
     }
 
-    /// Ring-closure numbers are a scarce resource: they are handed back when a ring closes and
-    /// reused, and once more than nine are open at a time the `%nn` escape is required. K₈ — a
-    /// carbon bonded to every other carbon — opens eleven, which no drawn structure would, and
-    /// that is the point: it exercises the escape and the recycling in one go.
+    /// Ring-closure numbers are reused once closed, and past nine open at once use `%nn`
+    /// (K₈ opens eleven).
     #[test]
     fn ring_closure_numbers_are_recycled_and_survive_going_past_nine() {
         let n = 8;
@@ -1122,9 +1019,8 @@ mod tests {
         assert_eq!(to_smiles(&wedged), to_smiles(&hashed));
     }
 
-    /// Not an assertion — `cargo test --lib smiles::tests::dump -- --ignored --nocapture` prints
-    /// every fixture's SMILES, which is how the pinned strings above were arrived at and the
-    /// quickest way to see what a change to the writer actually did.
+    /// Not an assertion: `cargo test --lib smiles::tests::dump -- --ignored --nocapture` prints
+    /// every fixture's SMILES.
     #[test]
     #[ignore]
     fn dump() {
@@ -1246,12 +1142,9 @@ mod tests {
     /// How many tests [`output_is_pinned`] is split across, so the cases run in parallel.
     const CHARACTERIZATION_SHARES: usize = 4;
 
-    /// The exact output — and the traversal count and budget flag, which pin the search order
-    /// and its pruning — for every fixture, a set of chains, rings, stars and complete graphs,
-    /// and a seeded batch of random structures. The expected lines were produced by the
-    /// recursive writer before it was made iterative; regenerate them with
-    /// `cargo test --lib smiles::tests::dump_characterization -- --ignored --nocapture` only
-    /// when the canonical form is meant to change.
+    /// The exact output, traversal count and budget flag for every characterization case.
+    /// Regenerate with `cargo test --lib smiles::tests::dump_characterization -- --ignored
+    /// --nocapture` only when the canonical form is meant to change.
     ///
     /// Checks the cases whose index is `share` modulo [`CHARACTERIZATION_SHARES`].
     fn output_is_pinned(share: usize) {
@@ -1284,12 +1177,9 @@ mod tests {
         output_is_pinned(3);
     }
 
-    /// [`to_smiles`] runs on the UI thread, on whatever came in off the clipboard, so the depth
-    /// of the structure must never become the depth of the call stack: an overflow there is not
-    /// a panic but an abort that takes every unsaved drawing with it. A 256 KiB stack is a
-    /// quarter of the smallest main-thread stack a desktop platform gives (Windows, 1 MiB); the
-    /// recursive writer already overflowed it at three hundred atoms, so a thousand leaves a
-    /// wide margin. (Exhaustive search is quadratic on a chain, which is what keeps N modest.)
+    /// [`to_smiles`] runs on the UI thread, where a stack overflow aborts and loses unsaved
+    /// drawings, so structure depth must not become call depth. 256 KiB is a quarter of the
+    /// smallest desktop main-thread stack (Windows, 1 MiB).
     #[test]
     fn a_long_chain_or_ring_does_not_exhaust_a_small_stack() {
         const N: usize = 1000;

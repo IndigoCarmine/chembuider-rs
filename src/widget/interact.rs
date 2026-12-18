@@ -3,24 +3,18 @@ use crate::config::{AtomAction, BondAction, ResolvedAtomAction, SelectionAction}
 use crate::molecule::page::snap_direction;
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject};
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Group-hydrogen bookkeeping
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Group-hydrogen bookkeeping ---
 
-/// Strip the group hydrogens that the bonds just drawn have left no room for on `atoms`.
+/// Strip the group hydrogens that the bonds just drawn have left no room for on `atoms`
+/// ([`Molecule::consume_excess_group_h`]).
 ///
-/// The rule lives on [`Molecule::consume_excess_group_h`]; what belongs *here* is deciding
-/// when it applies. It is called from the **editing** paths only — every place a user action
-/// adds a bond or raises a bond order — and deliberately not hooked into
-/// [`Molecule::add_bond`](crate::molecule::Molecule::add_bond), which is also how ChemDraw
-/// import, the cleanup/canonicalisation passes and fragment→molecule conversion build their
-/// graphs. Those must reproduce their input exactly, hydrogens included.
+/// Called from the **editing** paths only, wherever a user action adds a bond or raises an
+/// order. Deliberately not hooked into
+/// [`Molecule::add_bond`](crate::molecule::Molecule::add_bond), which import, cleanup and
+/// fragment conversion also use and which must reproduce their input exactly.
 ///
-/// Only the two atoms of a new bond can have gained valence, so callers pass those (plus, for
-/// a fragment or ring insertion, everything the insertion touched).
-///
-/// Editor state pointing at a removed hydrogen is cleaned up here; the atom hotspot is left
-/// to the caller, which knows what it should fall back to.
+/// Callers pass the two atoms of a new bond (plus, for a fragment or ring insertion, everything
+/// it touched). The atom hotspot is left to the caller, which knows its fallback.
 pub(crate) fn consume_group_h(editor: &mut ChemStructEditor, atoms: &[u32]) {
     for &id in atoms {
         for h in editor.molecule.consume_excess_group_h(id) {
@@ -34,8 +28,7 @@ pub(crate) fn consume_group_h(editor: &mut ChemStructEditor, atoms: &[u32]) {
 
 /// Make room on `atom_id` for a bond about to be drawn out of it, taking off the group
 /// hydrogens it would leave no room for ([`Molecule::make_room_for_bond`]), so the new bond takes
-/// the place one of them held rather than going round it. Left on, the H of an N–H pushes the
-/// next bond out of the N off the outward direction, and is then removed anyway.
+/// the place one of them held rather than going round it.
 ///
 /// [`Molecule::make_room_for_bond`]: crate::molecule::Molecule::make_room_for_bond
 fn make_room_for_bond(editor: &mut ChemStructEditor, atom_id: u32) {
@@ -68,8 +61,7 @@ fn cycle_bond_order(editor: &mut ChemStructEditor, bond_id: u32) {
 /// - a bond already of the chosen style is turned round when the style has a direction, and
 ///   goes back to a plain bond when it has none (as pressing the style's key twice does).
 ///
-/// Anything else (no style chosen, or a double or triple bond) cycles the bond's order as
-/// before.
+/// Anything else (no style chosen, or a double or triple bond) cycles the bond's order.
 pub(crate) fn retype_bond_with_tool(editor: &mut ChemStructEditor, bond_id: u32, narrow: Option<u32>) {
     let chosen = editor.current_bond_stereo.clone();
     let Some(bond) = editor.molecule.bond_by_id(bond_id) else {
@@ -114,9 +106,7 @@ pub(crate) fn edit_bond_type(editor: &mut ChemStructEditor, bond_id: u32, order:
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Primary-button drags
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Primary-button drags ---
 
 /// The phases of a drag made with the primary button, for the tools' drag gestures.
 ///
@@ -151,9 +141,7 @@ impl PrimaryDrag {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// What the tools do (see `super::tools` for which tool does what)
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- What the tools do (see `super::tools` for which tool does what) ---
 
 /// A bond out of atom `atom_id`, in the best free direction, to a new atom (or to one already
 /// there): what a click on an atom does with the Bond tool. Where that bond already exists, its
@@ -228,10 +216,8 @@ pub(crate) fn erase(editor: &mut ChemStructEditor, hit: super::tools::Hit) -> bo
     use super::tools::Hit;
     match hit {
         Hit::Atom(atom_id) => {
-            // Note a neighbour before the bonds disappear with the atom. Deleting the hotspot
-            // used to clear it outright, which is unrecoverable without a pointer: `Enter` and
-            // `g` both re-acquire a hotspot only from a *hovered* atom. Stepping to a former
-            // neighbour keeps the structure reachable.
+            // A deleted hotspot steps to a former neighbour (noted before the bonds go): without
+            // a pointer nothing else could re-acquire one.
             let fallback = editor.molecule.neighbor_atom_ids(atom_id).into_iter().next();
             editor.molecule.remove_atom(atom_id);
             if editor.hotspot_atom == Some(atom_id) {
@@ -266,16 +252,11 @@ pub(crate) fn erase(editor: &mut ChemStructEditor, hit: super::tools::Hit) -> bo
     }
 }
 
-/// Delete the current atom or bond target.
+/// Delete the current atom or bond target. Returns true if something was removed.
 ///
-/// Priority: pointer targets first (an atom under the cursor beats a bond under it), then
-/// keyboard targets. The keyboard *bond* target outranks the keyboard *atom* target because
-/// it is only ever set by an explicit Shift+arrow, whereas the atom hotspot lingers after
-/// every build action — deleting the atom when the user just selected a bond would be wrong.
-///
-/// The keyboard fallbacks are what make Delete work with no pointer at all.
-///
-/// Returns true if something was removed.
+/// Pointer targets come first (an atom under the cursor beats a bond under it), then keyboard
+/// targets. The keyboard *bond* target outranks the *atom* hotspot: it is only set by an
+/// explicit Shift+arrow, whereas the atom hotspot lingers after every build action.
 pub(crate) fn delete_hovered(editor: &mut ChemStructEditor) -> bool {
     use super::tools::Hit;
     let target = editor
@@ -288,18 +269,11 @@ pub(crate) fn delete_hovered(editor: &mut ChemStructEditor) -> bool {
     target.is_some_and(|hit| erase(editor, hit))
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Rubber-band (lasso) selection — shared by the Select and Bond tools
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Rubber-band (lasso) selection, shared by the Select and Bond tools ---
 
 /// Finish a rubber-band selection: replace the selection with every atom whose screen position
-/// falls inside the drawn polygon. A bond is taken through its atoms: one with both ends inside
-/// is covered (Cleanup moves both, Delete removes it with them), one with an end outside is
-/// not, wherever its midpoint lies. Bonds clicked into the selection
-/// ([`ChemStructEditor::selected_bonds`]) are dropped with the rest of the old selection. A
-/// polygon needs at least three vertices to bound an area, so a path too short to be a real
-/// lasso (a mere flick) selects nothing and leaves the selection untouched.
-///
+/// falls inside the drawn polygon. A bond is covered only when both its ends are inside. A path
+/// of fewer than three vertices (a mere flick) bounds no area and leaves the selection untouched.
 pub(crate) fn lasso_select(editor: &mut ChemStructEditor, lasso: &[egui::Pos2], center: egui::Pos2) {
     if lasso.len() > 2 {
         editor.selected_atoms.clear();
@@ -461,9 +435,7 @@ pub(crate) fn drag_object(
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Page objects: the Arrow and Text tools, and dragging objects
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Page objects: the Arrow and Text tools, and dragging objects ---
 
 /// A drag on page objects in progress.
 #[derive(Debug, Clone, PartialEq)]
@@ -732,9 +704,8 @@ pub(crate) const ROTATE_HANDLE_GAP: f32 = 26.0;
 pub(crate) const ROTATE_HANDLE_RADIUS: f32 = 5.0;
 pub(crate) const ROTATE_HANDLE_HIT: f32 = 9.0;
 
-/// The top-centre of the selected atoms' bounding box on screen, which the rotation handle
-/// stands over, whatever the tool. `None` unless two atoms or more are selected: turning a single
-/// atom about itself moves nothing.
+/// The point the rotation handle stands over ([`selection_top`]): `None` unless two atoms or
+/// more are selected, since turning a single atom about itself moves nothing.
 pub(crate) fn rotation_handle_anchor(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
     selection_top(editor, center)
 }
@@ -908,18 +879,15 @@ pub(crate) fn finish_arrow(editor: &mut ChemStructEditor, tail: [f32; 2], head: 
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Keys
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Keys ---
 
 /// Open the label box on atom `atom_id`, the backtick having been pressed at event `index`.
 pub(crate) fn open_label_edit(editor: &mut ChemStructEditor, ui: &egui::Ui, atom_id: u32, index: usize) {
     let current = editor.molecule.atom_by_id(atom_id).map(|a| a.element.clone()).unwrap_or_default();
     editor.label_edit = Some((atom_id, current));
-    // Whatever follows the backtick in this frame is the label's text, not more shortcuts:
-    // `` `Ph `` in one frame used to fire `P` (benzene) and `h`. The box first reads input next
-    // frame, so it gets them then (ahead of any keystrokes an undo chord already handed on:
-    // they came later).
+    // Whatever follows the backtick in this frame is the label's text, not more shortcuts. The
+    // box first reads input next frame, so it gets them then (ahead of any keystrokes an undo
+    // chord already handed on: they came later).
     let mut carry = keystrokes_after(ui, index);
     carry.append(&mut editor.carried_keys);
     editor.carried_keys = carry;
@@ -962,11 +930,9 @@ impl Hover {
 
 /// Point the hover state at where the pointer was when the key at event `index` was pressed.
 ///
-/// [`ChemStructEditor::show`] hit-tests once a frame, where the pointer ends up. So a key
-/// pressed before the pointer moved on in the same frame — `a` over one atom while already
-/// sweeping to the next — acted where the pointer arrived instead: on the next atom, or, past
-/// the atoms, on the keyboard hotspot. Likewise a key pressed just before the pointer left the
-/// canvas. `end_pointer` and `end_hover` are where the frame ends and the hover there.
+/// [`ChemStructEditor::show`] hit-tests once a frame, where the pointer ends up; a key pressed
+/// before the pointer moved on (or left the canvas) in the same frame must act where the pointer
+/// was then. `end_pointer` and `end_hover` are where the frame ends and the hover there.
 pub(crate) fn hover_at_key(
     editor: &mut ChemStructEditor,
     ui: &egui::Ui,
@@ -1005,15 +971,11 @@ pub(crate) fn arrow_direction(key: &str) -> Option<(f32, f32)> {
 
 /// Arrow key navigation, auto-repeat included.
 ///
-/// Plain arrow walks the hotspot atom to the neighbour in that direction. Shift+arrow
-/// instead targets the *bond* to that neighbour: bond actions (order, stereo, ring and
-/// fragment fusion) are otherwise reachable only by hovering a bond, so without this the
-/// keyboard cannot express a double bond or a fused ring at all.
+/// Plain arrow walks the hotspot atom to the neighbour in that direction. Shift+arrow instead
+/// targets the *bond* to that neighbour ([`hotspot_bond`](ChemStructEditor::hotspot_bond)).
 ///
-/// `shift` is the Shift state of the arrow press itself. The frame's modifier state is the one
-/// at the *end* of the frame, so a Shift released in the arrow's frame made Shift+arrow walk
-/// the atom instead, and a Shift pressed for the next key (`ArrowLeft E`) made a plain arrow
-/// target a bond.
+/// `shift` is the Shift state of the arrow press itself, not the frame's modifier state, which
+/// is the one at the *end* of the frame.
 pub(crate) fn walk_keyboard_target(editor: &mut ChemStructEditor, dx: f32, dy: f32, shift: bool) {
     match editor.hotspot_atom {
         Some(src_id) => {
@@ -1028,10 +990,8 @@ pub(crate) fn walk_keyboard_target(editor: &mut ChemStructEditor, dx: f32, dy: f
                 }
             }
         }
-        // With no hotspot the arrows move the *insertion cursor* instead. Without this,
-        // `last_mouse_mol` never changes in keyboard-only use, so every seeded atom lands
-        // on the same coordinate and a second, separate component cannot be placed at all
-        // (it snaps into the first). Space/Tab drops the hotspot to get here.
+        // With no hotspot the arrows move the *insertion cursor* instead, so keyboard-only use
+        // can place a separate component. Space/Tab drops the hotspot to get here.
         None => {
             editor.last_mouse_mol[0] += dx * DEFAULT_BOND_LENGTH;
             editor.last_mouse_mol[1] += dy * DEFAULT_BOND_LENGTH;
@@ -1150,9 +1110,7 @@ pub(crate) fn take_ring_repeat(editor: &mut ChemStructEditor, key: &str) -> Opti
         .filter(|&id| editor.molecule.atom_by_id(id).is_some())
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Config-driven dispatch
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Config-driven dispatch ---
 
 fn dispatch_atom_key(editor: &mut ChemStructEditor, atom_id: u32, key: &str, aim: Aim) -> KeyOutcome {
     let actions: Vec<AtomAction> = editor
@@ -1212,9 +1170,7 @@ pub(crate) fn dispatch_bond_key(editor: &mut ChemStructEditor, bond_id: u32, key
     KeyOutcome::Nothing
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Action applicators
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Action applicators ---
 
 /// Whether `element` carries chemistry a skeleton fragment must not silently discard.
 ///
@@ -1230,8 +1186,7 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
     let mut outcome = KeyOutcome::Edited;
     match action {
         ResolvedAtomAction::InsertFragment(frag) => {
-            // Single-atom fragment with no bonds = change the element of the existing atom
-            // Change element in-place: typing Br on a C atom turns it into Br, not C-Br
+            // A single-atom fragment changes the element in place: Br on a C makes Br, not C-Br.
             if frag.atoms.len() == 1 && frag.bonds.is_empty() {
                 if let Some(atom) = editor.molecule.atom_by_id_mut(atom_id) {
                     atom.element = frag.atoms[0].element.clone();
@@ -1239,22 +1194,16 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
                 }
                 editor.hotspot_atom = Some(atom_id);
             } else {
-                // `insert_fragment` merges the fragment's attach atom into the existing one by
-                // ID only — it doesn't touch its element/charge. Which of the two elements wins
-                // is decided here, and it depends on what kind of fragment this is:
+                // `insert_fragment` merges the attach atom into the existing one by id only,
+                // leaving its element and charge. Which element wins is decided here:
                 //
-                // - **Heteroatom-rooted** (OH, NH2, OMe, NO2, …): the root element *is* what the
-                //   key means, so it overwrites (mirrors `expand_label`). Pressing 'o' on a C
-                //   must turn that atom into the O of an O–H, not bond a new O onto an atom
-                //   still labelled "C".
-                // - **Carbon-rooted** (benzene, the ring keys, Et, Ac, Boc, …): the fragment is
-                //   a skeleton grown *from* the atom and says nothing about what that atom is,
-                //   so an existing heteroatom is kept — `a` on an N is pyridine, not a benzene
-                //   with the nitrogen erased. Charge is kept with it, or an N⁺ would silently
-                //   lose its charge the moment a ring grew off it.
+                // - **Heteroatom-rooted** (OH, NH2, OMe, …): the root element *is* what the key
+                //   means, so it overwrites (as `expand_label` does): 'o' on a C makes an O–H.
+                // - **Carbon-rooted** (benzene, the ring keys, Et, Boc, …): a skeleton grown
+                //   *from* the atom, so an existing heteroatom keeps its element and charge:
+                //   `a` on an N is pyridine.
                 //
-                // Hydrogen is deliberately not preserved: it is a terminal cap, never a ring
-                // vertex or a chain atom, so a skeleton grown from one has to take it over.
+                // Hydrogen is not kept: a terminal cap is never a ring vertex or chain atom.
                 let before = editor.molecule.clone();
                 let keep_existing = frag.atoms[frag.attach_idx].element == "C"
                     && editor.molecule.atom_by_id(atom_id).is_some_and(|a| is_heteroatom(&a.element));
@@ -1294,17 +1243,15 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
                     new_ids
                 };
 
-                // The fragment's bonds are new bonds on the atom it landed on, so any group
-                // hydrogen that atom was already wearing may now have nowhere to sit: growing
-                // a ring off an NH₂ nitrogen is pyridine, not a pentavalent N. The fragment's
-                // own atoms are included because a snapped-on atom gains bonds the same way.
+                // The fragment's bonds are new bonds on the atom it landed on (and on any atom
+                // it snapped onto), so group hydrogens there may have nowhere to sit: a ring off
+                // an NH₂ nitrogen is pyridine, not a pentavalent N.
                 let mut touched = vec![atom_id];
                 touched.extend(new_ids.iter().copied());
                 consume_group_h(editor, &touched);
 
-                // The hotspot goes to the last new atom that still exists — `s` on a saturated
-                // centre inserts an S–H whose hydrogen is consumed on the spot, and parking the
-                // hotspot on a removed atom would leave a keyboard user with no way to move it.
+                // The hotspot goes to the last new atom that still exists: `s` on a saturated
+                // centre inserts an S–H whose hydrogen is consumed on the spot.
                 if !new_ids.is_empty() {
                     let alive = new_ids.iter().rev().copied().find(|&id| editor.molecule.atom_by_id(id).is_some());
                     editor.hotspot_atom = Some(alive.unwrap_or(atom_id));
@@ -1367,9 +1314,7 @@ pub(crate) fn apply_selection_action(editor: &mut ChemStructEditor, action: &Sel
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Geometric helpers
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Geometric helpers ---
 
 /// Extend a chain of `n` carbons from `from_atom_id`, using best angle each step.
 /// Snaps to existing atoms when the computed position is within SNAP_RADIUS.
@@ -1402,8 +1347,7 @@ fn extend_chain(editor: &mut ChemStructEditor, from_atom_id: u32, n: usize) {
 ///
 /// The polygon's side is the **shared bond's own length**, not [`DEFAULT_BOND_LENGTH`]: the new
 /// ring keeps that edge, so it is the only side length for which the ring can be both regular
-/// and closed. Sizing it from the constant left every ring fused onto a bond of some other
-/// length lopsided: on a 1.0-long bond a fused three-ring came out with 0.35 edges.
+/// and closed.
 ///
 /// The ring goes on the left of the bond's begin→end direction unless that side is taken, in
 /// which case it goes on the other, as anything drawn on a bond does ([`fuse_on_bond`]).
@@ -1541,13 +1485,10 @@ fn draw_ring_at_atom(
 /// by a similarity transform (translation + rotation + uniform scale), on the mirror side `flip`
 /// if given and on the side clear of the bond's neighbours otherwise.
 ///
-/// Those are preferences; what a side has to offer is decided by actually asking whether the
-/// fragment fits there ([`Molecule::fusion_fits`](crate::molecule::Molecule::fusion_fits)). How
-/// close the fragment comes to the neighbours cannot answer that. A hexagon on a bond beside a
-/// ring-fusion atom has a vertex exactly on an atom on *both* sides: on the free side that atom
-/// is merged into the new ring, on the other the whole ring is already there. That is a tie, and
-/// which way the bond happened to run decided it: on the wrong side the ring landed in the one
-/// already drawn, every atom snapped, and nothing appeared.
+/// Those are preferences; whether a side works is decided by asking whether the fragment fits
+/// there ([`Molecule::fusion_fits`](crate::molecule::Molecule::fusion_fits)), not by clearance:
+/// a hexagon on a bond beside a ring-fusion atom has a vertex exactly on an atom on *both*
+/// sides, but on one of them the whole ring is already drawn.
 ///
 /// If neither side fits, or the only ones that do would over-bond an atom, nothing changes.
 /// Returns the atom each fragment atom became, or `None` if the fragment was not drawn. `aimed` is
@@ -1757,8 +1698,7 @@ fn draw_fragment_on(
 
     // A fragment's bond orders describe a *free-standing* ring, so they know nothing about the
     // double bonds of what it lands on. Adopting them verbatim can leave a carbon with two double
-    // bonds (fusing benzene onto benzene did exactly that), and a ring sharing more than one bond
-    // has a pattern only the whole system can settle.
+    // bonds, and a ring sharing more than one bond has a pattern only the whole system can settle.
     //
     // A saturated fragment brings no double bonds to settle, and a fragment whose own pattern is
     // valid on a plain fusion keeps it.
@@ -1816,11 +1756,9 @@ const DIRECTION_TIE: f32 = 1e-3;
 ///
 /// Of two neighbours equally far from the arrow's direction ([`DIRECTION_TIE`]), the arrow
 /// turns clockwise on screen (y grows downward): `ArrowRight` takes the lower, `ArrowLeft` the
-/// upper, `ArrowUp` the right and `ArrowDown` the left one. Before, rounding decided, so the same
-/// keys built different structures on different platforms.
+/// upper, `ArrowUp` the right and `ArrowDown` the left one.
 ///
-/// `pub(crate)` so the keyboard solver can enumerate arrow-key navigation without replaying
-/// frames: a duplicate of this rule in the search would silently drift from the real one.
+/// `pub(crate)` so the keyboard solver uses this very rule rather than a copy that could drift.
 pub(crate) fn navigate_direction(mol: &crate::molecule::Molecule, src_id: u32, dx: f32, dy: f32) -> Option<u32> {
     let src = mol.atom_by_id(src_id)?;
     // (id, cosine to the arrow, how far clockwise of it)
@@ -1890,7 +1828,6 @@ pub(crate) fn rotate_selection(editor: &mut ChemStructEditor, pivot: [f32; 2], a
 }
 
 fn rotate_atoms(editor: &mut ChemStructEditor, ids: &[u32], angle: f32) {
-    // Centroid
     let (mut cx, mut cy) = (0.0_f32, 0.0_f32);
     let mut count = 0;
     for &id in ids {
@@ -1916,9 +1853,7 @@ fn rotate_atoms(editor: &mut ChemStructEditor, ids: &[u32], angle: f32) {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Key-string helpers
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Key-string helpers ---
 
 /// A key pressed this frame, in the order the presses came.
 pub(crate) struct PressedKey {
@@ -2263,13 +2198,7 @@ pub(crate) fn key_to_str(key: egui::Key, shift: bool) -> Option<String> {
     Some(s.to_string())
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Geometry / polygon helpers
-// ═══════════════════════════════════════════════════════════════════════════════
-
-// ═══════════════════════════════════════════════════════════════════════════════
-// ExpandLabel
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- ExpandLabel ---
 
 /// The fragment the label of `atom_id` expands into, read for the bonds the atom has
 /// ([`resolve_label_on`](crate::label_chain::resolve_label_on)); `None` when it has no reading.
@@ -2370,22 +2299,15 @@ fn label_placement(editor: &ChemStructEditor, atom_id: u32, frag: &crate::molecu
 
 /// If `key` names an element, drop a bare atom of it at the cursor (`last_mouse_mol`).
 ///
-/// Applies to any fragment whose root (attach) atom is a heteroatom — so "O"/"o" (O, OH),
-/// "N"/"n" (N, NH2), "s" (SH), halogens, etc. all place that atom — and to a lone carbon
-/// ("c"/"m", Me) **only while there is no hotspot**.
+/// Applies to any fragment whose root (attach) atom is a heteroatom ("o" for OH, "n" for NH2,
+/// halogens, …), and to a lone carbon ("c", "m") **only while there is no hotspot**, so a
+/// structure can be started on an empty canvas. Multi-atom carbon-rooted fragments (chains,
+/// benzene) always build from the hotspot.
 ///
-/// That carbon exception is what lets a structure be started at all: on an empty canvas
-/// nothing is hovered and no hotspot exists, so without it no carbon skeleton could begin.
-/// Multi-atom carbon-rooted fragments (chains, benzene) always fall through to the
-/// build-from-hotspot path.
-///
-/// **Requires a live pointer once a hotspot exists.** With the mouse, dropping a new atom
-/// wherever the cursor sits — ahead of a stale hotspot — is the useful behaviour. With the
-/// keyboard there is no cursor to aim: `last_mouse_mol` is a leftover, so placing there
-/// stranded every heteroatom as its own component (`c 1 o` gave a loose oxygen instead of an
-/// alcohol) and made most structures unbuildable. Deferring to the hotspot instead lets
-/// `dispatch_atom_key` retarget that atom, which is how a heteroatom joins the structure.
-/// Space/Tab drops the hotspot when a separate component really is wanted.
+/// **Requires a live pointer once a hotspot exists.** With the keyboard, `last_mouse_mol` is a
+/// leftover, and placing there would strand each heteroatom as its own component; deferring
+/// lets `dispatch_atom_key` retarget the hotspot instead. Space/Tab drops the hotspot when a
+/// separate component really is wanted.
 pub(crate) fn place_element_at_cursor(editor: &mut ChemStructEditor, key: &str) -> bool {
     if !editor.pointer_active && editor.hotspot_atom.is_some() {
         return false;
@@ -2484,8 +2406,7 @@ mod tests {
     }
 
     /// A label inside a fragment, written plainly in its file (TDP's `OC12H25` arms), comes out
-    /// of the expansion with its counts as subscripts, the markup a label typed into the label
-    /// box gets: before, it was drawn `OC12H25` on the baseline.
+    /// of the expansion with its counts as subscripts, as a label typed into the label box does.
     #[test]
     fn labels_inside_an_expanded_fragment_get_subscript_counts() {
         let mut editor = ChemStructEditor::default();
@@ -2525,9 +2446,7 @@ mod tests {
         }
     }
 
-    /// Regression test: dragging from an existing atom out into empty space (Bond tool)
-    /// should draw a bond to a newly created atom at the drop point, not silently do
-    /// nothing (see `finish_bond`).
+    /// Bond tool: dragging from an atom into empty space draws a bond to a new atom there.
     #[test]
     fn bond_tool_drag_from_atom_to_empty_space_creates_bonded_atom() {
         let ctx = egui::Context::default();
@@ -2605,10 +2524,8 @@ mod tests {
         assert_eq!(pos_before, pos_after, "the source atom must stay put, not be moved by the drag");
     }
 
-    /// Bond tool: a drag that *begins over empty canvas* (no atom, no bond under the press)
-    /// runs the same rubber-band selection the Select tool offers, rather than doing nothing.
-    /// The atom enclosed by the marquee is selected; one outside it is not; and nothing is
-    /// created or moved.
+    /// Bond tool: a drag that *begins over empty canvas* runs the Select tool's rubber-band
+    /// selection, creating and moving nothing.
     #[test]
     fn bond_tool_drag_from_empty_space_rubber_band_selects() {
         let ctx = egui::Context::default();
@@ -2669,8 +2586,7 @@ mod tests {
         assert!(editor.molecule.bonds.is_empty(), "rubber-band selection must not create bonds");
     }
 
-    /// Bond tool: a drag that *begins on an atom* still draws a bond (the empty-space marquee
-    /// must not have cannibalised the tool's core gesture).
+    /// Bond tool: a drag that *begins on an atom* still draws a bond, not a marquee.
     #[test]
     fn bond_tool_drag_from_atom_still_draws_bond_after_marquee_support() {
         let ctx = egui::Context::default();
@@ -2786,10 +2702,7 @@ mod tests {
         assert_eq!(editor.molecule.bonds.len(), 1, "dragging atom-to-atom should draw exactly one bond");
     }
 
-    /// Regression test: deleting with the Eraser tool must be undoable, like every other
-    /// mutation. Without a `push_undo()` before the delete, Ctrl+Z after an eraser click
-    /// doesn't restore the deleted atom — it skips past it to whatever state preceded the
-    /// *previous* edit, silently losing the deleted atom for good.
+    /// Deleting with the Eraser tool is one undo step, like every other mutation.
     #[test]
     fn eraser_tool_delete_is_undoable() {
         let ctx = egui::Context::default();
@@ -3945,8 +3858,8 @@ mod tests {
         assert_eq!(editor.molecule.bond_by_id(bond).unwrap().stereo, BondStereo::None);
     }
 
-    /// Wedge tool: a double bond is not a wedge's to replace; the click cycles its order as it
-    /// always did. And with no style chosen a single bond still becomes a double bond.
+    /// Wedge tool: a double bond is not a wedge's to replace; the click cycles its order. And
+    /// with no style chosen a single bond still becomes a double bond.
     #[test]
     fn wedge_tool_leaves_multiple_bonds_to_the_order_cycle() {
         let (mut editor, bond, [a, b]) = bond_tool_over_single_bond(BondStereo::WedgeUp);
@@ -4070,23 +3983,8 @@ mod tests {
         assert_eq!(e.molecule.bond_between(c, n).map(|b| b.order.clone()), Some(BondOrder::Single));
     }
 
-    /// A ring fused onto an existing bond must be a *regular* polygon **on that bond**.
-    ///
-    /// This pins down two separate ways the polygon used to come out wrong.
-    ///
-    /// **Scale.** The fused ring inherits the shared edge, so the only polygon that is both
-    /// regular and closed is the one whose side equals that edge's actual length. The
-    /// circumradius was sized from `DEFAULT_BOND_LENGTH` while the ring was anchored on the
-    /// real endpoints, so any bond that was not exactly 1.5 long — a fragment's own bond, a
-    /// dragged atom, a ring built at another scale — came out lopsided: on a 1.0 bond a fused
-    /// three-ring measured 0.35 across one edge. (`fuse_fragment_onto_bond` has always matched
-    /// the bond it is given, scaling by `blen / flen`; the ring path now agrees with it.)
-    ///
-    /// **Vertex order.** The walk ran the wrong way round the circle, so the last vertex landed
-    /// exactly on `b` and the vertex past it was never placed. Even on a perfectly ordinary
-    /// 1.5 bond that left two atoms sharing one position and one "edge" cutting across the
-    /// ring — `c a Shift+ArrowRight 6` really did produce a 3.00-long bond and a zero atom
-    /// separation. Topology-only tests never saw it: the result is still an n-cycle.
+    /// A ring fused onto an existing bond is a *regular* polygon **on that bond**, whatever the
+    /// bond's length: every edge as long as the shared one, and no two atoms on one spot.
     #[test]
     fn fused_ring_is_regular_on_any_bond_length() {
         for shared in [1.0_f32, DEFAULT_BOND_LENGTH, 2.4] {

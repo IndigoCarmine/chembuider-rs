@@ -1,16 +1,13 @@
 //! Structures turned in 3D: the depth ([`Atom::z`](super::Atom::z)) of their atoms, and turning
 //! atoms about a centre in space.
 //!
-//! A drawing stays a drawing: every atom is drawn at its [`pos`](super::Atom::pos), which is
-//! where its point in space projects straight onto the page (ChemDraw's convention for a
-//! structure turned with its 3D rotation tool, whose nodes carry both `p` and `xyz` with the
-//! same x and y). The depth is what lets the structure be turned on: here
-//! ([`Molecule::rotate_atoms_3d`]), and in ChemDraw after a save, as the node's `xyz`.
+//! Every atom is drawn at its [`pos`](super::Atom::pos), the straight projection of its point
+//! in space (ChemDraw's convention: a turned node carries both `p` and `xyz`, same x and y). The
+//! depth is saved as the node's `xyz` so the structure can be turned on.
 //!
-//! An atom drawn flat beside a turned structure (a bond drawn onto it) has no depth of its own;
-//! where one is needed it takes the mean depth of its neighbours that have one, else the mean
-//! depth of its structure ([`Molecule::depths`]). A structure no atom of which has a depth has
-//! none: it is turned from the page's plane (z = 0) and written without `xyz`.
+//! An atom without a depth takes one from its neighbours or its structure
+//! ([`Molecule::depths`]); a structure with no depths is turned from z = 0 and written without
+//! `xyz`.
 
 use super::Molecule;
 use std::collections::HashMap;
@@ -69,8 +66,7 @@ pub fn trackball(dx: f32, dy: f32, radians_per_pixel: f32) -> Rotation3 {
 }
 
 impl Molecule {
-    /// Whether any atom has a depth ([`Atom::z`](super::Atom::z)): the drawing has a structure
-    /// turned in 3D.
+    /// Whether any atom has a depth ([`Atom::z`](super::Atom::z)).
     pub fn has_depth(&self) -> bool {
         self.atoms.iter().any(|a| a.z.is_some())
     }
@@ -123,12 +119,10 @@ impl Molecule {
             .collect()
     }
 
-    /// Turn the atoms `ids` in space by `rotation` about their centroid (in x, y and z), as
-    /// ChemDraw's 3D rotation tool does: each atom's [`pos`](super::Atom::pos) becomes the x and
-    /// y of where it goes, and its [`z`](super::Atom::z) the depth. An atom without a depth
-    /// starts from the one [`depths`](Self::depths) gives it (0 in a structure without any).
-    /// Bonds, their wedges and everything else are left as they are. Returns whether there was
-    /// an atom to turn.
+    /// Turn the atoms `ids` in space by `rotation` about their centroid, as ChemDraw's 3D
+    /// rotation tool does: [`pos`](super::Atom::pos) gets the new x and y, [`z`](super::Atom::z)
+    /// the depth (starting from [`depths`](Self::depths)). Bonds and wedges are left as they
+    /// are. Returns whether there was an atom to turn.
     pub fn rotate_atoms_3d(&mut self, ids: &[u32], rotation: &Rotation3) -> bool {
         let points = self.points_3d(ids);
         let Some(center) = centroid(&points) else {

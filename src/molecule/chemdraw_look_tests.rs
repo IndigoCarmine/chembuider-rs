@@ -1,6 +1,5 @@
-//! A drawing looks the same here and in ChemDraw: what is written is what ChemDraw writes for
-//! the same drawing (its `ReactionAnalysis` document is the reference), it reads back as it
-//! was written, and the editor draws a ChemDraw document in ChemDraw's proportions.
+//! A drawing looks the same here and in ChemDraw, against ChemDraw's `ReactionAnalysis`
+//! document as the reference.
 
 use std::collections::HashMap;
 
@@ -245,11 +244,9 @@ fn look(xml: &str) -> Vec<Look> {
     out
 }
 
-/// `a` and `b` look the same: the same objects, each with the same text, runs and arrowheads,
-/// and its anchor points within 0.02 pt (a coordinate kept in molecule units comes back within
-/// a few 1/65536 pt). A box is ChemDraw's cache of what it draws; a structure's is estimated
-/// when it is written anew (Arial's widths over a 7.2 pt ascent and 2.1 pt descent, where
-/// ChemDraw caches the glyphs' own extent), so it is held to 2.5 pt, every other to 0.02.
+/// `a` and `b` have the same objects, exact props and anchor points (within 0.02 pt). A
+/// structure's box is held only to 2.5 pt: written anew it is estimated from Arial's widths,
+/// where ChemDraw caches the glyphs' own extent.
 #[track_caller]
 fn assert_same_look(a: &[Look], b: &[Look], what: &str) {
     assert_eq!(a.len(), b.len(), "{what}: as many objects");
@@ -323,9 +320,8 @@ fn the_editor_draws_a_chemdraw_document_in_chemdraws_proportions() {
     assert!((back / pt - ARROW_HEAD_LENGTH * 0.6).abs() < 0.01);
     assert!((scene.strokes[0].width / pt - 0.6).abs() < 1e-4, "a 0.6 pt shaft");
 
-    // The table: each value cell's row as ChemDraw's (a 15 pt row, the first baseline at
-    // 125.46 pt), its value column as ChemDraw's — within a point or two, as egui's font is not
-    // Arial.
+    // The table rows as ChemDraw's (15 pt rows, first baseline at 125.46 pt); columns only
+    // within a point or two, as egui's font is not Arial.
     let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
     let t = build_table(table, &m, &style, xf, |job| view.layout_job(job));
     let at = |kind: BlockKind, row: usize| {
@@ -345,9 +341,9 @@ fn the_editor_draws_a_chemdraw_document_in_chemdraws_proportions() {
     assert!((product.min.x / pt - 283.29).abs() < 5.0, "product column at {} pt", product.min.x / pt);
 }
 
-/// Writes the files to open in ChemDraw for a look at the result (not run by default):
+/// Writes files for a manual check in ChemDraw:
 /// `cargo test --lib write_chemdraw_check_files -- --ignored`, then open
-/// `target/ope7-check/*.cdxml` in ChemDraw.
+/// `target/ope7-check/*.cdxml`.
 #[test]
 #[ignore]
 fn write_chemdraw_check_files() {

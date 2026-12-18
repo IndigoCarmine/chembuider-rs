@@ -1,35 +1,19 @@
 //! Named fonts for rich text: the font a span is set in ([`FontName`]), ChemDraw's Symbol font,
 //! and the system fonts those names are drawn with.
 //!
-//! # Font names
+//! A span names its font by family; `None` is the text's base font. Names are interned so
+//! [`FontName`] is `Copy`.
 //!
-//! A span names its font by family ("Times New Roman", "Arial", "Symbol"); `None` is the text's
-//! base font. Names are interned ([`FontName`] is `Copy`, like the rest of a span's style), so a
-//! name costs nothing to pass around; only the few names a document actually uses are interned.
+//! [`SystemFontProvider`] installs, for a [`FontFamily::Name`], the system font of that name
+//! followed by egui's proportional fonts as fallbacks. A name with no system font keeps its name
+//! (so it round-trips to files) and is drawn in the default font.
 //!
-//! # Drawing a named font
+//! ChemDraw writes Greek as ASCII in the Symbol font ("p" is π). The span keeps it that way so
+//! it goes back to ChemDraw unchanged; only drawing maps it ([`symbol_to_unicode`]) and draws
+//! the result in the base font, so no Symbol font need be installed.
 //!
-//! egui draws a named font through [`FontFamily::Name`]. [`SystemFontProvider`] is an egui
-//! [`FontProvider`] that, asked for such a family, installs the system font of that name (found
-//! with `fontdb`), followed by egui's own proportional fonts so characters the font lacks still
-//! show. A name the system has no font for falls back to those fonts alone: the text keeps its
-//! font name (so it goes back into a file unchanged) and is drawn in the default font.
-//! [`install`] adds the provider to an egui context (the editor does so itself), and
-//! [`standalone_fonts`] makes a font stack with it for the image exports.
-//!
-//! # Symbol
-//!
-//! ChemDraw writes Greek letters as plain ASCII in the Symbol font: "p" in Symbol is π. Its
-//! documents keep it that way, and so does the span (font `Symbol`, text `p`) so the text goes
-//! back to ChemDraw as it came. Only drawing maps the characters, with [`symbol_to_unicode`]
-//! (the Adobe Symbol encoding), and draws the result in the text's base font; nothing depends on
-//! a legacy Symbol font being installed.
-//!
-//! # CJK labels
-//!
-//! egui's own fonts have no Chinese, Japanese or Korean. [`add_cjk_ui_font`] adds a system font
-//! that has, picked for the [UI language](crate::i18n): a Simplified Chinese, Traditional
-//! Chinese or Korean font first for those languages, a Japanese font first otherwise.
+//! egui's own fonts have no CJK; [`add_cjk_ui_font`] adds a system font for the
+//! [UI language](crate::i18n).
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -63,7 +47,6 @@ impl FontName {
         FontName(leaked)
     }
 
-    /// ChemDraw's Symbol font.
     pub fn symbol() -> Self {
         Self::new(SYMBOL)
     }
@@ -341,11 +324,9 @@ const CJK_JP: [&str; 8] = [
 /// The font data key [`add_cjk_ui_font`] installs its font under.
 pub const CJK_UI_FONT: &str = "chembuilder-cjk-ui";
 
-/// System font families with CJK glyphs, in the order to try for labels in `language`: its
-/// own fonts first for Simplified Chinese, Traditional Chinese and Korean (Microsoft YaHei /
-/// JhengHei / Malgun Gothic on Windows, PingFang SC / TC and Apple SD Gothic Neo on macOS,
-/// Noto Sans CJK SC / TC / KR on Linux), then Japanese fonts, then the other CJK ones.
-/// Japanese fonts come first for every other language.
+/// System font families with CJK glyphs, in the order to try for labels in `language`: for
+/// Simplified Chinese, Traditional Chinese and Korean their own fonts first, then Japanese, then
+/// the rest; Japanese fonts first for every other language.
 pub fn cjk_ui_font_families(language: Language) -> Vec<&'static str> {
     let groups: [&[&'static str]; 4] = match language {
         Language::ZhHans => [&CJK_SC, &CJK_JP, &CJK_TC, &CJK_KR],
@@ -357,13 +338,12 @@ pub fn cjk_ui_font_families(language: Language) -> Vec<&'static str> {
 }
 
 /// Add the first installed font of [`cjk_ui_font_families`]`(language)` to `fonts` (as
-/// [`CJK_UI_FONT`]), behind egui's own proportional and monospace fonts so it draws only what
-/// they lack. Calling it again (with another language) replaces the font. Returns the family
-/// used, `None` when the system has none of them (or on the web) and `fonts` is unchanged.
+/// [`CJK_UI_FONT`]), behind egui's own fonts so it draws only what they lack. Calling it again
+/// replaces the font. Returns the family used; `None` (and `fonts` unchanged) when the system
+/// has none of them, or on the web.
 ///
-/// It reads the system's font list the first time, which can take a moment; then
-/// `ctx.set_fonts(fonts)`. Optional: the widgets work without it, but CJK labels need a font
-/// that has them.
+/// The first call reads the system's font list, which can take a moment. Then call
+/// `ctx.set_fonts(fonts)`.
 pub fn add_cjk_ui_font(fonts: &mut egui::FontDefinitions, language: Language) -> Option<&'static str> {
     #[cfg(not(target_arch = "wasm32"))]
     for family in cjk_ui_font_families(language) {

@@ -1,20 +1,17 @@
 //! How a bond's lines are drawn ([`LineStyle`]): plainly, as ChemDraw draws them, or as a pen,
 //! a brush, a pencil, chalk, a crayon, paint, a highlighter or an engraving would.
 //!
-//! The look is only drawing: it does not change the bond's chemistry, its colour or its width.
-//! The scene ([`crate::widget::scene`]) turns each look into plain lines and polygons, so every
-//! picture of the structure (the canvas, SVG, PNG, EMF) draws it alike; the hand-drawn looks
-//! vary by a fixed pseudo-random sequence of the bond's id, so the same drawing looks the same
-//! every time and on every platform.
+//! The look changes neither chemistry, colour nor width. The scene ([`crate::widget::scene`])
+//! turns each look into plain lines and polygons for every output; hand-drawn looks vary by a
+//! fixed pseudo-random sequence of the bond's id, so they are reproducible everywhere.
 
 use serde::{Deserialize, Serialize};
 
 /// How a bond's lines are drawn ([`Bond::line_style`](super::Bond::line_style)). Each drawing tool is drawn
 /// by its own method (see `widget::line_style`).
 ///
-/// A saved name this version does not know (a look a newer version added) reads as
-/// [`Plain`](Self::Plain), so the molecule still reads: the look is only drawing, and plain is
-/// what ChemDraw shows of any look.
+/// A saved name this version does not know reads as [`Plain`](Self::Plain), which is also what
+/// ChemDraw shows of any look.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineStyle {
@@ -378,8 +375,7 @@ mod tests {
         assert_eq!(LineStyle::from_name("crayola"), None);
     }
 
-    /// A look a newer version added reads as plain, alone and on a saved bond, so the molecule
-    /// still reads; the looks this version knows read as themselves.
+    /// An unknown look reads as plain, alone and on a saved bond; known ones read as themselves.
     #[test]
     fn a_look_this_version_does_not_know_reads_plain() {
         assert_eq!(serde_json::from_str::<LineStyle>(r#""sketchy""#).unwrap(), LineStyle::Plain);
@@ -396,9 +392,7 @@ mod tests {
         assert_eq!(bond.order, super::super::BondOrder::Double);
     }
 
-    /// Each look's discriminant, which seeds its noise, is its place in `ALL`, `Plain` 0: the
-    /// order the variants are declared in (`Plain` last, for `#[serde(other)]`) changes nothing
-    /// drawn.
+    /// Each look's discriminant, which seeds its noise, is its place in `ALL`.
     #[test]
     fn each_look_keeps_its_discriminant() {
         for (k, look) in LineStyle::ALL.into_iter().enumerate() {

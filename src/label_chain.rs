@@ -1,13 +1,12 @@
 //! What an atom label stands for: a fragment name, or a condensed formula spelled from names.
 //!
-//! An atom label is normally *one* fragment name — `OMe`, `NO2`, `Boc` — which
-//! [`Config::resolve_fragment`] looks up by exact name. [`resolve_label`] tries that **first**,
-//! so a label that is a fragment name always resolves to that very fragment. A label that is
-//! not one is read, in this order:
+//! [`resolve_label`] tries an exact fragment name ([`Config::resolve_fragment`]) **first**, so
+//! a label that is a fragment name always resolves to that very fragment. A label that is not
+//! one is read, in this order:
 //!
 //! 1. without its rich-text markup (`CO_2H` is `CO2H`, `//t//Bu` is `tBu`), as a fragment name
-//!    or one of the other spellings of a built-in one (`t-Bu`, `nBu`, `Bpin`);
-//! 2. as a **condensed formula** ([`condensed`]): fragment names and element symbols with
+//!    or one of the other spellings of a built-in one (`t-Bu`, `Bpin`);
+//! 2. as a **condensed formula** (`condensed`): fragment names and element symbols with
 //!    counts and parentheses, joined with the bond orders their valences demand —
 //!
 //!    ```text
@@ -24,41 +23,21 @@
 //!    are formulas, never cobalt, nobelium, benzyl or phenyl.
 //!
 //! A label with none of these readings resolves to `None` and is left alone: `Qq`, a bare
-//! element symbol (`Si`), a whole formula (`H2O`, `K2CO3`), or anything whose valences do not
-//! come out.
+//! element symbol (`Si`), a whole formula (`H2O`), or anything whose valences do not come out.
 //!
-//! # The older chain reading
+//! Hydrogens are implicit (counted at draw time from valence), never stored: `MeOPh` on an atom
+//! with one bond yields –CH2–O–C6H5. A condensed formula that *starts with an element* says how
+//! many bonds its first atom has left, and [`resolve_label_on`] holds it to the bonds the atom
+//! really has.
 //!
-//! Before condensed formulas were read, a label was split into names by [`tokenize`] and
-//! welded head-to-tail with single bonds by [`compose`], each fragment continuing from its
-//! [`exit_idx`]. Those three remain as they were for callers that use them, and the rest of
-//! this section describes them; [`resolve_label`] no longer goes through them, because a chain
-//! of single bonds read `CN` as C–N and `COOH` as C–O–O–H.
+//! # The chain reading
 //!
-//! **1. The leftmost token attaches to the parent atom.** The composite's `attach_idx` is the
-//! entry atom of the first token, so `OMe` written on a ring carbon still joins through its
-//! oxygen. Reading left-to-right, each token hangs off the one before it.
-//!
-//! **2. A fragment's *entry* atom is its `attach_idx`.** That is what fragment JSON already
-//! declares, and it is the atom the previous link in the chain bonds to.
-//!
-//! **3. A fragment's *exit* atom — the atom the *next* link bonds to — is derived**, because
-//! nothing in the fragment format declares one. The rule ([`exit_idx`]):
-//!
-//! > The exit is the **non-hydrogen atom farthest from the entry** by bond count, ties broken
-//! > by the lowest index in the fragment's own atom list. If the fragment has no non-hydrogen
-//! > atom other than the entry, **the exit is the entry itself**.
-//!
-//! Links between tokens are **single bonds**. A fragment's own internal bond orders are
-//! copied verbatim, so `Ph` keeps its Kekulé pattern and `NO2` keeps its charges.
-//!
-//! # What the parent atom's own bonds do
-//!
-//! `MeOPh` on a *bare* atom yields CH3–O–C6H5 (anisole); on an atom that already carries one
-//! bond it yields –CH2–O–C6H5, because the leading carbon simply has one more neighbour.
-//! Hydrogens are implicit — they are counted at draw time from valence (`molecule::depict`),
-//! never stored. A condensed formula that *starts with an element* says how many bonds its
-//! first atom has left, and [`resolve_label_on`] holds it to the bonds the atom really has.
+//! [`tokenize`], [`compose`] and [`exit_idx`] split a label into names and weld them
+//! head-to-tail with single bonds. [`resolve_label`] does not use them (a chain of single bonds
+//! reads `CN` as C–N). The leftmost token attaches to the parent atom, and each next token's
+//! entry atom (its `attach_idx`) bonds to the previous token's *exit* atom: the
+//! **non-hydrogen atom farthest from the entry** by bond count (lowest index on a tie), or the
+//! entry itself if there is none. Each fragment's own bond orders and charges are kept.
 
 mod condensed;
 
@@ -73,21 +52,14 @@ use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
 const LINK_LENGTH: f32 = 1.5;
 
 /// Half-angle of the zigzag the chain is laid out along. Consecutive links alternate ±30°
-/// about the +x axis, which is how a chain is drawn by hand and — more importantly — keeps
-/// the layout monotone in x, so a later token can never fold back onto an earlier one and be
-/// swallowed by `Molecule::insert_fragment`'s snap radius.
+/// about the +x axis, which keeps the layout monotone in x, so a later token can never fold
+/// back onto an earlier one and be swallowed by `Molecule::insert_fragment`'s snap radius.
 const ZIGZAG: f32 = std::f32::consts::FRAC_PI_6;
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Entry point
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Entry point ---
 
-/// Resolve an atom label to the fragment it should expand into.
-///
-/// Drop-in replacement for [`Config::resolve_fragment`] on the label-expansion path: an exact
-/// fragment name resolves through `resolve_fragment` unchanged, and only a label that is *not*
-/// a fragment name is read any other way (see the [module docs](self)). Returns `None` when the
-/// label has no reading at all, which callers must treat as "leave the label alone".
+/// Resolve an atom label to the fragment it should expand into (see the [module docs](self)).
+/// `None` when the label has no reading at all: leave the label alone.
 pub fn resolve_label(config: &Config, label: &str) -> Option<Fragment> {
     resolve_label_on(config, label, None)
 }
@@ -100,7 +72,7 @@ pub fn resolve_label(config: &Config, label: &str) -> Option<Fragment> {
 /// bonds and has no reading at a chain end, where it would come out as an aldehyde. An atom
 /// with no bond yet takes any group. Fragment names are not held to this.
 pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
-    // Exact name first — this is the pre-existing behaviour, bit for bit.
+    // Exact name first.
     if let Some(frag) = config.resolve_fragment(label) {
         return Some(frag);
     }
@@ -118,52 +90,25 @@ pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Opt
     Some(frag)
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Tokenizer
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Tokenizer ---
 
 /// Split `label` into a sequence of tokens — fragment names and element symbols — or `None` if
 /// no split covers it exactly.
 ///
-/// **Longest match first, with backtracking.** At each position the candidate names are tried
-/// longest-first (ties broken lexicographically, so the result never depends on the order
-/// fragments happened to load in); if the remainder of the label turns out to be unreadable,
-/// the next-shorter candidate is tried instead. That search is run without recursion or
-/// re-exploration: first, from the end of the label backwards, which positions can be read to
-/// the end at all; then, from the front, the first candidate (in longest-first order) that
-/// lands on such a position — the very split the backtracking search finds, in time linear in
-/// the label length (times the number of names), and with no call-stack depth to exhaust on a
-/// long label.
+/// **Longest match first, with backtracking**: fragment names and element symbols
+/// (`element_tokens`) are tried longest-first (ties lexicographic, so the result does not
+/// depend on load order), falling back to shorter ones when the rest is unreadable. It runs
+/// without recursion, in time linear in the label length: first mark which positions can be
+/// read to the end (back to front), then take from the front the first candidate landing on
+/// one.
 ///
-/// Longest-first is what keeps existing names whole: `NO2` is the nitro fragment, not `N`
-/// followed by an unreadable `O2`; `CO2Me`, `SiH3`, `TMS` and `CF3` are likewise never
-/// nibbled apart from the front. Backtracking is what stops longest-first from being a trap —
-/// a greedy-only split of `Xyz` against names `{Xy, X, yz}` dead-ends at `Xy` and would wrongly
-/// report the label unreadable. None of the built-in fragments can produce that dead end today,
-/// but fragment names are user data (`fragments/*.json`), so the parser must not depend on that.
-///
-/// Matching is **case-sensitive**, so `Ph` (phenyl) and `PH2` (phosphino) stay distinct and
-/// `ME` is not `Me`.
-///
-/// **Element symbols** ([`element_tokens`]) are candidates on the same footing, under the same
-/// longest-first order, which settles the element/fragment ambiguities one way throughout:
-///
-/// * a fragment name longer than a symbol it starts with wins: `MgBr` is the fragment, not
-///   `Mg` + `Br`, and `OMe` is not `O` + `Me`;
-/// * a two-letter symbol beats its first letter — but only when the second letter matches, and
-///   case decides that: `Co` is cobalt, `CO` is `C` + `O`;
-/// * a name that is **both** a fragment and a symbol (`H`, `Cl`, `Li`) is the fragment — the
-///   two readings are the same atom for every built-in one, and a user's fragment of that name
-///   is what the user means.
+/// Longest-first keeps names whole (`NO2` is nitro, not `N` + `O2`; `MgBr` is not `Mg` + `Br`).
+/// Backtracking matters because fragment names are user data (`Xyz` against `{Xy, X, yz}`).
+/// Matching is **case-sensitive**: `Ph` is not `PH2`, and `Co` is cobalt but `CO` is `C` + `O`.
+/// A name that is both a fragment and a symbol (`H`, `Cl`) is the fragment.
 ///
 /// A **hydrogen token** (`H`, `D`, or a fragment attached through one) may only be the first or
-/// the last token: inside the chain it would be bonded on both sides, so `DDP` and `MeHMe` have
-/// no reading.
-///
-/// A symbol carries no count: `H4` is not a token, so `LiAlH4`, `H2O` and `CH3` have no chain
-/// reading, just as before. Counted labels are formulas, which
-/// [`MolecularFormula`](crate::reaction::MolecularFormula) reads; a chain of single bonds is
-/// no way to spell them.
+/// the last token. A symbol carries no count, so `LiAlH4`, `H2O` and `CH3` have no split.
 pub fn tokenize(config: &Config, label: &str) -> Option<Vec<String>> {
     if label.is_empty() {
         return None;
@@ -172,9 +117,9 @@ pub fn tokenize(config: &Config, label: &str) -> Option<Vec<String>> {
     let hydrogens: Vec<&str> = names.iter().copied().filter(|n| is_hydrogen_token(config, n)).collect();
     let hydrogens = &hydrogens;
     let bytes = label.as_bytes();
-    // A name matching at `pos`. Compared as bytes: a name starts on a character boundary, so
-    // it can never match from inside a multi-byte character. A hydrogen token has one bond to
-    // give, so it may start or end the chain but never stand inside it (`DDP` is no D–D–P).
+    // A name matching at `pos`, compared as bytes (a name starts on a character boundary, so
+    // it never matches inside a multi-byte character). A hydrogen token may only start or end
+    // the chain.
     let matches = |pos: usize| {
         names.iter().copied().filter(move |n| {
             bytes[pos..].starts_with(n.as_bytes())
@@ -205,9 +150,7 @@ pub fn tokenize(config: &Config, label: &str) -> Option<Vec<String>> {
 /// Candidate token names: every fragment the config knows and every [element
 /// symbol](element_tokens), longest first.
 ///
-/// Generated names (`ring6`, …) are deliberately excluded — they are a shortcut mechanism, not
-/// label vocabulary, and admitting them would widen the ambiguity surface for no gain. Anything
-/// that should be spellable in a label is spellable as a `fragments/<name>.json` file.
+/// Generated names (`ring6`, …) are excluded: they are shortcuts, not label vocabulary.
 fn token_names(config: &Config) -> Vec<&str> {
     let mut names: Vec<&str> = config.fragments.iter().map(|f| f.name.as_str()).filter(|n| !n.is_empty()).collect();
     // Pushed one by one: `extend` would demand the fragment names be `'static` as well.
@@ -254,15 +197,12 @@ fn element_atom(symbol: &str) -> Option<Fragment> {
     })
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Exit atom
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Exit atom ---
 
 /// The atom the *next* fragment in a chain bonds to. See the module docs for the rule.
 ///
 /// Always returns a valid index; for a fragment with no reachable non-hydrogen atom beyond its
-/// entry (`Me`, `O`, `OH`, `NH2`, …) that index is `attach_idx` itself, so the chain simply
-/// continues from the entry atom.
+/// entry (`Me`, `OH`) that is `attach_idx` itself.
 pub fn exit_idx(frag: &Fragment) -> usize {
     let n = frag.atoms.len();
     let entry = frag.attach_idx.min(n.saturating_sub(1));
@@ -306,22 +246,15 @@ pub fn exit_idx(frag: &Fragment) -> usize {
     best
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Composition
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Composition ---
 
-/// Weld fragments head-to-tail into one composite fragment.
+/// Weld fragments head-to-tail into one composite fragment: `parts[0]`'s entry atom becomes
+/// the composite's `attach_idx`, and each later part's entry is single-bonded to the previous
+/// part's [`exit_idx`].
 ///
-/// `parts[0]`'s entry atom becomes the composite's `attach_idx` — i.e. the atom that will be
-/// merged into the parent — and each subsequent part's entry is single-bonded to the previous
-/// part's [`exit_idx`]. Atoms keep their element and charge; internal bonds keep their order.
-///
-/// Coordinates are re-laid out rather than copied: each part is rotated so its entry→exit axis
-/// follows the chain, and translated so its entry sits one bond-length past the previous exit.
-/// A part with no exit of its own (`OH`, `NH2`) has its body swung 90° off the chain, so its
-/// hydrogens do not land on top of the next link. This matters beyond looks —
-/// `Molecule::insert_fragment` merges any inserted atom that falls within `SNAP_RADIUS` of an
-/// existing one, so overlapping coordinates would silently delete atoms.
+/// Coordinates are re-laid out: each part is rotated so its entry→exit axis follows the chain,
+/// and a part with no exit of its own (`OH`) has its body swung 90° off it. Overlapping atoms
+/// would be merged by `Molecule::insert_fragment`'s `SNAP_RADIUS`.
 pub fn compose(parts: &[Fragment]) -> Option<Fragment> {
     if parts.is_empty() || parts.iter().any(|f| f.atoms.is_empty()) {
         return None;
@@ -436,16 +369,14 @@ mod tests {
         v
     }
 
-    // ── Tokenizer ────────────────────────────────────────────────────────────
+    // --- Tokenizer ---
 
     #[test]
     fn splits_the_users_example() {
         assert_eq!(names("MeOPh"), ["Me", "O", "Ph"]);
     }
 
-    /// Longest-match keeps every multi-character fragment name whole, both on its own and in
-    /// the middle of a chain. A parser that nibbled from the front would read `NO2` as `N` plus
-    /// an unreadable rest and silently refuse to expand the nitro group at all.
+    /// Longest-match keeps every multi-character fragment name whole, alone and in a chain.
     #[test]
     fn longest_match_keeps_existing_names_whole() {
         for (label, want) in [
@@ -479,9 +410,8 @@ mod tests {
         }
     }
 
-    /// Bare element labels a user types by hand must stay bare. `P` and `Si` in particular are
-    /// how `phosphate` / `tms_ether` are built through the label editor; turning either into a
-    /// chain would corrupt those structures.
+    /// Bare element labels a user types by hand stay bare (`P` and `Si` build `phosphate` and
+    /// `tms_ether` through the label editor).
     #[test]
     fn bare_element_labels_do_not_expand() {
         for label in ["C", "P", "Si", "S", "B", "Mg", "Na"] {
@@ -498,11 +428,8 @@ mod tests {
         assert!(split("mePh").is_none(), "me is not Me");
     }
 
-    /// Longest-match alone is not enough: a long first token can strand the rest of the label.
-    ///
-    /// No built-in fragment set produces this today, so it is exercised against a synthetic one
-    /// — but fragment names come from `fragments/*.json`, which is user data, so the parser has
-    /// to survive names that overlap this way.
+    /// Longest-match backtracks when a long first token strands the rest of the label (with
+    /// synthetic names: fragment names are user data).
     #[test]
     fn a_dead_end_longest_match_backtracks() {
         let mut config = cfg();
@@ -523,7 +450,7 @@ mod tests {
         }
     }
 
-    // ── Exit atom ────────────────────────────────────────────────────────────
+    // --- Exit atom ---
 
     #[test]
     fn the_exit_is_the_farthest_heavy_atom() {
@@ -556,7 +483,7 @@ mod tests {
         assert_eq!(exit_idx(&frag("OH")), frag("OH").attach_idx);
     }
 
-    // ── Composition ──────────────────────────────────────────────────────────
+    // --- Composition ---
 
     /// `OMe` and `O` + `Me` describe the same thing, so they must build the same thing.
     #[test]
@@ -628,7 +555,7 @@ mod tests {
         assert_eq!(f.bonds.iter().filter(|b| b.order == BondOrder::Double).count(), 1, "the N=O survives",);
     }
 
-    // ── Element symbols as tokens ────────────────────────────────────────────
+    // --- Element symbols as tokens ---
 
     /// A label spelled from element symbols is a single-bonded chain of those atoms: `NaH`
     /// is Na–H, the reagent written over an arrow.
@@ -658,9 +585,8 @@ mod tests {
         assert_eq!(names("LiAlH"), ["Li", "Al", "H"]);
     }
 
-    /// A count is not a token: `H4` is no element and no fragment, so `LiAlH4` — like `H2O`
-    /// and `CH3` — has no chain reading. A whole formula has no reading as a group either, and
-    /// the label is left alone.
+    /// A count is not a token, so `LiAlH4` has no split; a whole formula has no reading as a
+    /// group either.
     #[test]
     fn counted_element_labels_still_have_no_split() {
         for label in ["LiAlH4", "NaBH4", "H2O", "CH3", "K2CO3"] {
@@ -754,10 +680,9 @@ mod tests {
         assert!(start.elapsed() < std::time::Duration::from_secs(30), "{:?}", start.elapsed());
     }
 
-    // ── Non-regression ───────────────────────────────────────────────────────
+    // --- Non-regression ---
 
-    /// Every label that resolved before must still resolve to the *identical* fragment. This is
-    /// the whole safety argument for putting the chain reading behind the exact-name lookup.
+    /// Every fragment name resolves to the identical fragment.
     #[test]
     fn every_existing_fragment_name_resolves_unchanged() {
         let config = cfg();
@@ -780,7 +705,7 @@ mod tests {
         }
     }
 
-    // ── Condensed formulas ───────────────────────────────────────────────────
+    // --- Condensed formulas ---
 
     /// The molecule a spec such as `"C0=O1 C0-O2"` spells: atoms named element + index, joined
     /// by `-`, `=` or `#`. Atom 0 is the attachment atom.
@@ -864,7 +789,7 @@ mod tests {
 
     const PH: &str = "C1-C2 C2=C3 C3-C4 C4=C5 C5-C6 C6=C1";
 
-    /// The three labels that used to expand into chains of single bonds.
+    /// `CN`, `CHO` and `COOH` read with their multiple bonds, not as single-bonded chains.
     #[test]
     fn cn_cho_and_cooh_are_not_single_bonded_chains() {
         reads("CN", "C0#N1");
@@ -953,7 +878,7 @@ mod tests {
         }
     }
 
-    /// The abbreviations that were missing, each attached through the atom its name implies.
+    /// Common abbreviations are built in, each attached through the atom its name implies.
     #[test]
     fn the_common_abbreviations_are_built_in() {
         let ring = |first: usize| {
@@ -1127,7 +1052,7 @@ mod tests {
         }
     }
 
-    /// Elements with no standard valence bond singly, as they did when labels were chains.
+    /// Elements with no standard valence bond singly.
     #[test]
     fn metals_keep_their_single_bonds() {
         let nah = resolve_label_on(&cfg(), "NaH", Some(0)).unwrap();

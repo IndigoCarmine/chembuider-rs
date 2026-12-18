@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReactionStyle {
-    // ── Scheme ───────────────────────────────────────────────────────────────
+    // --- Scheme ---
     /// On-screen length of one bond in a scheme structure. Structures are scaled to this
     /// (the editor's own zoom is not involved), so label size and line widths stay absolute.
     #[serde(default = "def_bond_length")]
@@ -18,17 +18,14 @@ pub struct ReactionStyle {
     /// Shaft length of a reaction arrow, before it is widened to fit its labels.
     #[serde(default = "def_arrow_length")]
     pub arrow_length: f32,
-    /// Thickness of the arrow's lines. The head is sized from it: ChemDraw's notched head, as
-    /// the editor draws a reaction arrow
+    /// Thickness of the arrow's lines. The notched head is sized from it
     /// ([`arrow_primitives`](crate::widget::scene::arrow_primitives)).
     #[serde(default = "def_arrow_width")]
     pub arrow_width: f32,
-    /// No longer read: the arrow head is sized from [`arrow_width`](Self::arrow_width). Kept so
-    /// that a config which sets it still loads.
+    /// Unused (the head is sized from [`arrow_width`](Self::arrow_width)); kept so that a
+    /// config which sets it still loads. Same for `arrow_head_half_width`.
     #[serde(default = "def_arrow_head_length")]
     pub arrow_head_length: f32,
-    /// No longer read: the arrow head is sized from [`arrow_width`](Self::arrow_width). Kept so
-    /// that a config which sets it still loads.
     #[serde(default = "def_arrow_head_half_width")]
     pub arrow_head_half_width: f32,
     /// Gap between the shaft and the text above / below it.
@@ -57,7 +54,7 @@ pub struct ReactionStyle {
     #[serde(default)]
     pub max_row_width: Option<f32>,
 
-    // ── Table ────────────────────────────────────────────────────────────────
+    // --- Table ---
     /// Font size of the table cells.
     #[serde(default = "def_table_font_size")]
     pub table_font_size: f32,
@@ -79,24 +76,23 @@ pub struct ReactionStyle {
     /// Font size of a block title (*R e a c t a n t s*).
     #[serde(default = "def_title_font_size")]
     pub title_font_size: f32,
-    /// Extra tracking inserted between the letters of a block title, as a fraction of the
-    /// title font size. Rendered as literal spacing between per-character runs.
+    /// Extra tracking between the letters of a block title, as a fraction of the title font
+    /// size.
     #[serde(default = "def_title_tracking")]
     pub title_tracking: f32,
     /// Gap between a block title and the frame below it.
     #[serde(default = "def_title_gap")]
     pub title_gap: f32,
     /// Font family for block titles. `None` uses [`FontFamily::Proportional`](egui::FontFamily).
-    /// ChemDraw sets the titles in an italic serif; egui ships no serif face, so a host that
-    /// wants one must install it with [`egui::Context::set_fonts`] and name it here. Not part
-    /// of the serialized config.
+    /// egui ships no serif face, so a host that wants ChemDraw's italic serif must install one
+    /// with [`egui::Context::set_fonts`]. Not serialized.
     #[serde(skip)]
     pub title_family: Option<egui::FontFamily>,
     /// Thickness of the table frame and column rules.
     #[serde(default = "def_rule_width")]
     pub rule_width: f32,
 
-    // ── Figure ───────────────────────────────────────────────────────────────
+    // --- Figure ---
     /// Vertical gap between the scheme and the table.
     #[serde(default = "def_scheme_table_gap")]
     pub scheme_table_gap: f32,
@@ -244,7 +240,6 @@ mod tests {
         assert!((px - s.bond_length).abs() < 1e-4, "one bond should be {} px, got {px}", s.bond_length);
     }
 
-    /// A partial config only has to name the fields it changes.
     #[test]
     fn missing_fields_fall_back_to_defaults() {
         let s: ReactionStyle = serde_json::from_str(r#"{ "bond_length": 40.0 }"#).unwrap();

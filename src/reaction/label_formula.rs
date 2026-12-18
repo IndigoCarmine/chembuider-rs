@@ -1,19 +1,13 @@
 //! The formula an atom label spells when it names groups as well as elements: `Pd(OAc)2`,
-//! `PdCl2(amphos)2`, `[(TMEDA)Zn(OH)(OTf)]3`, `Pd(dppf)Cl2·CH2Cl2`.
-//!
-//! [`MolecularFormula::parse`] reads element symbols only, which is right for the text over an
-//! arrow (`THF` and `MeOH` there are conditions, not columns of the table). A label on an atom
-//! is different: it stands for a compound or a group, so its composition — and with it the
-//! molecular weight the stoichiometry table needs — must come out even when it is written with
-//! abbreviations and never expanded into a structure.
+//! `[(TMEDA)Zn(OH)(OTf)]3`. Unlike [`MolecularFormula::parse`] (arrow text, elements only), an
+//! atom label stands for a compound, so its weight must come out even when it is written with
+//! abbreviations.
 //!
 //! # Groups
 //!
-//! The abbreviations are [`FormulaGroup`]s: a name, other spellings, and a formula. They are
-//! process-wide ([`set_formula_groups`]), because [`MolecularFormula::of`] is called with
-//! nothing but a molecule. Until the embedding app sets its own, they are the built-in
-//! fragments, each counted as the substituent it expands into (`Ph` is C6H5, `OMe` CH3O), under
-//! the spellings Expand also reads (`t-Bu`, `nBu`, `Bpin`).
+//! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_formula_groups`])
+//! because [`MolecularFormula::of`] is called with nothing but a molecule. Until the app sets
+//! its own, they are the built-in fragments, counted as the substituent each expands into.
 //!
 //! # Grammar
 //!
@@ -23,11 +17,9 @@
 //! item  := ( '(' item+ ')' | '[' item+ ']' | '{' item+ '}' | element | group ) [count]
 //! ```
 //!
-//! Brackets nest to any depth and in any mix (`((tmeda)Zn(OH)(OTf))3`, `[Ir(cod)Cl]2`), each
-//! closed by its own kind; one that is not gives [`LabelFormulaError::UnbalancedBrackets`].
-//! Full-width forms — `（` `）` `［` `］`, digits, letters, and `・` for the dot — are read as
-//! their ASCII equivalents, so a label typed with an input method left in full-width mode
-//! reads the same.
+//! Brackets nest in any mix, each closed by its own kind, else
+//! [`LabelFormulaError::UnbalancedBrackets`]. Full-width forms (`（`, `３`, `・` for the dot)
+//! read as their ASCII equivalents, as typed by an input method left in full-width mode.
 //!
 //! # Which reading wins
 //!
@@ -36,18 +28,15 @@
 //! Everything is matched exactly as written, case included: `tmeda` is a group only if a group
 //! lists that spelling, and `Cod` is nothing.
 //!
-//! 1. A unit that is exactly a group's name (or one of its spellings) is that group — even when
-//!    its letters also spell elements, so `Ni(COD)2` holds cyclooctadiene where `COD` is listed
-//!    as a spelling of `cod`, not C, O and D.
-//! 2. Otherwise the unit is read token by token: element symbols and group names, the longest
-//!    first (`Co` is cobalt, `CO` carbon and oxygen, `Cp` the group), a group before an element
-//!    of the same length (`Pr` is propyl), going back to a shorter token when the rest cannot
-//!    be read. A group whose spelling reads as element symbols (`COD`, `DBU`) is no token: only
-//!    a whole unit is taken for it (rule 1), so `CH3COD` stays acetaldehyde-d.
+//! 1. A unit that is exactly a group's spelling is that group, even when its letters also
+//!    spell elements (`Ni(COD)2` holds cyclooctadiene).
+//! 2. Otherwise the unit is read token by token, the longest first (`Co` is cobalt, `CO` carbon
+//!    and oxygen), a group before an element of the same length (`Pr` is propyl), backing off
+//!    to a shorter token when the rest cannot be read. A group whose spelling reads as elements
+//!    (`COD`) is no token, so `CH3COD` stays acetaldehyde-d.
 //!
-//! A label with no reading has no formula, and so no weight — never a partial one. When what
-//! could not be read is one unit of an otherwise well-formed formula, the error names it
-//! ([`LabelFormulaError::UnknownGroup`]: `TEMDA` in `[(TEMDA)Zn(OH)(OTf)]3`).
+//! A label with no reading has no formula and no weight, never a partial one. When one unit of
+//! an otherwise well-formed formula cannot be read, [`LabelFormulaError::UnknownGroup`] names it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -89,14 +78,12 @@ impl FormulaGroup {
         })
     }
 
-    /// A fragment as the group its name stands for in a formula: the atoms Expand puts on a
-    /// singly bonded atom labelled with the name — the fragment with one hydrogen less on its
-    /// attachment atom, if that atom has one to give (`Ph` is C6H5, `OH` is HO, `MgBr` BrMg).
+    /// A fragment as the group its name stands for: the atoms Expand puts on a singly bonded
+    /// atom, i.e. one hydrogen less on the attachment atom (`Ph` is C6H5).
     ///
-    /// `None` for a fragment whose name is itself a formula of elements (`N`, `Cl`, `OH`, `CF3`,
-    /// `N3`: the name is read as it is spelled, so such a label counts what it always did), one
-    /// whose name cannot be written in a formula, and one holding an atom that is no plain
-    /// element. `Pr` is the exception to the first: propyl, as for Expand, not praseodymium.
+    /// `None` for a fragment whose name is itself a formula of elements (`OH`, `CF3`; except
+    /// `Pr`, which is propyl), whose name cannot be written in a formula, or that holds an atom
+    /// that is no plain element.
     pub fn of_fragment(def: &FragmentDef) -> Option<Self> {
         let name = def.name.as_str();
         let spelled =
@@ -129,7 +116,7 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 /// The groups of `fragments` ([`FormulaGroup::of_fragment`]), under the other spellings Expand
-/// reads for the built-in ones (`t-Bu`, `nBu`, `Bpin`, …).
+/// reads for the built-in ones (`t-Bu`).
 pub fn fragment_groups(fragments: &[FragmentDef]) -> Vec<FormulaGroup> {
     let mut groups: Vec<FormulaGroup> = fragments.iter().filter_map(FormulaGroup::of_fragment).collect();
     for (alias, name) in crate::label_chain::ALIASES {
@@ -165,7 +152,7 @@ impl std::fmt::Display for LabelFormulaError {
     }
 }
 
-// ─── The process-wide table ───────────────────────────────────────────────────
+// --- The process-wide table ---
 
 /// Groups indexed for reading.
 #[derive(Debug, Default)]
@@ -193,7 +180,6 @@ impl GroupTable {
         Self { groups, exact, spelled, longest }
     }
 
-    /// The groups, in the order given.
     pub fn groups(&self) -> &[FormulaGroup] {
         &self.groups
     }
@@ -209,8 +195,8 @@ impl GroupTable {
     }
 }
 
-/// Whether `spelling` reads, from end to end, as the element symbols a label holds (with
-/// counts): `COD` is C, O, D and `DBU` D, B, U; `IPr` is not, `Pr` being propyl in a label.
+/// Whether `spelling` reads, from end to end, as element symbols with counts: `COD` does;
+/// `IPr` does not, `Pr` being propyl in a label.
 fn spells_elements(spelling: &str) -> bool {
     let chars: Vec<char> = spelling.chars().collect();
     let mut readable = vec![false; chars.len() + 1];
@@ -226,7 +212,7 @@ fn spells_elements(spelling: &str) -> bool {
 }
 
 /// Whether `symbol` is an element in a label: one with a weight, and not `Ar` (aryl) or `Pr`
-/// (propyl), which are abbreviations there — as the reading of a label for Expand has it.
+/// (propyl).
 fn is_element_token(symbol: &str) -> bool {
     atomic_weight(symbol).is_some() && !ABBREVIATION_SYMBOLS.contains(&symbol)
 }
@@ -253,7 +239,7 @@ pub fn set_formula_groups(groups: Vec<FormulaGroup>) {
     *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(GroupTable::new(groups)));
 }
 
-// ─── Reading ──────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 fn is_open(c: char) -> bool {
     matches!(c, '(' | '[' | '{')
@@ -263,7 +249,6 @@ fn is_close(c: char) -> bool {
     matches!(c, ')' | ']' | '}')
 }
 
-/// The bracket that closes `open`.
 fn closer(open: char) -> char {
     match open {
         '(' => ')',
@@ -278,8 +263,7 @@ fn is_adduct_dot(c: char) -> bool {
     matches!(c, '\u{b7}' | '\u{2022}' | '\u{22c5}' | '\u{30fb}' | '\u{ff65}')
 }
 
-/// `c` as its ASCII equivalent when it is a full-width form (`（` `）` `［` `３` `Ｚ`, the
-/// ideographic space): what an input method left in full-width mode types.
+/// `c` as its ASCII equivalent when it is a full-width form (`（`, `３`, the ideographic space).
 fn narrow(c: char) -> char {
     match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
@@ -618,7 +602,7 @@ mod tests {
         }
     }
 
-    /// The precedence rules of the module docs, one by one.
+    /// The precedence rules of the module docs.
     #[test]
     fn elements_and_groups_do_not_pass_for_each_other() {
         // 1: a whole unit that is a group's spelling is the group, even one that spells elements.
@@ -632,8 +616,7 @@ mod tests {
         // Case is part of the name: a spelling that is not listed is no group.
         assert_eq!(read("Ni(Cod)2"), Err(LabelFormulaError::UnknownGroup("Cod".into())));
         assert_eq!(read("Cod"), Err(LabelFormulaError::NotAFormula));
-        // An upper-case spelling that is not listed reads as the elements its letters spell, as
-        // any text does: a group written that way must list the spelling (as `cod` lists `COD`).
+        // An upper-case spelling that is not listed reads as the elements its letters spell.
         assert_eq!(read("Pd(DPPF)Cl2").as_deref(), Ok("Cl2DFP2Pd"));
         assert_eq!(read("PdCl2(AmPhos)2"), Err(LabelFormulaError::UnknownGroup("AmPhos".into())));
         assert_eq!(read("Pd(Dba)2"), Err(LabelFormulaError::UnknownGroup("Dba".into())));
@@ -677,8 +660,6 @@ mod tests {
         assert_eq!(read(&deep), Err(LabelFormulaError::NotAFormula));
     }
 
-    /// Brackets of every kind nest to any depth, and a group's listed spellings are read at
-    /// every level.
     #[test]
     fn brackets_nest_in_any_mix() {
         let trimer = Ok("C21H51F9N6O12S3Zn3".to_string());
@@ -702,8 +683,6 @@ mod tests {
         assert_eq!(read("(((((Pd(((dppf)))Cl2)))))").as_deref(), Ok("C34H28Cl2FeP2Pd"));
     }
 
-    /// Full-width brackets, digits and letters — an input method left in full-width mode —
-    /// read as their ASCII equivalents, and the katakana middle dot as the adduct dot.
     #[test]
     fn full_width_forms_read_as_ascii() {
         let wide = "\u{ff08}\u{ff08}tmeda\u{ff09}Zn\u{ff08}OH\u{ff09}\u{ff08}OTf\u{ff09}\u{ff09}\u{ff13}";
@@ -715,8 +694,6 @@ mod tests {
         assert_eq!(read("\u{ff08}\u{ff08}tmeda\u{ff09}Zn"), Err(LabelFormulaError::UnbalancedBrackets));
     }
 
-    /// A bracket left open, closed twice or closed by another kind: no formula, no weight,
-    /// and the error says it is the brackets.
     #[test]
     fn unbalanced_brackets_are_refused_as_such() {
         for text in [

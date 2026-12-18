@@ -2,9 +2,8 @@
 //! editor's scale ([`SCALE_FACTOR`]), made a display list ([`crate::render::display`]) and
 //! written by [`crate::render::svg`], each glyph at egui's own layout position.
 //!
-//! It needs no rasterizer, so it is here on every desktop platform: the Windows raster and EMF
-//! paths ([`super::image`]) draw from it, and a host that shows SVG can take it as it is
-//! ([`molecule_to_svg_with`]).
+//! It needs no rasterizer, so it exists on every desktop platform; the Windows raster and EMF
+//! paths ([`super::image`]) draw from it.
 
 use super::Molecule;
 use crate::config::StyleConfig;
@@ -17,11 +16,11 @@ use std::sync::Arc;
 
 pub use crate::render::svg::{SvgFont, SvgOptions};
 
-// ─── Shared scene bounds ───────────────────────────────────────────────────────
+// --- Shared scene bounds ---
 
-/// Build the shared scene at `SCALE_FACTOR` px/unit (offset 0), plus the pixel bounding rect of
-/// everything in it ([`MoleculeScene::bounds`]). Returned so both the SVG and EMF paths lay the
-/// structure out identically. `layout` is the galley source. `None` when nothing is drawn.
+/// Build the shared scene at `SCALE_FACTOR` px/unit (offset 0), plus its pixel bounding rect
+/// ([`MoleculeScene::bounds`]), so the SVG and EMF paths lay out identically. `layout` is the
+/// galley source. `None` when nothing is drawn.
 pub(crate) fn build_scene(
     mol: &Molecule,
     style: &StyleConfig,
@@ -33,16 +32,14 @@ pub(crate) fn build_scene(
     Some((scene, bounds))
 }
 
-/// The shared scene of `mol` in `style`, laid out with a standalone egui font stack: the same
-/// layout egui does on-screen, so label geometry matches (named fonts included: they are laid
-/// out with the system font the SVG names). With its bounds, as [`build_scene`].
+/// [`build_scene`] with a standalone egui font stack, so label geometry matches the screen.
 pub(crate) fn layout_scene(mol: &Molecule, style: &StyleConfig) -> Option<(MoleculeScene, egui::Rect)> {
     let mut fonts = crate::widget::fonts::standalone_fonts();
     let mut view = fonts.with_pixels_per_point(1.0);
     build_scene(mol, style, |job| view.layout_job(job))
 }
 
-// ─── SVG ───────────────────────────────────────────────────────────────────────
+// --- SVG ---
 
 /// [`molecule_to_svg_with`] as the exported pictures are drawn ([`SvgOptions::default`]).
 #[cfg(any(windows, test))]
@@ -50,10 +47,8 @@ pub(super) fn molecule_to_svg_styled(mol: &Molecule, style: &StyleConfig) -> Opt
     molecule_to_svg_with(mol, style, &SvgOptions::default())
 }
 
-/// `mol` in `style` as an SVG: the structures' shadows (with [`SvgOptions::shadows`]), their ring
-/// fills and bonds (with a hole cut under each label), each label glyph at egui's own layout
-/// position, then the page objects (arrows, texts). The background stays transparent, with a
-/// margin all round; the picture is in pixels at [`SCALE_FACTOR`] per unit. `None` when there is nothing to draw.
+/// `mol` in `style` as an SVG: transparent background with a margin, in pixels at
+/// [`SCALE_FACTOR`] per unit. `None` when there is nothing to draw.
 pub fn molecule_to_svg_with(mol: &Molecule, style: &StyleConfig, opts: &SvgOptions) -> Option<String> {
     let (scene, bounds) = layout_scene(mol, style)?;
     let list = DisplayList::from_scene(&scene, &RenderOpts { shadows: opts.shadows });
@@ -121,13 +116,8 @@ mod tests {
         }
     }
 
-    /// The picture's items of every kind, whole and in order (the labels are drawn in atom
-    /// order, so the SVG is the same on every run): three structures casting shadows (one
-    /// opaque, one translucent, one transparent) with a ring fill, a red bond, a blue label and a
-    /// translucent text; brackets and curly arrows over a shadowed structure; a reaction with
-    /// its table, arrow and text; and every kind of stereo bond. The numbers are those of the
-    /// SVG writer before it drew from the display list. Windows only, as the other pins: the
-    /// layout of a few glyphs could depend on the system's fonts.
+    /// Pins the SVG of every kind of item. Windows only, like the other pins: some glyph layout
+    /// could depend on system fonts.
     #[cfg(windows)]
     #[test]
     fn svgs_of_every_kind_of_item_are_pinned() {

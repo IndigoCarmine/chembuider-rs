@@ -1,6 +1,5 @@
-//! An "Analysis" panel in the manner of ChemDraw's: chemical formula, exact mass, molecular
-//! weight, the m/z pattern of a chosen ESI ion, the elemental analysis and the IUPAC name
-//! ([`crate::naming`]) of the structure being drawn.
+//! A ChemDraw-style "Analysis" panel: formula, exact mass, molecular weight, the m/z pattern of
+//! a chosen ESI ion, the elemental analysis and the IUPAC name ([`crate::naming`]).
 //!
 //! [`AnalysisPanel`] holds only the ion choice (and a cache); the host passes the molecule
 //! and selection in every frame:
@@ -13,13 +12,11 @@
 //! panel.ui(ui, &editor.molecule, &editor.selected_atoms);
 //! ```
 //!
-//! With atoms selected, the panel analyses the structures they belong to (whole connected
-//! components, so a selected part of a molecule does not grow implicit hydrogens at the cut).
+//! With atoms selected, the panel analyses the whole connected structures they belong to, so a
+//! selected part does not grow implicit hydrogens at the cut.
 //!
-//! Brackets with a number (`[CH2–CH2–O]3`, a multiple group) are written out, so every value is
-//! that of the molecule they stand for. A repeat unit labelled `n` is shown as `C2H6(C2H4O)n`,
-//! end groups first; its values are those of `n = 1`, and the masses are also given as the end
-//! groups' plus `n` times the unit's.
+//! Numbered brackets (`[CH2–CH2–O]3`) are written out. A repeat unit labelled `n` is shown as
+//! `C2H6(C2H4O)n`; its values are those of `n = 1`, and the masses are also given per `n`.
 
 use std::collections::HashSet;
 
@@ -58,8 +55,7 @@ pub struct AnalysisPanel {
     /// in every language.
     pub ja: bool,
     cache: Option<(MolecularFormula, Option<Ion>, FormulaAnalysis)>,
-    /// The structures last named, their name, the notes on the stereogenic units it leaves
-    /// without a descriptor and their other names (naming is too slow to redo every frame).
+    /// The structures last named and their [`Naming`] (naming is too slow to redo every frame).
     name_cache: Option<(Molecule, Naming)>,
 }
 
@@ -122,9 +118,7 @@ impl AnalysisPanel {
         &self.named(mol, selection).alternatives
     }
 
-    /// The IUPAC name of `mol` (or of the selected structures), the notes on the stereogenic
-    /// units it leaves without a descriptor and the other names. Recomputed only when they
-    /// changed.
+    /// [`Self::iupac_name`] and [`Self::alternative_names`] together, cached.
     fn named(&mut self, mol: &Molecule, selection: &HashSet<u32>) -> &Naming {
         let target = expand(&analysis_target(mol, selection));
         let fresh = matches!(&self.name_cache, Some((m, _)) if *m == target);
@@ -149,8 +143,7 @@ impl AnalysisPanel {
 
         let mut copied = false;
         let ion_result = self.analysis(mol, selection).cloned();
-        // A polymer's formula is written with its repeat units labelled `n`, `C2H6(C2H4)n`; the
-        // values are then those of n = 1 (the end groups and each unit once).
+        // A polymer's values are those of n = 1 (see the module doc).
         let polymer =
             if mol.brackets().next().is_some() { PolymerFormula::of(&analysis_target(mol, selection)) } else { None };
         match ion_result {
@@ -279,9 +272,7 @@ fn per_unit(p: &PolymerFormula, mass: fn(&MolecularFormula) -> Option<f64>) -> O
 }
 
 /// Formula, masses, m/z, elemental analysis and IUPAC name as a two-column grid, the other
-/// names of the structure under the IUPAC name in a collapsed section. A polymer's formula is
-/// shown with its repeat units (`polymer`), its values marked as those of n = 1 and its masses
-/// also given per n. Returns `true` when the user copied a name.
+/// names in a collapsed section. Returns `true` when the user copied a name.
 fn show_values(
     ui: &mut egui::Ui,
     a: &FormulaAnalysis,
@@ -409,7 +400,6 @@ fn show_values(
     copied
 }
 
-/// The label of an other name's kind.
 fn kind_msg(kind: NameKind) -> Msg {
     match kind {
         NameKind::Retained => Msg::NameKindRetained,

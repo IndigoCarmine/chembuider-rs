@@ -1,15 +1,11 @@
 //! The reaction scheme: structures, `+` separators and arrows with text above and below,
-//! laid out left to right on a reaction line. A multi-step scheme runs on over several rows:
-//! a [`SchemeItem::LineBreak`] starts a new one, and so does an item that would make a row
-//! wider than [`ReactionStyle::max_row_width`]. A structure can carry a compound label
-//! (`(I)`, **4**) centred under it.
+//! laid out left to right on a reaction line. A [`SchemeItem::LineBreak`], or an item that
+//! would make a row wider than [`ReactionStyle::max_row_width`], starts a new row.
 //!
-//! Structures are drawn by the *editor's own* renderer ([`crate::widget::draw`]) so a
-//! structure in a scheme looks exactly like the same structure in the editor: same label
-//! anchoring, same H folding, same bond trimming, same double-bond placement. The renderer
-//! works off a [`ChemStructEditor`], so a throw-away one is used as a drawing context; the
-//! molecule is scaled into it instead of zooming, which keeps line widths and label sizes
-//! absolute (see [`ReactionStyle::structure_scale`]).
+//! Structures are drawn by the editor's own renderer ([`crate::widget::draw`]) so they look
+//! exactly as in the editor. The renderer works off a [`ChemStructEditor`], so a throw-away
+//! one is the drawing context; the molecule is scaled into it instead of zooming, which keeps
+//! line widths and label sizes absolute (see [`ReactionStyle::structure_scale`]).
 
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,14 +25,12 @@ use super::text::{Run, RunLayout, layout_runs};
 
 /// A stable identity for a structure in a [`ReactionScheme`].
 ///
-/// Every [`SchemeStructure`] gets a fresh, process-unique id when it is created, so a structure
-/// can be told apart from another one carrying an identical molecule, and followed while it
-/// moves around the scheme. Cloning a [`SchemeStructure`] keeps its id.
+/// Process-unique, so a structure can be told apart from one carrying an identical molecule
+/// and followed while it moves. Cloning a [`SchemeStructure`] keeps its id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StructureId(u64);
 
 impl StructureId {
-    /// A new id, distinct from every id handed out before in this process.
     pub fn fresh() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
@@ -45,26 +39,22 @@ impl StructureId {
 
 /// A structure placed in a [`ReactionScheme`]: a [`Molecule`] plus its [`StructureId`].
 ///
-/// It dereferences to the molecule, so it can be drawn and inspected wherever a `&Molecule`
-/// is expected, and compares equal to a bare [`Molecule`] with the same contents (the id is
-/// ignored in that comparison).
+/// It dereferences to the molecule, and compares equal to a bare [`Molecule`] with the same
+/// contents (ignoring the id).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SchemeStructure {
     id: StructureId,
     molecule: Molecule,
-    /// The compound label drawn under the structure (`(I)`, **4**); empty for none, and then
-    /// not written, so a file from before labels reads the same.
+    /// The compound label drawn under the structure (`(I)`, **4**); empty for none.
     #[serde(default, skip_serializing_if = "RichText::is_empty")]
     label: RichText,
 }
 
 impl SchemeStructure {
-    /// Wrap `molecule` with a fresh [`StructureId`].
     pub fn new(molecule: Molecule) -> Self {
         Self { id: StructureId::fresh(), molecule, label: RichText::new() }
     }
 
-    /// This structure with a compound label under it.
     pub fn with_label(mut self, label: impl Into<RichText>) -> Self {
         self.label = label.into();
         self
@@ -78,12 +68,10 @@ impl SchemeStructure {
         (old, self.id)
     }
 
-    /// This structure's id.
     pub fn id(&self) -> StructureId {
         self.id
     }
 
-    /// The molecule.
     pub fn molecule(&self) -> &Molecule {
         &self.molecule
     }
@@ -93,7 +81,7 @@ impl SchemeStructure {
         &mut self.molecule
     }
 
-    /// The compound label under the structure (empty for none).
+    /// Empty for none.
     pub fn label(&self) -> &RichText {
         &self.label
     }
@@ -103,7 +91,6 @@ impl SchemeStructure {
         self.label = label;
     }
 
-    /// Unwrap the molecule, dropping the id.
     pub fn into_molecule(self) -> Molecule {
         self.molecule
     }
@@ -144,7 +131,7 @@ pub enum SchemeItem {
     Plus,
     /// The reaction arrow, with its conditions above and below.
     Arrow(Arrow),
-    /// Free-standing text on the reaction line (a reagent written out, `Δ`, a label …).
+    /// Free-standing text on the reaction line.
     Text(RichText),
     /// The end of a row: the next item starts a new row under this one.
     LineBreak,
@@ -152,27 +139,21 @@ pub enum SchemeItem {
 
 /// A label riding above or below a reaction arrow: nothing, some text, or a drawn structure.
 ///
-/// A `Structure` label is the *same* [`Molecule`] a main-line structure carries, so it draws
-/// identically (same bond trimming, label anchoring and ring fills) — a reagent or catalyst
-/// shown as its structure rather than written out as a name.
+/// A `Structure` label is drawn exactly as a main-line structure is.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub enum ArrowLabel {
     /// Nothing on this side of the shaft.
     #[default]
     Empty,
-    /// Rich text (reagents, a base, a solvent, a temperature).
     Text(RichText),
-    /// A drawn structure.
     Structure(SchemeStructure),
 }
 
 impl ArrowLabel {
-    /// True when there is nothing on this side of the shaft.
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Empty)
     }
 
-    /// The rich text, when this label is text.
     pub fn as_text(&self) -> Option<&RichText> {
         match self {
             Self::Text(t) => Some(t),
@@ -180,18 +161,9 @@ impl ArrowLabel {
         }
     }
 
-    /// The drawn structure, when this label is one.
     pub fn as_structure(&self) -> Option<&Molecule> {
         match self {
             Self::Structure(m) => Some(m.molecule()),
-            _ => None,
-        }
-    }
-
-    /// The drawn structure, mutably, when this label is one.
-    pub fn as_structure_mut(&mut self) -> Option<&mut Molecule> {
-        match self {
-            Self::Structure(m) => Some(m.molecule_mut()),
             _ => None,
         }
     }
@@ -229,19 +201,16 @@ impl Arrow {
         self
     }
 
-    /// Text below the shaft.
     pub fn below(mut self, text: impl Into<RichText>) -> Self {
         self.below = ArrowLabel::from(text.into());
         self
     }
 
-    /// A structure above the shaft, drawn like a main-line scheme structure.
     pub fn above_structure(mut self, molecule: Molecule) -> Self {
         self.above = ArrowLabel::Structure(molecule.into());
         self
     }
 
-    /// A structure below the shaft, drawn like a main-line scheme structure.
     pub fn below_structure(mut self, molecule: Molecule) -> Self {
         self.below = ArrowLabel::Structure(molecule.into());
         self
@@ -303,7 +272,6 @@ impl ReactionScheme {
         self.item(SchemeItem::LineBreak)
     }
 
-    /// How many arrows (reaction steps) the scheme has.
     pub fn arrow_count(&self) -> usize {
         self.items.iter().filter(|i| matches!(i, SchemeItem::Arrow(_))).count()
     }
@@ -312,7 +280,7 @@ impl ReactionScheme {
         self.items.is_empty()
     }
 
-    // ── Mutation (the editing UI drives these) ───────────────────────────────
+    // --- Mutation (the editing UI drives these) ---
 
     /// Append an item; returns its index.
     pub fn add(&mut self, item: SchemeItem) -> usize {
@@ -339,7 +307,7 @@ impl ReactionScheme {
     }
 }
 
-// ─── Layout ──────────────────────────────────────────────────────────────────
+// --- Layout ---
 
 /// A measured scheme: where every item goes, relative to the scheme's top-left.
 pub struct SchemeLayout {
@@ -347,7 +315,6 @@ pub struct SchemeLayout {
     pub items: Vec<PlacedItem>,
     /// The rows the items run on, top to bottom. A scheme without items has none.
     pub rows: Vec<SchemeRow>,
-    /// Tight size of the whole scheme.
     pub size: Vec2,
     /// Distance from the top to the first row's reaction line (the arrow shaft).
     pub center_line: f32,
@@ -359,8 +326,8 @@ impl SchemeLayout {
         self.items.get(index).and_then(|item| self.rows.get(item.row)).map_or(self.center_line, |row| row.center_line)
     }
 
-    /// The row whose band (from its top to its bottom, gaps split between neighbours) holds `y`,
-    /// measured from the scheme's top. Above the first row is the first, below the last the last.
+    /// The row whose band (gaps split between neighbours) holds `y`, measured from the scheme's
+    /// top. Above the first row is the first, below the last the last.
     pub fn row_at(&self, y: f32) -> Option<usize> {
         if self.rows.is_empty() {
             return None;
@@ -374,14 +341,12 @@ impl SchemeLayout {
     }
 }
 
-/// One row of a scheme.
+/// One row of a scheme. Heights are from the scheme's top.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SchemeRow {
-    /// Top of the row, from the scheme's top.
     pub top: f32,
-    /// The row's reaction line, from the scheme's top.
+    /// The row's reaction line.
     pub center_line: f32,
-    /// Bottom of the row, from the scheme's top.
     pub bottom: f32,
     /// The items on the row: indices into [`SchemeLayout::items`].
     pub items: std::ops::Range<usize>,
@@ -442,7 +407,6 @@ pub enum PlacedArrowLabel {
 }
 
 impl PlacedArrowLabel {
-    /// True when this side of the shaft carries nothing.
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Empty)
     }
@@ -696,8 +660,6 @@ pub fn paint_scheme(
             (PlacedKind::Arrow { length, above, below }, SchemeItem::Arrow(arrow)) => {
                 draw_arrow(painter, Pos2::new(rect.min.x, line_y), *length, style);
                 let half_shaft = arrow_half_height(*length, style);
-                // Text sides paint here; a structure side paints through the molecule renderer
-                // at the scheme-relative origin the layout placed it at.
                 match above {
                     PlacedArrowLabel::Empty => {}
                     PlacedArrowLabel::Text(t) => {
@@ -725,16 +687,14 @@ pub fn paint_scheme(
                     }
                 }
             }
-            // Measured and painted items are built from the same list, so the pairs always
-            // match; a mismatch would mean the layout is stale — draw nothing rather than panic.
+            // A mismatch would mean the layout is stale: draw nothing rather than panic.
             _ => {}
         }
     }
 }
 
-/// A right-pointing reaction arrow `length` long, `tail` sitting on the reaction line, drawn as
-/// the editor's canvas draws a reaction arrow ([`arrow_geometry`]): its shaft, then its notched
-/// head, through the egui backend.
+/// A right-pointing reaction arrow `length` long, `tail` on the reaction line
+/// ([`arrow_geometry`]).
 pub fn draw_arrow(painter: &Painter, tail: Pos2, length: f32, style: &ReactionStyle) {
     let (strokes, fills) = arrow_geometry(tail, length, style);
     let rgba = [0, 0, 0, 255];
@@ -746,9 +706,7 @@ pub fn draw_arrow(painter: &Painter, tail: Pos2, length: f32, style: &ReactionSt
 }
 
 /// The lines and filled shapes of a scheme arrow `length` long from `tail` to the right: the
-/// shared reaction arrow ([`arrow_primitives`]) with lines [`ReactionStyle::arrow_width`] wide,
-/// its head ChemDraw's notched one sized in line widths, as on the canvas, in the SVG and in the
-/// EMF.
+/// shared reaction arrow ([`arrow_primitives`]) with lines [`ReactionStyle::arrow_width`] wide.
 pub fn arrow_geometry(tail: Pos2, length: f32, style: &ReactionStyle) -> (Vec<SceneStroke>, Vec<Vec<Pos2>>) {
     arrow_primitives(tail, Pos2::new(tail.x + length, tail.y), ArrowKind::Reaction, style.arrow_width)
 }
@@ -760,7 +718,7 @@ pub fn arrow_half_height(length: f32, style: &ReactionStyle) -> f32 {
     fills.iter().flatten().map(|p| p.y.abs()).fold(style.arrow_width * 0.5, f32::max)
 }
 
-// ─── Structures ──────────────────────────────────────────────────────────────
+// --- Structures ---
 
 /// Load `mol` into the throw-away editor, scaled so one bond is
 /// [`ReactionStyle::bond_length`] pixels long at zoom 1.
@@ -814,8 +772,7 @@ pub fn structure_bounds(
     bounds.unwrap_or(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO))
 }
 
-/// Draw a structure with its coordinate origin at `origin`, through the editor's renderer: its
-/// drop shadow, ring fills, bonds and labels, as the canvas draws it.
+/// Draw a structure with its coordinate origin at `origin`, as the canvas draws it.
 pub fn draw_structure(
     mol: &Molecule,
     painter: &Painter,
@@ -830,8 +787,7 @@ pub fn draw_structure(
     structure_draw::draw_structures(scratch, painter, origin, &list);
 }
 
-/// Measure one arrow label: nothing, laid-out text, or a structure (whose screen bounds are
-/// kept so the placement pass can centre it over the shaft).
+/// Measure one arrow label; a structure keeps its bounds so it can be centred over the shaft.
 fn measure_arrow_label(
     label: &ArrowLabel,
     painter: &Painter,
@@ -896,8 +852,7 @@ mod tests {
         ChemStructEditor::default()
     }
 
-    /// The reference scheme measures to three items on one reaction line: phenol, the
-    /// arrow, anisole — left to right, non-overlapping, all crossing the line.
+    /// The reference scheme measures to three non-overlapping items crossing one reaction line.
     #[test]
     fn scheme_lays_items_out_along_the_reaction_line() {
         let scheme = demo::williamson_ether_synthesis().scheme;
@@ -974,7 +929,6 @@ mod tests {
         });
     }
 
-    /// `+` separators and free text are ordinary scheme items.
     #[test]
     fn plus_and_text_items_measure() {
         let scheme = ReactionScheme::new()
@@ -998,8 +952,6 @@ mod tests {
         });
     }
 
-    /// Painting draws the arrow (shaft + notched head, filled as its two halves), its labels,
-    /// and the `+` separators.
     #[test]
     fn painting_emits_arrow_and_text() {
         let scheme = ReactionScheme::new()
@@ -1046,8 +998,7 @@ mod tests {
         }
     }
 
-    /// An arrow can carry a *structure* above (or below) its shaft, measured and placed as a
-    /// molecule — the same object a main-line structure is — with the arrow widened to fit it.
+    /// An arrow can carry a structure over its shaft, widened to fit it.
     #[test]
     fn arrow_carries_a_structure_over_the_shaft() {
         let scheme = ReactionScheme::new()
@@ -1081,8 +1032,6 @@ mod tests {
         });
     }
 
-    /// Painting an arrow that carries a structure draws that structure's bonds, not just the
-    /// shaft.
     #[test]
     fn painting_draws_an_arrow_structure() {
         let scheme = ReactionScheme::new()
@@ -1141,8 +1090,7 @@ mod tests {
         out
     }
 
-    /// A structure's drop shadow is part of its look in the figure too: painted under its bonds,
-    /// and measured, so the layout leaves room for it.
+    /// A structure's drop shadow is painted under its bonds, and measured.
     #[test]
     fn a_structures_shadow_is_painted_under_it_and_measured() {
         let shadow = crate::molecule::Shadow { color: [40, 50, 60, 200], offset: [0.3, 0.3], blur: 0.0 };
@@ -1189,9 +1137,7 @@ mod tests {
         assert!(width(&phenol) > width(&demo::phenol()) + 1.0, "the shadow is measured");
     }
 
-    /// The scheme's arrow is the editor's reaction arrow: the shared shaft and ChemDraw's notched
-    /// head ([`arrow_primitives`]), its lines the arrow's width, as the canvas, the SVG and the
-    /// EMF draw one.
+    /// The scheme's arrow is the shared notched reaction arrow ([`arrow_primitives`]).
     #[test]
     fn the_arrow_is_the_shared_notched_arrow() {
         use crate::widget::scene::{ARROW_HEAD_CENTER, ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH};
@@ -1266,8 +1212,7 @@ mod tests {
         assert!(reach(30.0) < reach(style.arrow_length) - 1.0, "a short arrow's head shrinks");
     }
 
-    /// A ring fill is part of a structure's look in the figure, as on the canvas: painted under
-    /// its bonds, with the shadow it casts painted under it and measured with the structure.
+    /// A ring fill is painted under its bonds, its shadow under it and measured.
     #[test]
     fn a_structures_ring_fill_and_its_shadow_are_painted_and_measured() {
         let fill_rgba = [0, 160, 230, 110];
@@ -1322,7 +1267,7 @@ mod tests {
         );
     }
 
-    /// A coloured reagent on an arrow is painted in its colour, the rest of the label as before.
+    /// A coloured span of an arrow label is painted in its colour, the rest in black.
     #[test]
     fn an_arrow_labels_colour_is_painted() {
         use crate::widget::rich_text::SpanStyle;
@@ -1346,7 +1291,6 @@ mod tests {
         assert_eq!(colour_of(" THF"), Some(egui::Color32::BLACK));
     }
 
-    /// An empty scheme measures to nothing instead of panicking.
     #[test]
     fn empty_scheme_is_empty() {
         with_painter(|painter| {

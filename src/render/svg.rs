@@ -78,9 +78,8 @@ fn xml_escape(c: char) -> String {
     }
 }
 
-/// An SVG paint attribute (`fill` or `stroke`) for straight RGBA: `black` for opaque black
-/// (what everything was before colours), otherwise `rgb(…)` with an opacity attribute when it is
-/// translucent.
+/// An SVG paint attribute (`fill` or `stroke`) for straight RGBA: `black` for opaque black,
+/// otherwise `rgb(…)` with an opacity attribute when it is translucent.
 fn svg_paint(attr: &str, rgba: [u8; 4]) -> String {
     match rgba {
         [0, 0, 0, 255] => format!(r#"{attr}="black""#),

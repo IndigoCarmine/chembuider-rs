@@ -1,31 +1,14 @@
 //! Curly arrows: the electron-pushing arrows of a reaction mechanism.
 //!
-//! A [`CurlyArrow`] is first of all a statement about electrons, and that is what it stores:
+//! A [`CurlyArrow`] stores what the electrons do: its **source** (a lone pair, or a bond with
+//! the atom the electrons move onto or through) and its **target** (an atom, a bond, the gap
+//! between two atoms, or a free point); [`CurlyCase`] names the resulting step.
 //!
-//! - its **source** ([`CurlyArrow::from`]): a lone pair of an atom, or a bond — and for a bond,
-//!   the atom of it the electrons move onto or through (`onto`);
-//! - its **target** ([`CurlyArrow::to`]): the atom the electrons go to (a new bond forms between
-//!   it and the lone pair's atom, or the bond's `onto` atom), a bond they move into, the gap
-//!   between two atoms, or a free point.
-//!
-//! The common steps of a mechanism are then ([`CurlyCase`]): a lone pair to an atom (a new
-//! bond), a lone pair into a bond, a bond onto one of its own atoms (heterolysis), a bond to a
-//! new partner by way of one of its atoms (the π electrons of C=O, carried by O, bonding to an
-//! H⁺), and a bond into another bond (an allylic shift).
-//!
-//! The arrow is **drawn from that meaning** ([`layout`]), afresh each time, so it follows its
-//! atoms when they are moved, rotated, mirrored or cleaned up: a lone pair's arrow leaves from
-//! its dots on the side facing the target; a bond's leaves it square, from just off its middle
-//! and clear of its lines, and an arrow into a bond or a gap comes into it square; an arrow
-//! carried by an atom swings round that atom on the outside and comes into its partner along the
-//! bond being made; and each bends the way that keeps it clear of the atoms, labels and bonds
-//! around it. Only when the user reshapes it by hand does it keep a shape of its own
-//! ([`CurlyArrow::path`]), stored relative to its ends so that it, too, follows the atoms;
-//! clearing the path gives the automatic shape back.
-//!
-//! It lives in [`Molecule::objects`](super::Molecule::objects) beside ring fills and brackets,
-//! so undo, JSON saving and the shared scene cover it without a path of its own. An end whose
-//! atom or bond is deleted becomes a free point where the arrow was drawn ([`CurlyEnd::Point`]).
+//! The arrow is **drawn from that meaning** ([`layout`]) afresh each time, so it follows its
+//! atoms through moves, rotations and cleanups. Only a shape set by hand
+//! ([`CurlyArrow::path`]) is kept, stored relative to its ends. It lives in
+//! [`Molecule::objects`](super::Molecule::objects); an end whose atom or bond is deleted becomes
+//! a free point ([`CurlyEnd::Point`]).
 
 use serde::{Deserialize, Serialize};
 
@@ -910,15 +893,10 @@ fn sample(pieces: &[[[f32; 2]; 4]]) -> Vec<[f32; 2]> {
     pts
 }
 
-/// How `arrow` is drawn automatically on `mol`, from its roles: the candidate shapes of its
-/// case, each weighed by how much it runs into the atoms, labels and bonds around it (and, for
-/// arcs, how far it is from a comfortable bend, and whether it bends in toward the atoms rather
-/// than away from them), the least costly drawn — or, with
-/// [`CurlyArrow::flip`], the least costly bending the other way.
-///
-/// An arrow leaves a bond square to it, on either side, and comes square into a bond or a gap
-/// ([`square_candidate`]): the arc that does so, or, between two such ends, the curve that does
-/// at both.
+/// How `arrow` is drawn automatically on `mol`: of the candidate shapes of its case, the one
+/// that runs least into the atoms, labels and bonds around it (and bends most comfortably,
+/// away from the atoms) — or, with [`CurlyArrow::flip`], the best one bending the other way.
+/// An arrow leaves a bond, and comes into a bond or a gap, square to it (`square_candidate`).
 ///
 /// - **A lone pair to an atom:** an arc from the source (its dots on the side facing the
 ///   target) to the target, turning 60° to 150° either way.
@@ -926,7 +904,7 @@ fn sample(pieces: &[[[f32; 2]; 4]]) -> Vec<[f32; 2]> {
 ///   gap.
 /// - **A bond onto one of its own atoms:** an arc square to the bond from its middle, coming down
 ///   beside the atom on the same side.
-/// - **A bond to a new partner by way of `onto`:** the S of [`via_candidate`], on either side of
+/// - **A bond to a new partner by way of `onto`:** the S of `via_candidate`, on either side of
 ///   the bond.
 ///
 /// `None` when an atom or bond it names is missing, or its ends fall on one point.

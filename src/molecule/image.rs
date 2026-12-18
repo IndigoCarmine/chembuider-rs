@@ -2,15 +2,11 @@
 //! image flavor. The raster path draws to an SVG, rasterized with resvg; the EMF path draws GDI
 //! and EMF+ records. Windows-only (depends on resvg).
 //!
-//! Both paths build their geometry from [`crate::widget::scene`] — the exact same backend-neutral
-//! primitive list the on-screen editor draws — so the copied/exported picture matches the canvas:
-//! same scale ([`SCALE_FACTOR`]), bond width / double-bond offset / stereo wedges / rich atom
-//! labels (H counts, charges) / ring fills, all from one source. The SVG path additionally
-//! positions each label glyph at egui's own layout coordinates and (when available) rasterizes it
-//! with egui's own bundled font, so the label placement is pixel-faithful to the widget.
+//! Both paths build their geometry from [`crate::widget::scene`], the same primitives the
+//! on-screen editor draws, so the picture matches the canvas (scale [`SCALE_FACTOR`]). Label
+//! glyphs sit at egui's own layout coordinates in egui's bundled font.
 //!
-//! The SVG itself is written by [`crate::render::svg`] from the display list (on every desktop
-//! platform); its API is re-exported here. The EMF is written from the same list by
+//! The SVG is written by [`crate::render::svg`] (API re-exported here), the EMF by
 //! [`crate::render::emf`].
 
 use super::Molecule;
@@ -133,32 +129,24 @@ pub fn molecule_to_dib_styled(mol: &Molecule, style: &StyleConfig) -> Option<Vec
     Some(dib)
 }
 
-/// Render the molecule to an SVG string from the shared scene: ring-fill polygons, then bond
-/// strokes / wedge fills (with a hole cut under each label), then each label glyph placed at
-/// egui's exact layout position. The background stays transparent. `x`/`y` translate the scene so its bounding box sits at `MARGIN_PX`.
-/// `None` when there is nothing to draw.
+/// The molecule as SVG in the default style; `None` when there is nothing to draw.
 #[cfg(test)]
 fn molecule_to_svg(mol: &Molecule) -> Option<String> {
     molecule_to_svg_styled(mol, &StyleConfig::default())
 }
 
-// ─── EMF (GDI vector) path ─────────────────────────────────────────────────────
+// --- EMF (GDI vector) path ---
 
-/// Render the molecule to an Enhanced Metafile (GDI) and return the HENHMETAFILE handle, for the
-/// CF_ENHMETAFILE clipboard format (what PowerPoint/Word paste as a picture, and what an embedded
-/// OLE object uses for its on-page presentation), in the default style. See
-/// [`molecule_to_emf_styled`]. None if empty. The returned handle is owned by the caller.
+/// Render the molecule to an Enhanced Metafile and return the HENHMETAFILE handle, for
+/// CF_ENHMETAFILE (what Office pastes as a picture, and an embedded OLE object's presentation).
+/// None if empty. The caller owns the handle.
 pub fn molecule_to_emf(mol: &Molecule) -> Option<isize> {
     molecule_to_emf_styled(mol, &StyleConfig::default())
 }
 
-/// [`molecule_to_emf`] in `style`: the display list of the shared scene, with its shadows, drawn
-/// by [`crate::render::emf::to_emf`]. Everything is drawn as the canvas draws it: bond strokes
-/// at their own widths with flat ends, ring fills and stereo wedges, all cut away under each
-/// label (in the shapes themselves), every glyph at egui's layout position as the filled outline
-/// of the font the raster path uses, and the blurred shadows as one bitmap under the structures.
-/// The picture is an EMF+ dual metafile: EMF+ players (Office's) draw it with true alpha, GDI's
-/// (and the Windows metafile it converts to) with translucent colours blended over white.
+/// [`molecule_to_emf`] in `style`, drawn by [`crate::render::emf::to_emf`]. An EMF+ dual
+/// metafile: EMF+ players (Office) draw true alpha, GDI players blend translucent colours over
+/// white.
 pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isize> {
     if mol.is_blank() {
         return None;
@@ -217,10 +205,8 @@ mod tests {
         );
     }
 
-    /// Pins the whole SVG (FNV-1a of its elements, sorted: labels come out of a `HashMap`, so
-    /// their order varies run to run) of a structure with folded group hydrogens, a charge,
-    /// placed double bonds, a wedge and a ring fill, so the lookups behind the scene can change
-    /// without changing a single drawn coordinate.
+    /// Pins the whole SVG (FNV-1a of its sorted elements: label order comes from a `HashMap`) of
+    /// a structure exercising most drawing rules.
     #[test]
     fn svg_output_is_pinned() {
         let mut mol = bounds_sample();
@@ -566,9 +552,7 @@ mod tests {
         assert!(h > 0, "bottom-up DIB (positive height)");
     }
 
-    /// A bond line ends square at its end point in the picture, as on the canvas (egui's line
-    /// segments) and in the EMF: the inner line of a double bond stops where the scene says,
-    /// with no round cap reaching past it.
+    /// Bond lines end square, as on the canvas and in the EMF: no round cap past the end point.
     #[test]
     fn raster_bond_lines_end_square_as_on_the_canvas() {
         let mut mol = Molecule::default();
@@ -596,8 +580,7 @@ mod tests {
         }
     }
 
-    /// The copy's raster pictures (PNG, DIB) are drawn in the style they are given, the
-    /// canvas's, as the EMF is: wider bonds draw more ink.
+    /// PNG and DIB are drawn in the style given: wider bonds draw more ink.
     #[test]
     fn raster_pictures_are_drawn_in_the_given_style() {
         let mol = benzylidene_barbiturate();
@@ -608,9 +591,8 @@ mod tests {
         assert_ne!(molecule_to_png_styled(&mol, &wide), molecule_to_png(&mol));
     }
 
-    /// Timing of `preview_png` on long chains (every 10th atom an O, so labels are laid out
-    /// too). Run in release: `cargo test --release --lib preview_scales -- --ignored --nocapture`.
-    /// The time per atom should stay flat as the chain grows.
+    /// Timing of `preview_png` on long chains; time per atom should stay flat. Run with
+    /// `cargo test --release --lib preview_scales -- --ignored --nocapture`.
     #[test]
     #[ignore = "timing; run explicitly in release"]
     fn preview_scales_linearly_with_chain_length() {
@@ -665,7 +647,7 @@ mod tests {
         }
     }
 
-    // ─── The metafile against the scene and the raster picture ───
+    // --- The metafile against the scene and the raster picture ---
 
     /// 5-benzylidenebarbituric acid: three labelled carbonyl oxygens, two ring NH whose
     /// hydrogens sit on opposite sides, an exocyclic double bond and a benzene ring.
@@ -826,9 +808,7 @@ mod tests {
         }
     }
 
-    /// What a label covers is cut out of the shapes themselves: a ring fill with a labelled
-    /// atom is drawn with a hole of the label's rect (and its padding) in it, and so is a bond
-    /// line that runs under a label.
+    /// A label's rect is cut out of the shapes under it (ring fills, crossing bond lines).
     #[test]
     fn emf_cuts_fills_and_crossing_bonds_at_the_labels() {
         let mol = filled_ring_with_a_label();
@@ -875,11 +855,10 @@ mod tests {
         kinds
     }
 
-    /// Every picture is an EMF+ dual metafile, its EMF+ header the first record and EndOfFile
-    /// the last, and without GetDC (EMF+ players draw none of its GDI records). A blurred shadow
-    /// is one bitmap under the structure (GDI cannot blur), and there is none without a shadow:
-    /// for GDI, opaque and ANDed onto the page (no AlphaBlend, which the conversion to a Windows
-    /// metafile drops), and for EMF+ players a PNG image object, drawn before everything else.
+    /// Every picture is an EMF+ dual metafile (EMF+ header first, EndOfFile last, no GetDC). A
+    /// blurred shadow is one bitmap under the structure (GDI cannot blur): for GDI, opaque and
+    /// ANDed onto the page (no AlphaBlend, which conversion to a Windows metafile drops); for
+    /// EMF+ players a PNG image object drawn first.
     #[test]
     fn emf_shadow_is_one_blurred_bitmap() {
         const SRCAND: i32 = 0x0088_00C6;
@@ -1072,10 +1051,9 @@ mod tests {
         }
     }
 
-    /// A shadowed structure: as much soft grey as GDI draws for its shadow, whoever draws the
-    /// picture — the Windows metafile made from it (what CF_METAFILEPICT, and an OLE cache asked
-    /// for one, hold) and GDI+, a player without GDI's per-pixel alpha blending (as Office's
-    /// own is) — and no hard-edged black copy of the structure instead.
+    /// A shadow plays back as soft grey in every player: the Windows metafile made from it (what
+    /// CF_METAFILEPICT holds) and GDI+ (no per-pixel alpha, like Office's), never a hard-edged
+    /// black copy.
     #[test]
     fn emf_shadow_survives_every_metafile_player() {
         let mut mol = benzylidene_barbiturate();
@@ -1094,8 +1072,8 @@ mod tests {
         }
     }
 
-    /// Bonds drawn through a texture (a bitmap in the metafile) look the same in every player:
-    /// GDI's, the Windows metafile's and GDI+'s (Office's), as much ink in each.
+    /// Textured bonds (a bitmap in the metafile) draw as much ink in GDI, the Windows metafile
+    /// and GDI+.
     #[test]
     fn textured_bonds_survive_every_metafile_player() {
         for look in [crate::molecule::LineStyle::Chalk, crate::molecule::LineStyle::Watercolor] {
@@ -1224,9 +1202,8 @@ mod tests {
         hit as f32 / all as f32
     }
 
-    /// Played back, the metafile is the raster picture (which is the canvas's scene, with the
-    /// canvas's font): the same ink in the same places, labels and their gaps included. Writes
-    /// both to `target/emf_compare` for a look.
+    /// Played back, the metafile has the raster picture's ink in the same places. Writes both
+    /// to `target/emf_compare` for a look.
     #[test]
     fn emf_plays_back_as_the_raster_picture() {
         for case in 0..5 {
@@ -1346,12 +1323,9 @@ mod tests {
         mol
     }
 
-    /// GDI+ (as Office's player does) draws the metafile's EMF+ records, every item with its
-    /// colour's own alpha and in the list's order: what is under a translucent colour shows
-    /// through it (a shadow under a ring fill, an arrow under a text) and a later page object
-    /// covers an earlier one (an arrow a text), as in the raster picture. GDI draws its GDI
-    /// records: the same, but for the translucent colours, which are laid over white and cover
-    /// what is under them. Writes the playbacks to `target/emf_compare` for a look.
+    /// GDI+ (like Office) draws the EMF+ records with true alpha and in list order, matching the
+    /// raster picture; GDI draws the same but with translucent colours laid over white. Writes
+    /// the playbacks to `target/emf_compare` for a look.
     #[test]
     fn emf_plus_plays_back_translucency_and_stacking_as_the_raster_picture() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("emf_compare");
@@ -1473,7 +1447,7 @@ mod tests {
         }
     }
 
-    // ─── The metafile's records, pinned ───
+    // --- The metafile's records, pinned ---
 
     const EMR_HEADER: u32 = 1;
 
@@ -1484,15 +1458,9 @@ mod tests {
 
     const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
 
-    /// What pins a metafile, record by record (frees it): how many records of each type, a hash
-    /// of every record's type, coordinates and parameters, in order, and a hash of its bitmaps'
-    /// pixels.
-    ///
-    /// Left out, as they belong to the machine rather than to the picture: the header beyond its
-    /// bounds (its frame and device size are the reference display's) and the display's DPI in
-    /// the EMF+ header. The pixels are the GDI bitmap's bits and the EMF+ image objects' data
-    /// (the shadow's PNG); everything else of those records (where the bitmap goes, its size,
-    /// the raster operation, the image object's slot) is in the first hash.
+    /// What pins a metafile (frees it): a count per record type, a hash of every record in
+    /// order, and a hash of its bitmaps' pixels. Machine-dependent parts are left out: the
+    /// header beyond its bounds (reference display's frame and size) and the EMF+ header's DPI.
     fn emf_fingerprint(hemf: isize) -> (Vec<(u32, usize)>, u64, u64) {
         let (records, bounds) = emf_records(hemf);
         let mut histogram = std::collections::BTreeMap::<u32, usize>::new();
@@ -1537,9 +1505,7 @@ mod tests {
         (histogram.into_iter().collect(), shapes, pixels)
     }
 
-    /// Pins the metafile of the bounds sample (labels O and NH, a double bond, a wedge and a
-    /// translucent ring fill) record by record, so that drawing it from another description of
-    /// the picture cannot change a single record.
+    /// Pins the metafile of the bounds sample record by record.
     #[test]
     fn emf_records_are_pinned() {
         let print = emf_fingerprint(molecule_to_emf_styled(&bounds_sample(), &StyleConfig::default()).unwrap());

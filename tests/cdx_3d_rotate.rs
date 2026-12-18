@@ -1,7 +1,7 @@
 //! Structures turned in 3D (ChemDraw's 3D rotation tool): each node of such a structure has
 //! `xyz` besides `p`, with the same x and y. The depth is read into `Atom::z`, kept through
 //! edits that move the drawing in its plane, and written back on every node of the structure,
-//! so ChemDraw can turn it on after a save here. A flat drawing is written as before.
+//! so ChemDraw can turn it on after a save here. A flat drawing is written without `xyz`.
 //!
 //! `chemdraw26_3d_rotated.cdxml` is diphenylmethane turned in 3D by ChemDraw 26.1.
 
@@ -127,8 +127,7 @@ fn saving_as_cdx_keeps_the_depths() {
     }
 }
 
-/// A flat drawing, new or opened from ChemDraw, is written byte for byte as before depths
-/// existed (the golden files were saved by the commit before).
+/// A flat drawing, new or opened from ChemDraw, is written byte for byte as the golden files.
 #[test]
 fn flat_drawings_are_written_as_before() {
     for (name, bytes) in common::flat_outputs::flat_outputs(fixtures()) {
@@ -241,7 +240,7 @@ fn a_flat_drawing_turned_in_3d_gets_depths() {
     assert!(!ChemStructEditor::default().rotate_selection_3d(depth::IDENTITY));
 }
 
-/// JSON written before depths existed (no `z`) still reads, and a flat atom writes none.
+/// JSON without `z` still reads, and a flat atom writes none.
 #[test]
 fn json_without_depths_still_reads() {
     let mut mol = Molecule::default();

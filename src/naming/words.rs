@@ -3,11 +3,10 @@
 /// The largest number [`numerical_term`] spells: the terms run up to "nonalia" (9000).
 pub(crate) const MAX_NUMERAL: usize = 9999;
 
-/// The numerical term for `n` (P-14.2.1, Table 1.4), 5 ≤ n ≤ [`MAX_NUMERAL`]: "penta",
-/// "undeca", "henicosa", "docosa", "hentriaconta", "hecta", "pentacta", "kilia",
-/// "heptahexacontapentactadilia" (2567). The digits are cited from the units up; in
-/// combination 1 is "hen" (but 11 is "undeca") and 2 is "do" (but 200 "dicta", 2000 "dilia"),
-/// and the "i" of "icosa" is elided after a vowel ("docosa", "tricosa").
+/// The numerical term for `n` (P-14.2.1, Table 1.4), 5 ≤ n ≤ [`MAX_NUMERAL`]: "henicosa",
+/// "heptahexacontapentactadilia" (2567). Digits are cited from the units up; in combination 1
+/// is "hen" (but 11 "undeca") and 2 is "do" (but 200 "dicta"); "icosa" loses its "i" after a
+/// vowel ("docosa").
 fn numerical_term(n: usize) -> Option<String> {
     const UNITS: [&str; 10] = ["", "hen", "do", "tri", "tetra", "penta", "hexa", "hepta", "octa", "nona"];
     const TENS: [&str; 10] = [
@@ -43,9 +42,9 @@ fn numerical_term(n: usize) -> Option<String> {
     Some(format!("{low}{}{}", HUNDREDS[h], THOUSANDS[k]))
 }
 
-/// The stem of the saturated unbranched hydrocarbon with `n` carbons ("meth", "eth", …,
-/// "icos", "henicos", "triacont", "hect", "pentact", "kili"), for 1 ≤ n ≤ [`MAX_NUMERAL`]:
-/// the retained names up to butane, then the numerical term without its final "a" (P-21.2.1).
+/// The stem of the unbranched alkane with `n` carbons ("meth", "henicos"), for
+/// 1 ≤ n ≤ [`MAX_NUMERAL`]: retained names up to butane, then the numerical term without its
+/// final "a" (P-21.2.1).
 pub(crate) fn stem(n: usize) -> Option<String> {
     match n {
         1..=4 => Some(["meth", "eth", "prop", "but"][n - 1].to_string()),
@@ -130,10 +129,8 @@ mod tests {
         assert_eq!(stem(10000), None);
     }
 
-    /// The table of numerical terms of Wikipedia (ja) "IUPAC命名法" and IUPAC 2013 Table 1.4,
-    /// row by row, with the other examples P-14.2.1.2 gives. Wikipedia's 1 and 2 ("mono"/"hen",
-    /// "di"/"do") are the forms used alone and in combination; [`multiplier`] gives the forms
-    /// alone (and none for 1, P-14.2.1.1.2), the combined forms are checked through 21, 22, 101.
+    /// The numerical terms of Wikipedia (ja) "IUPAC命名法" and IUPAC 2013 Table 1.4
+    /// (P-14.2.1.2); 1 has no prefix (P-14.2.1.1.2).
     #[test]
     fn numerical_terms() {
         let expect = [
@@ -196,9 +193,8 @@ mod tests {
         assert_eq!(multiplier(1), "");
     }
 
-    /// Wikipedia's table of alkane names, as stems (the full names are checked on drawn chains
-    /// in `naming::tests`). Wikipedia writes 500 as "pentacane"; IUPAC 2013 (Table 1.4:
-    /// "pentacta") makes it "pentactane", like its neighbours "tetractane" and "hexactane".
+    /// Wikipedia's alkane names as stems; 500 is "pentact" (Table 1.4), not Wikipedia's
+    /// "pentacane".
     #[test]
     fn alkane_stems() {
         let expect = [

@@ -174,40 +174,14 @@ fn valence_electrons(element: &str) -> Option<i16> {
     }
 }
 
-/// The valence a charged atom fills with hydrogen: the number of bonds it makes once its
-/// charge has added or removed electrons — i.e. the valence of the element it is then
-/// isoelectronic with. `None` exactly where [`normal_valence`] is `None`.
+/// The valence a charged atom fills with hydrogen: that of the element it is isoelectronic
+/// with. `None` exactly where [`normal_valence`] is `None`.
 ///
 /// With `e` = valence electrons − charge, the atom makes `min(e, 8 − e)` bonds (`min(e, 2 − e)`
-/// for hydrogen, whose shell holds two): up to four electrons each one pairs with a bond
-/// partner; past four the extra ones stay as lone pairs. Simply adding the charge to the
-/// valence is the same thing only while `e ≥ 4` on the far side of carbon, which is why it
-/// held for the onium ions and went wrong for carbon, silicon, boron and hydrogen:
-///
-/// | atom | e | like | valence | as ion      | `valence + charge` |
-/// |------|---|------|---------|-------------|--------------------|
-/// | C⁺   | 3 | B    | 3       | CH₃⁺        | 5 (wrong)          |
-/// | C⁻   | 5 | N    | 3       | CH₃⁻        | 3                  |
-/// | C²⁺  | 2 | Be   | 2       | CH₂²⁺       | 6 (wrong)          |
-/// | Si⁺  | 3 | Al   | 3       | SiH₃⁺       | 5 (wrong)          |
-/// | Si⁻  | 5 | P    | 3       | SiH₃⁻       | 3                  |
-/// | N⁺   | 4 | C    | 4       | NH₄⁺        | 4                  |
-/// | N⁻   | 6 | O    | 2       | NH₂⁻        | 2                  |
-/// | P⁺   | 4 | Si   | 4       | PH₄⁺        | 4                  |
-/// | O⁺   | 5 | N    | 3       | H₃O⁺        | 3                  |
-/// | O⁻   | 7 | F    | 1       | HO⁻         | 1                  |
-/// | S⁺   | 5 | P    | 3       | H₃S⁺        | 3                  |
-/// | F⁻   | 8 | Ne   | 0       | F⁻          | 0                  |
-/// | B⁻   | 4 | C    | 4       | BH₄⁻        | 2 (wrong)          |
-/// | B⁺   | 2 | Be   | 2       | BH₂⁺        | 4 (wrong)          |
-/// | H⁺   | 0 | —    | 0       | H⁺          | 2 (wrong)          |
-/// | H⁻   | 2 | He   | 0       | H⁻          | 0                  |
-///
-/// ChemDraw counts a charged atom's implicit hydrogens this way (a "+" on the end carbon
-/// of ethane gives CH₂⁺, on the nitrogen of methylamine NH₃⁺), as do RDKit and the
-/// OpenSMILES/MDL readers. It leaves out radicals and the expanded valences of S and P, as
-/// `normal_valence` does for the neutral atom. Charges that strip every valence electron or
-/// overfill the shell give 0, never a negative valence.
+/// for hydrogen). `valence + charge` agrees only for `e ≥ 4`: C⁺ is CH₃⁺ (3, not 5), B⁻ is
+/// BH₄⁻ (4, not 2), while N⁺ is NH₄⁺ and O⁻ is HO⁻ either way. This matches ChemDraw, RDKit
+/// and the OpenSMILES/MDL readers. Radicals and the expanded valences of S and P are left
+/// out; the result is never negative.
 pub(crate) fn charged_valence(element: &str, charge: i8) -> Option<i16> {
     let e = valence_electrons(element)? - charge as i16;
     let shell = if element == "H" { 2 } else { 8 };
@@ -218,12 +192,8 @@ pub(crate) fn charged_valence(element: &str, charge: i8) -> Option<i16> {
 /// valence the element has on top of its lowest one ([`max_valence`] − [`normal_valence`]:
 /// +4 for S, +2 for P, 0 for everything else).
 ///
-/// This is the limit the warning ring and [`Molecule::consume_excess_group_h`] measure
-/// against, so it moves with a charge exactly as the label's hydrogen count does: wherever
-/// the label has no room left for a hydrogen, a bond past this limit is an excess. For
-/// `e ≥ 4` (N⁺, O⁺, C⁻, S±, P±, halogens) it equals the old `max_valence + charge`; it differs
-/// only where `charged_valence` does — C⁺ and Si⁺ 3, C²⁺ 2, N²⁺ 3, B⁻ 4 (BF₄⁻ is not
-/// over-bonded), B⁺ 2, H⁺ 0.
+/// The limit the warning ring and [`Molecule::consume_excess_group_h`] measure against, so it
+/// moves with a charge exactly as the label's hydrogen count does (BF₄⁻ is not over-bonded).
 pub(crate) fn charged_max_valence(element: &str, charge: i8) -> Option<i16> {
     let expanded = max_valence(element)? as i16 - normal_valence(element)? as i16;
     Some(charged_valence(element, charge)? + expanded)
@@ -235,55 +205,40 @@ pub struct Atom {
     pub element: String,
     pub pos: [f32; 2],
     /// The atom's depth, in the units of [`pos`](Self::pos), for a structure turned in 3D
-    /// (ChemDraw's "3D rotate"): the atom stands at `(pos[0], pos[1], z)` and is drawn where
-    /// that point projects straight onto the page, which is `pos` (ChemDraw's convention: a
-    /// node's `p` is the x and y of its `xyz`). z grows away from the viewer (x right, y down,
-    /// z into the page). `None` for an atom that was only ever drawn flat; such an atom in a
-    /// structure that has depths is given one where a depth is needed ([`Molecule::depths`]).
-    /// Read from and written to CDX and CDXML as the node's `xyz` (kCDXProp_3DPosition).
-    /// Moving or turning the drawing in its plane keeps it; a 2D cleanup that lays an atom out
-    /// anew drops it.
+    /// (ChemDraw's "3D rotate"): the atom stands at `(pos[0], pos[1], z)` and is drawn at `pos`
+    /// (a CDX node's `p` is the x and y of its `xyz`, kCDXProp_3DPosition). z grows into the
+    /// page (x right, y down). `None` for an atom only ever drawn flat; [`Molecule::depths`]
+    /// fills one in where needed. A 2D cleanup that lays the atom out anew drops it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<f32>,
     pub charge: i8,
-    /// A hydrogen that arrived as part of a group (OH, NH₂, SiH₃, …) rather than being drawn
-    /// on purpose. Such a hydrogen is the materialisation of a *label*: it is folded into its
-    /// heavy neighbour's text ("NH2") instead of getting a vertex of its own, and the label
-    /// re-derives it from valence. A hydrogen the user placed is an ordinary atom and is
-    /// always drawn. Meaningless on anything that is not a hydrogen.
+    /// A hydrogen that arrived as part of a group label (OH, NH₂, …) rather than being drawn on
+    /// purpose: it is folded into its heavy neighbour's text instead of getting a vertex. A
+    /// hydrogen the user placed is always drawn. Meaningless on anything but a hydrogen.
     #[serde(default)]
     pub group_h: bool,
-    /// The colour of the atom's label (straight RGBA); `None` draws it in the style's colour,
-    /// as before colours existed. Independent of the colour of its bonds.
+    /// The colour of the atom's label (straight RGBA); `None` draws it in the style's colour.
+    /// Independent of the colour of its bonds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 4]>,
     /// The drop shadow of the structure this atom is in ([`Molecule::shadow_of`]): a structure
-    /// casts the shadow of its lowest-id atom that has one, so an atom added to a shadowed
-    /// structure (or two structures joined) needs none of its own. `None` everywhere casts none.
-    /// Setting a shadow ([`set_shadow`](crate::ChemStructEditor::set_shadow)) gives it to every
-    /// atom the structure has at that time. An atom drawn afterwards carries none, so a branch
-    /// drawn after the shadow was set, then cut off from its structure, casts no shadow.
-    /// Saved as CDX or CDXML, the shadow is an object tag on the structure's fragment
-    /// (`cdx_appearance`), and every atom of it reads back with the shadow.
+    /// casts the shadow of its lowest-id atom that has one.
+    /// [`set_shadow`](crate::ChemStructEditor::set_shadow) gives it to every atom the structure
+    /// has at that time. In CDX/CDXML it is an object tag on the fragment (`cdx_appearance`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shadow: Option<Shadow>,
-    /// Bold, italic, font and size over the atom's whole label as drawn: the element or
-    /// abbreviation, its hydrogens and counts, and its charge ("**OH**", "//NH₂//", an NH₂ at
-    /// 14 pt). Only the look: the label's chemistry ([`element`](Self::element), hydrogen
-    /// counts, charge) is the same either way. Plain (the default) for an atom drawn without
-    /// it: the document's label font and size ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)).
-    /// Independent of a style the label's own markup gives part of it (the italic *t* of an
-    /// abbreviation such as `//t//Bu`, a Greek letter in Symbol).
-    /// Written to CDX and CDXML as the label text's style runs: the face (bold 1, italic 2,
-    /// ChemDraw's bits, on top of the formula face of an element's label), the font (named in
-    /// the document's font table) and the size; read back from a face, font or size that
-    /// covers the whole label.
+    /// Bold, italic, font and size over the atom's whole label as drawn, hydrogens and charge
+    /// included. Only the look, not the chemistry. Plain is the document's label font and
+    /// size ([`StyleConfig::label_size`](crate::config::StyleConfig::label_size)); markup inside
+    /// the label (the italic *t* of `//t//Bu`) applies on top.
+    /// In CDX/CDXML these are the label text's style runs (face bits: bold 1, italic 2, on top
+    /// of the formula face); read back from a face, font or size that covers the whole label.
     #[serde(default, skip_serializing_if = "LabelStyle::is_plain")]
     pub label_style: LabelStyle,
 }
 
-/// The style of an atom's whole label ([`Atom::label_style`]). Saved only for what is set, so
-/// a file written before labels had a font or a size reads as it was (each field defaults).
+/// The style of an atom's whole label ([`Atom::label_style`]). Every field defaults when
+/// missing from a file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct LabelStyle {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -326,7 +281,7 @@ pub struct Bond {
     /// Where a double bond's second line goes; meaningless on any other order.
     pub double_position: DoublePosition,
     /// The colour of the bond's lines and wedges (straight RGBA); `None` draws it in the
-    /// style's colour, as before colours existed.
+    /// style's colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 4]>,
     /// The width of the bond's lines in points, ChemDraw's `LineWidth`; `None` draws them in
@@ -367,10 +322,8 @@ impl Bond {
     }
 
     /// What this bond takes of each of its two atoms' valence: its order's, except for a
-    /// dative bond, which takes none. The donor gives a lone pair it does not bond with
-    /// otherwise, and the acceptor (a metal, or the boron of H₃N→BH₃) takes it into an empty
-    /// orbital: the pyridine nitrogen of a complex keeps its three bonds, an ammine ligand its
-    /// three hydrogens, a borane its three.
+    /// dative bond, which takes none (the donor gives a lone pair, the acceptor takes it into
+    /// an empty orbital: an ammine ligand keeps its three hydrogens).
     pub fn valence(&self) -> i16 {
         if self.stereo == BondStereo::Dative { 0 } else { self.order.valence() }
     }
@@ -403,11 +356,7 @@ impl Default for Shadow {
 /// A colored fill painted inside a ring, *behind* the bond lines (ChemDraw's ring shading).
 /// In CDX and CDXML it is a closed, filled curve that ChemDraw draws too (`cdx_appearance`).
 ///
-/// The ring is stored as the ordered list of the atom **ids** on its cycle (the polygon is
-/// their positions connected in order) plus a straight (un-premultiplied) RGBA color. Storing
-/// ids — not coordinates — keeps the fill attached to the atoms as they move, and makes the
-/// value serde-portable and backend-agnostic: the drawing code turns it into the same fill
-/// polygon primitive for both the on-screen (egui) and exported (SVG/EMF) renderers.
+/// The ring is stored as atom ids, not coordinates, so the fill follows the atoms as they move.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RingFill {
     /// Atom ids forming the ring, in cyclic (polygon) order.
@@ -428,11 +377,9 @@ pub struct Molecule {
     /// from the same allocator as atoms and bonds, so one id never names two things.
     pub objects: Vec<PageObject>,
     next_id: u32,
-    /// The atoms a ring press drew and could not give a partner: phenalene's odd carbon, which
-    /// looks just like a CH₂ the user drew but which the next ring may pair up
-    /// ([`rekekulize`](Self::rekekulize)). It lives here so that undo, redo and a press taken back
-    /// carry it with the drawing. A record of how the drawing came about, not part of it: it is
-    /// not saved, and a leftover read from a file is simply a CH₂.
+    /// The atoms a ring press drew and could not give a partner (phenalene's odd carbon), which
+    /// the next ring may pair up ([`rekekulize`](Self::rekekulize)). Kept here so undo and redo
+    /// carry it; not saved.
     pub(crate) press_leftovers: BTreeSet<u32>,
     /// What the ChemDraw document the atoms and bonds were read from says of them that the
     /// editor does not model (an isotope, a radical, enhanced stereo, query data, object
@@ -451,10 +398,8 @@ struct MoleculeData {
     bonds: Vec<Bond>,
     #[serde(default)]
     ring_fills: Vec<RingFill>,
-    /// Written only when there are any, so a plain structure saves as it always did.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objects: Vec<PageObject>,
-    /// Written only when there is any, so a molecule drawn here saves as it always did.
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
 }
@@ -897,16 +842,11 @@ impl Molecule {
     /// The rings a *selection* of atoms means, each in cyclic (polygon) order; empty if the
     /// selected atoms enclose no ring.
     ///
-    /// The search is confined to `atoms`, so on a fused ring the caller's selection — not a
-    /// shared vertex's globally smallest ring — decides which cycles are filled: selecting
-    /// exactly the four atoms of a square fused onto benzene yields the square, and selecting
-    /// benzene's six yields the hexagon, even though the two share an edge. When the selection
-    /// encloses several rings (two separate rings, or a fused system selected whole) every one
-    /// of them is returned: for each bond inside the selection, the smallest ring through that
-    /// bond is collected, deduplicated by atom set. Seeding per bond rather than per atom keeps
-    /// rings whose atoms are all shared with other rings (triphenylene's central ring), and never
-    /// yields an envelope ring around a fused system, since each of its bonds lies on a smaller
-    /// ring. Rings are ordered by their smallest atom id for determinism.
+    /// The search is confined to `atoms`, so on a fused system the selection decides which ring
+    /// is meant. Every ring it encloses is returned: the smallest ring through each bond inside
+    /// the selection, deduplicated by atom set. Seeding per bond keeps rings whose atoms are all
+    /// shared (triphenylene's centre) and never yields an envelope around a fused system.
+    /// Ordered by smallest atom id.
     pub fn rings_from_atoms(&self, atoms: &[u32]) -> Vec<Vec<u32>> {
         let allowed: std::collections::HashSet<u32> = atoms.iter().copied().collect();
         if allowed.len() < 3 {
@@ -968,30 +908,15 @@ impl Molecule {
 
     /// Drop the group hydrogens that `atom_id` no longer has room for, and only those.
     ///
-    /// A fragment's hydrogens ([`Atom::group_h`]) are the materialisation of a *label*: the "2"
-    /// in NH₂ is a statement about the nitrogen's spare valence, not an atom the user asked
-    /// for. So when a bond arrives and that spare valence is gone, the honest thing is for the
-    /// hydrogens to go with it — Ph–N=N–Ph is what the two `n` keys meant, not a pair of
-    /// pentavalent nitrogens wearing a warning ring. **Call this from editing paths only**;
-    /// import, layout and fragment→molecule conversion all build graphs through
-    /// [`add_bond`](Self::add_bond) and must not have hydrogens quietly removed underneath them.
+    /// A group hydrogen ([`Atom::group_h`]) stands for a label's spare valence, so when a bond
+    /// uses that valence up the hydrogen goes (Ph–N=N–Ph, not two pentavalent nitrogens).
+    /// **Call this from editing paths only**: import and layout build graphs through
+    /// [`add_bond`](Self::add_bond) and must not lose hydrogens.
     ///
-    /// Three things bound what it will take:
-    ///
-    /// - **Only group hydrogens.** One the user placed by hand (`h`) is an ordinary atom; it
-    ///   stays, and the over-valence warning it causes is correct and points at something the
-    ///   user can see and delete.
-    /// - **Only terminal ones**, so removing a hydrogen can never split the molecule.
-    /// - **Only the excess**, measured against [`charged_max_valence`] ([`max_valence`] moved
-    ///   by the charge) — the same threshold the warning ring uses, so this removes exactly
-    ///   what would have been flagged and stops there. (The lower [`normal_valence`] would
-    ///   strip the hydrogen off every S the moment it picked up a second bond, which is wrong
-    ///   for sulfoxides and would break `s`+`Delete`, the app's only route to a bare sulfur.)
-    ///
-    /// Hydrogens go **highest id first**, i.e. most recently added first, which both makes the
-    /// choice independent of iteration order and agrees with
-    /// [`is_folded_h`](crate::molecule::depict::is_folded_h): that folds the *lowest* ids into the
-    /// label, so the one this removes is the one that had already stopped being folded.
+    /// Only terminal group hydrogens are taken (one placed by hand stays and is flagged), and
+    /// only the excess over `charged_max_valence`, the warning ring's threshold (the lower
+    /// [`normal_valence`] would strip every sulfoxide's S). Highest id first, matching
+    /// [`is_folded_h`](crate::molecule::depict::is_folded_h), which folds the lowest ids.
     ///
     /// Returns the ids removed.
     pub fn consume_excess_group_h(&mut self, atom_id: u32) -> Vec<u32> {
@@ -1098,20 +1023,11 @@ impl Molecule {
 
     /// How many atoms the fragment would *lose* to `insert_fragment`'s snap at this placement.
     ///
-    /// Not every snap is a loss, and telling the two apart is the whole job here.
-    ///
-    /// - A vertex **on one of the fragment's own rings** may land on an existing atom: the two
-    ///   rings then share the bond between them, which is ring fusion and exactly what `5` on a
-    ///   benzene carbon is for (indole, purine, the benzothiophene golden…). The fragment
-    ///   arrives whole; it just overlaps what was already drawn.
-    /// - Any **branch** atom that lands on one is pure loss. It is a substituent, so merging
-    ///   does not fuse anything — it re-roots that branch onto the neighbour (a *tert*-butyl
-    ///   that jumps off the silicon and onto the chain) or, for a terminal atom, drops it
-    ///   entirely against a bond that already exists. `c 1 S` drew SiH₂ this way.
-    ///
-    /// Ring membership is decided by pruning leaves until none are left; whatever survives is
-    /// on a cycle. [`best_fragment_placement`](crate::ChemStructEditor::best_fragment_placement)
-    /// rotates the placement until this count is zero.
+    /// A ring vertex of the fragment landing on an existing atom is ring fusion, not a loss.
+    /// A branch atom landing on one is: the branch is re-rooted onto the neighbour, or a
+    /// terminal atom is dropped.
+    /// [`best_fragment_placement`](crate::ChemStructEditor::best_fragment_placement) rotates the
+    /// placement until this count is zero.
     pub fn fragment_atoms_lost_to_snap(
         &self,
         frag: &fragment::Fragment,
@@ -1130,7 +1046,7 @@ impl Molecule {
     }
 
     /// Fuse a Fragment onto an existing atom.
-    /// `attach_to` becomes fragment.atoms[attach_idx].
+    /// `attach_to` becomes `fragment.atoms[attach_idx]`.
     /// `angle` = direction (radians) from attach_to toward the next atom.
     /// `flip`  = mirror the fragment across the attach→next axis.
     /// Returns IDs of all newly created atoms.
@@ -1175,9 +1091,7 @@ impl Molecule {
 mod tests {
     use super::*;
 
-    /// A double-bond position a newer version added reads as `Auto` on a saved bond, so the
-    /// molecule still reads with the bond's order as it was; the positions this version knows
-    /// read as themselves.
+    /// An unknown saved double-bond position reads as `Auto`; known ones read as themselves.
     #[test]
     fn a_double_position_this_version_does_not_know_reads_auto() {
         let mut m = Molecule::default();
@@ -1216,8 +1130,8 @@ mod tests {
         assert_eq!(m.connected_atoms(d), vec![d], "isolated atom is its own molecule");
     }
 
-    /// The valence a charged atom fills with hydrogen, for the elements the table in
-    /// [`charged_valence`] covers — including the doubly charged and the hydrogen ions.
+    /// The valence a charged atom fills with hydrogen, including doubly charged and hydrogen
+    /// ions.
     #[test]
     fn charged_valence_follows_the_isoelectronic_element() {
         for (el, charge, want) in [
@@ -1260,9 +1174,8 @@ mod tests {
         }
     }
 
-    /// The over-valence threshold moves with a charge exactly as the hydrogen count does, on
-    /// top of the expanded valence of S and P. Where the electron count stays at four or more
-    /// it is the old `max_valence + charge`; the seven ions listed last are where it is not.
+    /// The over-valence threshold moves with a charge as the hydrogen count does, on top of the
+    /// expanded valence of S and P; it is `max_valence + charge` only where `e ≥ 4`.
     #[test]
     fn charged_max_valence_moves_with_the_label() {
         for el in ["C", "N", "O", "S", "P", "F", "Cl", "Br", "I", "B", "Si", "H"] {
@@ -1314,8 +1227,7 @@ mod tests {
     }
 
     /// Nothing is consumed while the atom still has room, and exactly the excess goes when it
-    /// runs out. The count is what matters: an amine that lost *both* hydrogens the moment it
-    /// picked up a second bond would be as wrong as one that lost neither.
+    /// runs out.
     #[test]
     fn only_the_excess_group_hydrogens_are_consumed() {
         // N with two group hydrogens and one heavy bond: full, but not over.
