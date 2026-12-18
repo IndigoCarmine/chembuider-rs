@@ -11,46 +11,54 @@ use serde::{Deserialize, Serialize};
 
 /// How a bond's lines are drawn ([`Bond::line_style`](super::Bond::line_style)). Each drawing tool is drawn
 /// by its own method (see `widget::line_style`).
+///
+/// A saved name this version does not know (a look a newer version added) reads as
+/// [`Plain`](Self::Plain), so the molecule still reads: the look is only drawing, and plain is
+/// what ChemDraw shows of any look.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum LineStyle {
-    /// Straight lines with square ends, as ChemDraw draws them.
-    #[default]
-    Plain,
     /// Lines with round ends, so that the bonds meeting at an atom join in a curve (a technical
     /// pen).
-    Round,
+    Round = 1,
     /// Each line drawn as its two edges, hollow between them (a double stroke).
-    Outline,
+    Outline = 2,
     /// A fountain pen: a slanted nib swept along the line, broad across it and fine along it,
     /// and a drop of ink where bonds meet.
-    Fountain,
+    Fountain = 3,
     /// A brush pen: a line whose width follows the pressure, tapering to its free ends.
-    BrushPen,
+    BrushPen = 4,
     /// An ink brush (毛筆): many bristles side by side, the outer ones running dry towards the
     /// end of the stroke.
-    InkBrush,
+    InkBrush = 5,
     /// An ink pen: a line whose width follows the pressure, its edges a little ragged where the
     /// ink bled into the paper.
-    InkPen,
+    InkPen = 6,
     /// A pencil: several fine, faint paths along the line, each a little off it.
-    Pencil,
+    Pencil = 7,
     /// A coloured pencil: layers of strokes whose strength varies along them, as wax on grain.
-    ColoredPencil,
+    ColoredPencil = 8,
     /// A ballpoint: one line of a fixed width.
-    Ballpoint,
+    Ballpoint = 9,
     /// Chalk: particles scattered along the line, thickest at its middle.
-    Chalk,
+    Chalk = 10,
     /// A crayon: a broad line with the paper's texture showing through it.
-    Crayon,
+    Crayon = 11,
     /// Watercolour: translucent layers with uneven edges, the pigment pooled at them.
-    Watercolor,
+    Watercolor = 12,
     /// Oil paint: bristle marks side by side, each a little lighter or darker than the paint.
-    OilPaint,
+    OilPaint = 13,
     /// A highlighter: a broad translucent band with slanted (chisel) ends.
-    Highlighter,
+    Highlighter = 14,
     /// An engraving: the line with fine hatching along one side of it.
-    Engraved,
+    Engraved = 15,
+    // Last, as `#[serde(other)]` must be: a name this version does not know reads as this.
+    // The discriminants are written out, `Plain` 0 and the rest in the order of `ALL`, because
+    // the hand-drawn looks seed their noise by them: a look must draw the same in every version.
+    /// Straight lines with square ends, as ChemDraw draws them.
+    #[default]
+    #[serde(other)]
+    Plain = 0,
 }
 
 impl LineStyle {
@@ -368,6 +376,34 @@ mod tests {
             assert_eq!(json, format!("\"{}\"", look.name()), "saved by the same name");
         }
         assert_eq!(LineStyle::from_name("crayola"), None);
+    }
+
+    /// A look a newer version added reads as plain, alone and on a saved bond, so the molecule
+    /// still reads; the looks this version knows read as themselves.
+    #[test]
+    fn a_look_this_version_does_not_know_reads_plain() {
+        assert_eq!(serde_json::from_str::<LineStyle>(r#""sketchy""#).unwrap(), LineStyle::Plain);
+        assert_eq!(serde_json::from_str::<LineStyle>(r#""chalk""#).unwrap(), LineStyle::Chalk);
+        let mut mol = super::super::Molecule::default();
+        let a = mol.add_atom("C".into(), [0.0, 0.0], 0);
+        let b = mol.add_atom("C".into(), [1.5, 0.0], 0);
+        let id = mol.add_bond(a, b, super::super::BondOrder::Double);
+        mol.bond_by_id_mut(id).unwrap().line_style = LineStyle::Chalk;
+        let saved = serde_json::to_string(&mol).unwrap().replace(r#""chalk""#, r#""sketchy""#);
+        let back: super::super::Molecule = serde_json::from_str(&saved).unwrap();
+        let bond = back.bond_by_id(id).unwrap();
+        assert_eq!(bond.line_style, LineStyle::Plain);
+        assert_eq!(bond.order, super::super::BondOrder::Double);
+    }
+
+    /// Each look's discriminant, which seeds its noise, is its place in `ALL`, `Plain` 0: the
+    /// order the variants are declared in (`Plain` last, for `#[serde(other)]`) changes nothing
+    /// drawn.
+    #[test]
+    fn each_look_keeps_its_discriminant() {
+        for (k, look) in LineStyle::ALL.into_iter().enumerate() {
+            assert_eq!(look as usize, k, "{look:?}");
+        }
     }
 
     #[test]

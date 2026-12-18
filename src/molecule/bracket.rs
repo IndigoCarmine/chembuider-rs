@@ -180,15 +180,22 @@ impl RepeatPattern {
 }
 
 /// The shape of the bracket marks.
+///
+/// A saved shape this version does not know (one a newer version added) reads as `Square`,
+/// ChemDraw's default: the shape is only drawing, and the bracket means what its
+/// [`BracketUsage`] says either way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum BracketShape {
+    /// `( )`.
+    Round = 1,
+    /// `{ }`.
+    Curly = 2,
+    // Last, as `#[serde(other)]` must be: a name this version does not know reads as this.
+    // The discriminants are written out so that each keeps the value it has with `Square` first.
     /// `[ ]` (ChemDraw's default for polymers).
     #[default]
-    Square,
-    /// `( )`.
-    Round,
-    /// `{ }`.
-    Curly,
+    #[serde(other)]
+    Square = 0,
 }
 
 impl BracketShape {
@@ -654,6 +661,17 @@ pub fn open_ends(mol: &Molecule) -> HashSet<u32> {
 mod tests {
     use super::*;
     use crate::molecule::{BondOrder, PageObject};
+
+    /// A bracket shape a newer version added reads as square, so the bracket (and the molecule
+    /// it is saved in) still reads; the shapes this version knows read as themselves.
+    #[test]
+    fn a_bracket_shape_this_version_does_not_know_reads_square() {
+        assert_eq!(serde_json::from_str::<BracketShape>(r#""Angle""#).unwrap(), BracketShape::Square);
+        for shape in [BracketShape::Square, BracketShape::Round, BracketShape::Curly] {
+            let saved = serde_json::to_string(&shape).unwrap();
+            assert_eq!(serde_json::from_str::<BracketShape>(&saved).unwrap(), shape);
+        }
+    }
 
     /// Polyethylene's repeat unit as drawn: C0–[C1–C2]–C3, a zigzag along x.
     pub(crate) fn polyethylene() -> (Molecule, u32) {

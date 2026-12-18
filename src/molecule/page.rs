@@ -28,15 +28,21 @@ pub enum ArrowKind {
 }
 
 /// Which point of a text's first line [`PageText::pos`] is: ChemDraw's text justification.
+///
+/// A saved alignment this version does not know (one a newer version added) reads as `Left`,
+/// ChemDraw's default: the text keeps its words and only sits differently on its point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum TextAlign {
+    /// `pos` is the middle of the baseline; every line is centred on it.
+    Center = 1,
+    /// `pos` is the right end of the baseline.
+    Right = 2,
+    // Last, as `#[serde(other)]` must be: a name this version does not know reads as this.
+    // The discriminants are written out so that each keeps the value it has with `Left` first.
     /// `pos` is the left end of the baseline (ChemDraw's default for typed text).
     #[default]
-    Left,
-    /// `pos` is the middle of the baseline; every line is centred on it.
-    Center,
-    /// `pos` is the right end of the baseline.
-    Right,
+    #[serde(other)]
+    Left = 0,
 }
 
 /// A straight arrow from `tail` to `head`.
@@ -350,6 +356,17 @@ pub fn snap_direction(tail: [f32; 2], head: [f32; 2], step_deg: f32) -> [f32; 2]
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An alignment a newer version added reads as left, so the text (and the molecule it is
+    /// saved in) still reads; the alignments this version knows read as themselves.
+    #[test]
+    fn an_alignment_this_version_does_not_know_reads_left() {
+        assert_eq!(serde_json::from_str::<TextAlign>(r#""Justified""#).unwrap(), TextAlign::Left);
+        for align in [TextAlign::Left, TextAlign::Center, TextAlign::Right] {
+            let saved = serde_json::to_string(&align).unwrap();
+            assert_eq!(serde_json::from_str::<TextAlign>(&saved).unwrap(), align);
+        }
+    }
 
     #[test]
     fn snapping_keeps_length_and_rounds_the_angle() {
