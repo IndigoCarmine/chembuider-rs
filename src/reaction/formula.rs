@@ -2,7 +2,7 @@
 //! structure**.
 //!
 //! The hydrogen count is the one the renderer displays
-//! ([`crate::molecule::depict::displayed_h_count`]), so formula and picture never disagree.
+//! (`displayed_h_count`), so formula and picture never disagree.
 //!
 //! Element ordering is [Hill notation](https://en.wikipedia.org/wiki/Chemical_formula#Hill_system):
 //! C, H, then the rest alphabetically; with no carbon, *all* elements go alphabetically. That
@@ -178,7 +178,7 @@ impl MolecularFormula {
     /// nitrile and `CHO` a formyl group instead of chains with valences filled.
     ///
     /// [`LabelFormulaError::NotAFormula`] for a plain element, a label with a superscript (a
-    /// charge), anything that is not a formula, or a label with more than [`MAX_GROUP_DEPTH`]
+    /// charge), anything that is not a formula, or a label with more than `MAX_GROUP_DEPTH`
     /// braces (bounds the rich-text parser's work). [`LabelFormulaError::UnknownGroup`] when a
     /// unit is neither an element nor a known group; [`LabelFormulaError::UnbalancedBrackets`]
     /// when the brackets do not match.
@@ -214,7 +214,7 @@ impl MolecularFormula {
     }
 
     /// Styled text with the counts as true subscripts (`C₆H₆O`). `style` is applied to the
-    /// element symbols; the counts get the same style plus [`Script::Sub`](crate::Script::Sub).
+    /// element symbols; the counts get the same style plus [`Script::Sub`].
     pub fn rich_styled(&self, style: SpanStyle) -> RichText {
         let sub = SpanStyle { script: Script::Sub, ..style };
         let mut rich = RichText::new();

@@ -107,7 +107,7 @@ pub struct LineItem {
 /// order.
 ///
 /// * **Lines.** Arrows are taken left to right; each joins the nearest line whose every shaft
-///   is within [`LINE_TOLERANCE`] of its own and which it does not overlap across the page,
+///   is within `LINE_TOLERANCE` of its own and which it does not overlap across the page,
 ///   else it starts a new one (so a staircase of arrows is not chained into one line). Every
 ///   other item joins the line nearest its height, however far. With no arrow nothing moves.
 /// * **Stretches.** A line's arrows cut it into stretches (before the first, between
@@ -116,7 +116,7 @@ pub struct LineItem {
 ///   arrow, on the first arrow's shaft): always a real shaft, never between two.
 /// * **Spacing.** Between two arrows the items share the room in equal gaps. Outside them they
 ///   are laid out from the arrow outward with the line's gap: the mean of its current gaps, at
-///   least [`MIN_GAP`].
+///   least `MIN_GAP`.
 /// * **Left as drawn.** A stretch is left exactly as it is when its items do not fit between
 ///   its arrows even with no gaps, or when, laid out, one of them would overlap an arrow or an
 ///   item of another stretch. Of two colliding stretches the one on the upper line (or further

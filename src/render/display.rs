@@ -4,7 +4,7 @@
 //!
 //! | | cuts | shadows |
 //! |---|---|---|
-//! | SVG ([`super::svg`]) | a mask | a blur filter |
+//! | SVG (`svg`) | a mask | a blur filter |
 //! | EMF | holes in the polygons | one blurred bitmap |
 //! | canvas | white rects | one blurred texture |
 //!

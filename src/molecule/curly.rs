@@ -896,7 +896,7 @@ fn sample(pieces: &[[[f32; 2]; 4]]) -> Vec<[f32; 2]> {
 /// How `arrow` is drawn automatically on `mol`: of the candidate shapes of its case, the one
 /// that runs least into the atoms, labels and bonds around it (and bends most comfortably,
 /// away from the atoms) — or, with [`CurlyArrow::flip`], the best one bending the other way.
-/// An arrow leaves a bond, and comes into a bond or a gap, square to it ([`square_candidate`]).
+/// An arrow leaves a bond, and comes into a bond or a gap, square to it (`square_candidate`).
 ///
 /// - **A lone pair to an atom:** an arc from the source (its dots on the side facing the
 ///   target) to the target, turning 60° to 150° either way.
@@ -904,7 +904,7 @@ fn sample(pieces: &[[[f32; 2]; 4]]) -> Vec<[f32; 2]> {
 ///   gap.
 /// - **A bond onto one of its own atoms:** an arc square to the bond from its middle, coming down
 ///   beside the atom on the same side.
-/// - **A bond to a new partner by way of `onto`:** the S of [`via_candidate`], on either side of
+/// - **A bond to a new partner by way of `onto`:** the S of `via_candidate`, on either side of
 ///   the bond.
 ///
 /// `None` when an atom or bond it names is missing, or its ends fall on one point.

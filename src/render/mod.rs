@@ -2,7 +2,7 @@
 //! the picture: the shared scene ([`crate::widget::scene`]) gives the geometry, the display list
 //! ([`display::DisplayList`]) settles what is drawn, in what order and colour, what the labels
 //! cut away and what casts which shadow, and each backend only writes the items its own way.
-//! The SVG ([`svg`], on the desktop) and the egui canvas ([`egui`], everywhere the canvas
+//! The SVG (`svg`, on the desktop) and the egui canvas ([`egui`], everywhere the canvas
 //! runs, wasm too) are such backends.
 
 pub mod display;

@@ -5,7 +5,7 @@
 //! smallest string over every depth-first traversal* (every root, every branch order), which is
 //! relabelling-invariant by construction. It does not order atoms by
 //! [`canonical_key`](super::canonical::canonical_key)'s colours: those use `DefaultHasher`,
-//! which is not stable across Rust releases. [`TRAVERSAL_BUDGET`] caps the search.
+//! which is not stable across Rust releases. `TRAVERSAL_BUDGET` caps the search.
 //!
 //! - **Kekulé, always** (`C1=CC=CC=C1`): the editor has no aromaticity flag, and guessing one
 //!   wrong gives a string other software rejects.

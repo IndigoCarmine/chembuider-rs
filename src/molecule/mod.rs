@@ -914,7 +914,7 @@ impl Molecule {
     /// [`add_bond`](Self::add_bond) and must not lose hydrogens.
     ///
     /// Only terminal group hydrogens are taken (one placed by hand stays and is flagged), and
-    /// only the excess over [`charged_max_valence`], the warning ring's threshold (the lower
+    /// only the excess over `charged_max_valence`, the warning ring's threshold (the lower
     /// [`normal_valence`] would strip every sulfoxide's S). Highest id first, matching
     /// [`is_folded_h`](crate::molecule::depict::is_folded_h), which folds the lowest ids.
     ///
@@ -1046,7 +1046,7 @@ impl Molecule {
     }
 
     /// Fuse a Fragment onto an existing atom.
-    /// `attach_to` becomes fragment.atoms[attach_idx].
+    /// `attach_to` becomes `fragment.atoms[attach_idx]`.
     /// `angle` = direction (radians) from attach_to toward the next atom.
     /// `flip`  = mirror the fragment across the attach→next axis.
     /// Returns IDs of all newly created atoms.

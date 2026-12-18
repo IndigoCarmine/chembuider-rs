@@ -55,7 +55,7 @@ impl Fragment {
     }
 
     /// Linear chain of `n` carbons, spaced by
-    /// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH). atom[0] is attach point at
+    /// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH). `atom[0]` is attach point at
     /// origin.
     pub fn chain(n: usize) -> Self {
         assert!(n >= 1);
@@ -279,8 +279,8 @@ pub fn ring_membership(frag: &Fragment) -> Vec<bool> {
     alive
 }
 
-/// Regular n-gon positions: atom[0]=(0,0), atom[1]=(L,0), ring below, where L is
-/// [`DEFAULT_BOND_LENGTH`].
+/// Regular n-gon positions: `atom[0]` = (0,0), `atom[1]` = (L,0), ring below, where L is
+/// [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH).
 ///
 /// Fragment coordinates are absolute molecule units: [`Molecule::insert_fragment`] only
 /// translates and rotates, never scales, so this edge length is the size drawn on screen.

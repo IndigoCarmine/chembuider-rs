@@ -205,7 +205,7 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
 ///
 /// It must have exactly one bond, to a heavy atom (deuterium is never folded); have come in
 /// with a group ([`Atom::group_h`](crate::molecule::Atom::group_h)), not be placed by hand; and
-/// still fit in its neighbour's label, whose hydrogens [`displayed_h_count`] derives from the
+/// still fit in its neighbour's label, whose hydrogens `displayed_h_count` derives from the
 /// heavy bond sum (otherwise it would be an invisible cause of an over-valence warning).
 pub fn is_folded_h(mol: &crate::molecule::Molecule, atom_id: u32) -> bool {
     folded_h(mol, atom_id)
@@ -259,7 +259,7 @@ pub(crate) fn should_show_label(mol: &impl AtomLookup, atom_id: u32) -> bool {
 }
 
 /// True when an atom is over-bonded (marked with a red dashed warning ring): its bond-order
-/// sum exceeds [`charged_max_valence`], the element's highest common valence moved by its
+/// sum exceeds `charged_max_valence`, the element's highest common valence moved by its
 /// charge, so sulfones and borates are not flagged. Elements with no standard valence aren't
 /// checked.
 pub fn is_valence_invalid(mol: &crate::molecule::Molecule, atom_id: u32) -> bool {

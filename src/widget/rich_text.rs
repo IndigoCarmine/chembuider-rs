@@ -1,6 +1,6 @@
 //! Rich text for chemical structure labels: superscript / subscript / bold / italic.
 //!
-//! egui's [`LayoutJob`](egui::text::LayoutJob) only fakes sub/superscripts by aligning a smaller
+//! egui's [`LayoutJob`] only fakes sub/superscripts by aligning a smaller
 //! font to the tallest row, which drifts as the label changes. Here every styled span is its own
 //! galley placed by explicit *baseline* arithmetic, so `CH₃` or `SO₄²⁻` sit right at any zoom.
 //!
@@ -28,7 +28,7 @@
 //!
 //! A font group names a family and/or a size in points (the text's base size counts as
 //! [`BASE_POINTS`]). Inside the family name `\` escapes `: , { } \`. `Symbol` text is kept as
-//! typed (`{@Symbol:p}`) and shown as Greek; see [`fonts`](super::fonts).
+//! typed (`{@Symbol:p}`) and shown as Greek; see [`fonts`].
 
 use std::sync::Arc;
 

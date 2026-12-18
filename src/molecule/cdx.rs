@@ -7,7 +7,7 @@
 //!   folded into a label ("NH2") are not nodes, only the count;
 //! - a label that is no element ("Ph", "CO_2Et") is a node of no element with its text;
 //! - what the editor does not model (isotopes, query data, other programs' tags) is kept per
-//!   atom or bond and written back while still true ([`cdx_kept`](super::cdx_kept)).
+//!   atom or bond and written back while still true (`cdx_kept`).
 //!
 //! Positions are in 1/65536 pt, y down: [`SCALE`] maps the editor's 1.5-unit bond onto
 //! ChemDraw's 14.4 pt one.
@@ -762,7 +762,7 @@ fn strip_structures(obj: &mut CdxObject) {
 /// brackets the editor reads ([`read_cdx`]) replaced by `mol`'s. An object read from the
 /// document goes back under its id with only what was edited rewritten; everything else on the
 /// page and the document settings stay as they were. Structures are written anew, carrying what
-/// [`cdx_kept`](super::cdx_kept) kept. If `original` is not CDX, a new document as
+/// `cdx_kept` kept. If `original` is not CDX, a new document as
 /// [`molecule_to_cdx_document`].
 pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     let Some(mut doc) = cdx_codec::parse(original).filter(|d| d.tag == OBJ_DOCUMENT) else {
@@ -1058,7 +1058,7 @@ fn read_container(
 }
 
 /// The structures of a CDX document (empty when it has none), or `None` when the bytes are
-/// not CDX, or its structures are larger than [`MAX_READ_ATOMS`] / [`MAX_READ_BONDS`] allow.
+/// not CDX, or its structures are larger than `MAX_READ_ATOMS` / `MAX_READ_BONDS` allow.
 pub fn read_cdx(bytes: &[u8]) -> Option<CdxImport> {
     read_document(&cdx_codec::parse(bytes)?)
 }

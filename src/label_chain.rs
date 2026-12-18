@@ -6,7 +6,7 @@
 //!
 //! 1. without its rich-text markup (`CO_2H` is `CO2H`, `//t//Bu` is `tBu`), as a fragment name
 //!    or one of the other spellings of a built-in one (`t-Bu`, `Bpin`);
-//! 2. as a **condensed formula** ([`condensed`]): fragment names and element symbols with
+//! 2. as a **condensed formula** (`condensed`): fragment names and element symbols with
 //!    counts and parentheses, joined with the bond orders their valences demand —
 //!
 //!    ```text
@@ -96,7 +96,7 @@ pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Opt
 /// no split covers it exactly.
 ///
 /// **Longest match first, with backtracking**: fragment names and element symbols
-/// ([`element_tokens`]) are tried longest-first (ties lexicographic, so the result does not
+/// (`element_tokens`) are tried longest-first (ties lexicographic, so the result does not
 /// depend on load order), falling back to shorter ones when the rest is unreadable. It runs
 /// without recursion, in time linear in the label length: first mark which positions can be
 /// read to the end (back to front), then take from the front the first candidate landing on
