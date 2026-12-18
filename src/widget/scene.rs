@@ -1,20 +1,11 @@
-//! Backend-independent geometry + style computation for drawing a molecule.
+//! Backend-independent geometry + style for drawing a molecule: the single source of geometry
+//! for both the editor canvas (`draw.rs`) and the exported image (`molecule::image`), so the two
+//! look the same. It produces a [`MoleculeScene`] of backend-neutral primitives.
 //!
-//! The on-screen editor (`draw.rs`, egui `Painter` backend) and the exported image
-//! (`molecule::image`, SVG/resvg + EMF backends) used to compute their own, subtly different
-//! geometry — different scale, bond width, double-bond offset, no stereo or rich labels in the
-//! export — so the copied picture never matched the canvas. This module is the single source of
-//! that geometry: given a molecule, a [`StyleConfig`], a [`RenderTransform`] and a galley source,
-//! it produces a [`MoleculeScene`] — a list of backend-neutral drawing primitives (fill polygons,
-//! stroked lines, filled polygons, laid-out labels). Each backend only has to turn those
-//! primitives into its own draw calls, so the canvas and the exported image share one look.
-//!
-//! Coordinate model: primitives are in *target pixels*. [`RenderTransform`] maps molecule
-//! coordinates to pixels (`coord_scale`, `offset`) and scales visual sizes — bond widths, label
-//! font size, offsets — by `visual_scale`. The editor passes `coord_scale` = its zoom times
-//! `SCALE_FACTOR` (see `ViewTransform::render_transform`), `visual_scale = zoom`; the exporter
-//! passes `coord_scale = SCALE_FACTOR`, `visual_scale = 1`.
-//! Both therefore agree exactly at the editor's zoom = 1 baseline.
+//! Primitives are in *target pixels*. [`RenderTransform`] maps molecule coordinates to pixels
+//! (`coord_scale`, `offset`) and scales visual sizes (bond widths, font size, offsets) by
+//! `visual_scale`. The editor passes `coord_scale = zoom * SCALE_FACTOR`, `visual_scale = zoom`;
+//! the exporter passes `SCALE_FACTOR` and `1`, so both agree at zoom 1.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -45,9 +36,8 @@ pub const ARROW_HEAD_CENTER: f32 = 19.69;
 pub const ARROW_HEAD_HALF_WIDTH: f32 = 5.63;
 /// Distance between the two shafts of an equilibrium arrow, in line widths.
 pub const ARROW_SHAFT_SPACING: f32 = 6.0;
-/// A curly arrow's head, in line widths, as [`ARROW_HEAD_LENGTH`] and its fellows size a
-/// reaction arrow's: smaller, as a mechanism's arrows are drawn among the atoms, but still
-/// notched, and wide enough to read at a glance.
+/// A curly arrow's head, in line widths: smaller than a reaction arrow's
+/// ([`ARROW_HEAD_LENGTH`]), as it is drawn among the atoms, but still notched.
 pub const CURLY_HEAD_LENGTH: f32 = 11.0;
 /// See [`CURLY_HEAD_LENGTH`].
 pub const CURLY_HEAD_CENTER: f32 = 9.0;
@@ -89,9 +79,8 @@ pub struct SceneLabel {
     /// The galley's line box, where it is painted.
     pub rect: Rect,
     /// What the letters themselves cover ([`RichGalley::ink_rect`]), inside `rect`: where bonds
-    /// to the atom stop and what the white background hides. The line box would also take the
-    /// room above the capitals and below the baseline, which along a steep bond between two
-    /// labels (an N–H at 60°) is the whole bond.
+    /// to the atom stop and what the white background hides. The line box is too tall: it would
+    /// swallow a steep bond between two labels (an N–H at 60°).
     pub mask: Rect,
 }
 
@@ -134,11 +123,10 @@ pub struct Wash {
     pub grain: Option<crate::render::texture::Grain>,
 }
 
-/// The drop shadow one structure casts ([`Molecule::structure_shadows`]) in target pixels: the
-/// structure's ring fills, bonds and labels drawn again in `color`, moved by `offset` and
-/// blurred by `blur` (the blur radius, twice the Gaussian's standard deviation), behind every
-/// structure's ring fills, bonds and labels. What is transparent casts none, as an SVG
-/// shadow of the source's alpha would have it.
+/// The drop shadow one structure casts ([`Molecule::structure_shadows`]) in target pixels: its
+/// ring fills, bonds and labels drawn again in `color`, moved by `offset` and blurred by `blur`
+/// (the blur radius, twice the Gaussian's standard deviation), behind every structure. What is
+/// transparent casts none, as with an SVG shadow of the source's alpha.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneShadow {
     pub offset: Vec2,
@@ -155,10 +143,9 @@ pub struct SceneShadow {
     pub labels: Vec<u32>,
 }
 
-/// The shadows the structures of `mol` cast under `xf`, one per shadowed structure, in the
-/// order of the structures: lengths in molecule units scaled like atom positions, so each keeps
-/// its proportion to the drawing at any zoom. `bonds` and `labels` are the scene's (what
-/// [`build_bonds`] and [`build_labels`] made of `mol`).
+/// The shadows the structures of `mol` cast under `xf`, one per shadowed structure, in order.
+/// Lengths scale like atom positions, so each keeps its proportion at any zoom. `bonds` and
+/// `labels` are the scene's.
 pub fn build_shadows(
     mol: &Molecule,
     xf: RenderTransform,
@@ -270,10 +257,9 @@ impl MoleculeScene {
         scene
     }
 
-    /// [`build`](Self::build) without the page objects: the structures' labels, bonds, ring
-    /// fills and shadows, for a drawing that paints the page objects its own way (the editor
-    /// canvas) or not at all. Without `ring_fills` the scene has none, and so its shadows cast
-    /// none of theirs.
+    /// [`build`](Self::build) without the page objects, for a drawing that paints them its own
+    /// way (the editor canvas) or not at all. Without `ring_fills` the scene has none, and its
+    /// shadows cast none of theirs.
     pub fn build_structures(
         mol: &Molecule,
         style: &StyleConfig,
@@ -289,10 +275,9 @@ impl MoleculeScene {
         MoleculeScene { ring_fills, bonds, labels, label_bg_pad, objects: Vec::new(), shadows }
     }
 
-    /// The pixel rect covering everything drawn: every atom position of `mol` (under `xf`, the
-    /// transform this scene was built with — bare atoms have no primitive of their own), the ring
-    /// fills, bond strokes / wedge fills and label rects, and how far their shadow reaches past
-    /// them. `None` when there is nothing to cover.
+    /// The pixel rect covering everything drawn, shadows included, plus every atom position of
+    /// `mol` (bare atoms have no primitive of their own). `xf` must be the transform this scene
+    /// was built with. `None` when there is nothing to cover.
     pub fn bounds(&self, mol: &Molecule, xf: RenderTransform) -> Option<Rect> {
         let mut r = Rect::NOTHING;
         for a in &mol.atoms {
@@ -482,11 +467,9 @@ fn dot(centre: Pos2, radius: f32) -> Vec<Pos2> {
 }
 
 /// The shaft and head of a curly arrow along `points` (pixels, tail to tip), lines `width` wide.
-/// A fish-hook's half head goes on the left of the way the curve ends when `barb_left`, else on
-/// its right ([`barb_left`](crate::molecule::curly::barb_left) picks the outer side). The head
-/// points the way the curve's last stretch runs (the chord of its last half head-length, close
-/// to the tangent at the tip yet still on the curve), and the shaft stops at its notch. A head
-/// never takes more than half the curve.
+/// A fish-hook's half head goes on the left of the curve's end when `barb_left`, else on its
+/// right. The head points along the chord of the curve's last half head-length, and the shaft
+/// stops at its notch. A head never takes more than half the curve.
 pub fn curly_primitives(
     points: &[Pos2],
     kind: CurlyKind,
@@ -981,10 +964,8 @@ pub fn build_bonds(
             scene_bond.under = super::line_style::marker_band(&scene_bond.strokes, bond.id, tint);
         }
         if bond.line_style.is_plain() {
-            // Lines wider than the style's show a notch where two of them meet at an atom,
-            // their square ends crossing; a disc as wide as the line on each end at an atom
-            // rounds the join. Lines of the style's own width are drawn as before. (Every other
-            // look draws its own ends.)
+            // Lines wider than the style's show a notch where two square ends cross at an atom;
+            // a disc on each end rounds the join. (Every other look draws its own ends.)
             if bond.line_scale() > 1.0 {
                 round_line_ends(&scene_bond.strokes, [p1, p2], &mut scene_bond.fills);
             }
@@ -1139,10 +1120,9 @@ pub(crate) enum DoubleBondPlacement {
 
 /// The lines of a plain bond of `order` from `p1` to `p2`, its other lines put to the side
 /// `normal` (a unit vector square to the bond) as `placement` asks. Laid out in space and
-/// projected straight onto the screen (z dropped): for a flat drawing the points have z = 0 and
-/// `normal` is the bond's [`perp_normal`]; for a structure turned in 3D they are where the bond
-/// is in space and `normal` lies in the structure's plane, so the lines are turned and
-/// foreshortened with it. Lengths (`double_bond_offset`, the inner line's insets) are in space.
+/// projected onto the screen by dropping z: a flat drawing has z = 0 and `normal` is the bond's
+/// [`perp_normal`]; for a structure turned in 3D `normal` lies in its plane, so the lines are
+/// foreshortened with it. Lengths (`double_bond_offset`, the insets) are in space.
 #[allow(clippy::too_many_arguments)]
 fn push_bond_order(
     strokes: &mut Vec<SceneStroke>,
@@ -1191,7 +1171,6 @@ fn push_bond_order(
             strokes.push(stroke(beside(p1, -off), beside(p2, -off)));
         }
         BondOrder::Quadruple => {
-            // Four evenly spaced lines, symmetric about the axis.
             for k in [-1.5_f32, -0.5, 0.5, 1.5] {
                 let off = double_bond_offset * k;
                 strokes.push(stroke(beside(p1, off), beside(p2, off)));
@@ -1289,7 +1268,6 @@ fn push_dative(
     ]);
 }
 
-/// Dashed line.
 fn push_dashed(strokes: &mut Vec<SceneStroke>, p1: Pos2, p2: Pos2, width: f32, dash_len: f32, dash_gap: f32) {
     let dx = p2.x - p1.x;
     let dy = p2.y - p1.y;
@@ -1574,10 +1552,8 @@ mod tests {
         m
     }
 
-    /// A bond between two labels steeper than the labels are wide (an N–H at 60°) is drawn and
-    /// stays in view: the labels' line boxes overlap along it, so trimming at them left nothing
-    /// and the H looked unbonded. Bonds stop at the letters' ink instead, and the white
-    /// background behind a label covers no more than that, so it cannot hide what is left.
+    /// A bond between two labels steeper than the labels are wide (an N–H at 60°) is drawn:
+    /// bonds stop at the letters' ink, not the overlapping line boxes, and no background hides it.
     #[test]
     fn a_steep_bond_between_two_labels_is_drawn() {
         let mut m = Molecule::default();
@@ -1617,9 +1593,8 @@ mod tests {
         }
     }
 
-    /// The whole point of `scene`: the on-screen editor and the image exporter get identical
-    /// geometry. At the editor's zoom = 1 the two transforms differ only by their pan offset, so
-    /// every bond stroke/fill and every label rect must coincide once that offset is removed.
+    /// The editor and the image exporter get identical geometry: at zoom 1 their transforms
+    /// differ only by the pan, so every stroke, fill and label rect coincides once it is removed.
     #[test]
     fn editor_and_export_geometry_match_up_to_offset() {
         let m = sample();
@@ -1799,8 +1774,6 @@ mod tests {
         assert_eq!(polys[0].color, Color32::from_rgba_unmultiplied(10, 20, 30, 200));
     }
 
-    /// The one bond of `begin → end` drawn with `order`/`stereo`/`position`, at scale 1 with
-    /// no labels (so nothing is trimmed): its scene primitives.
     /// A hexagon of carbons around the origin with Kekulé double bonds (0=1, 2=3, 4=5), and the
     /// ring's atom ids.
     fn kekule_benzene(m: &mut Molecule) -> Vec<u32> {
@@ -1876,8 +1849,8 @@ mod tests {
         assert!(offsets[0].abs() < 1e-3 && offsets[1] > 1.0, "into the benzene: {offsets:?}");
     }
 
-    /// A double bond out of a ring (a carbonyl on a ring) is placed as before, by its
-    /// neighbours: the rings it touches do not count.
+    /// A double bond out of a ring (a carbonyl on a ring) is placed by its neighbours: the rings
+    /// it touches do not count.
     #[test]
     fn a_double_bond_leaving_a_ring_is_placed_by_its_neighbours() {
         let mut m = Molecule::default();
@@ -1904,6 +1877,7 @@ mod tests {
         assert_eq!(ring_side(None, None), None);
     }
 
+    /// One bond drawn with `order`/`stereo`/`position`, at scale 1 with no labels: its primitives.
     fn lone_bond(order: BondOrder, stereo: BondStereo, position: DoublePosition) -> SceneBond {
         let mut m = Molecule::default();
         let a = m.add_atom("C".to_string(), [0.0, 0.0], 0);
