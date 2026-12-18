@@ -5,9 +5,11 @@
 //!
 //! # Groups
 //!
-//! The abbreviations are [`FormulaGroup`]s: the built-in fragments, counted as the substituent
-//! each expands into. They are process-wide because [`MolecularFormula::of`] is called with
-//! nothing but a molecule.
+//! The abbreviations are [`FormulaGroup`]s: the fragments, counted as the substituent each
+//! expands into. They are process-wide because [`MolecularFormula::of`] is called with nothing
+//! but a molecule: the built-in fragments, until the app gives the fragments of the config its
+//! editor works with ([`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas)),
+//! so that a label reads as the same fragments Expand resolves it with.
 //!
 //! # Grammar
 //!
@@ -39,7 +41,7 @@
 //! an otherwise well-formed formula cannot be read, [`LabelFormulaError::UnknownGroup`] names it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::formula::{
     ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_of,
@@ -217,12 +219,28 @@ fn is_element_token(symbol: &str) -> bool {
     atomic_weight(symbol).is_some() && !ABBREVIATION_SYMBOLS.contains(&symbol)
 }
 
-/// The groups labels are read with: the built-in fragments ([`fragment_groups`]).
+/// The groups of the fragments last given to [`read_labels_with`], if any.
+static GROUPS: RwLock<Option<Arc<GroupTable>>> = RwLock::new(None);
+
+/// The groups labels are read with: those of the fragments of the config last given
+/// ([`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas)), or of
+/// the built-in fragments when none was ([`fragment_groups`]).
 pub fn formula_groups() -> Arc<GroupTable> {
+    if let Some(table) = GROUPS.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return table.clone();
+    }
     static BUILT_IN: OnceLock<Arc<GroupTable>> = OnceLock::new();
     BUILT_IN
         .get_or_init(|| Arc::new(GroupTable::new(fragment_groups(&crate::config::Config::embedded().fragments))))
         .clone()
+}
+
+/// Read every label, for the whole process, with the groups of `fragments`: the built-in ones
+/// and the user's, as a loaded [`Config`](crate::Config) holds them. Called through
+/// [`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas).
+pub(crate) fn read_labels_with(fragments: &[FragmentDef]) {
+    let table = Arc::new(GroupTable::new(fragment_groups(fragments)));
+    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(table);
 }
 
 // --- Reading ---

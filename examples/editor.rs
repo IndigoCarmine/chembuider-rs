@@ -76,6 +76,7 @@ impl Default for EditorApp {
         // A host app may load user shortcuts/fragments from disk; the widget itself never does.
         let mut editor = ChemStructEditor::default();
         editor.config = Config::load();
+        editor.config.use_fragments_for_formulas();
         Self {
             editor,
             status: "Ready — Bond tool active. Click to place atoms, drag between atoms to draw bonds.".to_string(),

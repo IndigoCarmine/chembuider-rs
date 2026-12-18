@@ -896,6 +896,8 @@ impl ChemStructEditor {
             Some(slot) => *slot = def,
             None => self.config.fragments.push(def),
         }
+        // A label naming it gets a formula too, as it expands.
+        self.config.use_fragments_for_formulas();
         Ok(ids.len())
     }
 
