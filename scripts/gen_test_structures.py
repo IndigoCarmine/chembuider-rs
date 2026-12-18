@@ -26,10 +26,8 @@ from rdkit.Chem import rdDepictor
 
 TARGET_BOND_LEN = 1.5
 
-# A broad set (~100) exercising: terminal OH/NH2 pointing both ways, charges
-# (+/-/2-), wide hetero labels, fused/hetero rings, halogens, triple bonds,
-# sulfur/phosphorus, and real drug scaffolds. Any SMILES that fails to parse is
-# skipped with a warning rather than aborting the whole run.
+# Labels, charges, fused/hetero rings, triple bonds and drug scaffolds. A SMILES
+# that fails to parse is skipped with a warning.
 STRUCTURES = [
     # ── small molecules & functional groups ──
     ("ethanol", "CCO"),
@@ -189,7 +187,6 @@ def to_clipmol(smiles: str) -> dict:
         p = conf.GetAtomPosition(a.GetIdx())
         atoms.append({
             "element": a.GetSymbol(),
-            # y flipped: RDKit depicts y-up, the widget draws y-down.
             "pos": [round(p.x * scale, 4), round(-p.y * scale, 4)],
             "charge": a.GetFormalCharge(),
         })
@@ -231,9 +228,8 @@ def main() -> None:
     (out_dir / "short_bond.json").write_text(json.dumps(short, indent=1) + "\n")
     print("short_bond: hand-made degenerate fixture")
 
-    # Hand-made bent alkyne: 2-butyne drawn with a ~90 deg kink at each sp carbon.
-    # Cleanup should straighten both triple-bond carbons back to ~180 deg (before the
-    # sp-linear fix, the degree-2 angle term pulled them toward 120 deg instead).
+    # Hand-made bent alkyne: 2-butyne with a ~90 deg kink at each sp carbon, which
+    # cleanup should straighten back to ~180 deg.
     bent = {
         "atoms": [
             {"element": "C", "pos": [0.0, 0.0], "charge": 0},

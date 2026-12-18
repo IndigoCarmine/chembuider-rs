@@ -31,7 +31,7 @@ fn heavy_atoms(mol: &Molecule) -> usize {
     mol.atoms.iter().filter(|a| a.element != "H").count()
 }
 
-/// The plain writer keeps the labels as labels; that is what ChemDraw expects and is unchanged.
+/// The plain writer keeps the labels as labels, as ChemDraw expects.
 #[test]
 fn the_plain_writer_keeps_labels() {
     let e = methyls_with(&["Ph", "OMe"]);

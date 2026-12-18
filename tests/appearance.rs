@@ -1,6 +1,5 @@
-//! Appearance settings (OPE-16): ring fills, line and text colours, and the drop shadow — in
-//! the saved file, through the editor's API with undo/redo, and through ChemDraw's CDX and
-//! CDXML.
+//! Ring fills, line and text colours, and the drop shadow: in the saved file, through the
+//! editor's API with undo/redo, and through ChemDraw's CDX and CDXML.
 
 use chembuider_rs::molecule::cdx::{
     CdxImport, cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
@@ -148,7 +147,7 @@ fn filling_a_selection_of_two_rings_fills_each_smallest_ring_and_clear_removes_b
 fn a_ring_selected_by_its_bonds_is_filled_and_cleared() {
     let mut e = ChemStructEditor::default();
     let ids = ring(&mut e.molecule, 6, [0.0, 0.0]);
-    // The Select tool can pick bonds alone (OPE-8): the ring's bonds are the ring.
+    // The Select tool can pick bonds alone: the ring's bonds are the ring.
     e.selected_bonds = e.molecule.bonds.iter().map(|b| b.id).collect();
     assert!(e.fill_selected_ring(RED));
     assert_eq!(e.molecule.ring_fills.len(), 1);
@@ -776,8 +775,7 @@ fn a_shadow_on_one_of_two_structures_survives_cdx_and_cdxml() {
     }
 }
 
-/// A fill or shadow removed again leaves nothing behind: the file is the one the plain drawing
-/// writes (the writer's golden file pins that one), with no curve and no object tag in it.
+/// A fill or shadow removed again leaves nothing behind: the file is the plain drawing's.
 #[test]
 fn a_drawing_without_fills_and_shadows_writes_the_same_cdx_and_cdxml_as_before() {
     let (plain, ..) = two_structures();

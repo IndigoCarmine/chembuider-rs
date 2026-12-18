@@ -2,10 +2,9 @@
 //! centred double bond's two and a triple bond's outer two are laid out in the structure's own
 //! plane, as the flat drawing has them, and turned and projected with the atoms.
 //!
-//! `tests/fixtures/flat_golden/bond_geometry.txt` is what the bond geometry of flat drawings
-//! was in the commit before (every stroke and fill point as the bits of its `f32`s), so a test
-//! comparing it shows that a flat drawing is drawn as before, bit for bit. Run with
-//! `BLESS_BOND_GEOMETRY=1` to write it anew.
+//! `tests/fixtures/flat_golden/bond_geometry.txt` pins the bond geometry of flat drawings bit
+//! for bit (every stroke and fill point as `f32` bits). Run with `BLESS_BOND_GEOMETRY=1` to
+//! write it anew.
 
 use chembuider_rs::config::StyleConfig;
 use chembuider_rs::egui::{self, Pos2, Vec2};
@@ -149,7 +148,7 @@ fn flat_geometry() -> String {
     out
 }
 
-/// A flat drawing's bonds are drawn bit for bit as before depths existed.
+/// A flat drawing's bonds match the golden file bit for bit.
 #[test]
 fn flat_drawings_are_drawn_as_before() {
     let path = fixtures().join("flat_golden/bond_geometry.txt");
@@ -171,7 +170,7 @@ fn turned(mol: &Molecule, r: &Rotation3) -> Molecule {
     m
 }
 
-/// `mol` without its depths: what was drawn before depths were looked at.
+/// `mol` without its depths.
 fn flattened(mol: &Molecule) -> Molecule {
     let mut m = mol.clone();
     for a in &mut m.atoms {

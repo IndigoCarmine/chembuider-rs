@@ -7,7 +7,7 @@ use chembuider_rs::{BondOrder, Molecule, egui};
 
 #[test]
 fn the_language_setting() {
-    // Unset: English, and the older `ja` flag still gives Japanese, as before.
+    // Unset: English, and the `ja` flag still gives Japanese.
     assert_eq!(i18n::explicit_language(), None);
     assert_eq!(i18n::language(), Language::En);
     assert_eq!(i18n::tr(Msg::ExactMass), "Exact mass");

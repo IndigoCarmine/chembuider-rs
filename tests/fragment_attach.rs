@@ -1,31 +1,20 @@
-//! Fragment attachment test: for every fragment the editor ships, attach it to a benzene ring
-//! as a pendant substituent and render the result to its own PNG for eyeballing.
+//! Attaches every fragment the editor ships to a benzene ring as a pendant substituent and
+//! renders each result to a PNG for eyeballing.
 //!
 //! Run with `cargo test --test fragment_attach -- --nocapture`; the images land in
-//! `target/fragment_test/` (one `benzene_<name>.png` per fragment). PNG rendering
-//! (`molecule::image`) is Windows-only (resvg), so the image-writing part is gated on Windows;
-//! the attachment logic is checked on every platform.
+//! `target/fragment_test/` (one `benzene_<name>.png` per fragment). PNG rendering is
+//! Windows-only (resvg); the attachment checks run on every platform.
 //!
-//! **The fragments come from [`Config::embedded`]**, i.e. `assets/fragments/*.json` — the same
-//! set the running editor resolves names against. They used to come from a parallel set of
-//! hand-written `Fragment` constructors, which is how those constructors sat at a 1.0 bond
-//! length for months after the JSON moved to 1.5: this gallery was the only thing looking at
-//! them, and it never compared the two. The constructors are gone; what is rendered here is
-//! now what the user gets. `ring`/`benzene`/`chain`/`zigzag` stay, because they are formulas
-//! rather than coordinate tables and `Config::resolve_fragment` still falls back to the first
-//! two for the ring keys.
+//! The fragments come from [`Config::embedded`] (`assets/fragments/*.json`), the set the editor
+//! resolves names against, plus the `ring`/`chain`/`zigzag` formulas.
 //!
-//! Note on attachment: `Molecule::insert_fragment` *fuses* — it maps the fragment's root
-//! (`attach_idx`) onto the target atom, sharing it. That is right for ring fusion / label
-//! expansion but wrong for hanging a substituent off a ring carbon (it would embed heteroatoms
-//! in the ring and can't place single-atom groups at all). So this test uses `attach_pendant`:
-//! the fragment is added whole and its root is *bonded* to the ring carbon, giving a chemically
-//! sensible fluorobenzene / phenol / aniline / biphenyl / … for every fragment.
+//! `Molecule::insert_fragment` fuses the fragment's root onto the target atom, which is wrong for
+//! a substituent (heteroatoms would land in the ring), so this test bonds the root to the ring
+//! carbon instead (`attach_pendant`).
 
 use chembuider_rs::molecule::fragment::Fragment;
 use chembuider_rs::{BondOrder, Config, Molecule};
 
-/// Materialize a standalone `Fragment` (e.g. benzene) as its own `Molecule`.
 fn fragment_to_molecule(frag: &Fragment) -> Molecule {
     let mut mol = Molecule::default();
     mol.name = frag.name.clone();
@@ -36,19 +25,14 @@ fn fragment_to_molecule(frag: &Fragment) -> Molecule {
     mol
 }
 
-/// Centroid of all atoms.
 fn centroid(mol: &Molecule) -> [f32; 2] {
     let n = mol.atoms.len().max(1) as f32;
     let (sx, sy) = mol.atoms.iter().fold((0.0, 0.0), |(sx, sy), a| (sx + a.pos[0], sy + a.pos[1]));
     [sx / n, sy / n]
 }
 
-/// Add `frag` to `mol` as a pendant substituent bonded to `attach_to`, pointing along `angle`.
-///
-/// Unlike `insert_fragment`, the fragment's root atom is *not* merged into `attach_to`: the whole
-/// fragment is placed one bond-length out along `angle` (rotated so its body points outward), then
-/// a single bond joins `attach_to` to the fragment's root. Works for single- and multi-atom
-/// fragments alike. Returns the id of the fragment's root atom.
+/// Add `frag` to `mol` one bond out from `attach_to` along `angle`, its body pointing outward,
+/// and bond its root to `attach_to` (not merged, unlike `insert_fragment`). Returns the root's id.
 fn attach_pendant(mol: &mut Molecule, frag: &Fragment, attach_to: u32, angle: f32) -> u32 {
     const BOND: f32 = 1.5; // standard bond length, matching the ring edges
     let base = mol.atom_by_id(attach_to).expect("attach atom exists").pos;
@@ -68,8 +52,7 @@ fn attach_pendant(mol: &mut Molecule, frag: &Fragment, attach_to: u32, angle: f3
     let (lx, ly) = (lx / others, ly / others);
     let local_angle = if lx.hypot(ly) < 1e-6 { 0.0 } else { ly.atan2(lx) };
 
-    // Rotation that turns the local axis to point along `angle`, then translate the root to sit
-    // one bond out from the attach atom.
+    // Turn the local axis onto `angle`; the root sits one bond out from the attach atom.
     let rot = angle - local_angle;
     let (s, c) = rot.sin_cos();
     let (dx, dy) = (angle.cos(), angle.sin());
@@ -87,7 +70,6 @@ fn attach_pendant(mol: &mut Molecule, frag: &Fragment, attach_to: u32, angle: f3
     for b in &frag.bonds {
         mol.add_bond(ids[b.begin], ids[b.end], b.order.clone());
     }
-    // Pendant bond: ring carbon → fragment root.
     mol.add_bond(attach_to, ids[frag.attach_idx], BondOrder::Single);
     ids[frag.attach_idx]
 }
@@ -124,8 +106,7 @@ fn attaches_every_fragment_to_benzene() {
         let before = 6; // bare benzene
         let mol = benzene_with(frag);
 
-        // The pendant added the whole fragment plus, for multi-atom fragments, kept the ring
-        // intact — so the molecule always grew by exactly the fragment's atom count.
+        // The whole fragment was added; no atom merged into the ring.
         assert_eq!(
             mol.atoms.len(),
             before + frag.atoms.len(),

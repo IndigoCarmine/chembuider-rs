@@ -2,20 +2,16 @@
 //!
 //! 実行: `cargo run --example keyboard_demo`
 //!
-//! 画面は左からキー入力の表示、中央にエディタのキャンバス、右にゴールデン列のリプレイ操作。
-//! できることは 2 つ:
+//! 左にキー入力の表示、中央にエディタ、右にゴールデン列のリプレイ:
 //!
-//! 1. **ライブ表示** — キャンバスに向かって普通にキーを打つと、押されたキーが履歴として
-//!    流れていく。スクリーンキャストのキーオーバーレイと同じ発想で、キーボードだけで構造を
-//!    組む様子を第三者が追えるようにするためのもの。
-//! 2. **リプレイ** — `scripts/gen_test_structures.py` が生成する 123 構造それぞれについて
-//!    ソルバが見つけたキー列を、1 キーずつエディタに流し込んで組み上がる過程を見せる。
+//! 1. **ライブ表示** — キャンバスに打ったキーが履歴として流れる（スクリーンキャストの
+//!    キーオーバーレイと同じ）。
+//! 2. **リプレイ** — `scripts/gen_test_structures.py` の 123 構造それぞれについてソルバが
+//!    見つけたキー列を、1 キーずつエディタに流し込む。
 //!
-//! キー列の出典は `target/keyboard_goldens.txt`（ビルド生成物なので無いこともある）。
-//! 再生成は `cargo test --release --lib solve_all_fixtures -- --ignored --nocapture`。
-//!
-//! ネイティブ専用。`examples/editor.rs` と違い wasm のエントリポイントは持たない
-//! （ゴールデン列をファイルから実行時に読むため）。
+//! キー列は `target/keyboard_goldens.txt`（ビルド生成物なので無いこともある）から実行時に
+//! 読むので、ネイティブ専用。再生成は
+//! `cargo test --release --lib solve_all_fixtures -- --ignored --nocapture`。
 
 use chembuider_rs::ChemStructEditor;
 use chembuider_rs::egui;
@@ -39,15 +35,10 @@ fn main() -> eframe::Result {
     )
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// フォント
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- フォント ---
 
-/// egui の組み込みフォントには日本語のグリフが一切無く、放っておくと本アプリの UI 文字列は
-/// すべて豆腐になる。OS のゴシック体を**フォールバックとして末尾に**足すことで、ASCII は
-/// 既定フォントのまま、日本語だけがこちらに落ちてくるようにする。
-///
-/// 見つからなくてもアプリは動く（日本語が読めなくなるだけ）ので、失敗は stderr の警告に留める。
+/// egui の組み込みフォントには日本語のグリフが無いので、OS のゴシック体をフォールバックとして
+/// 末尾に足す（ASCII は既定フォントのまま）。見つからなければ日本語が豆腐になるだけなので警告に留める。
 fn install_japanese_font(ctx: &egui::Context) {
     // `.ttc`（TrueType コレクション）はインデックス 0 の face を使う。
     const CANDIDATES: &[&str] = &[
@@ -79,14 +70,10 @@ fn install_japanese_font(ctx: &egui::Context) {
     eprintln!("日本語フォント: {path}");
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// コード（キー和音）のパースと表示
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- コード（キー和音）のパースと表示 ---
 
-/// `text:` で始まるトークンは「ラベル編集ボックスにこの文字列を打ち込む」という意味。
-///
-/// `src/testkit.rs` の `TEXT_PREFIX` と同じ規約。あちらは `#[cfg(test)]` なので example
-/// からは触れず、ここに書き写している（パーサも同様）。
+/// `text:` で始まるトークンは「ラベル編集ボックスにこの文字列を打ち込む」。`src/testkit.rs` の
+/// `TEXT_PREFIX` の写し（あちらは `#[cfg(test)]` で example から使えない。パーサも同様）。
 const TEXT_PREFIX: &str = "text:";
 
 /// 1 フレーム分のキー入力。
@@ -108,12 +95,10 @@ struct Chord {
 /// `Ctrl+` / `Alt+` が付くと大文字が暗黙に含む Shift は打ち消される。よって `Ctrl+Z` は
 /// Undo、`Ctrl+Shift+Z` は Redo という慣用表記どおりに読める。
 ///
-/// 返すのは**押下と離上の 2 イベント**で、離上は省略できない。egui は押しっぱなしのキーの
-/// 押下に `repeat: true` を立て、キャンバスは repeat を捨てるので、離上を送らない
-/// と `c 1 1 1` の 2 個目以降が黙って無視される。
+/// 返すのは**押下と離上の 2 イベント**。egui は押しっぱなしのキーの押下に `repeat: true` を
+/// 立て、キャンバスは repeat を捨てるので、離上を送らないと `c 1 1 1` の 2 個目以降が消える。
 ///
-/// `testkit::chord` と違い、未知のトークンでは panic せずエラーを返す。ゴールデン列は
-/// ビルド生成物であり、壊れていてもアプリを落とすべきではない。
+/// 未知のトークンでは panic せずエラーを返す（ゴールデン列が壊れていてもアプリは落とさない）。
 fn parse_chord(spec: &str) -> Result<Chord, String> {
     let mut ctrl = false;
     let mut alt = false;
@@ -216,14 +201,11 @@ fn digit_key(c: char) -> egui::Key {
     DIGIT_KEYS[(c as u8 - b'0') as usize]
 }
 
-/// キーと修飾キーを [`parse_chord`] が受け付けるトークン表記に戻す。
-///
-/// 表示専用だが、あえて同じ文法に揃えてある。オーバーレイに出た文字列をそのままゴールデン列に
-/// 貼れる（＝人手でキー列を書き起こせる）方が、このデモの用途に合う。
+/// キーと修飾キーを [`parse_chord`] の文法に戻す。オーバーレイの文字列をそのままゴールデン列に
+/// 貼れるように。
 fn format_chord(key: egui::Key, m: egui::Modifiers) -> String {
     let ctrl_like = m.ctrl || m.command;
-    // Ctrl/Alt が付くと大文字は Shift を意味しなくなるので、慣用表記に合わせて英字は大文字で
-    // 出し、Shift は明示的な接頭辞に回す（`Ctrl+Z` と `Ctrl+Shift+Z` が見分けられる）。
+    // Ctrl/Alt 付きの英字は大文字で出し、Shift は接頭辞で明示する（`Ctrl+Z` と `Ctrl+Shift+Z`）。
     let upper_letters = ctrl_like || m.alt;
     let (token, shift_absorbed) = key_token(key, m.shift && !upper_letters, upper_letters);
 
@@ -242,15 +224,12 @@ fn format_chord(key: egui::Key, m: egui::Modifiers) -> String {
     out
 }
 
-/// トークン本体と、「そのトークンが Shift を自分に取り込んだか」を返す。
-///
-/// 取り込めるのは `A`・`!`・`_`・`+` のように Shift 付きの字形を持つキーだけ。矢印や Enter は
-/// 取り込めないので、呼び出し側が `Shift+` を接頭辞として足す必要がある。
+/// トークン本体と、そのトークンが Shift を取り込んだかを返す。取り込めるのは `A`・`!` のように
+/// Shift 付きの字形を持つキーだけで、矢印や Enter には呼び出し側が `Shift+` を足す。
 ///
 /// `shift` はトークン自身に Shift を織り込んでよいか、`upper_letters` は英字を大文字で出すか。
 ///
-/// 矢印や数字を `egui::Key::name()` 任せにはできない。あれは `ArrowDown` を `"Down"`、
-/// `Num1` を `"1"` と返すので、そのままではトークン文法とずれるうえ Shift も落ちる。
+/// `egui::Key::name()` は `ArrowDown` を `"Down"`、`Num1` を `"1"` と返し文法とずれるので使わない。
 fn key_token(key: egui::Key, shift: bool, upper_letters: bool) -> (String, bool) {
     use egui::Key::*;
     let plain = match key {
@@ -285,21 +264,17 @@ fn key_token(key: egui::Key, shift: bool, upper_letters: bool) -> (String, bool)
         return if shift {
             (c.to_ascii_uppercase().to_string(), true)
         } else if upper_letters {
-            // Ctrl/Alt 付きの大文字は Shift を意味しない（`Ctrl+Z` は Undo）。
             (c.to_ascii_uppercase().to_string(), false)
         } else {
             (c.to_string(), false)
         };
     }
 
-    // 語彙外のキー（F1 など）。表示はするが [`parse_chord`] には戻せない。実キーボードには
-    // エディタが使わないキーがいくらでもあるので、黙って落とすより出したほうが分かりやすい。
+    // 語彙外のキー（F1 など）。表示はするが [`parse_chord`] には戻せない。
     (key.name().to_owned(), false)
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// ゴールデン列の読み込み
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- ゴールデン列の読み込み ---
 
 const REGEN_CMD: &str = "cargo test --release --lib solve_all_fixtures -- --ignored --nocapture";
 
@@ -311,10 +286,8 @@ struct Golden {
     problem: Option<String>,
 }
 
-/// `target/keyboard_goldens.txt` を実行時に読む。
-///
-/// `include_str!` にしないのは意図的で、このファイルはビルド生成物（ソルバが書き出す）
-/// なので、無い状態でもビルドが通り、アプリが起動し、再生成コマンドを案内できる必要がある。
+/// `target/keyboard_goldens.txt` を実行時に読む。ビルド生成物なので `include_str!` にはしない
+/// （無くてもビルド・起動でき、再生成コマンドを案内できるように）。
 fn load_goldens() -> Result<Vec<Golden>, String> {
     let mut tried = Vec::new();
     let mut last_err = None;
@@ -355,8 +328,7 @@ fn parse_goldens(text: &str) -> Vec<Golden> {
             if name.is_empty() {
                 return None;
             }
-            // ソルバは解けなかった構造を "UNSOLVED" と書き出す。現状は 123 個すべて解けて
-            // いるが、古い/部分的なファイルでも落ちないように扱っておく。
+            // ソルバは解けなかった構造を "UNSOLVED" と書き出す。
             if seq == "UNSOLVED" {
                 return Some(Golden {
                     name: name.to_owned(),
@@ -376,9 +348,7 @@ fn parse_goldens(text: &str) -> Vec<Golden> {
         .collect()
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// リプレイ
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- リプレイ ---
 
 /// 1 フレームぶんの送出結果。
 enum Emitted {
@@ -433,21 +403,15 @@ impl Replay {
         self.next_at = 0.0;
     }
 
-    /// このフレームに 1 コードぶんの入力を egui へ流し込む。
-    ///
-    /// **1 フレームに 1 コードまで**というのは様式ではなく必須の制約。egui は押しっぱなしの
-    /// キーの押下に `repeat: true` を立て、キャンバスは（矢印キー以外の）repeat を捨てる。
-    /// 同じフレームに 2 個詰め込むと、片方が黙って無かったことになる。
+    /// このフレームに 1 コードぶんの入力を egui へ流し込む。1 フレームに 1 コードまでは必須:
+    /// 2 個詰め込むと片方が repeat として捨てられる（キャンバスは矢印キー以外の repeat を捨てる）。
     fn emit(&mut self, ctx: &egui::Context) -> Emitted {
         let token = self.tokens[self.idx].clone();
 
         if let Some(text) = token.strip_prefix(TEXT_PREFIX) {
             if !self.awaiting_text {
-                // 何も送らないフレームを 1 枚はさむ。`` ` `` を受けたエディタは
-                // `request_focus()` を呼ぶが、egui がフォーカスを与えるのは**次フレームの
-                // 冒頭**なので、直後のフレームに流した文字は行き先が無く捨てられる。実利用では
-                // 60 Hz のフレームが打鍵の合間に勝手に流れて誰も気付かないが、1 フレーム 1 コード
-                // で駆動する側は自分でこの 1 枚を使わなければならない。
+                // 何も送らないフレームを 1 枚はさむ。`` ` `` でエディタが `request_focus()` しても
+                // egui がフォーカスを与えるのは次フレームの冒頭なので、直後のフレームの文字は捨てられる。
                 self.awaiting_text = true;
                 return Emitted::NeedsAnotherFrame;
             }
@@ -473,9 +437,7 @@ impl Replay {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// キー履歴
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- キー履歴 ---
 
 const LOG_LEN: usize = 15;
 
@@ -485,9 +447,7 @@ struct LogEntry {
     synthetic: bool,
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// アプリ
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- アプリ ---
 
 struct DemoApp {
     editor: ChemStructEditor,
@@ -503,11 +463,8 @@ struct DemoApp {
 impl DemoApp {
     fn new() -> Self {
         Self {
-            // `ChemStructEditor::default()` は `Config::embedded()`、つまり組み込みの
-            // ショートカット表とフラグメントを使う。`examples/editor.rs` のように
-            // `Config::load()` にしてはいけない: カレントディレクトリの
-            // `chembuilder_config.json` を読むので、利用者のローカル設定でキー割り当てが
-            // 変わり、ゴールデン列が前提とする挙動から静かにずれる。
+            // 組み込みの `Config::embedded()` のまま。`Config::load()` だとローカルの
+            // `chembuilder_config.json` でキー割り当てが変わり、ゴールデン列の前提からずれる。
             editor: ChemStructEditor::default(),
             goldens: load_goldens(),
             filter: String::new(),
@@ -518,16 +475,11 @@ impl DemoApp {
         }
     }
 
-    /// パネルのボタンやスライダーにフォーカスが残らないようにする。
+    /// パネルのボタンやスライダーに残ったフォーカスを外す。エディタは何かにフォーカスがある間
+    /// （`egui_wants_keyboard_input()`）キー処理を止めるが、`Tab` は egui のフォーカス送りでも
+    /// あるので、放っておくと Tab 1 回でキーボード操作が沈黙する。
     ///
-    /// egui の「キーボード入力を欲しがっているか」は文字どおり「何かにフォーカスがあるか」
-    /// （`egui_wants_keyboard_input()` == `focused().is_some()`）で、エディタはそれが真の間
-    /// キャンバスのキー処理を丸ごと止める。そして `Tab` は エディタでは「ホットスポット解除」
-    /// だが egui ではフォーカス送りのキーでもある。つまり Tab を 1 回押すと右のパネルの
-    /// ボタンにフォーカスが移り、以後キーボード操作が沈黙する。
-    ///
-    /// テキスト欄だけは対象外。あちらはキーボードを取るのが正しい動作で、ラベル編集ボックス
-    /// （エディタ内の `TextEdit`）もこれに含まれる。
+    /// テキスト欄（ラベル編集ボックスを含む）はキーボードを取るのが正しいので対象外。
     fn release_stray_focus(ctx: &egui::Context) {
         if ctx.text_edit_focused() {
             return;
@@ -537,11 +489,8 @@ impl DemoApp {
         }
     }
 
-    /// リプレイを進め、このフレームに流し込むべき入力を egui に積む。
-    ///
-    /// パネルの描画より前に呼ぶこと。合成イベントはこのフレームの `InputState` に足すので、
-    /// エディタが読むのと同じ入力をライブ表示もそのまま拾える。
-    /// 戻り値は「このフレームの入力はリプレイが作ったものか」。履歴の色分けに使う。
+    /// リプレイを進め、このフレームの入力を egui に積む。パネルの描画より前に呼ぶこと
+    /// （エディタとライブ表示が同じ入力を読むように）。戻り値はこのフレームの入力がリプレイ由来か。
     fn tick_replay(&mut self, ctx: &egui::Context) -> bool {
         if self.replay.finished() {
             self.replay.playing = false;
@@ -578,12 +527,8 @@ impl DemoApp {
         }
     }
 
-    /// このフレームのキー押下を履歴に積む。
-    ///
-    /// 合成イベントも実際の打鍵もここで同じ経路を通る（[`Self::tick_replay`] が先に積んで
-    /// いるため）。`Event::Text` は無視する: 人が英数字を打つと Key と Text の両方が飛んで
-    /// くるので、拾うと二重に出る。リプレイの `text:` トークンだけは Key を伴わないので、
-    /// 送出側が直接履歴に積んでいる。
+    /// このフレームのキー押下を履歴に積む（合成イベントも同じ経路）。`Event::Text` は Key と
+    /// 二重になるので拾わない。Key を伴わない `text:` トークンは送出側が直接積む。
     fn collect_keys(&mut self, ctx: &egui::Context, synthetic: bool) {
         let now = ctx.input(|i| i.time);
         let pressed: Vec<String> = ctx.input(|i| {
@@ -629,8 +574,7 @@ impl App for DemoApp {
                     "キャンバスをクリックせずそのままキーを打てます。右のリプレイで 123 構造の組み立てを再生できます。",
                 );
             });
-            // テキスト欄にフォーカスがある間はキャンバスのキー処理が丸ごと止まる。
-            // 黙って効かなくなるより、なぜ効かないかをその場で言うほうがデモとして誠実。
+            // テキスト欄にフォーカスがある間はキャンバスのキー処理が止まるので、そう表示する。
             if ctx.text_edit_focused() {
                 ui.colored_label(
                     egui::Color32::from_rgb(200, 120, 0),
@@ -649,18 +593,11 @@ impl App for DemoApp {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// パネル
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- パネル ---
 
 impl DemoApp {
-    /// キーボード操作でしか動かない内部状態の可視化。
-    ///
-    /// ホットスポットが見えないと、矢印キーでの移動は「何も起きていない」ようにしか見えない。
-    /// この 2 つがキーボード操作の要なので、常時出しておく。
-    ///
-    /// なお表示されるのは 1 フレーム前の値。パネルは `CentralPanel`（＝エディタ本体）より
-    /// 前に描かれるため。60 Hz で 1 フレームぶんなので体感できる差ではない。
+    /// キーボード操作でしか動かない内部状態（ホットスポット）の表示。パネルはエディタより前に
+    /// 描かれるので、1 フレーム前の値になる。
     fn state_panel(&mut self, ui: &mut egui::Ui) {
         egui::Panel::bottom("state").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -750,7 +687,7 @@ impl DemoApp {
 
             egui::ScrollArea::vertical().show(ui, |ui| {
                 for (i, entry) in self.log.iter().enumerate() {
-                    // 古いものほど薄く。何が「今」なのかを色だけで示す。
+                    // 古いものほど薄く。
                     let fade = 1.0 - (i as f32 / LOG_LEN as f32) * 0.8;
                     let base =
                         if entry.synthetic { egui::Color32::from_rgb(60, 150, 100) } else { ui.visuals().text_color() };
@@ -810,9 +747,8 @@ impl DemoApp {
                 self.replay.selected = Some(i);
                 self.replay.tokens = goldens[i].tokens.clone();
                 self.replay.rewind();
-                // 選び直したら必ず空のキャンバスから。ゴールデン列は白紙前提で解かれている。
-                // `reset_editor()` を呼ばず直接代入するのは借用の都合（`goldens` が
-                // `self` を不変借用したままなので `&mut self` メソッドは呼べない）。
+                // ゴールデン列は白紙前提なので空のキャンバスから。`reset_editor()` を呼ばないのは
+                // `goldens` が `self` を借用中だから。
                 self.editor = ChemStructEditor::default();
             }
 
@@ -907,16 +843,12 @@ impl DemoApp {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// テスト
-// ═══════════════════════════════════════════════════════════════════════════════
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// One headless frame. egui (0.37+) debug-asserts that a frame's texture uploads were applied
-    /// before its output is dropped; there is no renderer here, so they are discarded.
+    /// One headless frame. egui debug-asserts that texture uploads were applied; with no
+    /// renderer they are discarded.
     fn run_ui(ctx: &egui::Context, raw: egui::RawInput, f: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
         let mut output = ctx.run_ui(raw, f);
         output.textures_delta.clear();
@@ -972,8 +904,7 @@ mod tests {
         }
     }
 
-    /// `Ctrl+Z` は Undo、`Ctrl+Shift+Z` は Redo。大文字が暗黙に持つ Shift を Ctrl が
-    /// 打ち消すという規約が崩れると、この 2 つが区別できなくなる。
+    /// Ctrl が大文字の暗黙の Shift を打ち消し、`Ctrl+Z` と `Ctrl+Shift+Z` が区別できること。
     #[test]
     fn ctrl_suppresses_the_shift_implied_by_an_uppercase_letter() {
         let undo = parse_chord("Ctrl+Z").unwrap().modifiers;
@@ -984,8 +915,7 @@ mod tests {
         assert!(!parse_chord("z").unwrap().modifiers.shift);
     }
 
-    /// コードは押下と離上の対で送る。離上が無いと、egui が次の同じキーの押下に
-    /// `repeat: true` を立て、ウィジェット側で黙って捨てられる。
+    /// コードは押下と離上の対で送る。
     #[test]
     fn a_chord_sends_a_press_and_a_release() {
         let chord = parse_chord("c").unwrap();
@@ -1013,8 +943,7 @@ mod tests {
         assert!(goldens[2].problem.is_some(), "UNSOLVED は再生不可として印を付ける");
     }
 
-    /// ゴールデン列のトークンがすべて解釈できること。ファイルはビルド生成物なので、
-    /// 無いときは検査を飛ばす（このテストの目的は語彙のずれの検出であって、生成の強制ではない）。
+    /// ゴールデン列のトークンがすべて解釈できること（ファイルが無ければ省略）。
     #[test]
     fn every_token_in_the_real_goldens_file_is_understood() {
         let Ok(goldens) = load_goldens() else {
@@ -1028,10 +957,7 @@ mod tests {
         assert_eq!(goldens.len(), 123, "gen_test_structures.py の出力は 123 構造");
     }
 
-    /// `text:` トークンは 2 フレーム使い、1 枚目は何も送らない。
-    ///
-    /// この 1 枚は詰め物ではない。egui がフォーカスを与えるのは `request_focus()` の
-    /// **次フレームの冒頭**なので、`` ` `` の直後のフレームに流した文字は捨てられる。
+    /// `text:` トークンは 2 フレーム使い、1 枚目は何も送らない（フォーカス確定待ち）。
     #[test]
     fn a_text_token_spends_a_settling_frame_before_typing() {
         let ctx = egui::Context::default();
@@ -1062,12 +988,10 @@ mod tests {
         assert!(!replay.awaiting_text);
     }
 
-    /// アプリのフレーム進行そのままでキー列を最後まで流し、実際のエディタを組み上げる。
+    /// アプリのフレーム進行どおりにキー列を最後まで流し、エディタを組み上げる。
     ///
-    /// キャンバス矩形が `Pos2::ZERO` を含まないようにしてあるのが要点。`ChemStructEditor::ui`
-    /// はポインタが無いときのホバー判定に画面座標を使うので、原点を含む矩形だと「原点に
-    /// カーソルが居る」ことになり、キーボードだけのつもりが実はマウス経路の検証になる。
-    /// 実アプリでもキャンバスは左右のパネルぶん右にずれているので、条件は同じ。
+    /// キャンバス矩形は `Pos2::ZERO` を含まないこと: ポインタが無いフレームでも原点にカーソルが
+    /// 居る扱いになるので、含むとマウス経路の検証になってしまう（実アプリでも原点を含まない）。
     fn replay_to_completion(tokens: &[String]) -> ChemStructEditor {
         let ctx = egui::Context::default();
         let mut editor = ChemStructEditor::default();
@@ -1080,9 +1004,8 @@ mod tests {
             assert!(frames < 10_000, "リプレイが終わらない: {tokens:?}");
             let raw = egui::RawInput { screen_rect: Some(screen), focused: true, ..Default::default() };
             let _ = run_ui(&ctx, raw, |ui| {
-                // アプリと同じ順序。`release_stray_focus` を含めているのは、これがラベル編集
-                // ボックスのフォーカスを巻き添えで奪わないことを `text:` を含むキー列で
-                // 確かめるため（奪うと P が置かれず、静かに失敗する）。
+                // アプリと同じ順序。`release_stray_focus` がラベル編集ボックスのフォーカスを
+                // 奪わないことも `text:` を含むキー列で確かめる。
                 DemoApp::release_stray_focus(&ctx);
                 replay.emit(&ctx);
                 editor.ui(ui);
@@ -1112,11 +1035,8 @@ mod tests {
         assert_eq!(editor.molecule.bonds.len(), 6, "ベンゼンは結合 6 本");
     }
 
-    /// `text:` トークンが実際のラベル編集ボックスに届くこと。
-    ///
-    /// リプレイで唯一まともに壊れうる箇所。`` ` `` の直後に文字を流すと egui のフォーカス
-    /// 付与が間に合わず、キー列は最後まで流れたのに P が置かれない、という静かな失敗になる。
-    /// `phosphate` を含む 4 つのゴールデン列がこの経路に依存している。
+    /// `text:` トークンが実際のラベル編集ボックスに届くこと（届かないとキー列は流れ切るのに
+    /// P が置かれない）。
     #[test]
     fn replaying_phosphate_types_the_label_through_the_real_editor() {
         let Some(tokens) = golden_tokens("phosphate") else {
@@ -1135,12 +1055,7 @@ mod tests {
         );
     }
 
-    /// 123 本すべてが最後まで流れ、実際に構造が生えること。
-    ///
-    /// 目標構造との同型性までは見ない（フィクスチャ読み込みはライブラリの `#[cfg(test)]` 側に
-    /// あり example からは触れない）。それはソルバ側のテストの仕事で、ここで押さえたいのは
-    /// 「アプリのフレーム進行でキー列が途中から無言にならない」こと。1 フレーム 1 コードや
-    /// `text:` の整定フレームを壊すと、まさにここが静かに落ちる。
+    /// 123 本すべてが最後まで流れ、構造が生えること。目標構造との同型性はソルバ側のテストが見る。
     #[test]
     fn every_golden_sequence_replays_and_builds_something() {
         let Ok(goldens) = load_goldens() else {

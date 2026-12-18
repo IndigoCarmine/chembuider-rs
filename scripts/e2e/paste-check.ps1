@@ -1,9 +1,7 @@
-# Paste what is on the clipboard into PowerPoint and into ChemDraw (COM), and print what each
-# made of it: PowerPoint's shape (an embedded object's ProgID, and ChemDraw's SMILES of it), and
-# ChemDraw's own atoms and SMILES.
-#
-# With -SaveAs, PowerPoint's presentation is saved there (to check with office-check.ps1: an
-# object pasted into a presentation without a window only names its class once saved).
+# Paste the clipboard into PowerPoint and ChemDraw (COM) and print what each made of it
+# (PowerPoint: the shape, or an embedded object's ProgID and SMILES; ChemDraw: atoms and SMILES).
+# -SaveAs saves the presentation for office-check.ps1: an object pasted into a windowless
+# presentation only names its class once saved.
 #
 #   pwsh scripts/e2e/paste-check.ps1 [-SaveAs pasted.pptx]
 param([string]$SaveAs)

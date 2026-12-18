@@ -8,35 +8,16 @@
 //! cargo run --example reaction_scheme -- --open a.cdxml --render out.png --save b.cdxml
 //! ```
 //!
-//! The window starts on the ChemDraw *Analysis* figure it has always drawn (phenol + MeI /
-//! K₂CO₃ → anisole) and lets you take it apart:
+//! The window starts on the ChemDraw *Analysis* figure (phenol + MeI / K₂CO₃ → anisole).
+//! Structures are drawn on the [`ChemStructEditor`] canvas on the left and added with *To
+//! scheme*; the table is generated from the scheme (a column per structure and per formula over
+//! the arrow). Double-click a scheme structure to edit it on the canvas, drag items to reorder,
+//! right-click for the full menu, and click a table cell or above/below an arrow to type. A
+//! scheme of two or more steps is a drawing only: its table is not shown. *💾 Save / 📂 Open*
+//! write and read the whole figure as `.rxn.json` ([`Reaction::to_json`]).
 //!
-//! * **structures come from the canvas on the left.** Draw one with the ordinary
-//!   [`ChemStructEditor`], then *To scheme*. The table is generated from the scheme: every
-//!   structure, and every formula written over the arrow, gets its column.
-//! * **double-click a scheme structure** to load it back into the canvas, edit it, and write
-//!   it back with *Replace selected structure* — the round-trip for editing a drawn molecule.
-//! * **drag a scheme item** (structure, `+`, arrow, text) sideways to reorder the reaction
-//!   line; a caret shows where it will drop.
-//! * **select a scheme item and press Delete/Backspace** to remove it (a structure takes its
-//!   table column with it).
-//! * **right-click a scheme item** for its full menu: clean up the layout, edit in the canvas,
-//!   replace, move, delete — so the figure is fully operable without the side panel.
-//! * **click a cell of the table to edit it.** Only the rows that can hold an entered value
-//!   open a box (`Limiting?`, `Equivalents`, `Sample Mass`, …); everything else is derived
-//!   and recomputed as you type. `Limiting?` is a toggle.
-//! * **click above or below the arrow** to write its reagents and conditions; the usual
-//!   rich-text markup (`K_2CO_3`) applies.
-//! * **💾 Save / 📂 Open** write and read the whole figure — scheme, table and every entered
-//!   value — as a `.rxn.json` file ([`Reaction::to_json`]).
-//! * **multi-step schemes**: add arrows and structures in a row, and a *line break* to go on
-//!   on a new row (or set a row width to wrap at). Click under a structure to give it a
-//!   compound label (`(I)`, `**4**`; Shift+Enter starts a second line). A scheme of two or more
-//!   steps is a drawing only — its table is not shown.
-//! * **open and save ChemDraw schemes** (CDXML or CDX) from the toolbar.
-//!
-//! `--render` is unaffected by any of this: it runs the plain [`ReactionView`] paint path.
-//! See [`chembuider_rs::reaction::edit`] for the editing API this app is a host for.
+//! `--render` runs the plain [`ReactionView`] paint path. See [`chembuider_rs::reaction::edit`]
+//! for the editing API this app is a host for.
 
 use chembuider_rs::egui;
 use chembuider_rs::reaction::cdxml::{scheme_from_cdx, scheme_from_cdxml};
@@ -51,18 +32,13 @@ use chembuider_rs::{ChemStructEditor, Molecule, Tool};
 
 /// The reference figure: PhOH + MeI / K₂CO₃ → PhOMe, 700 mg isolated (60.92 %).
 fn reference_reaction() -> Reaction {
-    // The arrow carries a *structure* above the shaft — MeI, drawn as the same kind of object
-    // as the main-line structures — with the base written out below it, to show the two kinds
-    // of arrow label side by side. Double-click the MeI to edit it on the canvas.
+    // Both kinds of arrow label: MeI as a structure above the shaft, the base written below.
     let scheme = ReactionScheme::new()
         .structure(demo::phenol())
         .arrow(Arrow::new().above_structure(demo::methyl_iodide()).below("K_2CO_3"))
         .structure(demo::anisole());
 
-    // The reactant columns follow the scheme in order: the main-line phenol first, then the
-    // MeI riding on the arrow (a reagent shown as its structure), then the K₂CO₃ written out
-    // below it. Every column is a compound the scheme shows, and editing the MeI on the canvas
-    // flows into its column, formula/MW and all.
+    // The reactant columns follow the scheme in order: phenol, the MeI on the arrow, K₂CO₃.
     let analysis = Analysis::new()
         .reactant(
             Reactant::new(demo::phenol()).name("phenol").limiting().equivalents(1.00).sample_mass(Mass::grams(1.00)),
@@ -138,9 +114,8 @@ struct ReactionApp {
     editor: ReactionEditor,
     /// The one place structures are drawn. Everything in the figure was taken from here.
     canvas: ChemStructEditor,
-    /// The scheme structure the canvas is currently editing, if any (a main-line structure or
-    /// one on an arrow label). While set, canvas edits are written straight back into this slot
-    /// every frame so the table below follows live.
+    /// The scheme structure the canvas is editing, if any. While set, canvas edits are written
+    /// back into it every frame so the table follows live.
     linked_structure: Option<StructureRef>,
     status: String,
 }
@@ -168,10 +143,9 @@ enum Action {
     RemoveSchemeItem(usize),
     MoveSchemeItem(usize, isize),
     ReplaceSchemeStructure(usize),
-    /// Relax the layout of a scheme structure with the automatic 2-D cleanup (課題A).
+    /// Relax the layout of a scheme structure with the automatic 2-D cleanup.
     CleanupSchemeStructure(usize),
-    /// Load a scheme structure into the canvas so it can be edited, then written back (課題B).
-    /// The target is a main-line structure or one riding on an arrow label.
+    /// Load a scheme structure (main-line or on an arrow label) into the canvas for editing.
     EditSchemeStructureInCanvas(StructureRef),
     /// Put the canvas structure on an arrow's above/below label.
     PlaceArrowStructure(usize, SchemePart),
@@ -179,7 +153,6 @@ enum Action {
 }
 
 impl eframe::App for ReactionApp {
-    // eframe 0.34+ hands us the root viewport Ui; panels are shown inside it.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
 
@@ -216,18 +189,13 @@ impl eframe::App for ReactionApp {
                 if response.clicked() {
                     self.canvas.selected_atoms.clear();
                 }
-                // A drag on the figure moved structures to other positions. The link names its
-                // slot by position, so it may now point at a different structure — drop it
-                // before the next frame's sync writes the canvas over that one (as `apply` does
-                // for the context menu's reorders).
+                // A drag reordered the figure. The link names its slot by position, so drop it
+                // before the next sync writes the canvas over a different structure.
                 if self.editor.take_scheme_rearranged() && self.linked_structure.take().is_some() {
                     self.status = "The figure was rearranged — the canvas is no longer linked.".to_string();
                 }
-                // Right-click a scheme item for its actions, so the figure is fully operable on
-                // its own (課題D).
                 self.scheme_context_menu(response);
-                // A double-click on a structure (main-line or on an arrow label) loads it into
-                // the canvas for editing (課題B).
+                // A double-click on a structure loads it into the canvas for editing.
                 if let Some(target) = self.editor.take_edit_request() {
                     self.apply(Action::EditSchemeStructureInCanvas(target));
                 }
@@ -342,10 +310,8 @@ impl ReactionApp {
         Some(self.canvas.molecule.clone())
     }
 
-    /// Write the canvas straight into the scheme structure it is linked to (set by
-    /// double-clicking a structure), so the table below follows the edit with no extra click.
-    /// Only pushes when the molecule actually changed, and drops the link if the canvas is
-    /// emptied or the linked slot is gone.
+    /// Write the canvas into its linked scheme structure when it changed. Drops the link if the
+    /// canvas is emptied or the linked slot is gone.
     fn sync_linked_structure(&mut self) {
         let Some(target) = self.linked_structure else {
             return;
@@ -371,13 +337,10 @@ impl ReactionApp {
         };
         if *current != self.canvas.molecule {
             match target {
-                // set_scheme_structure carries the edit into its analysis column, so the table's
-                // formula, MW and stoichiometry redraw with the structure.
+                // Both setters carry the edit into the structure's table column.
                 StructureRef::Item(i) => {
                     self.reaction.set_scheme_structure(i, self.canvas.molecule.clone());
                 }
-                // An arrow-label structure feeds a reactant column too, so the syncing setter
-                // carries the edit into it — the table follows the reagent live (課題C).
                 StructureRef::ArrowLabel { index, part } => {
                     self.reaction.set_scheme_arrow_structure(index, part, self.canvas.molecule.clone());
                 }
@@ -490,8 +453,7 @@ impl ReactionApp {
                 .clicked()
                 && let (Some(Hit::Scheme { index, .. }), Some(mol)) = (selected, self.canvas_structure())
             {
-                // The syncing setter carries the new structure into its analysis column, so
-                // the table's formula, MW and stoichiometry redraw with the scheme.
+                // The setter carries the new structure into its table column.
                 self.status = if self.reaction.set_scheme_structure(index, mol) {
                     "Replaced the selected structure — the table below followed it.".to_string()
                 } else {
@@ -533,8 +495,7 @@ impl ReactionApp {
         });
     }
 
-    /// The figure's own right-click menu: delete, reorder, replace, clean up and "edit in
-    /// canvas", reachable straight from the drawing (課題D).
+    /// The figure's own right-click menu.
     fn scheme_context_menu(&mut self, response: egui::Response) {
         let target = self.editor.context_target();
         let mut action = None;
@@ -670,8 +631,7 @@ impl ReactionApp {
                     self.canvas.molecule = mol;
                     self.canvas.selected_atoms.clear();
                     self.canvas.set_tool(Tool::Select);
-                    // Link this slot to the canvas: every edit now flows back into it (and the
-                    // table, for a main-line structure) automatically, no Replace click needed.
+                    // Link this slot to the canvas: edits now flow back into it live.
                     self.linked_structure = Some(target);
                     self.editor.select(Some(sel));
                     self.status =
@@ -680,7 +640,7 @@ impl ReactionApp {
             }
             Action::PlaceArrowStructure(index, part) => {
                 if let Some(mol) = self.canvas_structure() {
-                    // The syncing setter also re-derives the reagent's table column (課題C).
+                    // The setter also re-derives the reagent's table column.
                     if self.reaction.set_scheme_arrow_structure(index, part, mol) {
                         self.editor.select(Some(Hit::Scheme { index, part }));
                         let where_ = if part == SchemePart::ArrowAbove { "above" } else { "below" };
