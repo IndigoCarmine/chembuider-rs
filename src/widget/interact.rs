@@ -2468,6 +2468,21 @@ mod tests {
         }
     }
 
+    /// A label inside a fragment, written plainly in its file (TDP's `OC12H25` arms), comes out
+    /// of the expansion with its counts as subscripts, the markup a label typed into the label
+    /// box gets: before, it was drawn `OC12H25` on the baseline.
+    #[test]
+    fn labels_inside_an_expanded_fragment_get_subscript_counts() {
+        let mut editor = ChemStructEditor::default();
+        let c = editor.molecule.add_atom("C".into(), [0.0, 0.0], 0);
+        let g = editor.molecule.add_atom("TDP".into(), [1.5, 0.0], 0);
+        editor.molecule.add_bond(c, g, BondOrder::Single);
+        assert!(expand_label(&mut editor, g));
+        let labels: Vec<&str> =
+            editor.molecule.atoms.iter().map(|a| a.element.as_str()).filter(|e| e.contains("12")).collect();
+        assert_eq!(labels, ["OC_{12}H_{25}"; 3]);
+    }
+
     /// The aryl groups whose arms are themselves labels (TDP: three OC12H25; TTP: three TEG)
     /// expand onto a methyl: the ring is drawn, the arms stay labels, and the arms count as the
     /// atoms they stand for.
@@ -2480,6 +2495,8 @@ mod tests {
             let g = editor.molecule.add_atom(name.into(), [1.5, 0.0], 0);
             editor.molecule.add_bond(c, g, BondOrder::Single);
             assert!(expand_label(&mut editor, g), "{name} expands");
+            // The arms' counts are subscripts, as in a label typed into the label box.
+            let arm = crate::molecule::depict::subscript_counts(arm);
             let arms = editor.molecule.atoms.iter().filter(|a| a.element == arm).count();
             let carbons = editor.molecule.atoms.iter().filter(|a| a.element == "C").count();
             assert_eq!((arms, carbons), (3, 7), "{name}: a ring of six on the methyl, three {arm} arms");
