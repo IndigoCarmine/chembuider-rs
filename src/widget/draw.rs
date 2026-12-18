@@ -4,33 +4,28 @@ use crate::render::egui as render;
 use crate::render::{DisplayList, Item, Layer, Tag};
 use std::collections::HashMap;
 
-// Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`;
-// re-exported so the old `widget::draw::*` paths keep compiling.
+// Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`.
 pub use crate::molecule::depict::{AtomLabel, is_folded_h, is_valence_invalid};
-// The crate-internal rules are only read by this file's label oracle and tests now; every other
-// caller (CDX, images, scene, formula, label chain) takes them from `molecule::depict` directly.
+// Read only by the label oracle and tests below.
 #[cfg(test)]
 use crate::molecule::depict::{HSide, atom_label, displayed_h_count, h_side};
 
-// Geometry helpers moved to `scene.rs` (the backend-neutral primitive builder). Re-exported so
-// draw.rs's own unit tests keep reaching them by their old names.
+// Geometry helpers from `scene.rs`, for this file's tests.
 #[cfg(test)]
 pub(crate) use scene::{
     DoubleBondPlacement, double_bond_placement, perp_normal, segment_rect_exit, trimmed_bond_endpoints,
 };
 
-/// A laid-out atom label (galley + element-anchored screen rect). Alias of the backend-neutral
-/// [`SceneLabel`] so callers (the reaction figure, tests) keep the old type name.
+/// A laid-out atom label (galley + element-anchored screen rect).
 pub use scene::SceneLabel as AtomLabelLayout;
 
-/// The mapping from editor pan/zoom to the backend-neutral [`RenderTransform`], taken from the
-/// editor's [`ViewTransform`](super::ViewTransform) so drawing and hit-testing share one camera.
+/// The editor's pan/zoom as a [`RenderTransform`], taken from its
+/// [`ViewTransform`](super::ViewTransform) so drawing and hit-testing share one camera.
 fn editor_transform(editor: &ChemStructEditor, center: egui::Pos2) -> RenderTransform {
     editor.view(center).render_transform()
 }
 
-/// Test-only window onto [`editor_transform`], so `widget::view_tests` can check that the
-/// draw-side transform agrees with `ChemStructEditor::mol_to_screen`.
+/// Lets `widget::view_tests` check [`editor_transform`] against `mol_to_screen`.
 #[cfg(test)]
 pub(super) fn editor_transform_for_tests(editor: &ChemStructEditor, center: egui::Pos2) -> RenderTransform {
     editor_transform(editor, center)
@@ -38,8 +33,7 @@ pub(super) fn editor_transform_for_tests(editor: &ChemStructEditor, center: egui
 
 // ─── Per-frame structure scene ───────────────────────────────────────────────
 
-/// Lay out every visible atom label, via the shared [`scene::build_labels`]: the labels of
-/// [`structure_scene`] alone.
+/// Lay out every visible atom label: the labels of [`structure_scene`] alone.
 pub fn compute_label_layouts(
     editor: &ChemStructEditor,
     painter: &egui::Painter,
@@ -50,10 +44,8 @@ pub fn compute_label_layouts(
     })
 }
 
-/// Build the structures' parts once per frame, via the shared
-/// [`MoleculeScene::build_structures`]: the labels (laid out once), the bonds trimmed at them,
-/// the ring fills (when the drawing paints them, `ring_fills`) and the drop shadows: the scene
-/// [`draw_structures`] paints (as a display list); the page objects are built by
+/// Build the structures' scene once per frame (labels, bonds trimmed at them, ring fills if
+/// `ring_fills`, drop shadows) for [`draw_structures`]. Page objects are built by
 /// [`draw_page_objects`].
 pub fn structure_scene(
     editor: &ChemStructEditor,
@@ -72,11 +64,8 @@ pub fn structure_scene(
 
 // ─── The structures, from the display list ───────────────────────────────────
 
-/// Paint the structures of `list` (made from [`structure_scene`]) through the egui backend
-/// ([`crate::render::egui`]), back to front: their drop shadows, ring fills and bonds (a hovered
-/// or selected bond tinted), the label cuts (white, with the shadows painted again inside them),
-/// then each atom's rings and label ([`draw_atom_labels`]). The page objects are not in it
-/// ([`draw_page_objects`]).
+/// Paint the structures of `list` back to front: drop shadows, ring fills and bonds (hovered or
+/// selected bonds tinted), the label cuts, then each atom's rings and label.
 pub fn draw_structures(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
     let tint = |tag| bond_tint(editor, tag);
     render::paint_shadows(painter, list);
@@ -117,8 +106,7 @@ fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: 
     let z = editor.zoom;
     let bg = editor.config.style.atom_bg_radius * z;
     for atom in &editor.molecule.atoms {
-        // A folded hydrogen is drawn nowhere, so a ring around it is a marker hovering in
-        // empty space — which is exactly how a lasso-selected NH2 used to look.
+        // A folded hydrogen is drawn nowhere, so a ring around it would hover in empty space.
         if is_folded_h(&editor.molecule, atom.id) {
             continue;
         }
@@ -127,25 +115,21 @@ fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: 
         let is_selected = editor.selected_atoms.contains(&atom.id);
         let is_hotspot = editor.hotspot_atom == Some(atom.id);
 
-        // Hotspot ring (orange, outermost)
         if is_hotspot {
             painter.circle_stroke(sp, bg + 9.0 * z, egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(255, 140, 0)));
         }
-        // Selection ring (blue)
         if is_selected {
             painter.circle_stroke(sp, bg + 5.0 * z, egui::Stroke::new(2.0 * z, egui::Color32::from_rgb(80, 130, 255)));
         }
-        // Hover ring (green)
         if is_hovered {
             painter.circle_stroke(sp, bg + 2.0 * z, egui::Stroke::new(1.5 * z, egui::Color32::from_rgb(50, 180, 50)));
         }
-        // Over-valence warning (red dashed) — applies to all atoms, even unlabeled carbons.
+        // Over-valence warning: applies to all atoms, even unlabeled carbons.
         if is_valence_invalid(&editor.molecule, atom.id) {
             draw_dashed_circle(painter, sp, bg + 7.0 * z, egui::Color32::from_rgb(220, 30, 30), 1.5 * z);
         }
 
         if let Some(label) = labels.get(&atom.id) {
-            // Pre-laid-out with the element symbol anchored on the atom position.
             render::paint_item(painter, label, |_| None);
         }
     }
@@ -241,7 +225,6 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
             painter.circle(sp, 4.0, egui::Color32::WHITE, egui::Stroke::new(1.5, SELECTED));
         }
     }
-    // The handle that bends a lone selected curly arrow, in its middle.
     // The handles that shape a lone selected curly arrow: a line from each control point to the
     // end of the piece it pulls on, the control points as rings, the knots between pieces as
     // squares, the ends (dragged onto something else) as diamonds.
@@ -293,7 +276,6 @@ pub struct PageObjectRects {
 // ─── Layer 3: overlays ───────────────────────────────────────────────────────
 
 pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2) {
-    // Bond preview line
     if let Some((src_id, end)) = editor.bond_preview()
         && let Some(src) = editor.molecule.atom_by_id(src_id)
     {
@@ -353,7 +335,6 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         painter.add(egui::Shape::convex_polygon(wing(1.0), blue, stroke));
     }
 
-    // Lasso
     if editor.lasso_path().len() > 1 {
         let path = editor.lasso_path();
         // A hand-drawn lasso is rarely convex and often crosses itself, which epaint's path
@@ -377,11 +358,9 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
 
 /// The outline of the closed lasso `points`.
 ///
-/// epaint joins a path's segments with miters, which grow without bound as a corner closes:
-/// where a drag doubles back on itself (the far end of a straight drag, a hairpin) the miter
-/// shoots off across the canvas. So the outline is broken, into open lines that meet there end
-/// to end, at the corners whose miter would reach out more than four times the half-width
-/// (turns of more than about 150°); every other corner is mitered as before.
+/// epaint's miters grow without bound as a corner closes, so where a drag doubles back the miter
+/// shoots across the canvas. The outline is therefore broken into open lines at corners whose
+/// miter would exceed four half-widths (turns over about 150°).
 pub(crate) fn lasso_outline(points: &[egui::Pos2], stroke: egui::Stroke) -> Vec<egui::Shape> {
     let mut pts: Vec<egui::Pos2> = points.to_vec();
     pts.dedup();
@@ -494,14 +473,12 @@ mod tests {
         atom_label_text(mol, mol.atom_by_id(id).unwrap())
     }
 
-    /// The real NH₂ group, from the same embedded fragment set the editor uses — so these
-    /// tests see the geometry that actually ships rather than a hand-written stand-in.
+    /// The built-in NH₂ fragment, as the editor ships it.
     fn nh2() -> crate::molecule::fragment::Fragment {
         crate::Config::embedded().resolve_fragment("NH2").expect("NH2 is a built-in fragment")
     }
 
-    /// A lone (unbonded) atom shows just its symbol — no implicit H (so placing O/N/S reads
-    /// as O/N/S, not OH2/NH3/SH2).
+    /// A lone (unbonded) atom shows just its symbol, no implicit H.
     #[test]
     fn lone_atoms_show_bare_symbol() {
         let mut m = Molecule::default();
@@ -529,11 +506,8 @@ mod tests {
         assert_eq!(label(&m, o), "O", "C=O oxygen should render as 'O'");
     }
 
-    /// A charge changes how many hydrogens an atom takes by what it does to the atom's valence
-    /// electrons, not by adding itself to the valence: N⁺ and O⁺ gain a bond (onium), but C⁺
-    /// loses one (carbocation), C⁻ loses one too (carbanion, a lone pair), and B⁻ gains one
-    /// (borate). Each is drawn with one bond to a methyl carbon, so the label shows all the
-    /// hydrogens of the named ion but one.
+    /// A charge changes the hydrogen count by its effect on valence electrons: N⁺/O⁺ gain a
+    /// bond (onium), C⁺ and C⁻ lose one, B⁻ gains one (borate).
     #[test]
     fn charge_changes_valence_by_the_atoms_electron_count() {
         for (el, charge, want) in [
@@ -628,10 +602,8 @@ mod tests {
         m.bonds.iter_mut().find(|b| b.id == id).unwrap().stereo = crate::molecule::BondStereo::Dative;
     }
 
-    /// A dative bond takes no valence from either end: a ligand's donor atom keeps its bonds
-    /// and hydrogens, unflagged, and so does an acceptor with a valence of its own. The
-    /// formula and the SMILES agree with the labels; the SMILES writes the complex as its
-    /// separate components, having no dative bond.
+    /// A dative bond takes no valence from either end; formula and SMILES agree with the labels
+    /// (SMILES writes the complex as separate components).
     #[test]
     fn a_dative_bond_takes_no_valence() {
         use crate::molecule::smiles::to_smiles;
@@ -692,9 +664,7 @@ mod tests {
     }
 
     /// The warning ring and the label agree on what a charge does: a bond the label has room
-    /// for is never flagged, and one it has no room for always is. Otherwise the ring would
-    /// appear on an atom whose hydrogens are all folded out of sight (a borate), or a
-    /// hydrogen would quietly drop out of the label with no ring at all (a silylium).
+    /// for is never flagged, and one it has no room for always is.
     #[test]
     fn over_valence_moves_with_the_charge_like_the_label() {
         // Borate: C–BH2 made B⁻ has room for four, so both hydrogens fold into "BH3-" and
@@ -774,8 +744,7 @@ mod tests {
         assert_eq!(rich.spans.last().map(|s| (s.text.as_str(), s.style.script)), Some(("2-", Script::Super)));
     }
 
-    /// Only a *group's* hydrogen folds into the label. One the user drew is an ordinary
-    /// atom, and folding it made it disappear completely — no vertex, no bond, no label.
+    /// Only a *group's* hydrogen folds into the label; one the user drew stays an ordinary atom.
     #[test]
     fn only_a_groups_hydrogen_folds_into_the_label() {
         // Drawn on purpose: its own vertex, and it counts against the neighbour's valence
@@ -797,9 +766,8 @@ mod tests {
         assert_eq!(label(&m, n), "NH2");
     }
 
-    /// A group hydrogen stays folded only while the label can still show it: once the heavy
-    /// bonds fill the valence there is no implicit hydrogen left to hide inside, so it is
-    /// drawn — which is what keeps the over-valence warning pointing at something visible.
+    /// A group hydrogen stays folded only while the label can still show it; once heavy bonds
+    /// fill the valence it is drawn, so the over-valence warning points at something visible.
     #[test]
     fn a_group_hydrogen_unfolds_when_the_label_has_no_room() {
         let mut m = Molecule::default();
@@ -1014,10 +982,8 @@ mod tests {
         });
     }
 
-    /// A condensed label whose bond comes from the right is written mirrored, group by group,
-    /// so its attachment atom stays on the atom and the rest extends away from the bond:
-    /// `OC_2H_5` reads `C₂H₅O` with the O on the atom, its counts still subscripts. From the
-    /// left it keeps its reading order.
+    /// A condensed label whose bond comes from the right is mirrored group by group
+    /// (`OC_2H_5` reads `C₂H₅O`, O on the atom); from the left it keeps its reading order.
     #[test]
     fn condensed_labels_mirror_toward_the_free_side() {
         use crate::widget::rich_text::Script;

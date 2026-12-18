@@ -41,10 +41,9 @@ use std::collections::{HashSet, VecDeque};
 pub const DEFAULT_BOND_LENGTH: f32 = 1.5;
 
 /// How close two geometric scores must be to count as a tie when the editor chooses where
-/// to draw (a new bond's direction, a fragment's mirror image). On the 30° grid such ties are
-/// exact in theory; in `f32` rounding tips them, by a different amount on each platform's maths
-/// library, so the same keys built different structures on macOS than on Windows. A tie keeps
-/// the choice the code makes for equal scores.
+/// to draw (a new bond's direction, a fragment's mirror image). Such ties on the 30° grid are
+/// exact in theory, but `f32` rounding tips them differently on each platform's maths library.
+/// A tie keeps the choice the code makes for equal scores.
 const PLACEMENT_TIE: f32 = 1e-3;
 
 /// Marker prefix on the clipboard text so paste can recognise our own format and
@@ -60,13 +59,12 @@ struct ClipAtom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     z: Option<f32>,
     charge: i8,
-    /// Carried across so a copy/paste does not turn a group's folded hydrogen into a drawn
-    /// one. Defaulted, so clipboard text (and the test fixtures) written before it existed
-    /// still parse.
+    /// Keeps a group's folded hydrogen folded across copy/paste. Defaulted so older clipboard
+    /// text parses.
     #[serde(default)]
     group_h: bool,
     /// The label colour ([`Atom::color`](crate::molecule::Atom::color)); left out when there
-    /// is none, so clipboard text without colours reads and writes as before.
+    /// is none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     color: Option<[u8; 4]>,
     /// The structure's drop shadow ([`Atom::shadow`](crate::molecule::Atom::shadow)), as for
@@ -160,12 +158,10 @@ struct ClipCurly {
 struct ClipMol {
     atoms: Vec<ClipAtom>,
     bonds: Vec<ClipBond>,
-    /// Colored ring interiors. Defaulted, so clipboard text written before this field existed
-    /// still parses (and a copy with no fills omits it entirely).
+    /// Colored ring interiors. Defaulted so older clipboard text parses.
     #[serde(default)]
     ring_fills: Vec<ClipRingFill>,
-    /// Page texts. Defaulted and left out when there are none, so clipboard text without them
-    /// reads and writes as before.
+    /// Page texts; left out when there are none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     texts: Vec<ClipText>,
     /// Curly arrows, as for `texts`.
@@ -189,25 +185,19 @@ pub enum Tool {
     /// line, Escape cancels; a text left empty is removed.
     Text,
     /// Draw a curly (electron-pushing) arrow: press on an atom (a lone pair) or a bond (its
-    /// electrons; the tail stands on the side of the atom nearer the press), drag to the atom or
-    /// bond the electrons go to, and release. Shift at the release on an atom points the head
-    /// between that atom and the one the electrons come from: the bond being made. The new arrow
-    /// is left selected. Its meaning — the source (a lone pair, or a bond with the atom its
-    /// electrons move onto: the one nearer the press), and the target — is what is stored; the
-    /// arrow is drawn from it automatically ([`crate::molecule::curly::layout`]). Its handles
-    /// reshape it by hand: the Bézier control points give it any shape, a double-click on the
-    /// curve adds a knot (on a knot takes it out, on a control point gives the automatic shape
-    /// back), and the ends can be dragged onto another atom, bond or empty space, which changes
-    /// its roles. A click on an arrow selects it.
+    /// electrons, moving onto the atom nearer the press), drag to the atom or bond they go to,
+    /// and release; Shift at the release on an atom points the head at the bond being made.
+    /// What is stored is the arrow's meaning (source and target); it is drawn from that
+    /// ([`crate::molecule::curly::layout`]). Its handles reshape it: control points, knots (a
+    /// double-click adds or removes one; on a control point it restores the automatic shape),
+    /// and the ends, which dragged elsewhere change its roles.
     CurlyArrow(crate::molecule::CurlyKind),
     /// Turn a structure in space, as ChemDraw's 3D rotation tool does: drag to turn the
-    /// selection, or with nothing selected the structure the drag starts on (from empty canvas,
-    /// the whole drawing), about its centroid like a trackball — sideways about the screen's
-    /// vertical axis, up and down about its horizontal one. The drawing is the turned
-    /// structure's projection onto the page; each atom keeps its depth
-    /// ([`Atom::z`](crate::molecule::Atom::z)), written to CDX and CDXML as `xyz` so ChemDraw
-    /// can turn it on. Escape during the drag puts it back; each drag is one undo step. Wedges
-    /// and hashes are left as they are. Clicks and keys are the Select tool's.
+    /// selection (else the structure under the press, else the whole drawing) about its centroid
+    /// like a trackball. The drawing is its projection; each atom keeps its depth
+    /// ([`Atom::z`](crate::molecule::Atom::z)), written to CDX/CDXML as `xyz`. Escape during the
+    /// drag puts it back; each drag is one undo step. Wedges are left as they are. Clicks and
+    /// keys are the Select tool's.
     Rotate3D,
 }
 
@@ -283,10 +273,8 @@ pub struct ChemStructEditor {
 
     pub selected_atoms: HashSet<u32>,
     /// Bonds selected on their own, by clicking them with the Select tool. A selected bond
-    /// stands for its two atoms where the selection is laid out (Cleanup moves them) and for
-    /// itself where it is deleted (Delete removes just the bond). A lasso or a click on empty
-    /// canvas replaces the selection, dropping these; a bond whose two atoms are selected is
-    /// covered through them without being listed here.
+    /// stands for its two atoms when the selection is laid out, and for itself when deleted. A
+    /// bond whose two atoms are selected is covered through them without being listed here.
     pub selected_bonds: HashSet<u32>,
 
     /// The drag in progress (drawing a bond, a lasso, moving or turning things): see
@@ -299,12 +287,9 @@ pub struct ChemStructEditor {
     /// The "active" atom for keyboard navigation (hotspot).
     pub hotspot_atom: Option<u32>,
 
-    /// The "active" bond for keyboard bond actions (order, stereo, ring/fragment fusion).
-    ///
-    /// Bond shortcuts are otherwise reachable only by hovering a bond with the mouse, which
-    /// makes bond order and ring fusion impossible to express with the keyboard alone. Set
-    /// with Shift+arrow from [`hotspot_atom`](Self::hotspot_atom); cleared by Space/Tab or by
-    /// moving the atom hotspot.
+    /// The "active" bond for keyboard bond actions (order, stereo, ring/fragment fusion), so
+    /// they work without hovering. Set with Shift+arrow from [`hotspot_atom`](Self::hotspot_atom);
+    /// cleared by Space/Tab or by moving the atom hotspot.
     pub hotspot_bond: Option<u32>,
 
     /// Set while the next press of a ring key would go on from where a ring left off.
@@ -338,8 +323,7 @@ pub struct ChemStructEditor {
     /// Undo history (molecule snapshots, newest at back).
     pub undo_stack: VecDeque<crate::molecule::Molecule>,
 
-    /// Redo history (molecule snapshots undone via `undo`, newest at back). Cleared
-    /// whenever a new edit is pushed onto `undo_stack` — the usual undo/redo contract.
+    /// Redo history (newest at back). Cleared whenever a new edit is pushed onto `undo_stack`.
     pub redo_stack: VecDeque<crate::molecule::Molecule>,
 
     /// Where the keyboard was aiming at each state of `undo_stack`, last to last. A press moves
@@ -356,12 +340,9 @@ pub struct ChemStructEditor {
     /// Last known mouse position in molecule coordinates (for no-target atom placement).
     pub last_mouse_mol: [f32; 2],
 
-    /// Whether a pointer was actually over the canvas this frame.
-    ///
-    /// Distinguishes "the cursor is somewhere the user can see" from keyboard-only use, where
-    /// [`last_mouse_mol`](Self::last_mouse_mol) is a stale leftover rather than a place the
-    /// user is pointing at. Element keys use this to decide between dropping a new atom at
-    /// the cursor and retargeting the hotspot.
+    /// Whether a pointer was actually over the canvas this frame. In keyboard-only use
+    /// [`last_mouse_mol`](Self::last_mouse_mol) is stale; element keys use this to choose
+    /// between dropping an atom at the cursor and retargeting the hotspot.
     pub pointer_active: bool,
 
     /// Where the pointer was over the canvas (screen coordinates) at the end of the last frame:
@@ -392,9 +373,8 @@ pub struct ChemStructEditor {
     /// The angle last entered in the angle box, offered again the next time it opens.
     rotate_last_text: String,
 
-    /// Screen rects of the atom labels painted last frame, for hit testing (wide labels
-    /// like "CO2Et" should be clickable over their whole text, not just a small circle).
-    /// One frame of lag is fine — hover runs before the draw pass.
+    /// Screen rects of the atom labels painted last frame, so a wide label ("CO2Et") is
+    /// clickable over its whole text. One frame of lag is fine: hover runs before drawing.
     last_label_rects: std::collections::HashMap<u32, egui::Rect>,
 
     /// Set by [`request_fit`](Self::request_fit); the next `ui()` fits the view and clears it.
@@ -610,8 +590,8 @@ impl ChemStructEditor {
     }
 
     /// Fill the smallest ring passing through `atom_id` with `color` (straight RGBA), drawn
-    /// behind the bonds. Returns false (and does nothing) when the atom is on no ring. Records
-    /// an undo step so the fill can be reverted with Ctrl+Z.
+    /// behind the bonds, as one undo step. Returns false (and does nothing) when the atom is on
+    /// no ring.
     pub fn fill_ring_at(&mut self, atom_id: u32, color: [u8; 4]) -> bool {
         match self.molecule.smallest_ring_containing(atom_id) {
             Some(ring) => {
@@ -637,16 +617,10 @@ impl ChemStructEditor {
 
     /// Fill the ring the current selection points at.
     ///
-    /// A selection of two or more atoms *is* the ring the user means, so it wins over the
-    /// hotspot (which only follows the cursor and, on a fused ring, may sit on the wrong cycle):
-    /// every ring confined to the selected atoms is filled — the four-membered ring for the four
-    /// atoms of a square fused onto benzene, the hexagon for benzene's six, both for a selection
-    /// spanning several rings — under a single undo step. A selected bond counts as its two
-    /// atoms. When the selection
-    /// encloses no ring of its own we fall back to a single seed, still preferring an explicit
-    /// selection over the hotspot; a lone selected atom or a bare hotspot keeps the old
-    /// smallest-ring-through-the-seed behavior. Returns false when nothing is selected/hovered
-    /// or the seed atom is on no ring.
+    /// A selection of two or more atoms (a selected bond counts as its two atoms) *is* the ring
+    /// the user means, so it wins over the hotspot: every ring confined to it is filled, as one
+    /// undo step. Otherwise the smallest ring through one seed atom (a selected atom, else the
+    /// hotspot). Returns false when there is no seed or it is on no ring.
     pub fn fill_selected_ring(&mut self, color: [u8; 4]) -> bool {
         let sel = self.selection_atom_ids();
         if sel.len() >= 2 {
@@ -1257,9 +1231,8 @@ impl ChemStructEditor {
         edge && down(VK_CONTROL)
     }
 
-    /// Paste from the system clipboard on demand (toolbar button / Ctrl+V). Needed because egui
-    /// converts Ctrl+V into a text-only `Event::Paste`, which never fires for non-text content
-    /// like ChemDraw's CDX. Tries our richer JSON text first, then the ChemDraw CDX format.
+    /// Paste from the system clipboard on demand (toolbar button / Ctrl+V), since egui's
+    /// `Event::Paste` is text-only. Tries our JSON text first, then the ChemDraw CDX format.
     pub fn paste_clipboard(&mut self) -> bool {
         #[cfg(windows)]
         {
@@ -1291,20 +1264,16 @@ impl ChemStructEditor {
 
     /// Toggle the background cleanup: start it if idle, otherwise request it to stop.
     /// Starting pushes an undo step and starts a run from the cleanup engine (see
-    /// [`set_cleanup_engine`](Self::set_cleanup_engine)). The built-in engine relaxes a snapshot
-    /// of the molecule in the background (a worker thread natively, one chunk per poll on
-    /// wasm32) so the UI never freezes.
+    /// [`set_cleanup_engine`](Self::set_cleanup_engine)); the built-in one runs in the
+    /// background (a worker thread natively, one chunk per poll on wasm32).
     ///
-    /// With part of the drawing selected only the selected atoms are cleaned up, laid out
-    /// against the unselected ones, which do not move at all
+    /// With part of the drawing selected, only the selected atoms (and both ends of each
+    /// selected bond) move, laid out against the rest
     /// ([`CleanupEngine::start_partial`](crate::molecule::cleanup::CleanupEngine::start_partial)).
-    /// A selected bond ([`selected_bonds`](Self::selected_bonds)) brings its two atoms into the
-    /// cleanup, so selecting just one bond cleans up just its two ends.  With nothing selected,
-    /// or every atom, the whole drawing is cleaned up.
+    /// With nothing or everything selected, the whole drawing is cleaned up.
     ///
-    /// Stopping this way only asks the run to stop: the next [`poll_cleanup`](Self::poll_cleanup)
-    /// still copies in the positions the run ended on, so the layout reached so far is kept.
-    /// To drop a run without letting it write anything more, use
+    /// Stopping only asks the run to stop: the next [`poll_cleanup`](Self::poll_cleanup) still
+    /// copies in its last positions. To drop a run without it writing anything more, use
     /// [`cancel_cleanup`](Self::cancel_cleanup).
     pub fn toggle_cleanup(&mut self) {
         match &self.cleanup_job {
@@ -1339,20 +1308,15 @@ impl ChemStructEditor {
         }
     }
 
-    /// Stop a running cleanup at once and discard it: the run is cancelled and dropped, and no
-    /// more of its positions are written, so the molecule keeps whatever it holds now (the
-    /// last preview).  Returns whether a cleanup was running.
+    /// Stop a running cleanup at once and discard it: no more of its positions are written, so
+    /// the molecule keeps the last preview. Returns whether a cleanup was running.
     ///
     /// Call this before replacing or restructuring the molecule (undo/redo, paste, a host's
-    /// Clear or load): the run works on a snapshot of the old molecule and would otherwise go
-    /// on writing its positions, by atom id, into the new one.
+    /// Clear or load): the run would otherwise go on writing positions, by atom id, into it.
     ///
-    /// A run that has already finished is joined.  One still going is dropped instead
-    /// (dropping must stop its background work, see
-    /// [`CleanupRun`](crate::molecule::cleanup::CleanupRun)): the built-in worker only sees the
-    /// cancel at its next chunk boundary, which for a few hundred atoms or more is a second
-    /// or more away, and joining would freeze the UI that long.  The worker then stops on its
-    /// own, writing only to its own buffer.
+    /// A finished run is joined; one still going is dropped instead (see
+    /// [`CleanupRun`](crate::molecule::cleanup::CleanupRun)), since the worker only sees the
+    /// cancel at its next chunk boundary and joining could freeze the UI for a second or more.
     pub fn cancel_cleanup(&mut self) -> bool {
         let Some(job) = self.cleanup_job.take() else { return false };
         job.cancel();
@@ -1629,12 +1593,10 @@ impl ChemStructEditor {
                             // Which way a positive angle turns, without a word to translate.
                             let (mark, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                             draw::clockwise_mark(ui.painter(), mark, ui.visuals().text_color());
-                            // Focus is asked for when the box opens and not again: asked for
-                            // on every frame it would be taken back from a click elsewhere,
-                            // and the box could not be clicked away. And it is asked for
-                            // *before* the box reads this frame's input, so digits typed in
-                            // the frame it opens in are not dropped. The offered angle is
-                            // selected, so typing replaces it.
+                            // Focus is asked for only when the box opens (every frame, it could
+                            // not be clicked away), and *before* the box reads this frame's
+                            // input, so digits typed in that frame are kept. The offered angle
+                            // is selected, so typing replaces it.
                             if opening {
                                 let mut state = egui::text_edit::TextEditState::default();
                                 state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
@@ -2115,8 +2077,7 @@ impl ChemStructEditor {
             }
             let sp = self.mol_to_screen(atom.pos, center);
             let d = sp.distance(screen);
-            // Hit within the base radius, or anywhere on the label text painted last
-            // frame (wide labels like "CO2Et" stay clickable over their whole extent).
+            // Within the base radius, or anywhere on the label painted last frame.
             let in_label = self.last_label_rects.get(&atom.id).is_some_and(|r| r.contains(screen));
             if (d <= NODE_HIT_RADIUS_PX || in_label) && best.is_none_or(|(_, bd)| d < bd) {
                 best = Some((atom.id, d));
@@ -2199,20 +2160,14 @@ impl ChemStructEditor {
     /// Returns `(angle, flip)` for inserting a fragment at `atom_id`.
     /// `angle` is the direction from the attach atom toward the fragment's next atom.
     /// `flip`  is true when mirroring the fragment across that axis gives better clearance
-    /// from existing bonds (i.e. the bulk of the ring/group should go the other way).
+    /// from existing bonds.
     ///
-    /// The angle starts at [`best_new_bond_angle`](Self::best_new_bond_angle) — which only
-    /// decides where the *first* bond leaves and knows nothing about the rest of the group
-    /// hanging off it — and is then rotated, in 60° steps, until the fragment stops losing
-    /// atoms to [`insert_fragment`](crate::Molecule::insert_fragment)'s snap (see
-    /// [`fragment_atoms_lost_to_snap`](crate::Molecule::fragment_atoms_lost_to_snap), which
-    /// defines what counts as a loss and what is a wanted ring fusion).
-    ///
-    /// That second step is not cosmetic. `best_new_bond_angle` puts the new bond 120° away
-    /// from the one the atom already has, and a three-fold group (SiH₃, CF₃, TMS, TBS) branches
-    /// ±120° off *its own* axis — so one branch points straight back down the existing bond and
-    /// lands exactly where the neighbour already sits, one bond-length out. The snap then
-    /// merged the two and the group quietly arrived short: `c 1 S` drew SiH₂.
+    /// The angle starts at [`best_new_bond_angle`](Self::best_new_bond_angle), which only places
+    /// the *first* bond, and is then rotated in 60° steps until the fragment loses no atoms to
+    /// [`insert_fragment`](crate::Molecule::insert_fragment)'s snap (see
+    /// [`fragment_atoms_lost_to_snap`](crate::Molecule::fragment_atoms_lost_to_snap)). Otherwise
+    /// a three-fold group (SiH₃, CF₃) on an atom with one bond puts a branch exactly on the
+    /// existing neighbour, and the snap merges the two.
     pub fn best_fragment_placement(&self, atom_id: u32, frag: &crate::molecule::fragment::Fragment) -> (f32, bool) {
         let (angle, flip) = self.preferred_fragment_placement(atom_id, frag);
         if self.molecule.fragment_atoms_lost_to_snap(frag, atom_id, angle, flip) == 0 {
@@ -2339,8 +2294,7 @@ impl ChemStructEditor {
             .collect();
         let widest = gaps.iter().map(|g| g.0).fold(0.0_f32, f32::max);
         // Of equal gaps, the rightmost direction, then the upper one (y grows downward). Not the
-        // first in angle order: a bond pointing left is at +π or -π as rounding falls, which
-        // moved it from the end of that order to the start.
+        // first in angle order: a bond pointing left is at +π or -π as rounding falls.
         let best = gaps
             .iter()
             .filter(|g| g.0 > widest - PLACEMENT_TIE)
@@ -2536,9 +2490,7 @@ impl ChemStructEditor {
     ///
     /// Undo and redo act ahead of the tools' keys, so they only keep their place among the
     /// frame's keys when they come first. One with keys ahead of it waits for the next frame,
-    /// and so does a second one, each with every keystroke after it ([`carried_keys`]): a frame
-    /// holding `a Ctrl+Z` used to undo the step *before* the `a` and then draw the `a`, and one
-    /// holding `Ctrl+Z Ctrl+Z` undid once.
+    /// and so does a second one, each with every keystroke after it ([`carried_keys`]).
     ///
     /// [`carried_keys`]: Self::carried_keys
     fn take_undo_chord(&mut self, ui: &egui::Ui) -> (bool, bool) {
@@ -2605,12 +2557,9 @@ impl ChemStructEditor {
             });
         }
 
-        // Ctrl+0: fit the whole drawing to the canvas. Read here, ahead of the request below, so
-        // the fit lands in this very frame. Not while a text field (the label editor, or a host
-        // field such as the fragment-name input) takes the keyboard. The atom and bond drawing
-        // shortcuts skip Ctrl-modified keys, so this never also fires the plain `0` shortcut.
-        // A text field of the host's (only a text field: a focused button does not type) has the
-        // keyboard.
+        // Ctrl+0: fit the whole drawing to the canvas, read here so the fit lands in this frame.
+        // Not while a text field (ours, or the host's: a focused button does not type) has the
+        // keyboard. The drawing shortcuts skip Ctrl-modified keys, so `0` does not also fire.
         let host_typing = ui.ctx().text_edit_focused();
         let text_input = self.label_edit.is_some()
             || self.text_edit.is_some()
@@ -2644,13 +2593,8 @@ impl ChemStructEditor {
 
         painter.rect_filled(rect, 0.0, egui::Color32::WHITE);
 
-        // Update hover state and track mouse in mol coords.
-        //
-        // `hover_pos()` is None whenever no pointer is over the widget — which is every frame
-        // of keyboard-only use. Substituting a position for that absence (this used to be
-        // `unwrap_or(Pos2::ZERO)`) makes the editor behave as though the cursor were parked at
-        // the screen origin: if the canvas contains that point, it hovers whatever is drawn
-        // there and keys get routed to that atom instead of placing new ones.
+        // `hover_pos()` is None in keyboard-only use. Never substitute a position for it: the
+        // editor would hover whatever is drawn there and route keys to it.
         let mouse_pos = response.hover_pos().filter(|p| rect.contains(*p));
         self.hover_at(mouse_pos, center);
         // Selected objects that undo, redo or deletion removed are no longer selected.
@@ -2664,10 +2608,8 @@ impl ChemStructEditor {
             self.selected_bonds.retain(|id| mol.bond_by_id(*id).is_some());
         }
 
-        // A keyboard bond target is only meaningful while that bond exists, and undo, redo,
-        // deletion and label expansion can all remove it. Validating centrally here beats
-        // relying on every mutation site to remember — the same call-site discipline that
-        // `push_undo` already depends on, and occasionally loses.
+        // A keyboard bond target is only meaningful while that bond exists; undo, redo, deletion
+        // and label expansion can all remove it, so it is checked here once.
         if let Some(bid) = self.hotspot_bond
             && !self.molecule.bonds.iter().any(|b| b.id == bid)
         {
@@ -2685,11 +2627,9 @@ impl ChemStructEditor {
             self.context_bond = self.hovered_bond;
         }
 
-        // Zoom via scroll wheel. `smooth_scroll_delta` is egui's *smoothed* delta — one wheel
-        // notch is spread across several frames, not delivered as a single non-zero value —
-        // so the factor must scale with the delta's magnitude. A fixed factor applied on every
-        // frame the (smoothed, still-decaying) delta happens to be nonzero compounds
-        // exponentially over those frames, turning one notch into a multi-fold zoom jump.
+        // Zoom via scroll wheel. `smooth_scroll_delta` spreads one notch over several frames, so
+        // the factor must scale with the delta: a fixed factor per nonzero frame would compound
+        // into a multi-fold jump.
         if let Some(mouse_pos) = mouse_pos {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
@@ -2716,8 +2656,7 @@ impl ChemStructEditor {
 
         // Ctrl+Z: undo. Ctrl+Y or Ctrl+Shift+Z: redo.
         let (undo_pressed, redo_pressed) = self.take_undo_chord(ui);
-        // The text box keeps Ctrl+Z / Ctrl+Y for its own typing.
-        // So does the angle box.
+        // The text, cell and angle boxes keep Ctrl+Z / Ctrl+Y for their own typing.
         let own_undo = self.text_edit.is_some() || self.table_edit.is_some() || self.rotate_edit.is_some();
         let did_undo = undo_pressed && !own_undo && self.undo();
         let did_redo = redo_pressed && !own_undo && self.redo();
@@ -2808,14 +2747,10 @@ impl ChemStructEditor {
             let area_resp = egui::Area::new(egui::Id::unique("label_edit_area"))
                 .fixed_pos(screen_pos + egui::vec2(12.0, -12.0))
                 .show(ui.ctx(), |ui| {
-                    // Focus the box *before* it reads this frame's input. Focus requested after
-                    // `TextEdit::show` only reaches the box the frame after, so whatever was typed
-                    // in the frame the box first appeared in — for a quick typist, the first
-                    // letter after the backtick — was silently dropped (`` `Si `` gave "i").
-                    //
-                    // Not focused yet means the box has just opened: select the pre-filled
-                    // element text (e.g. "C") as well, so typing replaces it outright instead of
-                    // appending onto it.
+                    // Focus the box *before* it reads this frame's input: focus requested after
+                    // `TextEdit::show` only reaches it next frame, dropping the first letter typed.
+                    // Not focused yet means just opened: select the pre-filled element text too,
+                    // so typing replaces it.
                     if !ui.memory(|m| m.has_focus(box_id)) {
                         let mut state = egui::text_edit::TextEditState::default();
                         state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
@@ -2831,19 +2766,16 @@ impl ChemStructEditor {
                         .font(egui::FontId::proportional(label_size))
                         .show(ui)
                         .response;
-                    // The first time the box is ever shown, egui lays its `Area` out in an
-                    // invisible sizing pass, where the box lets go of focus again (after taking
-                    // this frame's typing). Without taking it back here, the next frame found
-                    // the box unfocused, took it for just opened and selected the typed text
-                    // for the next key to replace (`` `Ph `` gave "h").
+                    // egui lays a new `Area` out in an invisible sizing pass, where the box lets
+                    // go of focus. Take it back, or next frame the box looks just opened and
+                    // selects the typed text for the next key to replace.
                     if ui.is_sizing_pass() {
                         ui.memory_mut(|m| m.request_focus(box_id));
                     }
                     response
                 });
-            // Focus is asked for only when the box opens, above. Asking again on every frame
-            // took it straight back from a click elsewhere, so clicking away never committed the
-            // label (`lost_focus()` could not fire) and the box stayed open, swallowing every key.
+            // Focus is asked for only when the box opens, above: asked every frame, it would be
+            // taken back from a click elsewhere and `lost_focus()` could never fire.
 
             let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
             let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
@@ -2871,27 +2803,18 @@ impl ChemStructEditor {
                 label_confirmed = true;
             }
             // A click elsewhere that closes the box (focus lost other than by Enter or Escape) is
-            // spent closing it. Otherwise the same click also reached the canvas below, adding a
-            // stray atom where the user only meant to finish typing (or a bond off the atom just
-            // labelled, when that was clicked).
+            // spent closing it, and does not also reach the canvas below.
             label_focus_lost = lost_focus && !enter && !escape;
 
-            // Hand keyboard focus back to the canvas the moment the editor closes.
-            //
-            // `egui_wants_keyboard_input` reports the focus still held at the *end* of a frame,
-            // and a `TextEdit` that simply stops being shown keeps its focus until egui reaps
-            // it. So without this the suppression below stayed on for one frame after the box
-            // was gone, and the first key pressed after committing a label was silently eaten
-            // — invisible at 60 Hz, perfectly reproducible in a scripted key sequence.
+            // Hand keyboard focus back to the canvas the moment the editor closes: a `TextEdit`
+            // that stops being shown keeps its focus until egui reaps it, which would eat the
+            // first key after committing.
             if label_confirmed {
                 area_resp.inner.surrender_focus();
                 // The keys typed into the box are its own: only those after the Enter or Escape
-                // that closed it are left for the canvas shortcuts below. Otherwise a quick `h⏎`
-                // landing in one frame typed the `h` *and* fired the `h` shortcut on the atom just
-                // labelled, turning a fresh "Ph" into H.
-                //
-                // Closed by a click, the canvas sits this frame out (see `label_focus_lost`), so
-                // the keys after the click wait for the next frame (`carried_keys`) instead.
+                // that closed it reach the canvas shortcuts (`h⏎` in one frame must not also fire
+                // `h` on the atom). Closed by a click, the canvas sits this frame out
+                // (`label_focus_lost`), so the keys after the click wait for `carried_keys`.
                 let mut after_click = Vec::new();
                 ui.ctx().input_mut(|i| {
                     let closed_at = if label_focus_lost {
@@ -2933,8 +2856,7 @@ impl ChemStructEditor {
 
         // ── Page text box ────────────────────────────────────────────────────
         // The keys of a frame that starts with a text or cell box open are the box's, the
-        // Enter or Escape that closes it included: none of them reaches the tools' shortcuts
-        // (an Escape that cancelled the box used to clear the selection as well).
+        // Enter or Escape that closes it included: none of them reaches the tools' shortcuts.
         let text_was_open = self.text_edit.is_some() || self.table_edit.is_some();
         let text_committed = self.show_text_edit(ui, center) | self.show_table_edit(ui);
         let text_editing = self.text_edit.is_some() || self.table_edit.is_some();
@@ -2963,15 +2885,10 @@ impl ChemStructEditor {
         // Next frame's keys start out from here (see `interact::hover_at_key`).
         self.pointer_screen = mouse_pos;
 
-        // Middle-button drag pans the camera, whatever the tool. It runs after the tool
-        // handler so the tool still sees this frame's pre-pan view, as the Bond tool did when
-        // the pan lived inside it.
-        //
-        // A right-button drag pans too, but only once egui has decided it is a drag (the pointer
-        // went past the click distance, or the button was held past the click time): a right
-        // click that shakes a little is still a click, which opens the host's context menu
-        // (`secondary_clicked`), and a drag is never also a click. The tools see nothing of it
-        // (theirs are primary-button drags, see `PrimaryDrag`).
+        // Middle-button drag pans the camera, whatever the tool, after the tool handler so the
+        // tool sees this frame's pre-pan view. A right-button drag pans too, once egui has
+        // decided it is a drag: a shaky right click is still a click, which opens the host's
+        // context menu. The tools only take primary-button drags (`PrimaryDrag`).
         if pointer_input
             && (ui.input(|i| i.pointer.middle_down()) || response.dragged_by(egui::PointerButton::Secondary))
         {
@@ -2987,14 +2904,10 @@ impl ChemStructEditor {
             | did_undo
             | did_redo;
 
-        // Build the structures' parts once: labels first (bonds trim at the label rects, the
-        // labels cut what crosses under them, and paint the cached galleys), then the bonds,
-        // ring fills and shadows. Keep the label rects for next frame's hit testing.
+        // Build the structures once; keep the label rects for next frame's hit testing.
         let structures = draw::structure_scene(self, &painter, center, true);
         self.last_label_rects = structures.labels.iter().map(|(id, l)| (*id, l.rect)).collect();
-        // Painted from the display list the exported pictures are drawn from, so the canvas
-        // and the copied picture look the same: the drop shadows under everything, the ring
-        // fills (ChemDraw-style shading) behind the bonds, the label cuts, the labels.
+        // Painted from the same display list as the exported pictures, so the two look alike.
         let list = DisplayList::from_scene(&structures, &RenderOpts::default());
         draw::draw_structures(self, &painter, center, &list);
         let painted = draw::draw_page_objects(self, &painter, center);
@@ -3037,10 +2950,9 @@ pub(crate) fn parse_angle(text: &str) -> Option<f32> {
 
 /// Whether `key` went down this frame while the modifiers `with` accepts were held.
 ///
-/// Judged by the modifiers each key event carries, not by `InputState::modifiers`: that is the
-/// state at the *end* of the frame, so a quick Ctrl+Z whose Ctrl comes up in the same frame read
-/// as a plain `z` (and was dropped), and a plain key followed in the same frame by a Ctrl press
-/// read as a chord.
+/// Judged by the modifiers each key event carries, not by `InputState::modifiers`, which is the
+/// state at the *end* of the frame: a quick Ctrl+Z whose Ctrl comes up in the same frame would
+/// read as a plain `z`.
 pub(crate) fn chord_pressed(i: &egui::InputState, key: egui::Key, with: impl Fn(egui::Modifiers) -> bool) -> bool {
     i.events.iter().any(|e| {
         matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. }
@@ -3181,8 +3093,7 @@ mod clipboard_tests {
 
     #[test]
     fn fill_selected_ring_fills_the_selected_ring_on_a_fused_bicyclic() {
-        // Bug repro: selecting the square's four atoms must fill the square, even when the
-        // hotspot sits on a benzene-only atom (the cursor must not override the selection).
+        // Selecting the square's four atoms fills the square, even with the hotspot on benzene.
         let (mut e, b, s0, s1) = fused_benzene_and_square();
         e.selected_atoms = [b[0], b[1], s0, s1].into_iter().collect();
         e.hotspot_atom = Some(b[3]); // on benzene, off the square
@@ -3217,7 +3128,7 @@ mod clipboard_tests {
 
     #[test]
     fn fill_selected_ring_fills_every_ring_of_a_fused_selection() {
-        // Bug repro: selecting both fused rings whole must fill both, not just the smaller one.
+        // Selecting both fused rings whole fills both, not just the smaller one.
         let (mut e, b, s0, s1) = fused_benzene_and_square();
         e.selected_atoms = b.iter().copied().chain([s0, s1]).collect();
 
@@ -3417,9 +3328,8 @@ mod undo_redo_tests {
     }
 }
 
-/// Characterization tests for the editor's view (camera): the mol <-> screen mapping, scroll
-/// zoom and middle-button pan. They pin today's behavior so the view code can be consolidated
-/// without changing what the user sees.
+/// Tests for the editor's view (camera): the mol <-> screen mapping, scroll zoom and
+/// middle-button pan.
 #[cfg(test)]
 mod view_tests {
     use super::*;
