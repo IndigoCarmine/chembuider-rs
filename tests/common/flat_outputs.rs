@@ -1,8 +1,5 @@
-// What the writers make of flat drawings (no atom with a depth), shared by
-// `tests/cdx_3d_rotate.rs` and the throw-away program that saved the golden files
-// `tests/fixtures/flat_golden/*.cdx` from the commit before depths existed: those files are what
-// these outputs were then, so a test comparing them shows that a flat drawing is written as
-// before, byte for byte.
+// What the writers make of flat drawings (no atom with a depth); `tests/cdx_3d_rotate.rs`
+// compares them byte for byte with the golden files `tests/fixtures/flat_golden/*.cdx`.
 //
 // Every output is a CDX document without its creation program (which names the version).
 

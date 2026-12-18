@@ -1,7 +1,6 @@
 //! Widget behavior a host relies on when it replaces the whole molecule itself: if it calls
 //! `push_undo` first and then swaps in a new `molecule`, `undo` brings back the replaced
-//! structure and `redo` re-applies the replacement. This checks the editor's undo/redo, not any
-//! example's code; the examples' Clear buttons follow this sequence but are not run by tests.
+//! structure and `redo` re-applies the replacement (the examples' Clear buttons do this).
 
 use chembuider_rs::{BondOrder, ChemStructEditor, Molecule};
 

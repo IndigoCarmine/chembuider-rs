@@ -5,10 +5,8 @@
 //! Also builds for the web (wasm32, via eframe's wgpu/WebGPU backend) — see
 //! `examples/editor_web/README.md` for the build steps.
 //!
-//! This wraps the library's [`ChemStructEditor`] widget in an eframe window with a toolbar
-//! (tools, stereo, paste, clean-up, fragments, config, MOL2 export), a status bar and an
-//! Analysis side panel (formula, exact mass, MW, ESI m/z, elemental analysis). The
-//! widget itself is library code; everything here is host-app glue you'd write per application.
+//! Wraps the library's [`ChemStructEditor`] in an eframe window with a toolbar, a status bar and
+//! an Analysis side panel. Everything here is host-app glue you'd write per application.
 
 use chembuider_rs::molecule::cdx::molecule_to_cdxml;
 use chembuider_rs::molecule::mol2::to_mol2_string;
@@ -91,7 +89,6 @@ impl Default for EditorApp {
 
 impl App for EditorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        // eframe 0.34 hands us the root viewport Ui; panels are shown inside it.
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label("Tool:");
@@ -213,8 +210,7 @@ impl App for EditorApp {
 
                 ui.separator();
 
-                // Ring fill: pick a color, then fill the ring the selection/hotspot points at.
-                // (Select an atom on the ring with the Select tool, or hover it, then click.)
+                // Fills the ring the selected or hovered atom sits on.
                 ui.label("Ring:");
                 ui.color_edit_button_srgba(&mut self.ring_color);
                 if ui.button("🎨 Fill Ring").clicked() {
@@ -289,9 +285,8 @@ impl App for EditorApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
-            // Refresh the status line once a canvas edit makes the last toolbar message (e.g.
-            // "Canvas cleared.") stale. Takes effect next repaint, since this panel draws after
-            // the status bar above — imperceptible, as canvas edits already trigger a repaint.
+            // A canvas edit makes the last toolbar message stale; the refreshed one shows next
+            // repaint, since this panel draws after the status bar.
             let out = self.editor.show(ui);
             // Right-click on a bond: ChemDraw's bond menu (order, line style, double-bond
             // side, delete). The choice is applied after the menu closure lets go of the editor.
@@ -318,8 +313,7 @@ impl App for EditorApp {
     }
 }
 
-/// The toolbar message shown when a tool is selected, and reused to refresh the status line
-/// after a canvas edit (see the `CentralPanel` above).
+/// The status message for `tool`, also shown again after a canvas edit.
 fn tool_status(tool: Tool) -> String {
     match tool {
         Tool::Select => "Select: click/lasso to select, double-click for whole molecule, Alt+drag to rotate, Delete to remove.".to_string(),

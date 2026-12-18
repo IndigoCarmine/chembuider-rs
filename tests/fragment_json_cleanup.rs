@@ -1,10 +1,8 @@
 //! Checks on the shipped fragment JSON: that the two copies of the set agree, that their bond
 //! lengths are the one the editor draws at, and that they survive a cleanup round-trip.
 //!
-//! The round-trip is JSON → `Fragment` → `Molecule` → `cleanup_2d` → `Fragment` → JSON, since
-//! `cleanup_2d` operates on a `Molecule`. Cleanup only relaxes atom positions; topology (atoms,
-//! bonds, attach point) must survive unchanged. Cleaned copies are written to
-//! `target/fragment_test/cleaned/<name>.json`.
+//! The round trip goes through a `Molecule` (what `cleanup_2d` works on) and must keep atoms,
+//! bonds and attach point. Cleaned copies are written to `target/fragment_test/cleaned/<name>.json`.
 //!
 //! Run with `cargo test --test fragment_json_cleanup -- --nocapture`.
 
@@ -13,10 +11,8 @@ use chembuider_rs::molecule::cleanup::cleanup_2d;
 use chembuider_rs::molecule::fragment::Fragment;
 
 /// Every `fragments/<name>.json` must also be embedded (`assets/fragments/` +
-/// `BUILTIN_FRAGMENT_STRS` in `src/config.rs`), or it silently disappears on the web build —
-/// `fragments/` is read from disk at runtime, which doesn't exist in a browser (see
-/// `Config::load`/`load_fragments_from_dir`). Catches a fragment saved via the app's "Save
-/// Fragment" button but never promoted to the embedded set.
+/// `BUILTIN_FRAGMENT_STRS` in `src/config.rs`), or the web build, which has no `fragments/` on
+/// disk, silently lacks it.
 #[test]
 fn every_fragment_on_disk_is_embedded() {
     let embedded_names: std::collections::HashSet<String> =
@@ -41,20 +37,9 @@ fn every_fragment_on_disk_is_embedded() {
     );
 }
 
-/// Present under the same name is not enough — the two copies must be the same *fragment*.
-///
-/// `fragments/` and `assets/fragments/` are two spellings of one set: the first is read from
-/// disk and wins at runtime (`Config::load`), the second is compiled in by `include_str!` and is
-/// all the web build and every test has. When they disagree, the geometry the tests check is not
-/// the geometry the user gets, and there is nothing to notice it — which is exactly what
-/// happened. `Ac` and `BPin` were edited through the app's fragment editor, which writes to
-/// `fragments/` only; the commit that promoted the *new* fragments to `assets/` copied the files
-/// that were missing and left the two that had merely *changed*, so the embedded BPin stayed a
-/// version behind (nine atoms rooted on the boron, against the ten-atom form with an explicit
-/// attachment carbon that every other editor-authored fragment uses).
-///
-/// Direction of truth: `fragments/` is where the fragment editor saves, so it is the newer copy
-/// and `assets/` is the one to bring forward.
+/// The two copies must be the same fragment, not just share a name: `fragments/` wins at
+/// runtime, `assets/fragments/` is all the web build and the tests see. `fragments/` is where
+/// the fragment editor saves, so it is the newer copy and `assets/` the one to bring forward.
 #[test]
 fn every_fragment_on_disk_matches_its_embedded_copy() {
     let embedded: std::collections::HashMap<String, chembuider_rs::config::FragmentDef> =
@@ -107,17 +92,12 @@ fn every_fragment_on_disk_matches_its_embedded_copy() {
     );
 }
 
-/// Fragment coordinates are absolute molecular units and are never rescaled on insertion, so a
-/// fragment drawn at the wrong bond length is drawn at the wrong bond length forever — beside
-/// rings and chains built at `DEFAULT_BOND_LENGTH` (1.5). This is the invariant the deleted
-/// in-code fragment tables quietly broke by staying at 1.0, and it is cheap to keep.
+/// Fragment coordinates are absolute and never rescaled on insertion, so every bond must be
+/// `DEFAULT_BOND_LENGTH` (1.5) to match rings and chains drawn beside them.
 ///
-/// **BPin is the deliberate exception**, and the numbers say why. It is a five-membered
-/// dioxaborolane carrying two *gem*-dimethyl pairs, and on a regular pentagon of side 1.5 the
-/// two inner methyls come within 1.12 of each other. The relaxed ring in the JSON — B–O pulled
-/// in to 1.38, the C–C pushed out to 1.65, hence the slack below — opens that to 1.46. Those
-/// coordinates are `cleanup_2d`'s own output on the ideal pentagon, so squaring them up to a
-/// uniform 1.5 would draw a more crowded molecule *and* be undone by the next cleanup.
+/// BPin is the deliberate exception: on a regular pentagon of side 1.5 its two inner methyls
+/// come within 1.12 of each other. Its JSON holds `cleanup_2d`'s relaxed ring (B–O 1.38, C–C
+/// 1.65, hence the slack), which opens that to 1.46 and which the next cleanup would restore.
 #[test]
 fn fragment_bonds_use_the_standard_bond_length() {
     const L: f32 = 1.5; // chembuider_rs::widget::DEFAULT_BOND_LENGTH
@@ -155,12 +135,10 @@ fn load_cleanup_save_roundtrip() {
         }
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
 
-        // ── Load ──────────────────────────────────────────────────────────────
         let frag = Fragment::load(&path).unwrap_or_else(|e| panic!("load {name}: {e}"));
         assert!(!frag.atoms.is_empty(), "{name}: fragment has atoms");
         assert!(frag.attach_idx < frag.atoms.len(), "{name}: attach_idx in range");
 
-        // ── Cleanup (via Molecule) ────────────────────────────────────────────
         let mut mol = frag.to_molecule();
         cleanup_2d(&mut mol);
         let cleaned = Fragment::from_molecule(&mol, frag.attach_idx);
@@ -172,7 +150,6 @@ fn load_cleanup_save_roundtrip() {
             assert_eq!(a.element, b.element, "{name}: elements preserved in order");
         }
 
-        // ── Save + verify it reloads ──────────────────────────────────────────
         // `target/` is shared by every `cargo test` running in this checkout, and saving truncates
         // before it writes: reloading `<name>.json` itself can read another run's empty file. So
         // the round trip goes through a file of this process's own, which then takes the name.

@@ -1,7 +1,6 @@
-# Open a .pptx in PowerPoint (COM) and, for every embedded OLE object on its slides, print what
-# Office and ChemDraw make of it: `slide<TAB>progid<TAB>width_pt<TAB>height_pt<TAB>atoms<TAB>smiles`.
-# The atoms and SMILES come from the object loaded by its server (ChemDraw) inside PowerPoint,
-# so a line with atoms means Office + ChemDraw open the object as their own.
+# Open a .pptx in PowerPoint (COM) and, for every embedded OLE object, print
+# `slide<TAB>progid<TAB>width_pt<TAB>height_pt<TAB>atoms<TAB>smiles`. Atoms and SMILES come from
+# ChemDraw loading the object inside PowerPoint, so a line with atoms means both accept it.
 #
 #   pwsh scripts/e2e/office-check.ps1 file.pptx
 param([Parameter(Mandatory = $true)][string]$Path)
