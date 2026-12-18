@@ -1,8 +1,7 @@
 //! The four structures of the reference figure (phenol + MeI / K₂CO₃ → anisole).
 //!
-//! They are library code rather than example code because both `examples/reaction_scheme.rs`
-//! and the crate's own tests need the exact same molecules — the tests pin their formulas,
-//! weights and the whole stoichiometry table against hand-checked values.
+//! Library code rather than example code because `examples/reaction_scheme.rs` and the
+//! tests share them; the tests pin their formulas and stoichiometry to hand-checked values.
 //!
 //! All bonds are [`DEFAULT_BOND_LENGTH`](crate::widget::DEFAULT_BOND_LENGTH) long, like the
 //! built-in fragments, and molecule-space *y* grows downward (as on screen).
@@ -57,13 +56,11 @@ pub fn anisole() -> Molecule {
     m
 }
 
-/// Biphenyl, C₁₂H₁₀ — two benzene rings joined by a single bond. The second ring sits three
-/// bond-lengths to the right of the first, so the connecting bond is a normal horizontal edge
-/// between the rings' facing vertices. Used to show a structure riding on a reaction arrow.
+/// Biphenyl, C₁₂H₁₀. The second ring sits three bond-lengths to the right of the first, so
+/// the connecting bond is a normal horizontal edge.
 pub fn biphenyl() -> Molecule {
     let mut m = benzene();
     m.name = "biphenyl".into();
-    // The right ring is the same benzene, shifted three bond-lengths to the right.
     let right = benzene();
     let dx = L * 3.0;
     let ids: Vec<u32> = right.atoms.iter().map(|a| m.add_atom("C".into(), [a.pos[0] + dx, a.pos[1]], 0)).collect();

@@ -4,16 +4,13 @@
 //! its conditions — plus an [`Analysis`], the reagents with the quantities the chemist
 //! actually entered. [`ReactionView`] draws both: the scheme on top, the table underneath.
 //!
-//! Everything in the table is derived from the drawn structures. `Formula` and `MW` come
-//! from counting the atoms the renderer displays (implicit hydrogens included, see
-//! [`formula`]), and the amounts fall out of the limiting reagent (see [`stoich`]).
-//! The per-structure "Analysis" values — exact mass, isotope pattern (m/z) and elemental
-//! analysis — are in [`properties`] ([`FormulaAnalysis`]), with the ESI ion to show the m/z
-//! for (`[M+H]+`, `[M+Na]+`, `[M-H]-`, …) chosen in [`ion`].
+//! Everything in the table is derived from the drawn structures: `Formula` and `MW` count
+//! the atoms the renderer displays, implicit hydrogens included ([`formula`]); amounts
+//! follow from the limiting reagent ([`stoich`]); exact mass, isotope pattern and elemental
+//! analysis are in [`properties`], for the ESI ion chosen in [`ion`].
 //!
-//! A figure can be built from code, as below, or edited from the UI with
-//! [`ReactionEditor`] — the same figure, with the entered cells and the arrow labels
-//! clickable. See [`edit`] for what is editable and how typed quantities are read.
+//! A figure can be built from code, as below, or edited in the UI with [`ReactionEditor`]
+//! (see [`edit`]).
 //!
 //! ```no_run
 //! use chembuider_rs::reaction::{

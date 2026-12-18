@@ -1,14 +1,10 @@
 //! Laying several [`RichText`] runs of *different sizes* on one baseline.
 //!
-//! [`RichText`] gives sub/superscripts, bold and italic within a single base font size.
-//! The analysis table needs one thing more: a unit set in a smaller face than the number it
-//! follows (`1.00`**g**, `10.63`**mmol**) — and it has to sit on the *same baseline*, not be
-//! bottom- or centre-aligned, or the descender of `g` would push it out of line.
-//!
-//! [`layout_runs`] lays each run out on its own and then shifts them onto a common baseline,
-//! the same two-pass trick [`RichText::layout_with`] uses for scripts. It also applies
-//! letter tracking, which is how the italic block titles (*R e a c t a n t s*) get their
-//! spacing without inserting fake space characters into the text.
+//! The analysis table sets a unit in a smaller face than the number it follows (`1.00`**g**),
+//! on the *same baseline* (not bottom- or centre-aligned, or the descender of `g` would push
+//! it out of line). [`layout_runs`] lays each run out on its own and then shifts them onto a
+//! common baseline. It also applies letter tracking for the block titles
+//! (*R e a c t a n t s*) without inserting spaces into the text.
 
 use std::sync::Arc;
 
@@ -48,9 +44,8 @@ pub fn galley_baseline(galley: &egui::Galley) -> f32 {
 
 /// Main baseline of a [`RichGalley`], measured down from its top.
 ///
-/// Sub- and superscript parts sit off the main baseline by design, so the reference is the
-/// *tallest* part — scripts are laid out at [`SCRIPT_SCALE`](crate::widget::rich_text::SCRIPT_SCALE)
-/// of the base size and can never be the tallest one in a run that has normal text.
+/// Scripts sit off the main baseline, so the reference is the *tallest* part: scripts are
+/// laid out at [`SCRIPT_SCALE`](crate::widget::rich_text::SCRIPT_SCALE) and never the tallest.
 pub fn rich_baseline(rich: &RichGalley) -> f32 {
     rich.parts
         .iter()
@@ -80,7 +75,6 @@ impl RunLayout {
         self.size
     }
 
-    /// Paint with the layout's top-left corner at `top_left`.
     pub fn paint(&self, painter: &egui::Painter, top_left: Pos2) {
         for (galley, offset) in &self.parts {
             galley.paint(painter, top_left + *offset);
@@ -94,7 +88,7 @@ impl RunLayout {
         rect
     }
 
-    /// Flattened text of every run, in order — the readable oracle for tests.
+    /// Flattened text of every run, in order (for tests).
     pub fn text(&self) -> String {
         self.parts.iter().flat_map(|(g, _)| g.parts.iter()).map(|p| p.galley.job.text.clone()).collect()
     }
@@ -153,9 +147,7 @@ pub fn layout_text(
 }
 
 /// A number followed by a smaller unit: `1.00` + `g`. An empty unit yields a single run.
-///
-/// The unit inherits the value's weight and slant — an entered value reads *`700.00mg`* as
-/// one styled quantity — and differs only in size.
+/// The unit inherits the value's weight and slant and differs only in size.
 pub fn value_runs(value: RichText, unit: &str, unit_scale: f32) -> Vec<Run> {
     if unit.is_empty() {
         return vec![Run::new(value)];
@@ -169,8 +161,7 @@ pub fn value_runs(value: RichText, unit: &str, unit_scale: f32) -> Vec<Run> {
     vec![Run::new(value), Run::scaled(unit, unit_scale)]
 }
 
-/// One run per character, so [`layout_runs`]'s tracking can space them out — the
-/// *R e a c t a n t s* treatment. The text itself stays intact (no injected spaces).
+/// One run per character, so [`layout_runs`]'s tracking can space them out.
 pub fn tracked_runs(text: &str, style: SpanStyle) -> Vec<Run> {
     text.chars().map(|c| Run::new(RichText::new().span(c.to_string(), style))).collect()
 }
@@ -191,8 +182,7 @@ mod tests {
         layout_runs(runs, &style, tracking, |job| view.layout_job(job))
     }
 
-    /// A smaller unit run sits on the *same* baseline as the number, not on the same top
-    /// or bottom edge — the whole point of this module.
+    /// A smaller unit run sits on the *same* baseline as the number.
     #[test]
     fn unit_run_shares_the_number_baseline() {
         let runs = value_runs(RichText::plain("1.00"), "g", 0.75);
@@ -226,8 +216,7 @@ mod tests {
         assert!(deep.size.y >= flat.size.y);
     }
 
-    /// Tracking widens the run sequence by exactly (n − 1) × tracking, and the text stays
-    /// free of injected spaces.
+    /// Tracking widens the runs by exactly (n − 1) × tracking, without injecting spaces.
     #[test]
     fn tracking_spaces_letters_without_touching_the_text() {
         let runs = tracked_runs("Reactants", SpanStyle { italic: true, ..Default::default() });
@@ -245,8 +234,7 @@ mod tests {
         assert!(runs.iter().all(|r| r.text.spans[0].style.italic));
     }
 
-    /// Subscripts inside a run don't confuse the baseline: the formula and the plain text
-    /// next to it still line up.
+    /// Subscripts inside a run don't move the shared baseline.
     #[test]
     fn subscripts_keep_the_main_baseline() {
         let formula = RichText::new().text("C").subscript("6").text("H");
@@ -260,8 +248,7 @@ mod tests {
         assert!(layout.size.y > b.size.y);
     }
 
-    /// The unit follows the value's style — an entered value's unit is bold italic too —
-    /// but always at the smaller size.
+    /// The unit follows the value's style, at the smaller size.
     #[test]
     fn units_inherit_the_value_style() {
         let entered = SpanStyle { bold: true, italic: true, ..Default::default() };

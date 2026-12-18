@@ -1,9 +1,8 @@
 //! The data model a caller builds: reagents with their entered quantities, plus the
 //! reaction scheme to draw above the table.
 //!
-//! Everything here is plain data — no egui, no interaction. Values the *user* supplies are
-//! `Option`s: whatever is left `None` is either computed from the rest (see
-//! [`Analysis::compute`](crate::reaction::stoich)) or drawn as an empty cell.
+//! Plain data, no egui. Values the user supplies are `Option`s: whatever is left `None` is
+//! computed from the rest ([`Analysis::compute`](crate::reaction::stoich)) or drawn empty.
 
 use serde::{Deserialize, Serialize};
 
@@ -14,11 +13,7 @@ use super::formula::MolecularFormula;
 use super::scheme::{ArrowLabel, ReactionScheme, SchemeItem, SchemeStructure, StructureId};
 use crate::widget::rich_text::{RichText, Script};
 
-/// A mass. Stored in grams; the constructors say which unit the caller had in mind.
-///
-/// Display picks the unit back automatically (`< 1 g` prints as mg), which is what the
-/// reference figure does: an entered `700.00 mg` prints as `700.00mg`, a computed `1.1491 g`
-/// prints as `1.15g`.
+/// A mass, stored in grams. Display picks the unit back automatically (`< 1 g` prints as mg).
 #[derive(Clone, Copy, Debug, Default, PartialEq, PartialOrd, Serialize, Deserialize)]
 pub struct Mass(f64);
 
@@ -42,22 +37,22 @@ impl Mass {
 
 /// One reactant column of the *Reactants* block.
 ///
-/// The molecule is the source of truth for `Formula` and `MW` — or, for a reagent written as
-/// arrow text, the formula read from that text ([`text_formula`](Self::text_formula));
-/// everything else is either entered here or derived from the limiting reagent.
+/// The molecule (or, for a reagent written as arrow text, [`text_formula`](Self::text_formula))
+/// is the source of truth for `Formula` and `MW`; everything else is entered here or derived
+/// from the limiting reagent.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Reactant {
     /// Structure the formula and molecular weight are computed from.
     pub molecule: Molecule,
-    /// Optional display name (unused by the table, handy for callers keeping their own UI).
+    /// Optional display name (unused by the table).
     pub name: Option<String>,
     /// `Limiting? = Yes`. Exactly one reactant should carry it; the others' amounts are
     /// derived from this one.
     pub limiting: bool,
     /// Molar equivalents relative to the limiting reagent.
     pub equivalents: Option<f64>,
-    /// Mass actually weighed out. Left `None` for a reagent measured by equivalents — the
-    /// table then shows the mass those equivalents call for, as a computed value.
+    /// Mass actually weighed out. `None` for a reagent measured by equivalents; the table then
+    /// shows the mass those equivalents call for.
     pub sample_mass: Option<Mass>,
     /// Assay/purity of the sample, in percent (a 60 % NaH dispersion → `60.0`). Scales the
     /// sample mass when converting to moles. Absent means 100 %.
@@ -71,14 +66,12 @@ pub struct Reactant {
     pub volume: Option<f64>,
     /// Stoichiometric coefficient in the balanced equation (default 1).
     pub coefficient: f64,
-    /// The scheme structure this column stands for, or `None` when no drawn structure does
-    /// (a reagent written as arrow text, say). [`Reaction::new`] fills it in for columns
-    /// built without one.
+    /// The scheme structure this column stands for, or `None` when no drawn structure does.
+    /// [`Reaction::new`] fills it in for columns built without one.
     pub structure: Option<StructureId>,
-    /// The formula of the arrow-text reagent this column stands for (`K_2CO_3` under the
-    /// arrow → `CK2O3`), or `None`. When set it is the column's `Formula` and `MW`, and the
-    /// column lives as long as that text is written over an arrow; see
-    /// [`Reaction::sync_structures_from_scheme`].
+    /// The formula of the arrow-text reagent this column stands for (`K_2CO_3` → `CK2O3`).
+    /// When set it is the column's `Formula` and `MW`, and the column lives as long as that
+    /// text is written over an arrow; see [`Reaction::sync_structures_from_scheme`].
     #[serde(default)]
     pub text_formula: Option<MolecularFormula>,
 }
@@ -101,7 +94,7 @@ impl Reactant {
         }
     }
 
-    /// The column's formula: the arrow text's when it stands for one, else the molecule's.
+    /// The arrow text's formula when the column stands for one, else the molecule's.
     pub fn formula(&self) -> MolecularFormula {
         match &self.text_formula {
             Some(f) => f.clone(),
@@ -155,7 +148,6 @@ impl Reactant {
 /// One product column of the *Products* block.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Product {
-    /// Structure the formula and molecular weight are computed from.
     pub molecule: Molecule,
     pub name: Option<String>,
     /// Stoichiometric coefficient: moles of product per mole of limiting reagent.
@@ -168,8 +160,7 @@ pub struct Product {
     pub measured_mass: Option<Mass>,
     /// Purity of the isolated material, in percent. Absent means 100 %.
     pub purity: Option<f64>,
-    /// The scheme structure this column stands for, or `None` when no drawn structure does.
-    /// [`Reaction::new`] fills it in for columns built without one.
+    /// As [`Reactant::structure`].
     pub structure: Option<StructureId>,
 }
 
@@ -235,7 +226,7 @@ impl Analysis {
         self
     }
 
-    // ── Mutation (the editing UI drives these) ───────────────────────────────
+    // --- Mutation (the editing UI drives these) ---
 
     /// Append a reactant column; returns its index.
     pub fn add_reactant(&mut self, r: Reactant) -> usize {
@@ -249,13 +240,11 @@ impl Analysis {
         self.products.len() - 1
     }
 
-    /// Make `index` *the* limiting reagent, clearing the flag on every other column — a
-    /// reaction has at most one, and the whole table is scaled from it.
+    /// Make `index` *the* limiting reagent, clearing the flag on every other column.
     ///
-    /// `None` leaves the reaction without a declared limiting reagent. That is a legal
-    /// state, not an error: [`compute`](Analysis::compute) then falls back on the first
-    /// reagent whose own entries pin an amount down (a weighed sample, or a stock
-    /// concentration × volume), and if none does, every derived amount is simply blank.
+    /// `None` is a legal state: [`compute`](Analysis::compute) then falls back on the first
+    /// reagent whose own entries pin an amount down, and if none does, derived amounts are
+    /// blank.
     pub fn set_limiting(&mut self, index: Option<usize>) {
         for (i, r) in self.reactants.iter_mut().enumerate() {
             r.limiting = Some(i) == index;
@@ -270,10 +259,7 @@ impl Analysis {
     /// Drop a reactant column, returning it. Out-of-range indices are ignored.
     ///
     /// Deleting the limiting reagent leaves the reaction *without* one rather than promoting
-    /// a neighbour. A promoted neighbour would carry no amount of its own — it was entered
-    /// in equivalents — so the numbers would not actually come back, they would only look as
-    /// if they had, silently rescaled to nothing. Blank derived cells until the user names a
-    /// new limiting reagent and gives it a mass is the honest state to show.
+    /// a neighbour, which would carry no amount of its own (it was entered in equivalents).
     pub fn remove_reactant(&mut self, index: usize) -> Option<Reactant> {
         (index < self.reactants.len()).then(|| self.reactants.remove(index))
     }
@@ -297,29 +283,14 @@ pub enum StructureRole {
 
 /// A reaction scheme plus its stoichiometry table — the whole figure.
 ///
-/// The two halves are deliberately independent: the scheme in the reference figure draws
-/// MeI and K₂CO₃ as text over and under the arrow, while the table still gives them a full
-/// column each.
-///
-/// The drawn structures are none the less the source of truth for the columns they *do*
-/// stand for: editing a structure in the scheme is meant to move its formula, weight and the
-/// whole stoichiometry with it. That link is by id: a column whose
-/// [`structure`](Reactant::structure) names a [`StructureId`] stands for the scheme structure
-/// carrying that id, wherever it is drawn — see [`structure_role`]. Moving a structure along
-/// the line or between the line and an arrow band keeps its id, so its column (and the
-/// limiting flag, masses and equivalents entered there) stays with the compound. Only
-/// [`Reaction::new`] links by position, once, for columns built without an id.
-///
-/// The [`set_scheme_structure`] / [`sync_structures_from_scheme`] methods carry the change
-/// from the scheme into the linked [`Analysis`] column so the table redraws in step. The bulk
-/// sync goes further and generates the table from the scheme: it gives every drawn structure
-/// and every formula written over an arrow a column, removes the columns whose compound left
-/// the scheme, turns a column whose structure crossed the arrow into a column of the other kind
-/// (Reactant ↔ Product), and puts the linked columns back in scheme order.
-/// [`Reaction::from_scheme`] builds a whole table that way from a bare scheme.
+/// A column may stand for no drawn structure (MeI written as arrow text still gets a column).
+/// The drawn structures are the source of truth for the columns they do stand for, linked by
+/// id: a column whose [`structure`](Reactant::structure) names a [`StructureId`] follows that
+/// structure wherever it is drawn (see [`structure_role`]), so its entered values stay with
+/// the compound. Only [`Reaction::new`] links by position, once, for columns built without an
+/// id. [`sync_structures_from_scheme`] regenerates the table from the scheme.
 ///
 /// [`structure_role`]: Reaction::structure_role
-/// [`set_scheme_structure`]: Reaction::set_scheme_structure
 /// [`sync_structures_from_scheme`]: Reaction::sync_structures_from_scheme
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Reaction {
@@ -331,25 +302,19 @@ impl Reaction {
     /// Put a scheme and its table together, linking each column that has no
     /// [`structure`](Reactant::structure) yet to the scheme structure at its position.
     ///
-    /// This is the only place the positional rule decides a link: the n-th reactant structure
-    /// before the first arrow is reactant column n, the n-th structure after it product
-    /// column n, and arrow-label structures take the reactant columns after the main-line
-    /// ones (see [`structure_role`](Reaction::structure_role) and
-    /// [`arrow_structure_role`](Reaction::arrow_structure_role)). A column that already
-    /// names a structure is left as it is, and a structure some column already names is not
-    /// linked a second time. Columns past the drawn structures (reagents written as arrow
-    /// text) stay `None`.
+    /// The n-th structure before the first arrow is reactant column n, the n-th after it
+    /// product column n, and arrow-label structures take the reactant columns after the
+    /// main-line ones. A column that already names a structure is left as it is, and a
+    /// structure some column already names is not linked twice. Columns past the drawn
+    /// structures stay `None`.
     pub fn new(scheme: ReactionScheme, analysis: Analysis) -> Self {
         let mut reaction = Self { scheme, analysis };
         reaction.link_columns_by_position();
         reaction
     }
 
-    /// A scheme of two or more steps (arrows). Its table is not drawn, and the columns are
-    /// left as they are while it stays one: a column follows a compound across *the* arrow,
-    /// and a multi-step scheme has no single arrow to split its structures at. Once it is back
-    /// to one arrow, [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme)
-    /// lines the table up with it again.
+    /// A scheme of two or more arrows. Its table is not drawn and the columns are left alone,
+    /// since there is no single arrow to split reactants from products at.
     pub fn is_multi_step(&self) -> bool {
         self.scheme.arrow_count() >= 2
     }
@@ -363,9 +328,7 @@ impl Reaction {
         reaction
     }
 
-    /// The whole figure — scheme and table, every entered value included — as a JSON
-    /// document, tagged with [`FILE_FORMAT`] and [`FILE_VERSION`]. Read it back with
-    /// [`from_json`](Reaction::from_json).
+    /// The whole figure as a JSON document, tagged with [`FILE_FORMAT`] and [`FILE_VERSION`].
     pub fn to_json(&self) -> String {
         let file = ReactionFileRef { format: FILE_FORMAT, version: FILE_VERSION, reaction: self };
         serde_json::to_string_pretty(&file).expect("a reaction always serializes")
@@ -373,13 +336,11 @@ impl Reaction {
 
     /// Read a figure saved by [`to_json`](Reaction::to_json).
     ///
-    /// The structure ids in the file were handed out by the process that saved it, so they
-    /// could collide with ids this process has already given out; every drawn structure gets
-    /// a fresh one, and the columns linked to it follow. A column naming an id the file does
-    /// not draw is unlinked.
+    /// The file's structure ids may collide with this process's, so every drawn structure gets
+    /// a fresh one and its columns follow. A column naming an id the file does not draw is
+    /// unlinked.
     pub fn from_json(text: &str) -> Result<Self, String> {
-        // The header first, so a foreign or newer file is refused for what it is rather than
-        // for whichever field it happens to lack.
+        // The header first, so a foreign or newer file is refused for what it is.
         let header: FileHeader = serde_json::from_str(text).map_err(|e| e.to_string())?;
         if header.format != FILE_FORMAT {
             return Err(format!("not a reaction file (format \"{}\")", header.format));
@@ -468,12 +429,8 @@ impl Reaction {
         }
     }
 
-    /// Which analysis column the structure drawn at scheme item `scheme_index` stands for: the
-    /// column linked to its [`StructureId`] (see [`Reactant::structure`]), as an index into
-    /// [`Analysis::reactants`] or [`Analysis::products`].
-    ///
-    /// `None` when the item is not a structure (an arrow, a `+`, free text, or out of range),
-    /// or when no column is linked to it (a structure added straight to the scheme, say).
+    /// The analysis column linked to the structure at scheme item `scheme_index`. `None` when
+    /// the item is not a structure or no column is linked to it.
     pub fn structure_role(&self, scheme_index: usize) -> Option<StructureRole> {
         match self.scheme.items.get(scheme_index) {
             Some(SchemeItem::Structure(s)) => self.column_linked_to(s.id()),
@@ -481,7 +438,6 @@ impl Reaction {
         }
     }
 
-    /// The column whose `structure` names `id`, if any.
     fn column_linked_to(&self, id: StructureId) -> Option<StructureRole> {
         if let Some(n) = self.analysis.reactants.iter().position(|r| r.structure == Some(id)) {
             return Some(StructureRole::Reactant(n));
@@ -535,11 +491,7 @@ impl Reaction {
     }
 
     /// Copy the molecule drawn at scheme item `scheme_index` into the analysis column
-    /// [linked to it](Reaction::structure_role), so the table's formula, MW and stoichiometry
-    /// follow the drawn structure.
-    ///
-    /// Returns `true` when a linked column existed and was updated. `false` means the item is
-    /// not a structure, or no column is linked to it (it stands for nothing in the table).
+    /// [linked to it](Reaction::structure_role). `false` when there is no such column.
     pub fn sync_structure_from_scheme(&mut self, scheme_index: usize) -> bool {
         let Some(role) = self.structure_role(scheme_index) else {
             return false;
@@ -551,13 +503,9 @@ impl Reaction {
         self.copy_into_column(role, molecule)
     }
 
-    /// Replace the structure drawn at scheme item `scheme_index`, carrying the change into the
-    /// matching analysis column so the table follows. Returns `false` (and changes nothing)
-    /// when the item is not a structure.
-    ///
-    /// This is the structure-editing counterpart of typing into a table cell: both leave the
-    /// figure re-derivable from what is drawn. The structure is redrawn, not swapped for a new
-    /// one, so it keeps its [`StructureId`](super::scheme::StructureId).
+    /// Redraw the structure at scheme item `scheme_index` (keeping its [`StructureId`]) and
+    /// carry the change into its column. `false` (changing nothing) when the item is not a
+    /// structure.
     pub fn set_scheme_structure(&mut self, scheme_index: usize, molecule: Molecule) -> bool {
         let Some(SchemeItem::Structure(structure)) = self.scheme.items.get_mut(scheme_index) else {
             return false;
@@ -567,56 +515,29 @@ impl Reaction {
         true
     }
 
-    /// Bring the table back in line with the scheme after any change to it — a structure
-    /// added, redrawn, reordered, moved onto or off an arrow band or removed, or the text over
-    /// an arrow rewritten. The table is **generated from the scheme**: every compound the
-    /// scheme shows has exactly one column, and a column the scheme stops showing goes.
+    /// Bring the table back in line with the scheme after any change to it. The table is
+    /// **generated from the scheme**: every compound it shows has exactly one column.
     ///
-    /// What the scheme shows, in scheme order (item by item, an arrow's above band before its
-    /// below band):
+    /// The scheme shows, in order (an arrow's above band before its below band), every drawn
+    /// structure (linked by [`StructureId`]) and every reagent written over an arrow that reads
+    /// as a formula ([`MolecularFormula::parse`]; linked by [`Reactant::text_formula`]).
     ///
-    /// * every drawn structure, on the line or on an arrow band, linked to its column by
-    ///   [`StructureId`];
-    /// * every reagent *written* over or under an arrow whose text reads as a formula
-    ///   (`K_2CO_3`, `NaHCO_3, H_2O` — see [`MolecularFormula::parse`]), linked to its column by
-    ///   that formula ([`Reactant::text_formula`]). Conditions and abbreviations (`rt`, `THF`,
-    ///   `MeOH`, `cat.`) are not formulas and get no column.
+    /// * Every linked column takes the molecule its structure now draws.
+    /// * A linked column whose compound left the scheme is **removed**, entered values and
+    ///   all (removing the limiting reagent leaves none, as [`Analysis::remove_reactant`]).
+    /// * A compound with no column gets one, adopting an unlinked column of the same formula
+    ///   on the same side rather than duplicating it.
+    /// * The linked columns' positions are refilled with those columns in scheme order.
+    ///   Unlinked columns keep their positions and are never removed.
     ///
-    /// The columns then follow it:
+    /// **Crossing the arrow.** Before the first arrow is the reactant side, after it the
+    /// product side; arrow bands are reagents, so reactants. With no arrow, everything is a
+    /// reactant. A linked column on the wrong side is converted, Reactant ↔ Product: molecule,
+    /// name, coefficient, equivalents and link are kept; fields the other side lacks (the
+    /// limiting flag included) are dropped for good. It joins its new side after the last
+    /// linked column still drawn, then takes its scheme-order place.
     ///
-    /// * every linked column takes the molecule its structure now draws;
-    /// * a linked column whose structure or formula is no longer in the scheme is **removed**,
-    ///   with what was entered in it. Removing the limiting reagent leaves the reaction without
-    ///   one, as [`Analysis::remove_reactant`] does;
-    /// * a compound with no column gets one. An unlinked column showing the same formula on the
-    ///   same side (one added by hand before it was drawn) is adopted rather than duplicated;
-    ///   otherwise a fresh column is made, named after the molecule or the written text;
-    /// * a linked column whose structure now sits on the **other side of the arrow** is
-    ///   converted, Reactant ↔ Product (see below);
-    /// * the positions the linked columns occupy are refilled with those same columns in
-    ///   scheme order, so the table reads like the scheme. A column moves whole, so its limiting
-    ///   flag, masses and equivalents stay with its compound. Unlinked columns (added by hand,
-    ///   standing for nothing drawn) keep their positions and are never removed.
-    ///
-    /// **Crossing the arrow.** A structure's side is where it is drawn now: a main-line
-    /// structure before the first arrow is a reactant, one after it a product, and a structure
-    /// or formula on an arrow band is a reagent, so a reactant — the same split
-    /// [`Reaction::new`] links by. With no arrow at all, every structure is a reactant.
-    /// Dragging a structure across the arrow or moving the arrow past structures can therefore
-    /// leave a linked column on the wrong side; it is then converted:
-    ///
-    /// * carried over: molecule, name, coefficient, equivalents and the [`StructureId`] link;
-    /// * dropped: whatever the other side has no field for — a reactant's limiting flag,
-    ///   sample mass, percent weight, molarity, density and volume, or a product's percent
-    ///   completion, measured mass and purity. A converted limiting reagent leaves the
-    ///   reaction **without** a limiting reagent; a product turned into a reactant is not
-    ///   limiting;
-    /// * dropped values are not brought back if the structure later crosses back;
-    /// * the converted column joins its new side right after that side's last linked column
-    ///   still drawn (at the front when there is none), then takes its scheme-order place
-    ///   among the linked columns like any other.
-    ///
-    /// An unchanged figure is left exactly as it was. A [multi-step](Reaction::is_multi_step)
+    /// An unchanged figure is left exactly as it was; a [multi-step](Reaction::is_multi_step)
     /// scheme leaves the table untouched.
     pub fn sync_structures_from_scheme(&mut self) {
         if self.is_multi_step() {
@@ -805,11 +726,10 @@ impl Reaction {
         reorder_linked(&mut analysis.products, &product_ranks);
     }
 
-    // ── Arrow-label structures ↔ reactant columns ────────────────────────────
+    // --- Arrow-label structures ↔ reactant columns ---
 
-    /// How many main-line structures sit before the first arrow — the reactant structures whose
-    /// columns [`Reaction::new`] links first. Arrow-label reagent columns are numbered *after*
-    /// these.
+    /// How many main-line structures sit before the first arrow. Arrow-label reagent columns
+    /// are numbered after these.
     fn main_line_reactant_count(&self) -> usize {
         let mut count = 0;
         for item in &self.scheme.items {
@@ -822,12 +742,9 @@ impl Reaction {
         count
     }
 
-    /// Which analysis column the structure on an arrow's above/below label stands for: the
-    /// column linked to its [`StructureId`], as with
-    /// [`structure_role`](Reaction::structure_role).
-    ///
-    /// `None` when the item is not an arrow, the part is not a band, the band carries nothing
-    /// or text, or no column is linked to its structure.
+    /// The analysis column linked to the structure on an arrow's above/below band, as with
+    /// [`structure_role`](Reaction::structure_role). `None` when there is no structure there
+    /// or no column linked to it.
     pub fn arrow_structure_role(&self, index: usize, part: SchemePart) -> Option<StructureRole> {
         let Some(SchemeItem::Arrow(arrow)) = self.scheme.items.get(index) else {
             return None;
@@ -840,11 +757,9 @@ impl Reaction {
         self.column_linked_to(band_structure(label)?.id())
     }
 
-    /// The positional rule [`Reaction::new`] links arrow-label structures by: they are
-    /// reagents, so they take **reactant** columns after the main-line reactant structures
-    /// ([`main_line_reactant_count`](Reaction::main_line_reactant_count)). The k-th arrow-label
-    /// structure — counted above-before-below, in scheme order, over every arrow — is
-    /// `Reactant(main_line_reactant_count + k)`; empty/text bands consume no ordinal.
+    /// The positional rule [`Reaction::new`] links arrow-label structures by: the k-th one
+    /// (above before below, in scheme order) is `Reactant(main_line_reactant_count + k)`;
+    /// empty and text bands consume no ordinal.
     fn positional_arrow_structure_role(&self, index: usize, part: SchemePart) -> Option<StructureRole> {
         let base = self.main_line_reactant_count();
         let mut k = 0usize;
@@ -863,11 +778,7 @@ impl Reaction {
     }
 
     /// Copy the structure on an arrow band into the column
-    /// [linked to it](Reaction::arrow_structure_role), so the table follows the drawn reagent.
-    ///
-    /// Returns `true` when a linked column existed and was updated. `false` means the band
-    /// carries no structure, or no column is linked to it (the arrow reagent then stands for
-    /// nothing in the table, exactly as an unlinked main-line structure does).
+    /// [linked to it](Reaction::arrow_structure_role). `false` when there is no such column.
     pub fn sync_arrow_structure_from_scheme(&mut self, index: usize, part: SchemePart) -> bool {
         let Some(role) = self.arrow_structure_role(index, part) else {
             return false;
@@ -878,14 +789,13 @@ impl Reaction {
         self.copy_into_column(role, molecule)
     }
 
-    /// Put a structure on an arrow's above/below band and carry it into the reactant column it
-    /// stands for, so the table's formula, MW and stoichiometry follow — the arrow-label
-    /// counterpart of [`set_scheme_structure`](Reaction::set_scheme_structure). A structure
-    /// already on the band is redrawn and keeps its id; see [`super::edit::set_scheme_arrow_structure`].
+    /// Put a structure on an arrow's above/below band and carry it into its column; the
+    /// arrow-label counterpart of [`set_scheme_structure`](Reaction::set_scheme_structure). A
+    /// structure already on the band keeps its id (see
+    /// [`super::edit::set_scheme_arrow_structure`]).
     ///
-    /// Returns `false` (changing nothing) when the item is not an arrow or the part is not a
-    /// band. Drawing over text or an empty band makes a new structure no column is linked to
-    /// yet. Writing over a band can drop the structure that was there, so this does a full
+    /// `false` (changing nothing) when the item is not an arrow or the part is not a band.
+    /// Writing over a band can drop the structure that was there, so this does a full
     /// [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme).
     pub fn set_scheme_arrow_structure(&mut self, index: usize, part: SchemePart, molecule: Molecule) -> bool {
         if !super::edit::set_scheme_arrow_structure(&mut self.scheme, index, part, molecule) {
@@ -896,7 +806,6 @@ impl Reaction {
     }
 }
 
-/// The structure on an arrow band, id and all, when the band carries one.
 fn band_structure(label: &ArrowLabel) -> Option<&SchemeStructure> {
     match label {
         ArrowLabel::Structure(s) => Some(s),
@@ -917,14 +826,12 @@ pub const FILE_FORMAT: &str = "chembuilder-reaction";
 /// The newest file version [`Reaction::from_json`] reads; [`Reaction::to_json`] writes it.
 pub const FILE_VERSION: u32 = 1;
 
-/// The tag of a saved reaction, read before the rest.
 #[derive(Deserialize)]
 struct FileHeader {
     format: String,
     version: u32,
 }
 
-/// A saved reaction, as read.
 #[derive(Deserialize)]
 struct ReactionFile {
     reaction: Reaction,
@@ -945,7 +852,6 @@ enum Source {
     Text(MolecularFormula),
 }
 
-/// A drawn molecule's name, for the column generated for it.
 fn molecule_name(molecule: &Molecule) -> Option<String> {
     (!molecule.name.is_empty()).then(|| molecule.name.clone())
 }
@@ -970,9 +876,8 @@ fn written_reagents(text: &RichText) -> Vec<(MolecularFormula, String)> {
         .collect()
 }
 
-/// A reactant column whose structure crossed to the product side. Keeps what a product column
-/// can hold (molecule, name, coefficient, equivalents, link); the reactant-only entries — the
-/// limiting flag among them — are dropped.
+/// A reactant column whose structure crossed to the product side; reactant-only entries,
+/// the limiting flag among them, are dropped.
 fn reactant_to_product(r: Reactant) -> Product {
     Product {
         name: r.name,
@@ -983,8 +888,7 @@ fn reactant_to_product(r: Reactant) -> Product {
     }
 }
 
-/// A product column whose structure crossed to the reactant side. Keeps what both column kinds
-/// share (molecule, name, coefficient, equivalents, link); it is not limiting.
+/// A product column whose structure crossed to the reactant side; it is not limiting.
 fn product_to_reactant(p: Product) -> Reactant {
     Reactant {
         name: p.name,
@@ -1007,8 +911,7 @@ fn insert_after_last_linked<T>(
 }
 
 /// Insert `item` (whose scheme-order rank is `rank`) right before the first column ranked after
-/// it, or at the end when none is — so a generated column lands in scheme order without jumping
-/// ahead of the hand-made columns that already follow its scheme predecessor.
+/// it, or at the end when none is.
 fn insert_in_scheme_order<T>(
     columns: &mut Vec<T>,
     rank_of: impl Fn(&T) -> Option<usize>,
@@ -1057,8 +960,7 @@ mod tests {
         assert_eq!(Mass::kilograms(0.5).as_grams(), 500.0);
     }
 
-    /// A scheme structure is a reactant before the arrow and a product after it; the ordinal
-    /// counts structures of that role, so it indexes straight into the analysis columns.
+    /// A scheme structure is a reactant before the arrow and a product after it.
     #[test]
     fn structure_roles_split_at_the_arrow() {
         let reaction = demo::williamson_ether_synthesis();
@@ -1069,10 +971,6 @@ mod tests {
 
         // Two reagents drawn before the arrow, two products after it: the ordinals run in
         // drawn order within each block.
-        //
-        // G-005: the role is now the column linked by id, so the scheme needs columns to be
-        // linked to. This used to pass an empty `Analysis` and read the positional ordinals
-        // straight off the scheme; `Reaction::new` now links these columns by that same rule.
         let scheme = ReactionScheme::new()
             .structure(demo::phenol())
             .plus()
@@ -1093,8 +991,6 @@ mod tests {
         assert_eq!(reaction.structure_role(6), Some(StructureRole::Product(1)));
     }
 
-    /// Replacing a drawn scheme structure carries its formula, weight and stoichiometry into
-    /// the matching analysis column, so the table below the scheme follows.
     #[test]
     fn editing_a_scheme_structure_updates_the_table() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -1142,12 +1038,7 @@ mod tests {
     #[test]
     fn bulk_sync_redraws_every_linked_column() {
         let mut reaction = demo::williamson_ether_synthesis();
-        // Redraw the structures straight in the scheme, bypassing the syncing setter …
-        //
-        // G-005: this used to assign brand-new structures (`demo::anisole().into()`), which
-        // now carry fresh ids: the drawn phenol and anisole would be *removed* and their
-        // columns unlinked (see `removing_a_structure_unlinks_its_column`). Redrawing the
-        // molecules in place keeps the ids, which is what this test is about.
+        // Redraw the structures in place (keeping their ids), bypassing the syncing setter …
         let redraw = |item: &mut SchemeItem, molecule| match item {
             SchemeItem::Structure(s) => *s.molecule_mut() = molecule,
             other => panic!("not a structure: {other:?}"),
@@ -1167,7 +1058,7 @@ mod tests {
     }
 
     /// A structure riding on an arrow label feeds a reactant column, numbered after the
-    /// main-line reactant structures; empty/text bands hold no column (課題C).
+    /// main-line reactant structures; empty/text bands hold no column.
     #[test]
     fn arrow_label_structures_feed_reactant_columns() {
         // phenol + [biphenyl above / "cat." below the arrow] → anisole.
@@ -1206,9 +1097,7 @@ mod tests {
         assert!(!reaction.set_scheme_arrow_structure(0, SchemePart::ArrowAbove, demo::benzene()));
     }
 
-    /// `NaH` drawn over the arrow as an atom label (by hand, or read from a ChemDraw file) is
-    /// sodium hydride in the table: its column has a formula of real elements and an MW, so
-    /// equivalents turn into a mass (OPE-5).
+    /// `NaH` drawn over the arrow as an atom label has a real formula and MW in the table.
     #[test]
     fn a_reagent_label_drawn_over_the_arrow_has_a_weight() {
         let mut nah = Molecule::default();
@@ -1231,8 +1120,7 @@ mod tests {
         assert!(a.reactants[1].mass.is_some(), "1.2 eq of NaH is a mass");
     }
 
-    /// Two arrow reagents number in scheme order (above before below), so their columns are
-    /// stable and distinct (課題C).
+    /// Two arrow reagents number in scheme order (above before below).
     #[test]
     fn arrow_reagents_number_in_scheme_order() {
         let scheme = ReactionScheme::new()
@@ -1241,8 +1129,6 @@ mod tests {
             .structure(demo::methyl_iodide())
             .arrow(Arrow::new().above_structure(demo::biphenyl()).below_structure(demo::benzene()))
             .structure(demo::anisole());
-        // G-005: roles are looked up by id, so this now gives `Reaction::new` four reactant
-        // columns to link (it used to pass an empty `Analysis` and read positional ordinals).
         let analysis = Analysis::new()
             .reactant(Reactant::new(demo::phenol()))
             .reactant(Reactant::new(demo::methyl_iodide()))
@@ -1254,14 +1140,9 @@ mod tests {
         assert_eq!(reaction.arrow_structure_role(3, SchemePart::ArrowBelow), Some(StructureRole::Reactant(3)));
     }
 
-    // ── Characterization (G-005) ─────────────────────────────────────────────
-    //
-    // The scheme ↔ table link is about to move from position to a stable structure ID. These
-    // pin the parts of today's behaviour that the ID-based link keeps. They deliberately do
-    // *not* pin which column an entered value stays in after a reorder or a removal: that is
-    // exactly what changes (values will follow their compound instead of the column index).
+    // --- Scheme ↔ table link ---
 
-    /// The entered numbers of every column, for comparing a table before and after an edit.
+    /// The entered numbers of every column.
     #[derive(Debug, PartialEq)]
     struct EnteredValues {
         /// `(limiting, equivalents, sample_mass)` per reactant column.
@@ -1406,9 +1287,7 @@ mod tests {
         assert_eq!(reaction.structure_role(4), Some(StructureRole::Product(0)));
     }
 
-    /// A saved figure reads back as the same figure: scheme, columns, entered values, the
-    /// links between them, styled text — under fresh structure ids, so it can sit beside the
-    /// figure it was saved from without the two sharing an id.
+    /// A saved figure reads back as the same figure, under fresh structure ids.
     #[test]
     fn a_saved_reaction_reads_back_whole() {
         let mut reaction = id_fixture();
@@ -1447,7 +1326,6 @@ mod tests {
         assert!(s.molecule().atoms.iter().all(|a| a.id != fresh), "no id reused");
     }
 
-    /// Files that are not reactions, or come from a newer version, are refused with a reason.
     #[test]
     fn foreign_reaction_files_are_refused() {
         assert!(Reaction::from_json("not json").is_err());
@@ -1481,7 +1359,7 @@ mod tests {
         assert_eq!(reactant_formulas(&reaction), ["C6H6O", "CH3I"]);
     }
 
-    // ── Column ↔ structure ids (G-005) ───────────────────────────────────────
+    // --- Column ↔ structure ids ---
 
     fn line_id(reaction: &Reaction, index: usize) -> StructureId {
         match &reaction.scheme.items[index] {
@@ -1599,12 +1477,11 @@ mod tests {
         assert_eq!(naming_mei, 1, "MeI's id appears in exactly one column");
     }
 
-    // ── Sync by id: values stay with their compound (G-005) ──────────────────
+    // --- Sync by id: values stay with their compound ---
 
     /// `[phenol, +, MeI, →(above biphenyl, below empty), anisole]` over the columns
     /// `[phenol, K₂CO₃, MeI, biphenyl | anisole, by-product]`. K₂CO₃ and the by-product are
-    /// unlinked and sit *between* linked columns, so a reorder must step around them. Every
-    /// column carries its own entered values, so a test can tell whether they followed.
+    /// unlinked and sit *between* linked columns. Every column carries its own entered values.
     fn id_fixture() -> Reaction {
         let scheme = ReactionScheme::new()
             .structure(demo::phenol())
@@ -1775,9 +1652,8 @@ mod tests {
         assert_links_by_id(&reaction);
     }
 
-    /// Moving a line structure onto an empty arrow band, swapping one with a band, trading two
-    /// bands and dropping a band structure back onto the line: after each resync the linked
-    /// columns read in scheme order with their own values, and K₂CO₃ stays put.
+    /// Moves between the line and the arrow bands: after each resync the linked columns read
+    /// in scheme order with their own values, and K₂CO₃ stays put.
     #[test]
     fn arrow_moves_keep_values_with_their_compound() {
         use crate::reaction::edit::{
@@ -1822,17 +1698,15 @@ mod tests {
         assert_links_by_id(&reaction);
     }
 
-    // ── Crossing the arrow: Reactant ↔ Product (G-005) ───────────────────────
+    // --- Crossing the arrow: Reactant ↔ Product ---
 
     /// The column linked to `id`, which must exist.
     fn linked(reaction: &Reaction, id: StructureId) -> StructureRole {
         reaction.column_linked_to(id).expect("the structure still has a column")
     }
 
-    /// Phenol (the limiting reagent) dragged past the arrow becomes a product column carrying
-    /// its molecule, name, coefficient, equivalents and id; the reaction is left without a
-    /// limiting reagent. Dragged back, it is a reactant again — not limiting, its weighed mass
-    /// not restored.
+    /// The limiting phenol dragged past the arrow becomes a product column, leaving no limiting
+    /// reagent. Dragged back, it is a reactant again, neither limiting nor with its mass.
     #[test]
     fn a_structure_dragged_across_the_arrow_changes_column_kind() {
         let mut reaction = id_fixture();
@@ -1899,9 +1773,8 @@ mod tests {
         assert_links_by_id(&reaction);
     }
 
-    /// Removing the arrow leaves no product side: the anisole becomes a reactant column (its
-    /// measured mass dropped), the biphenyl that rode on the arrow loses its column, and phenol
-    /// stays the limiting reagent.
+    /// Removing the arrow leaves no product side: the anisole becomes a reactant column and
+    /// the biphenyl that rode on the arrow loses its column.
     #[test]
     fn removing_the_arrow_makes_every_structure_a_reactant() {
         let mut reaction = id_fixture();
@@ -1958,8 +1831,7 @@ mod tests {
         assert_eq!(reaction.analysis.limiting(), Some(0));
     }
 
-    /// A second arrow makes the scheme multi-step: the table is left alone, whatever moves,
-    /// until the scheme is back to one arrow, when the columns line up with it again.
+    /// A multi-step scheme leaves the table alone until it is back to one arrow.
     #[test]
     fn a_multi_step_scheme_leaves_the_table_alone() {
         let mut reaction = demo::williamson_ether_synthesis();
