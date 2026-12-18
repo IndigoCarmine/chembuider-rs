@@ -232,6 +232,13 @@ impl Default for StyleConfig {
 
 // ─── Top-level Config ─────────────────────────────────────────────────────────
 
+/// The name of the file, inside a config directory, that holds the shortcuts and the drawing
+/// style ([`Config::load_from`], [`Config::save_to`]).
+pub const CONFIG_FILE_NAME: &str = "chembuilder_config.json";
+/// The name of the directory, inside a config directory, that holds the user's fragments, one
+/// `<name>.json` file each ([`Config::load_from`], [`Config::save_to`]).
+pub const FRAGMENTS_DIR_NAME: &str = "fragments";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
@@ -265,13 +272,33 @@ impl Config {
         cfg
     }
 
-    /// Load shortcuts from `chembuilder_config.json` (or embedded default),
-    /// then load fragments from the `fragments/` directory (or embedded defaults).
+    /// [`Config::load_from`] the current working directory: `./chembuilder_config.json` and
+    /// `./fragments/`.
+    ///
+    /// What it reads depends on where the program was started. A program that keeps the
+    /// user's settings in a directory of its own should call [`Config::load_from`] with that
+    /// directory instead (and [`Config::save_to`] to save there).
     pub fn load() -> Self {
+        Self::load_from(std::path::Path::new("."))
+    }
+
+    /// Load the config saved in `dir`: the shortcuts and drawing style from
+    /// `dir/chembuilder_config.json` ([`CONFIG_FILE_NAME`]), then the fragments from
+    /// `dir/fragments/` ([`FRAGMENTS_DIR_NAME`]), the same layout [`Config::save_to`] writes.
+    ///
+    /// Nothing here fails. Without a readable `chembuilder_config.json` the shortcuts and style
+    /// are the embedded defaults; one that does not parse is reported on stderr and the
+    /// embedded defaults are used instead. The built-in fragments are always there, overridden
+    /// by name by the fragments inline in the config file and then by those in `fragments/`; a
+    /// fragment file that does not read, or a fragment that does not validate, is skipped with
+    /// a warning. Use [`Config::is_saved_in`] to tell whether `dir` holds a config at all, for
+    /// example to fall back to another directory when it does not.
+    pub fn load_from(dir: &std::path::Path) -> Self {
         // ── Shortcuts ────────────────────────────────────────────────────────
-        let mut cfg: Config = if let Ok(text) = std::fs::read_to_string("chembuilder_config.json") {
+        let path = dir.join(CONFIG_FILE_NAME);
+        let mut cfg: Config = if let Ok(text) = std::fs::read_to_string(&path) {
             Self::from_saved(&text).unwrap_or_else(|e| {
-                eprintln!("Warning: failed to parse chembuilder_config.json: {e}");
+                eprintln!("Warning: failed to parse {}: {e}", path.display());
                 serde_json::from_str(DEFAULT_SHORTCUTS).expect("embedded shortcuts valid")
             })
         } else {
@@ -281,8 +308,15 @@ impl Config {
         // ── Fragments ────────────────────────────────────────────────────────
         // Priority: fragments/ directory > inline fragments in JSON > embedded defaults
         let inline = std::mem::take(&mut cfg.fragments);
-        cfg.fragments = load_fragments(inline, std::path::Path::new("fragments"));
+        cfg.fragments = load_fragments(inline, &dir.join(FRAGMENTS_DIR_NAME));
         cfg
+    }
+
+    /// Whether `dir` holds a saved config: a `chembuilder_config.json` ([`CONFIG_FILE_NAME`])
+    /// file, which [`Config::load_from`] reads. A `fragments/` directory alone does not count,
+    /// since [`Config::save_to`] always writes the config file.
+    pub fn is_saved_in(dir: &std::path::Path) -> bool {
+        dir.join(CONFIG_FILE_NAME).is_file()
     }
 
     /// The text of a saved `chembuilder_config.json` as a config, brought up to date.
@@ -330,22 +364,27 @@ impl Config {
         }
     }
 
-    /// Save shortcuts to `chembuilder_config.json` and each fragment to `fragments/<name>.json`.
+    /// [`Config::save_to`] the current working directory: `./chembuilder_config.json` and
+    /// `./fragments/`, what [`Config::load`] reads.
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(std::path::Path::new("."))
+    }
+
+    /// Save the shortcuts and drawing style to `dir/chembuilder_config.json`
+    /// ([`CONFIG_FILE_NAME`]) and each fragment to `dir/fragments/<name>.json`
+    /// ([`FRAGMENTS_DIR_NAME`]): what [`Config::load_from`] reads back. `dir` is created if it
+    /// does not exist yet.
     ///
     /// Fails with [`InvalidInput`](std::io::ErrorKind::InvalidInput), before writing anything,
     /// if a fragment's name is not a plain file name ([`Fragment::validate_name`]): a name like
     /// `../x` would otherwise write outside `fragments/`. Refusing the whole save (rather than
     /// skipping that fragment) tells the caller, and leaves the files on disk as they were.
-    pub fn save(&self) -> std::io::Result<()> {
-        self.save_to(std::path::Path::new("."))
-    }
-
-    /// [`Config::save`] into `dir` instead of the current directory.
-    fn save_to(&self, dir: &std::path::Path) -> std::io::Result<()> {
+    pub fn save_to(&self, dir: &std::path::Path) -> std::io::Result<()> {
         for frag in &self.fragments {
             Fragment::validate_name(&frag.name)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
         }
+        std::fs::create_dir_all(dir)?;
 
         // Shortcuts + style (fragments live in their own files)
         let shortcuts = Config {
@@ -355,10 +394,10 @@ impl Config {
             style: self.style.clone(),
             fragments: Vec::new(),
         };
-        std::fs::write(dir.join("chembuilder_config.json"), serde_json::to_string_pretty(&shortcuts)?)?;
+        std::fs::write(dir.join(CONFIG_FILE_NAME), serde_json::to_string_pretty(&shortcuts)?)?;
 
         // Individual fragment files (names checked above)
-        let frag_dir = dir.join("fragments");
+        let frag_dir = dir.join(FRAGMENTS_DIR_NAME);
         std::fs::create_dir_all(&frag_dir)?;
         for frag in &self.fragments {
             let path = frag_dir.join(format!("{}.json", frag.name));
@@ -873,6 +912,60 @@ mod tests {
 
         assert!(config_written);
         assert_eq!(names, ["Good"]);
+    }
+
+    /// The shortcuts of `cfg`, each as one line of text, for comparing two configs.
+    fn shortcut_lines(cfg: &Config) -> Vec<String> {
+        let atoms = cfg.atom_shortcuts.iter().map(|s| format!("{} {} {} {:?}", s.key, s.ctrl, s.alt, s.action));
+        let bonds = cfg.bond_shortcuts.iter().map(|s| format!("{} {} {} {:?}", s.key, s.ctrl, s.alt, s.action));
+        let selection = cfg
+            .selection_shortcuts
+            .iter()
+            .map(|s| format!("{} {} {} {} {:?}", s.key, s.ctrl, s.shift, s.alt, s.action));
+        atoms.chain(bonds).chain(selection).collect()
+    }
+
+    /// What `save_to` writes into a directory, `load_from` reads back from it: the shortcuts,
+    /// the style and the fragments, wherever the program was started. A directory that does not
+    /// exist yet is created.
+    #[test]
+    fn load_from_reads_what_save_to_wrote() {
+        let root = fragment_dir("load-from", &[]);
+        let dir = root.join("not").join("there");
+        let mut cfg = Config { fragments: vec![two_atom_def("Mine", 0, 0, 1)], ..Config::embedded() };
+        cfg.atom_shortcuts.retain(|s| s.key != "3");
+        cfg.style.bond_width = 7.5;
+        assert!(!Config::is_saved_in(&dir));
+        cfg.save_to(&dir).unwrap();
+        assert!(Config::is_saved_in(&dir));
+        let back = Config::load_from(&dir);
+        std::fs::remove_dir_all(&root).unwrap();
+
+        assert_eq!(shortcut_lines(&back), shortcut_lines(&cfg));
+        assert_eq!(back.style.bond_width, 7.5);
+        assert!(back.resolve_fragment("Mine").is_some());
+        assert!(back.resolve_fragment("OMe").is_some(), "the built-in fragments are still there");
+    }
+
+    /// A directory without a config, or with one that does not parse, gives the embedded
+    /// defaults, as `load` always has; its `fragments/` still count.
+    #[test]
+    fn load_from_falls_back_to_the_embedded_defaults() {
+        let empty = fragment_dir("load-empty", &[]);
+        let loaded = Config::load_from(&empty);
+        assert!(!Config::is_saved_in(&empty));
+        assert_eq!(shortcut_lines(&loaded), shortcut_lines(&cfg()));
+        assert_eq!(loaded.fragments.len(), cfg().fragments.len());
+
+        std::fs::write(empty.join(CONFIG_FILE_NAME), "{ not json").unwrap();
+        let frags = empty.join(FRAGMENTS_DIR_NAME);
+        std::fs::create_dir_all(&frags).unwrap();
+        let text = serde_json::to_string_pretty(&two_atom_def("Mine", 0, 0, 1)).unwrap();
+        std::fs::write(frags.join("Mine.json"), text).unwrap();
+        let broken = Config::load_from(&empty);
+        std::fs::remove_dir_all(&empty).unwrap();
+        assert_eq!(shortcut_lines(&broken), shortcut_lines(&cfg()));
+        assert!(broken.resolve_fragment("Mine").is_some());
     }
 
     /// A fragment whose name `save` would refuse is skipped on load, from `fragments/*.json`
