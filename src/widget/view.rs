@@ -1,9 +1,8 @@
 //! The editor's camera: the one place that maps molecule coordinates to screen pixels.
 //!
-//! A molecule unit is `zoom * SCALE_FACTOR` pixels on screen, and the molecule origin sits at
-//! `center + pan` (the canvas center shifted by the editor's pan). `ChemStructEditor`'s
-//! `mol_to_screen` / `screen_to_mol` and the draw pass's [`RenderTransform`] are all derived from
-//! a [`ViewTransform`], so they cannot drift apart.
+//! A molecule unit is `zoom * SCALE_FACTOR` pixels, and the molecule origin sits at
+//! `center + pan`. The editor's `mol_to_screen` / `screen_to_mol` and the draw pass's
+//! [`RenderTransform`] all derive from a [`ViewTransform`], so they cannot drift apart.
 
 use std::sync::Arc;
 
@@ -115,15 +114,14 @@ const FIT_CORRECTIONS: usize = 4;
 /// coordinates of a few thousand pixels, far below anything visible.
 const FIT_SLACK_PX: f32 = 0.01;
 
-/// The camera that frames `mol` (drawn with `style`) on `canvas` as `opts` asks — the zoom
-/// from the drawing's extent, then the pan that puts the center of its bounding rect (atoms,
-/// bonds, ring fills and label rects: [`MoleculeScene::bounds`]) on the canvas center. `zoom`
-/// is the current zoom, used only by [`FitOptions::keep_zoom`]. `layout` is the galley source
-/// the frame will draw with. `None` when there is nothing to fit.
+/// The camera that frames `mol` (drawn with `style`) on `canvas` as `opts` asks: the zoom from
+/// the drawing's extent, then the pan that centers its bounding rect
+/// ([`MoleculeScene::bounds`]). `zoom` is the current zoom, used only by
+/// [`FitOptions::keep_zoom`]. `layout` is the galley source the frame will draw with. `None`
+/// when there is nothing to fit.
 ///
-/// No warm-up frame is needed: every primitive's offset from the molecule origin — atom
-/// positions, bond and wedge geometry, and the label font — scales with zoom, so the drawing
-/// laid out once at zoom 1 predicts the zoom that fits, up to the pixel rounding of the label
+/// No warm-up frame is needed: every primitive's offset from the molecule origin scales with
+/// zoom, so a layout at zoom 1 predicts the fitting zoom, up to the pixel rounding of label
 /// text, which one layout at the predicted zoom corrects.
 pub(super) fn fit_transform(
     mol: &Molecule,
@@ -152,9 +150,8 @@ pub(super) fn fit_transform(
         let mut zoom = clamp(fit_ratio(measure(1.0)?));
         let mut bounds = measure(zoom)?;
         // Label glyph positions and row heights are rounded to whole pixels, so the prediction
-        // can overshoot by a fraction of a pixel. Shrink by what the layout at that zoom
-        // actually measures until it fits (one pass has sufficed in the tests' sweep; the cap
-        // only bounds the work).
+        // can overshoot by a fraction of a pixel; shrink by what the layout at that zoom
+        // measures until it fits.
         for _ in 0..FIT_CORRECTIONS {
             let fits =
                 bounds.width() <= avail.width() + FIT_SLACK_PX && bounds.height() <= avail.height() + FIT_SLACK_PX;
@@ -232,8 +229,8 @@ mod tests {
         m
     }
 
-    /// Two benzene-sized rings 130 units apart (each 65 from the drawing's center), an H2N on
-    /// the far left and an OH on the far right, so the labels are the extremes of the drawing.
+    /// Two benzene-sized rings 130 units apart, an H2N on the far left and an OH on the far
+    /// right, so the labels are the extremes of the drawing.
     fn wide() -> Molecule {
         let mut m = Molecule::default();
         for (cx, end) in [(40.0_f32, "N"), (170.0, "O")] {
@@ -322,10 +319,8 @@ mod tests {
         assert_eq!(fit(&ethane(), canvases()[0], 0.3, opts).unwrap().zoom, opts.max_zoom);
     }
 
-    /// Long labels (CO2Et, NHBoc) at the drawing's extremes, side by side and stacked, laid out
-    /// at fractional zooms and display scales. Glyph positions and row heights are rounded to
-    /// pixels, so for some of these the zoom predicted from the zoom-1 layout overshoots by a
-    /// fraction of a pixel, and the correction pass must take it back.
+    /// Long labels at the drawing's extremes, at fractional zooms and display scales, where the
+    /// zoom predicted from the zoom-1 layout can overshoot and the correction pass must fix it.
     #[test]
     fn fit_holds_for_long_labels_across_canvas_sizes_and_display_scales() {
         let mut across = wide();

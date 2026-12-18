@@ -32,7 +32,6 @@ pub enum BondMenuAction {
     SetType(BondOrder, BondStereo),
     /// Put the double bond's second line on this side ("Bond Position ▸ Left").
     SetDoublePosition(DoublePosition),
-    /// Remove the bond.
     Delete,
 }
 

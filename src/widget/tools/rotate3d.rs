@@ -1,14 +1,12 @@
 //! The 3D rotation tool: a drag turns a structure in space, as ChemDraw's 3D rotation tool
 //! does. Clicks and keys are the default behaviour.
 //!
-//! What turns is the selection when there is one; else the structure the drag starts on (an
-//! atom or a bond of it); else, from empty canvas, the whole drawing. It turns about the
-//! centroid of its atoms in space, like a trackball: dragging to the right turns it about the
-//! screen's vertical axis and dragging down about its horizontal axis, the near side following
-//! the pointer, by [`RADIANS_PER_PIXEL`] for each pixel dragged (whatever the zoom). The
-//! drawing follows the drag as it goes; the release keeps it as one undo step and Escape
-//! puts it back. Each atom is left with its depth ([`Atom::z`](crate::molecule::Atom::z)), so
-//! the structure can be turned on later, here or in ChemDraw.
+//! What turns is the selection, else the structure the drag starts on, else (from empty canvas)
+//! the whole drawing. It turns like a trackball about the centroid of its atoms: horizontal drag
+//! about the screen's vertical axis, vertical drag about its horizontal axis, the near side
+//! following the pointer, by [`RADIANS_PER_PIXEL`] whatever the zoom. Release keeps it as one
+//! undo step, Escape puts it back. Atoms keep their depth ([`Atom::z`](crate::molecule::Atom::z))
+//! so the structure can be turned on later, here or in ChemDraw.
 
 use super::{Cx, Gesture, Hit, ToolBehavior};
 use crate::molecule::depth::{self, Rotation3};
@@ -18,14 +16,12 @@ use crate::widget::ChemStructEditor;
 /// turns it half round.
 pub(crate) const RADIANS_PER_PIXEL: f32 = std::f32::consts::PI / 360.0;
 
-/// A 3D turn in progress.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Rotate3DDrag {
     /// The atoms that turn and where each was in space when the drag began.
     points: Vec<(u32, [f32; 3])>,
     /// What they turn about: their centroid in space.
     center: [f32; 3],
-    /// The turn so far.
     rotation: Rotation3,
     /// Where the pointer was (screen) when the turn was last brought up to date.
     last: egui::Pos2,

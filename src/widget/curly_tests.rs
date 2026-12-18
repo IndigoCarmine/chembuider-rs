@@ -403,9 +403,8 @@ fn the_scene_draws_a_curve_a_head_and_the_lone_pair() {
     assert_eq!(d.editor.hit_test_object(xf.apply(path.points[20]), egui::pos2(320.0, 240.0)), Some(c.id));
 }
 
-/// A click whose press this editor never saw — pressed on a dialog or a menu, or on another
-/// document's canvas in the same place, before this one was shown — does nothing to it: an
-/// opened drawing is neither selected nor changed by the click that opened it.
+/// A click whose press this editor never saw (pressed on a dialog, or on another editor in the
+/// same place) does nothing to it.
 #[test]
 fn a_click_pressed_before_the_editor_was_shown_is_not_its_own() {
     let (mut d, _) = Driver::new(CurlyKind::Pair);

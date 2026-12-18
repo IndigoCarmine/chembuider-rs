@@ -1,18 +1,11 @@
 //! Rich text for chemical structure labels: superscript / subscript / bold / italic.
 //!
-//! egui's [`LayoutJob`](egui::text::LayoutJob) can only fake sub/superscripts by
-//! aligning a smaller font to the top or bottom of the tallest row, which drifts as the
-//! label content changes. This module lays every styled span out as its own galley and
-//! places it with explicit *baseline* arithmetic, so `CH₃`, `SO₄²⁻`, *N*-methyl or
-//! **bold** fragments all sit exactly where typography says they should — at any zoom.
+//! egui's [`LayoutJob`](egui::text::LayoutJob) only fakes sub/superscripts by aligning a smaller
+//! font to the tallest row, which drifts as the label changes. Here every styled span is its own
+//! galley placed by explicit *baseline* arithmetic, so `CH₃` or `SO₄²⁻` sit right at any zoom.
 //!
-//! Two entry points:
-//! - [`RichText`]: the span model. Build it with the fluent methods ([`RichText::text`],
-//!   [`RichText::subscript`], [`RichText::superscript`], …) or parse it from markup with
-//!   [`RichText::parse`]. Paint it anywhere with [`RichText::paint`] (used by the
-//!   structure renderer for atom labels).
-//! - [`RichLabel`]: an [`egui::Widget`] wrapper so the same text can be dropped into
-//!   ordinary UI (`ui.add(RichLabel::new("SO_4^{2-}"))`).
+//! [`RichText`] is the span model (built fluently or by [`RichText::parse`], painted with
+//! [`RichText::paint`]); [`RichLabel`] wraps it as an [`egui::Widget`].
 //!
 //! # Markup
 //!
@@ -28,17 +21,14 @@
 //! | `{@Font,12:text}` | … at 12 pt; `{@,12:text}` size only    |
 //!
 //! Groups nest (`^{a_b}`, `{@Symbol:a_{2}}`), and bold/italic toggles apply inside groups. A
-//! marker that cannot start a valid construct (e.g. a trailing `^`, a single `*`, a `{@` with
-//! no `:`) stays literal, so plain labels like `C*` or `N/A` render unchanged.
+//! marker that cannot start a valid construct (a trailing `^`, a single `*`, a `{@` with no `:`)
+//! stays literal, so plain labels like `C*` or `N/A` render unchanged.
 //!
 //! # Fonts
 //!
-//! A font group names a font family and/or a size in points (the base size of the text counts
-//! as [`BASE_POINTS`], ChemDraw's 10 pt). Inside the family name `\` escapes `: , { } \`.
-//! In the `Symbol` font, ChemDraw's Greek font, the text is kept as typed (`{@Symbol:p}`) and
-//! shown as Greek (π); see [`fonts`](super::fonts). Fonts are drawn through egui's
-//! [`FontFamily::Name`], which [`fonts::install`](super::fonts::install) makes draw the system
-//! font of that name.
+//! A font group names a family and/or a size in points (the text's base size counts as
+//! [`BASE_POINTS`]). Inside the family name `\` escapes `: , { } \`. `Symbol` text is kept as
+//! typed (`{@Symbol:p}`) and shown as Greek; see [`fonts`](super::fonts).
 
 use std::sync::Arc;
 
@@ -173,7 +163,6 @@ impl RichText {
         self.span(text, SpanStyle { script: Script::Super, ..Default::default() })
     }
 
-    /// Append a bold run.
     pub fn bold(self, text: impl Into<String>) -> Self {
         self.span(text, SpanStyle { bold: true, ..Default::default() })
     }
@@ -307,7 +296,6 @@ impl RichText {
         self.spans.iter().flat_map(|s| s.text.chars())
     }
 
-    /// The number of characters of the text.
     pub fn char_count(&self) -> usize {
         self.spans.iter().map(|s| s.text.chars().count()).sum()
     }
@@ -349,15 +337,11 @@ impl RichText {
         out
     }
 
-    /// The markup that would [`parse`](Self::parse) back to this text — the inverse of the
-    /// parser, so an already-built [`RichText`] can be handed to a text box and edited.
+    /// The markup that would [`parse`](Self::parse) back to this text, so a built [`RichText`]
+    /// can be edited in a text box.
     ///
-    /// Scripts always come out braced (`K_{2}CO_{3}` rather than `K_2CO_3`) and every
-    /// character the grammar reserves is escaped, which makes the output unambiguous rather
-    /// than shortest. Parsing it again reproduces the same spans, which is the property that
-    /// matters; a caller keeping the user's original spelling should keep the string.
-    ///
-    /// Colours are a paint-time concern the markup has no syntax for and are dropped.
+    /// Scripts always come out braced (`K_{2}CO_{3}`) and every reserved character is escaped:
+    /// unambiguous rather than shortest. Colours have no markup syntax and are dropped.
     pub fn to_markup(&self) -> String {
         self.write_markup(false)
     }
@@ -450,9 +434,8 @@ impl RichText {
         }
         let mut parts: Vec<RichGalleyPart> = Vec::with_capacity(self.spans.len());
         let mut pen_x = 0.0_f32;
-        // Per-part vertical placement is resolved in two steps: first collect each part
-        // with its own baseline and desired baseline *shift*, then translate everything
-        // so the topmost part starts at y = 0.
+        // Placement is in two steps: collect each part with its own baseline and baseline
+        // *shift*, then translate everything so the topmost part starts at y = 0.
         let mut placed: Vec<Pending> = Vec::new();
         for span in &self.spans {
             if span.text.is_empty() {
@@ -638,10 +621,9 @@ impl RichGalleyPart {
     }
 }
 
-/// One glyph of a laid-out [`RichGalley`], positioned so a non-egui backend (the SVG image
-/// export) can place the exact same character at the exact same spot egui would. `x`/`baseline_y`
-/// are relative to the galley's top-left; `baseline_y` is the text baseline (SVG's default text
-/// anchor point), so the two renderers share one label geometry.
+/// One glyph of a laid-out [`RichGalley`], positioned so a non-egui backend (the SVG export) can
+/// place the same character at the same spot. `x`/`baseline_y` are relative to the galley's
+/// top-left; `baseline_y` is the text baseline (SVG's text anchor point).
 pub struct PlacedGlyph {
     pub chr: char,
     pub x: f32,
@@ -759,15 +741,12 @@ impl RichGalley {
     }
 
     /// Bounding rect (relative to this galley's top-left) of a range of characters of the
-    /// *flattened* text — the concatenation of every span's text, in order. Used to anchor
-    /// a chemical label on its element symbol rather than the whole bounding box.
+    /// flattened text (every span's text in order); `None` when it covers no glyphs. Used to
+    /// anchor a label on its element symbol. Char-based because [`RichText::span`] merges
+    /// same-style runs.
     ///
-    /// Char-based (not span-based) because [`RichText::span`] merges adjacent same-style
-    /// runs, so "the element symbol" is in general a prefix/slice of a larger part.
-    ///
-    /// The vertical extent is each covered part's own line box (not the whole galley), so
-    /// the anchor stays on the base text even when a superscript grows the galley upward.
-    /// Returns `None` when the range covers no glyphs.
+    /// The vertical extent is each covered part's own line box, so the anchor stays on the base
+    /// text even when a superscript grows the galley upward.
     pub fn char_range_rect(&self, chars: std::ops::Range<usize>) -> Option<Rect> {
         let mut rect: Option<Rect> = None;
         let mut idx = 0usize; // running char index over the flattened text
@@ -791,10 +770,9 @@ impl RichGalley {
     }
 }
 
-/// Baseline of a single-row galley, measured from the galley's top. epaint stores glyph
-/// positions relative to the baseline, so any glyph gives it away; an empty galley
-/// (whitespace-only text can still produce glyphs, but e.g. a stripped-out control char
-/// may not) falls back to a typographic estimate.
+/// Baseline of a single-row galley, measured from its top. epaint stores glyph positions
+/// relative to the baseline, so any glyph gives it away; with no glyph it falls back to a
+/// typographic estimate.
 fn galley_baseline(galley: &egui::Galley) -> f32 {
     galley
         .rows
@@ -901,9 +879,7 @@ mod tests {
         assert_eq!(spans("^{a_b}c"), vec![("a".into(), sup()), ("b".into(), sub()), ("c".into(), normal())]);
     }
 
-    /// [`RichText::to_markup`] is the parser's inverse: whatever the editing UI hands to a
-    /// text box has to parse back to the very same spans, or an edit would silently rewrite
-    /// the text it was only meant to show.
+    /// [`RichText::to_markup`] parses back to the very same spans.
     #[test]
     fn markup_round_trips_through_to_markup() {
         for markup in ["MeI", "K_2CO_3", "SO_4^{2-}", "**bold** and //italic//", "**b_2**", "N/A", "50 °C, 12 h", ""] {
@@ -1148,8 +1124,8 @@ mod tests {
         assert!(g.char_range_rect(1..1).is_none());
     }
 
-    /// The widget path: `ui.add(RichLabel)` in a headless egui frame allocates a
-    /// non-empty rect and paints one galley per styled span.
+    /// `ui.add(RichLabel)` in a headless frame allocates a non-empty rect and paints one galley
+    /// per styled span.
     #[test]
     fn rich_label_widget_paints_in_a_frame() {
         let ctx = egui::Context::default();
