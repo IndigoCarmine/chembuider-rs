@@ -2966,7 +2966,15 @@ impl ChemStructEditor {
         // Middle-button drag pans the camera, whatever the tool. It runs after the tool
         // handler so the tool still sees this frame's pre-pan view, as the Bond tool did when
         // the pan lived inside it.
-        if pointer_input && ui.input(|i| i.pointer.middle_down()) {
+        //
+        // A right-button drag pans too, but only once egui has decided it is a drag (the pointer
+        // went past the click distance, or the button was held past the click time): a right
+        // click that shakes a little is still a click, which opens the host's context menu
+        // (`secondary_clicked`), and a drag is never also a click. The tools see nothing of it
+        // (theirs are primary-button drags, see `PrimaryDrag`).
+        if pointer_input
+            && (ui.input(|i| i.pointer.middle_down()) || response.dragged_by(egui::PointerButton::Secondary))
+        {
             self.pan += ui.input(|i| i.pointer.delta());
         }
         let modified = cleanup_toggle

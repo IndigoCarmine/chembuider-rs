@@ -567,3 +567,83 @@ fn escape_closes_a_box_before_it_clears_the_selection() {
         }
     }
 }
+
+// ── Right-button drag: pan ───────────────────────────────────────────────────
+
+fn right_button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+    egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() }
+}
+
+/// One frame of the editor with a context menu on the canvas, as a host attaches its bond menu
+/// (`EditorResponse::response.context_menu`). Returns whether the menu is open.
+fn host_frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) -> bool {
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), events, focused: true, ..Default::default() };
+    let mut open = false;
+    let _ = run_ui(ctx, raw, |ui| {
+        let response = editor.show(ui).response;
+        let _ = response.context_menu(|ui| {
+            ui.label("bond menu");
+        });
+        open = response.context_menu_opened();
+    });
+    open
+}
+
+/// A right-button drag pans the view in every tool, from wherever it starts (here a bond),
+/// once it has moved past egui's drag threshold. It is not a click: the host's context menu
+/// stays shut and no bond is kept for it; and nothing else happens: no selection change, no
+/// drawing, no undo step.
+#[test]
+fn a_right_drag_pans_in_every_tool_and_opens_no_menu() {
+    for tool in EVERY_TOOL {
+        let ctx = egui::Context::default();
+        let (mut editor, a, _, bond) = two_carbons(tool.clone());
+        editor.selected_atoms.insert(a);
+        let before = editor.molecule.clone();
+        let from = bond_mid(&editor);
+        let mut menu = host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(from)]);
+        menu |= host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(from)]);
+        assert_eq!(editor.hovered_bond, Some(bond), "{tool}");
+        menu |= host_frame(&ctx, &mut editor, vec![right_button(from, true)]);
+        // Within the click distance: not a drag yet.
+        menu |= host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(from + egui::vec2(3.0, 0.0))]);
+        assert_eq!(editor.pan, egui::Vec2::ZERO, "{tool}: a shake within the click distance does not pan");
+        let mut at = from + egui::vec2(3.0, 0.0);
+        for _ in 0..5 {
+            at += egui::vec2(20.0, 10.0);
+            menu |= host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(at)]);
+        }
+        menu |= host_frame(&ctx, &mut editor, vec![right_button(at, false)]);
+        menu |= host_frame(&ctx, &mut editor, Vec::new());
+
+        // The view follows the pointer from where the drag was recognised.
+        assert_eq!(editor.pan, egui::vec2(100.0, 50.0), "{tool}: the view pans with the drag");
+        assert!(!menu, "{tool}: a right drag opens no context menu");
+        assert_eq!(editor.context_bond(), None, "{tool}: and keeps no bond for one");
+        assert_eq!(editor.selected_atoms, [a].into_iter().collect(), "{tool}: the selection stays");
+        assert!(editor.selected_bonds.is_empty() && editor.selected_objects.is_empty(), "{tool}");
+        assert_eq!(editor.molecule, before, "{tool}: nothing drawn or moved");
+        assert!(editor.undo_stack.is_empty(), "{tool}");
+        assert!(editor.gesture().is_none(), "{tool}");
+        assert!(editor.text_edit.is_none(), "{tool}");
+    }
+}
+
+/// A right click that shakes a little (within egui's click distance) is still a click: the host's
+/// context menu opens for the bond under it, and the view stays.
+#[test]
+fn a_shaky_right_click_still_opens_the_context_menu() {
+    for tool in EVERY_TOOL {
+        let ctx = egui::Context::default();
+        let (mut editor, _, _, bond) = two_carbons(tool.clone());
+        let at = bond_mid(&editor);
+        host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(at)]);
+        host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(at)]);
+        host_frame(&ctx, &mut editor, vec![right_button(at, true)]);
+        host_frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(at + egui::vec2(2.0, 2.0))]);
+        let menu = host_frame(&ctx, &mut editor, vec![right_button(at + egui::vec2(2.0, 2.0), false)]);
+        assert!(menu, "{tool}: the context menu opens");
+        assert_eq!(editor.context_bond(), Some(bond), "{tool}: for the bond under the click");
+        assert_eq!(editor.pan, egui::Vec2::ZERO, "{tool}: the view stays");
+    }
+}

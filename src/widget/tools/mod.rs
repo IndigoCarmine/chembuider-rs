@@ -14,8 +14,10 @@
 //! | keys | the drawing shortcuts, Delete, arrows; Escape gives up a drag in progress, and else clears the selection | — |
 //!
 //! Some things belong to no tool and are not overridable: the selection's rotation handle and
-//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, middle-button pan and
-//! wheel zoom (in [`ChemStructEditor::show`]).
+//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, the pan by a middle- or
+//! right-button drag, and wheel zoom (in [`ChemStructEditor::show`]). A right-button drag pans only
+//! once it has gone past egui's drag threshold, so a right click is still a click (the host's
+//! context menu), and a drag never is.
 //!
 //! # Undo
 //!

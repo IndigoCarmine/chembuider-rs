@@ -87,9 +87,11 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it |
 
-In every tool, the mouse wheel (or a pinch) zooms about the cursor and a middle-button drag
-pans the view. The tools' drags above use the left button, so a middle-button drag in the
-Select tool only pans: it neither lassoes nor moves atoms.
+In every tool, the mouse wheel (or a pinch) zooms about the cursor and a middle- or
+right-button drag pans the view. The tools' drags above use the left button, so a middle- or
+right-button drag only pans: it neither lassoes, selects nor moves atoms. A right-button drag
+pans once the pointer has moved a few pixels; a right click that moves less is still a click,
+which opens the host's context menu (a drag never does).
 
 ### Keyboard
 
@@ -113,9 +115,9 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `Ctrl`+`1` / `2` / `3` / `4` | switch to the Select / Bond / Eraser / 3D rotate tool |
 
 While a text field has focus (the label editor or a toolbar field), the canvas ignores the
-tools' keys, mouse gestures, and middle-button pan, as well as `Ctrl`+`C` / `Ctrl`+`V` and
+tools' keys, mouse gestures, and middle- and right-button pan, as well as `Ctrl`+`C` / `Ctrl`+`V` and
 `Ctrl`+`0`; undo/redo, `Ctrl`+`K`, and `Ctrl`+`1`–`4` still act on the canvas. While a
-clean-up runs, the tools' keys and mouse gestures and the middle-button pan are off;
+clean-up runs, the tools' keys and mouse gestures and the middle- and right-button pan are off;
 `Ctrl`+`K` (stop), `Ctrl`+`0`, zoom, `Ctrl`+`1`–`4`, and copy/paste still work. An undo
 cancels the clean-up and restores the structure from before it; a redo or a paste first stops the
 clean-up where it is. See
