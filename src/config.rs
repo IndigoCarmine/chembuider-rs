@@ -1,6 +1,7 @@
 use crate::molecule::fragment::{FragAtom, FragBond, Fragment, ring_positions};
 use crate::molecule::{BondOrder, BondStereo};
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 // ─── JSON-serializable shortcut/action types ──────────────────────────────────
 
@@ -239,20 +240,54 @@ pub const CONFIG_FILE_NAME: &str = "chembuilder_config.json";
 /// `<name>.json` file each ([`Config::load_from`], [`Config::save_to`]).
 pub const FRAGMENTS_DIR_NAME: &str = "fragments";
 
+/// The shortcuts, drawing style and fragments the editor works with.
+///
+/// Read from a saved `chembuilder_config.json`, each list (`atom_shortcuts`,
+/// `bond_shortcuts`, `selection_shortcuts`, `fragments`) keeps the entries this version reads
+/// and skips, with a warning on stderr, each one it does not: a shortcut with an action, a
+/// selection action, a bond order or a stereo that a newer version added (or a typo), an
+/// inline fragment with a bond order it does not know. So a config saved by a newer version
+/// still loads, short of what this one cannot do, instead of falling back to the defaults
+/// whole. Saving such a config again writes only the entries that were read.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "skip_unreadable")]
     pub atom_shortcuts: Vec<AtomShortcut>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "skip_unreadable")]
     pub bond_shortcuts: Vec<BondShortcut>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "skip_unreadable")]
     pub selection_shortcuts: Vec<SelectionShortcut>,
     /// User-tunable drawing appearance (label size, bond width, …).
     #[serde(default)]
     pub style: StyleConfig,
     /// Inline fragments (legacy / override). Normally empty; loaded from fragments/ dir.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "skip_unreadable")]
     pub fragments: Vec<FragmentDef>,
+}
+
+/// A list of a config read entry by entry: each entry that does not read as a `T` is skipped,
+/// with a warning on stderr, instead of failing the whole config. The list itself must still be
+/// a list.
+///
+/// This is what lets a config written by a newer version load: a shortcut whose action (or
+/// whose [`SelectionAction`], [`BondOrder`] or [`BondStereo`]) is new is left out rather than
+/// bound to some other action, which no fallback value could do correctly.
+fn skip_unreadable<'de, D, T>(de: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: DeserializeOwned,
+{
+    let entries = Vec::<serde_json::Value>::deserialize(de)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| match serde_json::from_value(entry.clone()) {
+            Ok(read) => Some(read),
+            Err(e) => {
+                eprintln!("Warning: skip {entry} in {CONFIG_FILE_NAME}, which this version does not read: {e}");
+                None
+            }
+        })
+        .collect())
 }
 
 impl Default for Config {
@@ -984,6 +1019,64 @@ mod tests {
         for bad in ["../evil", "a/b", "NUL"] {
             assert!(!names.contains(&bad), "{bad} must be skipped");
         }
+    }
+
+    /// The shipped config with `entry` added to its list `list`, read as a saved config.
+    fn saved_with(list: &str, entry: serde_json::Value) -> Config {
+        let mut saved: serde_json::Value = serde_json::from_str(DEFAULT_SHORTCUTS).unwrap();
+        match saved.get_mut(list).and_then(|l| l.as_array_mut()) {
+            Some(entries) => entries.push(entry),
+            None => saved[list] = serde_json::json!([entry]),
+        }
+        Config::from_saved(&saved.to_string()).unwrap()
+    }
+
+    /// A selection shortcut whose action a newer version added is left out; the rest of the
+    /// config reads as it is.
+    #[test]
+    fn a_selection_action_this_version_does_not_know_is_skipped() {
+        let saved = saved_with("selection_shortcuts", serde_json::json!({ "key": "f", "action": "Flip" }));
+        assert_eq!(shortcut_lines(&saved), shortcut_lines(&cfg()));
+        let known = saved_with("selection_shortcuts", serde_json::json!({ "key": "f", "action": "RotateCW" }));
+        assert_eq!(known.selection_shortcuts.len(), cfg().selection_shortcuts.len() + 1);
+    }
+
+    /// An atom shortcut whose action a newer version added (no action this version knows fits
+    /// its fields) is left out.
+    #[test]
+    fn an_atom_action_this_version_does_not_know_is_skipped() {
+        let saved = saved_with("atom_shortcuts", serde_json::json!({ "key": "F9", "polymer": 3 }));
+        assert_eq!(shortcut_lines(&saved), shortcut_lines(&cfg()));
+        let known = saved_with("atom_shortcuts", serde_json::json!({ "key": "F9", "ring": 5 }));
+        assert_eq!(atom_actions(&known, "F9"), vec![format!("{:?}", AtomAction::Ring { ring: 5 })]);
+    }
+
+    /// A bond shortcut with an action, a stereo or an order a newer version added is left out.
+    #[test]
+    fn a_bond_action_this_version_does_not_know_is_skipped() {
+        for entry in [
+            serde_json::json!({ "key": "F9", "polymer": 3 }),
+            serde_json::json!({ "key": "F9", "stereo": "Squiggle" }),
+            serde_json::json!({ "key": "F9", "order": "Quintuple" }),
+        ] {
+            let saved = saved_with("bond_shortcuts", entry.clone());
+            assert_eq!(shortcut_lines(&saved), shortcut_lines(&cfg()), "{entry}");
+        }
+        let known = saved_with("bond_shortcuts", serde_json::json!({ "key": "F9", "stereo": "Wavy" }));
+        assert_eq!(bond_actions(&known, "F9"), vec![format!("{:?}", BondAction::Stereo { stereo: BondStereo::Wavy })]);
+    }
+
+    /// An inline fragment with a bond order a newer version added is left out, and the
+    /// built-in fragments and the shortcuts are all there.
+    #[test]
+    fn an_inline_fragment_with_an_order_this_version_does_not_know_is_skipped() {
+        let mut fragment = serde_json::to_value(two_atom_def("Mine", 0, 0, 1)).unwrap();
+        fragment["bonds"][0]["order"] = serde_json::json!("Quintuple");
+        let saved = saved_with("fragments", fragment);
+        assert!(saved.fragments.is_empty());
+        assert_eq!(shortcut_lines(&saved), shortcut_lines(&cfg()));
+        let known = saved_with("fragments", serde_json::to_value(two_atom_def("Mine", 0, 0, 1)).unwrap());
+        assert_eq!(known.fragments.len(), 1);
     }
 
     /// Every compiled-in fragment survives the same parse-and-validate step as a user file.
