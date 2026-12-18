@@ -652,6 +652,25 @@ mod tests {
         Config::embedded()
     }
 
+    /// Every label in a built-in fragment is written the way the label box writes a typed one
+    /// ([`subscript_counts`](crate::molecule::depict::subscript_counts): `OC_{12}H_{25}`, not
+    /// `OC12H25`), so once the fragment is put into a drawing its counts are drawn as
+    /// subscripts, as a typed label's are.
+    #[test]
+    fn built_in_fragment_labels_have_subscript_counts() {
+        use crate::molecule::depict::subscript_counts;
+        let mut plain = Vec::new();
+        for text in BUILTIN_FRAGMENT_STRS {
+            let def: FragmentDef = serde_json::from_str(text).unwrap();
+            for atom in &def.atoms {
+                if subscript_counts(&atom.element) != atom.element {
+                    plain.push(format!("{}: {}", def.name, atom.element));
+                }
+            }
+        }
+        assert!(plain.is_empty(), "labels with counts on the baseline: {plain:?}");
+    }
+
     fn ring_action(ring: usize) -> Option<ResolvedAtomAction> {
         cfg().atom_action_to_fragment(&AtomAction::Ring { ring })
     }
