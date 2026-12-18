@@ -1031,7 +1031,8 @@ impl ChemStructEditor {
     /// the "ChemDraw Interchange Format" so the structure can be pasted into ChemDraw.
     #[cfg(windows)]
     fn copy_to_clipboard(&self, _ctx: &egui::Context, text: String) {
-        let emf = crate::molecule::image::molecule_to_emf_styled(&self.molecule, &self.config.style);
+        let emf = crate::molecule::image::molecule_to_emf_styled(&self.molecule, &self.config.style)
+            .map(crate::clipboard::OwnedEmf::new);
         let png = crate::molecule::image::molecule_to_png_styled(&self.molecule, &self.config.style);
         let dib = crate::molecule::image::molecule_to_dib_styled(&self.molecule, &self.config.style);
         let cdx = crate::molecule::cdx::molecule_to_cdx_bytes(&self.molecule);

@@ -16,12 +16,46 @@ unsafe extern "system" {
     fn SetClipboardData(format: u32, hmem: isize) -> isize;
 }
 
+#[link(name = "gdi32")]
+unsafe extern "system" {
+    fn DeleteEnhMetaFile(h: isize) -> i32;
+}
+
+/// An HENHMETAFILE this process still owns (as made by
+/// [`molecule_to_emf_styled`](crate::molecule::image::molecule_to_emf_styled)): deleted on drop
+/// unless [`set_on_clipboard`](Self::set_on_clipboard) hands it to the system, so a copy that
+/// fails part-way does not leak a GDI object.
+pub(crate) struct OwnedEmf(isize);
+
+impl OwnedEmf {
+    /// Take ownership of the metafile `handle`.
+    pub(crate) fn new(handle: isize) -> Self {
+        Self(handle)
+    }
+
+    /// Put the metafile on the open clipboard as CF_ENHMETAFILE. On success the clipboard owns
+    /// the handle; on failure it is deleted here.
+    fn set_on_clipboard(self) -> Result<(), String> {
+        if unsafe { SetClipboardData(CF_ENHMETAFILE, self.0) } == 0 {
+            return Err("set CF_ENHMETAFILE failed".to_string());
+        }
+        std::mem::forget(self);
+        Ok(())
+    }
+}
+
+impl Drop for OwnedEmf {
+    fn drop(&mut self) {
+        unsafe { DeleteEnhMetaFile(self.0) };
+    }
+}
+
 /// Publish a copy with several flavors in one clipboard session (none clobbers another).
 /// Order matters: apps pick by clipboard-enumeration order, so the OLE object goes first.
 /// For OLE embedding, "Object Descriptor" + "Embed Source" must both be present.
 pub fn set_clipboard(
     text: &str,
-    emf: Option<isize>,
+    emf: Option<OwnedEmf>,
     png: Option<&[u8]>,
     dib: Option<&[u8]>,
     cdx: Option<&[u8]>,
@@ -45,11 +79,9 @@ pub fn set_clipboard(
         set_named("Native", em)?; // ChemDraw also exposes the same compound doc as "Native"
     }
     // 2) Enhanced metafile (vector picture / OLE presentation). The clipboard takes ownership
-    //    of the HENHMETAFILE handle.
-    if let Some(hemf) = emf
-        && unsafe { SetClipboardData(CF_ENHMETAFILE, hemf) } == 0
-    {
-        return Err("set CF_ENHMETAFILE failed".to_string());
+    //    of the HENHMETAFILE handle; an earlier return drops (deletes) it.
+    if let Some(emf) = emf {
+        emf.set_on_clipboard()?;
     }
     // 3) Raster images.
     if let Some(bytes) = png {
@@ -98,6 +130,45 @@ pub fn read_app_format() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::OwnedEmf;
+    use crate::molecule::Molecule;
+    use crate::molecule::image::molecule_to_emf;
+
+    #[link(name = "gdi32")]
+    unsafe extern "system" {
+        fn GetEnhMetaFileBits(h: isize, size: u32, data: *mut u8) -> u32;
+    }
+
+    /// Whether `h` is still a live metafile handle (GDI answers 0 for a deleted one).
+    fn is_live(h: isize) -> bool {
+        let size = unsafe { GetEnhMetaFileBits(h, 0, std::ptr::null_mut()) };
+        size != 0
+    }
+
+    fn sample_emf() -> isize {
+        let mut mol = Molecule::default();
+        mol.add_text([0.0, 0.0], "x");
+        molecule_to_emf(&mol).expect("an EMF of the text")
+    }
+
+    /// A metafile that never reaches the clipboard is deleted when its guard drops.
+    #[test]
+    fn owned_emf_frees_on_drop() {
+        let h = sample_emf();
+        assert!(is_live(h));
+        drop(OwnedEmf::new(h));
+        assert!(!is_live(h), "the guard deletes the metafile");
+    }
+
+    /// A failed hand-off (no clipboard is open on this thread, so SetClipboardData fails) still
+    /// deletes the metafile, and leaves the clipboard alone.
+    #[test]
+    fn owned_emf_frees_when_set_fails() {
+        let h = sample_emf();
+        assert!(OwnedEmf::new(h).set_on_clipboard().is_err());
+        assert!(!is_live(h), "a failed hand-off deletes the metafile");
+    }
+
     /// Diagnostic: does set_clipboard actually publish all formats? (overwrites the clipboard)
     ///   cargo test set_then_read_clipboard -- --ignored --nocapture
     #[test]
