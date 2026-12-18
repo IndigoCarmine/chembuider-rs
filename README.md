@@ -24,7 +24,7 @@ for a complete one.
   and wavy stereo bonds.
 - **Templates** — rings (3–10 membered), zig-zag chains, benzene, and a library of built-in
   functional-group **fragments** (Boc, Cbz, CF₃, CO₂Me, TMS, BPin, …) you can extend.
-- **Edit gestures** — lasso / double-click selection, drag to move, `Alt`-drag to rotate,
+- **Edit gestures** — lasso / `Ctrl`-drag rectangle / double-click selection, drag to move, `Alt`-drag to rotate,
   drag onto an atom to bond, `Delete` to remove.
 - **2D clean-up** — force-directed layout relaxation that runs on a background thread (never
   freezes the UI) and can be cancelled.
@@ -83,7 +83,7 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 
 | Tool | Actions |
 | --- | --- |
-| **Select** | Click / lasso-drag to select · double-click for the whole molecule · drag to move · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
+| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · drag to move · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it |
 

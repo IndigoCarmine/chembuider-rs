@@ -362,6 +362,17 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         painter
             .extend(lasso_outline(path, egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255))));
     }
+
+    // Selection rectangle (Ctrl+drag), in the lasso's colours.
+    if let Some(rect) = editor.band_rect() {
+        painter.rect(
+            rect,
+            0.0,
+            egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30),
+            egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
+            egui::StrokeKind::Middle,
+        );
+    }
 }
 
 /// The outline of the closed lasso `points`.
