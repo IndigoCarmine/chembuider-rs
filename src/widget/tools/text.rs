@@ -8,6 +8,12 @@ use crate::widget::{ChemStructEditor, SCALE_FACTOR, TextEditState};
 pub(crate) struct Text;
 
 impl ToolBehavior for Text {
+    /// A click on empty canvas opens a text there, and the second click of a double-click is
+    /// the text box's, not a fit of the view.
+    fn draws_on_empty_click(&self) -> bool {
+        true
+    }
+
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, _hit: Hit) {
         // A text under an atom label is still the text the click is meant for.
         let on_text = editor

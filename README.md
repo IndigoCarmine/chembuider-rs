@@ -24,7 +24,7 @@ for a complete one.
   and wavy stereo bonds.
 - **Templates** — rings (3–10 membered), zig-zag chains, benzene, and a library of built-in
   functional-group **fragments** (Boc, Cbz, CF₃, CO₂Me, TMS, BPin, …) you can extend.
-- **Edit gestures** — lasso / `Ctrl`-drag rectangle / double-click selection, drag to move, `Alt`-drag to rotate,
+- **Edit gestures** — lasso / `Ctrl`-drag rectangle / double-click selection, drag (or `Shift`-drag from anywhere) to move, `Alt`-drag to rotate,
   drag onto an atom to bond, `Delete` to remove.
 - **2D clean-up** — force-directed layout relaxation that runs on a background thread (never
   freezes the UI) and can be cancelled.
@@ -83,13 +83,15 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 
 | Tool | Actions |
 | --- | --- |
-| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · drag to move · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
+| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move, or `Shift`-drag (in any tool but Arrow and Curly arrow) to move the selection from wherever the drag starts · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it |
 
-In every tool, the mouse wheel (or a pinch) zooms about the cursor and a middle-button drag
-pans the view. The tools' drags above use the left button, so a middle-button drag in the
-Select tool only pans: it neither lassoes nor moves atoms.
+In every tool, the mouse wheel (or a pinch) zooms about the cursor and a middle- or
+right-button drag pans the view. The tools' drags above use the left button, so a middle- or
+right-button drag only pans: it neither lassoes, selects nor moves atoms. A right-button drag
+pans once the pointer has moved a few pixels; a right click that moves less is still a click,
+which opens the host's context menu (a drag never does).
 
 ### Keyboard
 
@@ -108,13 +110,14 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `Ctrl`+`Z` | undo |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |
 | `Ctrl`+`C` / `Ctrl`+`V` | copy / paste (Windows) |
-| `Ctrl`+`0` | fit the whole structure to the view |
+| `Esc` | give up the drag in progress or close the open input box, keeping the selection; otherwise clear the selection (in every tool) |
+| `Ctrl`+`0` | fit the whole structure to the view (so does a double-click on empty canvas) |
 | `Ctrl`+`1` / `2` / `3` / `4` | switch to the Select / Bond / Eraser / 3D rotate tool |
 
 While a text field has focus (the label editor or a toolbar field), the canvas ignores the
-tools' keys, mouse gestures, and middle-button pan, as well as `Ctrl`+`C` / `Ctrl`+`V` and
+tools' keys, mouse gestures, and middle- and right-button pan, as well as `Ctrl`+`C` / `Ctrl`+`V` and
 `Ctrl`+`0`; undo/redo, `Ctrl`+`K`, and `Ctrl`+`1`–`4` still act on the canvas. While a
-clean-up runs, the tools' keys and mouse gestures and the middle-button pan are off;
+clean-up runs, the tools' keys and mouse gestures and the middle- and right-button pan are off;
 `Ctrl`+`K` (stop), `Ctrl`+`0`, zoom, `Ctrl`+`1`–`4`, and copy/paste still work. An undo
 cancels the clean-up and restores the structure from before it; a redo or a paste first stops the
 clean-up where it is. See

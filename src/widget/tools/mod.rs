@@ -10,12 +10,20 @@
 //! |---|---|---|
 //! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond (draw), Eraser (erase), Arrow (place), Text (type), Curly arrow (select one) |
 //! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow (a second click) |
+//! | double-click on empty canvas | fit the whole drawing to the view, as Ctrl+0 | Bond, Arrow, Text (a second click: their click there draws; [`ToolBehavior::draws_on_empty_click`]) |
 //! | drag | from an atom, object, arrow end or a curly arrow's handle: move it (reshape or re-point the arrow); from empty canvas: lasso | Bond (from an atom: draw a bond), Arrow (draw an arrow), Curly arrow (draw one), 3D rotate (turn in space) |
-//! | keys | the drawing shortcuts, Delete, Escape, arrows | — |
+//! | Shift+drag | with something selected, from wherever it starts: move the selection (but from the rotation handle, the selected arrow's end or a curly arrow's handle, which Shift steers); with nothing selected: as a drag | Arrow, Curly arrow (Shift steers what they draw; [`ToolBehavior::uses_shift_in_drags`]) |
+//! | keys | the drawing shortcuts, Delete, arrows; Escape gives up a drag in progress, and else clears the selection | — |
 //!
 //! Some things belong to no tool and are not overridable: the selection's rotation handle and
-//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, middle-button pan and
-//! wheel zoom (in [`ChemStructEditor::show`]).
+//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, the pan by a middle- or
+//! right-button drag, and wheel zoom (in [`ChemStructEditor::show`]). A right-button drag pans only
+//! once it has gone past egui's drag threshold, so a right click is still a click (the host's
+//! context menu), and a drag never is.
+//!
+//! A drag's modifiers are read at its start, in this order: the rotation handle or Alt (with
+//! atoms selected) turns the selection, Ctrl draws a rectangle, Shift moves the selection, and
+//! only then is the drag the tool's.
 //!
 //! # Undo
 //!
@@ -29,8 +37,9 @@
 //! - `pointer`: off while one of the editor's own boxes is open (a label, a text, a table cell,
 //!   the angle box) — a click outside the box closes it and is spent doing so — and while a
 //!   cleanup runs. A text field of the host does *not* stop the pointer.
-//! - `keys`: off while any text field (the editor's or the host's) has the keyboard, and while
-//!   a cleanup runs.
+//! - `keys`: off while any text field (the editor's or the host's) has the keyboard, in the
+//!   frame one of the editor's boxes closes in (its Enter or Escape is spent closing it), and
+//!   while a cleanup runs.
 
 mod arrow;
 mod bond;
@@ -130,6 +139,20 @@ pub(crate) trait ToolBehavior: Sync {
         default::on_drag_start(editor, cx, origin, at, hit)
     }
 
+    /// Whether a click on empty canvas draws something with this tool (an atom, an arrow, a
+    /// text). A double-click there is then two such clicks; with any other tool it fits the whole
+    /// drawing to the view, as Ctrl+0 does.
+    fn draws_on_empty_click(&self) -> bool {
+        false
+    }
+
+    /// Whether Shift during a drag is the tool's own (the Arrow tool's free direction, the Curly
+    /// arrow tool's head between two atoms). If not, a Shift+drag with something selected moves
+    /// the selection, whatever it starts on.
+    fn uses_shift_in_drags(&self) -> bool {
+        false
+    }
+
     /// A key pressed on the canvas. The hover is set to where the pointer was at that press.
     fn on_key(&self, editor: &mut ChemStructEditor, cx: &Cx, key: &PressedKey) -> KeyFlow {
         default::on_key(editor, cx, key)
@@ -169,6 +192,8 @@ pub(crate) enum Gesture {
     Band { from: egui::Pos2, to: egui::Pos2 },
     /// Moving atom `atom`, with the whole selection when it is part of it.
     MoveAtom { atom: u32 },
+    /// Moving the whole selection, from wherever the drag started (a Shift+drag).
+    MoveSelection,
     /// Moving page objects, or an arrow's end, or drawing a new arrow.
     Object(ObjectDrag),
     /// Turning the selection about its centroid.
@@ -183,6 +208,7 @@ impl Gesture {
         matches!(
             self,
             Gesture::MoveAtom { .. }
+                | Gesture::MoveSelection
                 | Gesture::Rotate(_)
                 | Gesture::Rotate3D(_)
                 | Gesture::Object(
@@ -397,6 +423,11 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
                 let (_, shaped) = as_one_step(editor, |editor| interact::curly_double_click(editor, at, cx.center));
                 changed |= shaped;
             }
+        } else if response.double_clicked() && fits_on_double_click(editor, cx, tool, at) {
+            // A double-click on empty canvas shows the whole drawing, whatever the tool (but for
+            // those that draw there), as in the app's other views. The fit lands next frame.
+            editor.request_fit();
+            cx.ui.ctx().request_repaint();
         } else {
             let hit = editor.hit_at(at, cx.center);
             let ((), click_changed) = as_one_step(editor, |editor| {
@@ -428,6 +459,9 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
             // Ctrl+drag selects by a rectangle in every tool, from wherever it starts, as in the
             // app's 3D view.
             Some(Gesture::Band { from: origin, to: at })
+        } else if cx.shift() && shift_moves_selection(editor, cx, tool, origin) {
+            // Shift+drag moves the selection, from wherever it starts, as Alt+drag turns it.
+            Some(Gesture::MoveSelection)
         } else {
             let hit = editor.hit_at(origin, cx.center);
             tool.on_drag_start(editor, cx, origin, at, hit)
@@ -467,6 +501,27 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
     (aborted, changed)
 }
 
+/// Whether a double-click at screen point `at` fits the drawing to the view: it is on empty
+/// canvas, where nothing else (an arrow's end) is to be grabbed, and the tool does not draw
+/// there.
+fn fits_on_double_click(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, at: egui::Pos2) -> bool {
+    !tool.draws_on_empty_click()
+        && editor.hit_at(at, cx.center) == Hit::Empty
+        && interact::arrow_end_at(editor, at, cx.center).is_none()
+}
+
+/// Whether a Shift+drag pressed at screen point `origin` moves the selection: there is one (atoms
+/// or page objects), the tool gives Shift no meaning of its own in a drag, and the press is not
+/// on what Shift steers (the selected arrow's end, frees its direction; a curly arrow's handle,
+/// puts its head between two atoms). The rotation handle, where Shift turns freely, is taken
+/// before this.
+fn shift_moves_selection(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, origin: egui::Pos2) -> bool {
+    (!editor.selected_atoms.is_empty() || !editor.selected_objects.is_empty())
+        && !tool.uses_shift_in_drags()
+        && interact::arrow_end_at(editor, origin, cx.center).is_none()
+        && interact::curly_handle_at(editor, origin, cx.center).is_none()
+}
+
 /// Whether a curly arrow is what is under screen point `at`.
 fn is_curly_at(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
     matches!(editor.hit_at(at, center), Hit::Object(id) if editor.molecule.object_by_id(id).is_some_and(|o| o.as_curly().is_some()))
@@ -494,6 +549,7 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
             }
         }
         Gesture::MoveAtom { atom } => interact::drag_atom(editor, atom, delta),
+        Gesture::MoveSelection => interact::move_selection(editor, delta),
         Gesture::Object(ObjectDrag::NewCurly(mut drawing)) => {
             drawing.to = interact::curly_target(editor, &drawing.from, at, cx.center, shift);
             if let Some(Gesture::Object(ObjectDrag::NewCurly(d))) = editor.gesture_mut() {
@@ -532,7 +588,11 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {
             interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.shift())
         }
-        Gesture::MoveAtom { .. } | Gesture::Object(_) | Gesture::Rotate(_) | Gesture::Rotate3D(_) => {}
+        Gesture::MoveAtom { .. }
+        | Gesture::MoveSelection
+        | Gesture::Object(_)
+        | Gesture::Rotate(_)
+        | Gesture::Rotate3D(_) => {}
     }
 }
 

@@ -9,6 +9,12 @@ use crate::widget::interact;
 pub(crate) struct Bond;
 
 impl ToolBehavior for Bond {
+    /// A click on empty canvas puts an atom, so quick clicks there put atoms (and a bond from
+    /// the first: the second lands on it) rather than fit the view.
+    fn draws_on_empty_click(&self) -> bool {
+        true
+    }
+
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, hit: Hit) {
         match hit {
             Hit::Atom(atom) => interact::grow_bond(editor, atom, cx.center),
