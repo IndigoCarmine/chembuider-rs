@@ -136,16 +136,6 @@ pub fn layout_runs(
     RunLayout { parts, size: Vec2::new(pen_x, height), baseline }
 }
 
-/// Convenience: one run, no tracking.
-pub fn layout_text(
-    text: &RichText,
-    style: &RichTextStyle,
-    layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
-) -> RunLayout {
-    let runs = [Run::new(text.clone())];
-    layout_runs(&runs, style, 0.0, layout)
-}
-
 /// A number followed by a smaller unit: `1.00` + `g`. An empty unit yields a single run.
 /// The unit inherits the value's weight and slant and differs only in size.
 pub fn value_runs(value: RichText, unit: &str, unit_scale: f32) -> Vec<Run> {

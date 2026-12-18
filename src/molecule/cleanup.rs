@@ -381,16 +381,7 @@ impl CleanupState {
         self.restart_from_current_positions();
     }
 
-    /// Put the atoms back at a snapshot taken with `positions()` and restart from rest.
-    pub fn restore(&mut self, snapshot: &[(u32, [f32; 2])]) {
-        let relaxed: Vec<(u32, [f32; 2])> = match (self.on_origin, self.drawn_centroid) {
-            (true, Some(o)) => snapshot.iter().map(|&(id, p)| (id, [p[0] - o[0], p[1] - o[1]])).collect(),
-            _ => snapshot.to_vec(),
-        };
-        self.restore_relaxed(&relaxed);
-    }
-
-    /// `restore` from a `relaxed_positions` snapshot, bit for bit.
+    /// Put the atoms back at a `relaxed_positions` snapshot, bit for bit, and restart from rest.
     fn restore_relaxed(&mut self, snapshot: &[(u32, [f32; 2])]) {
         for &(id, p) in snapshot {
             if let Some(q) = self.pos.get_mut(&id) {

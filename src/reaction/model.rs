@@ -138,11 +138,6 @@ impl Reactant {
         self.volume = Some(ml);
         self
     }
-    /// Stoichiometric coefficient in the balanced equation.
-    pub fn coefficient(mut self, n: f64) -> Self {
-        self.coefficient = n;
-        self
-    }
 }
 
 /// One product column of the *Products* block.
@@ -180,10 +175,6 @@ impl Product {
 
     pub fn name(mut self, name: impl Into<String>) -> Self {
         self.name = Some(name.into());
-        self
-    }
-    pub fn coefficient(mut self, n: f64) -> Self {
-        self.coefficient = n;
         self
     }
     pub fn equivalents(mut self, eq: f64) -> Self {
@@ -775,18 +766,6 @@ impl Reaction {
             }
         }
         None
-    }
-
-    /// Copy the structure on an arrow band into the column
-    /// [linked to it](Reaction::arrow_structure_role). `false` when there is no such column.
-    pub fn sync_arrow_structure_from_scheme(&mut self, index: usize, part: SchemePart) -> bool {
-        let Some(role) = self.arrow_structure_role(index, part) else {
-            return false;
-        };
-        let Some(molecule) = super::edit::scheme_arrow_structure(&self.scheme, index, part).cloned() else {
-            return false;
-        };
-        self.copy_into_column(role, molecule)
     }
 
     /// Put a structure on an arrow's above/below band and carry it into its column; the

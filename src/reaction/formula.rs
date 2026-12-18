@@ -446,11 +446,6 @@ fn parse_group(chars: &[char], pos: &mut usize) -> Option<BTreeMap<String, usize
     if open.len() == 1 { open.pop() } else { None }
 }
 
-/// Convenience: [`MolecularFormula::of`].
-pub fn formula_of(mol: &Molecule) -> MolecularFormula {
-    MolecularFormula::of(mol)
-}
-
 /// Convenience: molecular weight of a drawn structure, in g/mol.
 pub fn molecular_weight(mol: &Molecule) -> Option<f64> {
     MolecularFormula::of(mol).weight()

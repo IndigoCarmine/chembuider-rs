@@ -1,4 +1,4 @@
-use crate::molecule::fragment::{FragAtom, FragBond, Fragment, ring_positions};
+use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
 use crate::molecule::{BondOrder, BondStereo};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -606,14 +606,6 @@ fn load_fragments_from_dir(dir: &std::path::Path) -> Vec<FragmentDef> {
 // --- Embedded default shortcuts (no fragments section) ---
 
 const DEFAULT_SHORTCUTS: &str = include_str!("../assets/default_config.json");
-
-#[allow(dead_code)]
-pub fn ring_fragment_def(n: usize) -> FragmentDef {
-    let positions = ring_positions(n);
-    let atoms = positions.iter().map(|&p| FragAtomDef { element: "C".into(), pos: p, charge: 0 }).collect();
-    let bonds = (0..n).map(|k| FragBondDef { begin: k, end: (k + 1) % n, order: BondOrder::Single }).collect();
-    FragmentDef { name: format!("ring{n}"), atoms, bonds, attach_idx: 0 }
-}
 
 #[cfg(test)]
 mod tests {

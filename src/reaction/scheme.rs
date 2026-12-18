@@ -167,13 +167,6 @@ impl ArrowLabel {
             _ => None,
         }
     }
-
-    pub fn as_structure_mut(&mut self) -> Option<&mut Molecule> {
-        match self {
-            Self::Structure(m) => Some(m.molecule_mut()),
-            _ => None,
-        }
-    }
 }
 
 /// Text folds to [`ArrowLabel::Text`], and empty text to [`ArrowLabel::Empty`], so the

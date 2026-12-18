@@ -19,7 +19,6 @@ pub struct FragBond {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Fragment {
-    #[allow(dead_code)]
     pub name: String,
     pub atoms: Vec<FragAtom>,
     pub bonds: Vec<FragBond>,
@@ -30,7 +29,6 @@ pub struct Fragment {
 /// only in `assets/fragments/*.json` and is reached through
 /// [`Config::resolve_fragment`](crate::Config::resolve_fragment), which consults that list
 /// first and only falls through to [`Fragment::ring`] and [`Fragment::benzene`].
-#[allow(dead_code)]
 impl Fragment {
     /// Regular n-membered carbocycle.
     pub fn ring(n: usize) -> Self {
