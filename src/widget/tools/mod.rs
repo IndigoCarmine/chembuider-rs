@@ -14,8 +14,8 @@
 //! | keys | the drawing shortcuts, Delete, Escape, arrows | — |
 //!
 //! Some things belong to no tool and are not overridable: the selection's rotation handle and
-//! flip button, Alt+drag rotation, middle-button pan and wheel zoom (in
-//! [`ChemStructEditor::show`]).
+//! flip button, Alt+drag rotation, Ctrl+drag (⌘+drag) rectangle selection, middle-button pan and
+//! wheel zoom (in [`ChemStructEditor::show`]).
 //!
 //! # Undo
 //!
@@ -85,6 +85,11 @@ impl Cx<'_> {
     /// Whether Shift was held (at the end of the frame).
     pub fn shift(&self) -> bool {
         self.ui.input(|i| i.modifiers.shift)
+    }
+
+    /// Whether Ctrl was held (⌘ on macOS; at the end of the frame).
+    pub fn command(&self) -> bool {
+        self.ui.input(|i| i.modifiers.command)
     }
 }
 
@@ -159,6 +164,9 @@ pub(crate) enum Gesture {
     DrawBond { from: u32, end: egui::Pos2 },
     /// A rubber-band selection along `path` (screen), from the press.
     Lasso { path: Vec<egui::Pos2> },
+    /// A selection rectangle from the press at `from` to the pointer at `to` (screen), dragged
+    /// with Ctrl (⌘ on macOS) held: what it takes in is added to the selection.
+    Band { from: egui::Pos2, to: egui::Pos2 },
     /// Moving atom `atom`, with the whole selection when it is part of it.
     MoveAtom { atom: u32 },
     /// Moving page objects, or an arrow's end, or drawing a new arrow.
@@ -212,6 +220,14 @@ impl ChemStructEditor {
         match self.gesture() {
             Some(Gesture::Lasso { path }) => path,
             _ => &[],
+        }
+    }
+
+    /// The selection rectangle being dragged (screen), if one is.
+    pub(crate) fn band_rect(&self) -> Option<egui::Rect> {
+        match self.gesture() {
+            Some(Gesture::Band { from, to }) => Some(egui::Rect::from_two_pos(*from, *to)),
+            _ => None,
         }
     }
 
@@ -408,6 +424,10 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         let by_handle = on_handle(origin);
         let gesture = if by_handle || (cx.alt() && !editor.selected_atoms.is_empty()) {
             Some(Gesture::Rotate(interact::start_rotation(editor, cx.center, origin, at, handle, by_handle)))
+        } else if cx.command() {
+            // Ctrl+drag selects by a rectangle in every tool, from wherever it starts, as in the
+            // app's 3D view.
+            Some(Gesture::Band { from: origin, to: at })
         } else {
             let hit = editor.hit_at(origin, cx.center);
             tool.on_drag_start(editor, cx, origin, at, hit)
@@ -468,6 +488,11 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
                 path.push(at);
             }
         }
+        Gesture::Band { .. } => {
+            if let Some(Gesture::Band { to, .. }) = editor.gesture_mut() {
+                *to = at;
+            }
+        }
         Gesture::MoveAtom { atom } => interact::drag_atom(editor, atom, delta),
         Gesture::Object(ObjectDrag::NewCurly(mut drawing)) => {
             drawing.to = interact::curly_target(editor, &drawing.from, at, cx.center, shift);
@@ -501,6 +526,7 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
     match gesture {
         Gesture::DrawBond { from, end } => interact::finish_bond(editor, from, end, cx.center),
         Gesture::Lasso { path } => interact::lasso_select(editor, &path, cx.center),
+        Gesture::Band { from, to } => interact::band_select(editor, egui::Rect::from_two_pos(from, to), cx.center),
         Gesture::Object(ObjectDrag::NewArrow { tail, head, kind }) => interact::finish_arrow(editor, tail, head, kind),
         Gesture::Object(ObjectDrag::NewCurly(drag)) => interact::finish_curly(editor, &drag),
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {

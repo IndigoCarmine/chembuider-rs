@@ -305,39 +305,51 @@ pub(crate) fn lasso_select(editor: &mut ChemStructEditor, lasso: &[egui::Pos2], 
         editor.selected_atoms.clear();
         editor.selected_bonds.clear();
         editor.selected_objects.clear();
-        let hits: Vec<u32> = editor
-            .molecule
-            .atoms
-            .iter()
-            .filter_map(|atom| {
-                let sp = editor.mol_to_screen(atom.pos, center);
-                if is_point_in_polygon(sp, lasso) { Some(atom.id) } else { None }
-            })
-            .collect();
-        editor.selected_atoms.extend(hits);
-        // A page object is taken when it lies inside whole: both ends of an arrow, a text's
-        // anchor, all the atoms of a bracket, the atoms and free ends of a curly arrow.
-        let objects: Vec<u32> = editor
-            .molecule
-            .objects
-            .iter()
-            .filter(|o| match o {
-                PageObject::Bracket(b) => {
-                    let atoms: Vec<u32> =
-                        b.atoms.iter().copied().filter(|a| editor.molecule.atom_by_id(*a).is_some()).collect();
-                    !atoms.is_empty() && atoms.iter().all(|a| editor.selected_atoms.contains(a))
-                }
-                // A curly arrow with its atoms, and its free ends inside.
-                PageObject::Curly(c) => {
-                    c.atoms(&editor.molecule).iter().all(|a| editor.selected_atoms.contains(a))
-                        && o.key_points().iter().all(|p| is_point_in_polygon(editor.mol_to_screen(*p, center), lasso))
-                }
-                _ => o.key_points().iter().all(|p| is_point_in_polygon(editor.mol_to_screen(*p, center), lasso)),
-            })
-            .map(PageObject::id)
-            .collect();
-        editor.selected_objects.extend(objects);
+        select_inside(editor, |p| is_point_in_polygon(p, lasso), center);
     }
+}
+
+/// Finish a Ctrl+drag selection rectangle (`rect`, on screen): add to the selection what it
+/// takes in, by the lasso's rules ([`lasso_select`]), keeping what was selected, as the app's
+/// 3D view does. A rectangle with no area (a Ctrl+click that moved a little) takes nothing.
+pub(crate) fn band_select(editor: &mut ChemStructEditor, rect: egui::Rect, center: egui::Pos2) {
+    if rect.width() > 0.0 && rect.height() > 0.0 {
+        select_inside(editor, |p| rect.contains(p), center);
+    }
+}
+
+/// Add to the selection every atom whose screen position is `inside`, and every page object
+/// that lies inside whole: both ends of an arrow, a text's anchor, all the atoms of a bracket
+/// (selected now or before), the atoms and free ends of a curly arrow.
+fn select_inside(editor: &mut ChemStructEditor, inside: impl Fn(egui::Pos2) -> bool, center: egui::Pos2) {
+    let hits: Vec<u32> = editor
+        .molecule
+        .atoms
+        .iter()
+        .filter(|atom| inside(editor.mol_to_screen(atom.pos, center)))
+        .map(|atom| atom.id)
+        .collect();
+    editor.selected_atoms.extend(hits);
+    let objects: Vec<u32> = editor
+        .molecule
+        .objects
+        .iter()
+        .filter(|o| match o {
+            PageObject::Bracket(b) => {
+                let atoms: Vec<u32> =
+                    b.atoms.iter().copied().filter(|a| editor.molecule.atom_by_id(*a).is_some()).collect();
+                !atoms.is_empty() && atoms.iter().all(|a| editor.selected_atoms.contains(a))
+            }
+            // A curly arrow with its atoms, and its free ends inside.
+            PageObject::Curly(c) => {
+                c.atoms(&editor.molecule).iter().all(|a| editor.selected_atoms.contains(a))
+                    && o.key_points().iter().all(|p| inside(editor.mol_to_screen(*p, center)))
+            }
+            _ => o.key_points().iter().all(|p| inside(editor.mol_to_screen(*p, center))),
+        })
+        .map(PageObject::id)
+        .collect();
+    editor.selected_objects.extend(objects);
 }
 
 /// Begin turning the selection: by its handle (at `handle`, pressed at `origin`), which turns in
@@ -3665,6 +3677,88 @@ mod tests {
         primary_drag_along(&mut editor, &lasso, Default::default());
         assert!(editor.selected_bonds.is_empty(), "a lasso replaces the selection");
         assert!(editor.undo_stack.is_empty(), "selecting pushes no undo snapshot");
+    }
+
+    /// Ctrl held: the modifiers of a Ctrl+drag (⌘+drag on macOS).
+    fn ctrl() -> egui::Modifiers {
+        egui::Modifiers::COMMAND
+    }
+
+    /// A Ctrl+drag along the diagonal from `from` to `to`, a few frames long.
+    fn band_path(from: egui::Pos2, to: egui::Pos2) -> Vec<egui::Pos2> {
+        (0..=8).map(|k| from + (to - from) * (k as f32 / 8.0)).collect()
+    }
+
+    /// Ctrl+drag selects by a rectangle, in every tool and from wherever it starts: the atoms
+    /// inside are added to the selection (what was selected stays, as in the app's 3D view),
+    /// those outside are not, and nothing is drawn, moved or recorded for undo.
+    #[test]
+    fn ctrl_drag_adds_the_atoms_in_a_rectangle_in_every_tool() {
+        for tool in [crate::Tool::Select, crate::Tool::Bond, crate::Tool::Eraser] {
+            let mut editor = ChemStructEditor { tool: tool.clone(), ..Default::default() };
+            let a = editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+            let b = editor.molecule.add_atom("C".to_string(), [1.5, 0.0], 0);
+            let far = editor.molecule.add_atom("C".to_string(), [8.0, 6.0], 0);
+            editor.molecule.add_bond(a, b, BondOrder::Single);
+            editor.selected_atoms.insert(far);
+            let before = editor.molecule.clone();
+            let (sa, sb) = (editor.mol_to_screen([0.0, 0.0], MID), editor.mol_to_screen([1.5, 0.0], MID));
+            let pad = egui::vec2(12.0, 12.0);
+
+            // From the atom `a` itself, past `b`: a plain drag there would move `a` or draw a bond.
+            primary_drag_along(&mut editor, &band_path(sa, sb.max(sa) + pad), ctrl());
+            let label = format!("{tool:?}");
+            assert!(editor.selected_atoms.contains(&a), "{label}: the atom the drag starts on");
+            assert!(editor.selected_atoms.contains(&b), "{label}: the atom inside");
+            assert!(editor.selected_atoms.contains(&far), "{label}: the old selection stays");
+            assert_eq!(editor.molecule, before, "{label}: nothing drawn, moved or erased");
+            assert!(editor.undo_stack.is_empty(), "{label}: selecting records no undo step");
+            assert!(editor.gesture().is_none(), "{label}: the rectangle is gone once released");
+        }
+    }
+
+    /// The rectangle takes only what lies inside it, and is shown while it is dragged.
+    #[test]
+    fn ctrl_drag_rectangle_is_shown_and_leaves_outside_atoms_alone() {
+        let mut editor = ChemStructEditor { tool: crate::Tool::Select, ..Default::default() };
+        let a = editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+        let b = editor.molecule.add_atom("C".to_string(), [6.0, 0.0], 0);
+        let sa = editor.mol_to_screen([0.0, 0.0], MID);
+        let (from, to) = (sa - egui::vec2(10.0, 10.0), sa + egui::vec2(10.0, 10.0));
+
+        let ctx = egui::Context::default();
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        let frame = |editor: &mut ChemStructEditor, events| {
+            crate::testkit::run_frame_with_modifiers(&ctx, screen_rect, editor, events, ctrl());
+        };
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: ctrl(),
+        };
+        frame(&mut editor, vec![egui::Event::PointerMoved(from)]);
+        frame(&mut editor, vec![button(from, true)]);
+        for p in band_path(from, to).into_iter().skip(1) {
+            frame(&mut editor, vec![egui::Event::PointerMoved(p)]);
+        }
+        let shown = editor.band_rect().expect("the rectangle is shown while dragged");
+        assert!(shown.contains(sa) && shown.min.x <= from.x + 0.5 && shown.max.x >= to.x - 0.5, "{shown:?}");
+        frame(&mut editor, vec![button(to, false)]);
+
+        assert!(editor.selected_atoms.contains(&a));
+        assert!(!editor.selected_atoms.contains(&b), "the atom outside the rectangle");
+        assert!(editor.band_rect().is_none());
+    }
+
+    /// A rectangle with no area (Ctrl held on a click that barely moved) takes nothing in.
+    #[test]
+    fn band_select_with_no_area_selects_nothing() {
+        let mut editor = ChemStructEditor::default();
+        editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+        let at = editor.mol_to_screen([0.0, 0.0], MID);
+        band_select(&mut editor, egui::Rect::from_two_pos(at, at + egui::vec2(0.0, 5.0)), MID);
+        assert!(editor.selected_atoms.is_empty());
     }
 
     /// Delete with a bond selected removes that bond only: its atoms, and their other bonds,
