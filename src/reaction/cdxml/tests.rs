@@ -165,8 +165,7 @@ fn written_cdxml_reads_back_without_warnings() {
     }
 }
 
-/// Line breaks and labels are part of the figure the `.rxn.json` file keeps, and a structure
-/// with no label writes none, as files from before labels have none.
+/// Line breaks and labels survive the `.rxn.json` file; a structure with no label writes none.
 #[test]
 fn line_breaks_and_labels_survive_the_reaction_file() {
     use crate::reaction::Reaction;
@@ -238,9 +237,8 @@ fn row_extents(doc: &CdxObject) -> Vec<(f64, f64, f64, String)> {
     out
 }
 
-/// The figure lays a scheme out for ChemDraw with the atom labels ChemDraw draws (10 pt, as
-/// they are written), so a structure's labels keep the whole gap to the `+` or the arrow beside
-/// it, as everything else on the row does.
+/// Laid out with ChemDraw's 10 pt atom labels, a structure's labels keep the whole gap to the
+/// `+` or the arrow beside it.
 #[test]
 fn written_row_items_keep_their_gaps_as_chemdraw_draws_them() {
     let gap_pt = ReactionStyle::default().chemdraw().item_gap as f64;
@@ -278,8 +276,8 @@ fn span_colors(label: &ArrowLabel) -> Vec<Option<egui::Color32>> {
     }
 }
 
-/// A reaction-arrow label's text colour (OPE-16) is written as its runs' colour index and
-/// read back, span by span; an uncoloured span stays uncoloured.
+/// An arrow label's text colour is written as its runs' colour index and read back, span by
+/// span; an uncoloured span stays uncoloured.
 #[test]
 fn arrow_label_colours_survive_cdxml_and_cdx() {
     use crate::widget::rich_text::{RichText, SpanStyle};
@@ -308,8 +306,7 @@ fn arrow_label_colours_survive_cdxml_and_cdx() {
     }
 }
 
-/// An uncoloured scheme writes every text run in colour 0 and adds nothing to the table, as
-/// before colours existed.
+/// An uncoloured scheme writes every text run in colour 0 and adds nothing to the table.
 #[test]
 fn an_uncoloured_scheme_writes_no_colours() {
     let xml = cdx::cdxml_of_document(&document(&demo::multi_step_scheme().scheme));

@@ -1,20 +1,17 @@
 //! A reaction scheme as a ChemDraw document — CDXML, or binary CDX, which hold the same object
 //! tree — read and written.
 //!
-//! **Writing.** The scheme is laid out again in ChemDraw's own units
-//! ([`ReactionStyle::chemdraw`]: 14.4 pt bonds, 10 pt text), so it opens in ChemDraw looking
-//! like a scheme drawn there. Every structure is a fragment (its compound label a text bound to
-//! it by a chemical property, as ChemDraw binds one), every arrow a line graphic with a full
-//! head, the text over and under it texts, and each row a reaction scheme whose steps name, per
-//! arrow, the structures before and after it on the row, the arrow and what rides on it.
+//! **Writing.** The scheme is laid out again in ChemDraw's units ([`ReactionStyle::chemdraw`]:
+//! 14.4 pt bonds, 10 pt text). Every structure is a fragment, its compound label a text bound
+//! to it by a chemical property; every arrow a line graphic with a full head; each row a
+//! reaction scheme whose steps name, per arrow, the structures before and after it and what
+//! rides on it.
 //!
-//! **Reading** takes what ChemDraw writes back apart. The steps say which texts and
-//! structures ride on which arrow; where a document has no steps, a text or structure over or
-//! under an arrow's shaft rides on it. A text a chemical property displays for a structure is
-//! that structure's compound label, and so is a free text right under the structure or its
-//! label (a bold **4** over `(V)`). Arrows a little apart in height make rows; every other
-//! object goes to the row whose reaction line is nearest, left to right along it, and rows are
-//! separated by [`SchemeItem::LineBreak`].
+//! **Reading.** The steps say what rides on which arrow; without steps, a text or structure
+//! over or under an arrow's shaft rides on it. A text a chemical property displays for a
+//! structure, or a free text right under the structure or its label, is its compound label.
+//! Arrows a little apart in height make rows; every other object goes to the row whose line
+//! is nearest.
 
 use std::collections::{HashMap, HashSet};
 
@@ -97,13 +94,12 @@ impl ReactionStyle {
     }
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 /// `scheme` as a ChemDraw document (write it with [`cdx_codec::write`] or
-/// [`cdx::cdxml_of_document`]). The
-/// painter measures text; `scratch` is a drawing context for structures, as for
-/// [`measure_scheme`]. The structures are measured as ChemDraw draws them, whatever style the
-/// figure draws them in: their atom labels are written at ChemDraw's 10 pt.
+/// [`cdx::cdxml_of_document`]). The painter measures text; `scratch` is a drawing context for
+/// structures, as for [`measure_scheme`]. Structures are measured as ChemDraw draws them,
+/// whatever the figure's style: atom labels are written at 10 pt.
 pub fn scheme_document(
     scheme: &ReactionScheme,
     painter: &Painter,
@@ -350,7 +346,7 @@ pub(crate) fn utf8_string(runs: &[(u16, u16, u16)], text: &str) -> Vec<u8> {
     out
 }
 
-// ─── Reading ─────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 /// The reaction scheme a CDXML document draws; `None` when it is no CDXML, draws nothing, or
 /// is too large to read.

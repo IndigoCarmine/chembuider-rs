@@ -1,20 +1,17 @@
 //! Editing a [`Reaction`] from the UI: addressing the drawn figure, parsing typed
 //! quantities, and the [`ReactionEditor`] widget that ties the two together.
 //!
-//! [`ReactionView`] stays a pure renderer — [`ReactionView::paint`] still draws a figure with
-//! no editing chrome whatsoever, which is what the headless `--render` path uses. Everything
-//! interactive lives here, one layer up:
+//! [`ReactionView`] stays a pure renderer with no editing chrome; everything interactive
+//! lives here:
 //!
-//! * **addressing** — [`CellRef`] names a table cell, [`SchemePart`] a piece of a scheme item.
+//! * **addressing**: [`CellRef`] names a table cell, [`SchemePart`] a piece of a scheme item.
 //!   [`cell_rect`] and [`scheme_item_rect`] turn those into screen rects off a measured
-//!   [`FigureLayout`], and [`hit_test`] goes the other way. All four are plain functions over
-//!   the layout, so the geometry can be tested without a window.
-//! * **what is editable** — [`field_at`] maps a table row to the [`Field`] it edits. Only the
-//!   rows that can become [`Origin::Entered`](crate::reaction::Origin) have one; every
-//!   derived row is read-only, and re-deriving happens by itself because the table is rebuilt
-//!   from [`Analysis::compute`](crate::reaction::Analysis) every frame.
-//! * **typed values** — [`parse_value`] reads `1.00g`, `700.00mg`, `10.63mmol`-style text
-//!   back into base units, and blank text clears the entry.
+//!   [`FigureLayout`], and [`hit_test`] goes the other way, all without a window.
+//! * **what is editable**: [`field_at`] maps a table row to the [`Field`] it edits. Derived
+//!   rows are read-only; the table is rebuilt from
+//!   [`Analysis::compute`](crate::reaction::Analysis) every frame.
+//! * **typed values**: [`parse_value`] reads `1.00g`-style text back into base units; blank
+//!   text clears the entry.
 //!
 //! ```no_run
 //! use chembuider_rs::reaction::{ReactionEditor, demo};
@@ -38,7 +35,7 @@ use super::scheme::{ArrowLabel, PlacedKind, ReactionScheme, SchemeItem, SchemeSt
 use super::table::BlockKind;
 use super::view::{FigureLayout, ReactionView};
 
-// ─── Addressing ──────────────────────────────────────────────────────────────
+// --- Addressing ---
 
 /// One value cell of the stoichiometry table: which block, which species column (0-based —
 /// the row-label column is not addressable), which row.
@@ -80,7 +77,7 @@ pub enum SchemePart {
 }
 
 impl SchemePart {
-    /// True for the parts that carry a [`RichText`] the user can type into.
+    /// Whether the part carries a [`RichText`] the user can type into.
     pub const fn is_text(self) -> bool {
         matches!(self, Self::ArrowAbove | Self::ArrowBelow | Self::Text | Self::CompoundLabel)
     }
@@ -95,9 +92,7 @@ pub enum Hit {
     Scheme { index: usize, part: SchemePart },
 }
 
-/// Half-height of an arrow's two clickable bands. An arrow carrying no text is only a few
-/// pixels tall, and an *empty* label still needs a target — that is how text gets added to a
-/// bare arrow in the first place.
+/// Half-height of an arrow's two clickable bands, so an *empty* label still has a target.
 pub const ARROW_HIT_HALF_HEIGHT: f32 = 11.0;
 
 /// Where a line break's marker sits after the last item of its row, and how wide it is: the
@@ -106,7 +101,7 @@ pub const LINE_BREAK_GAP: f32 = 6.0;
 /// See [`LINE_BREAK_GAP`].
 pub const LINE_BREAK_WIDTH: f32 = 14.0;
 
-// ─── Editable fields ─────────────────────────────────────────────────────────
+// --- Editable fields ---
 
 /// An input of the analysis — the cells that can become
 /// [`Origin::Entered`](crate::reaction::Origin). Everything else in the table is derived and
@@ -128,8 +123,7 @@ pub enum Field {
 }
 
 impl Field {
-    /// The unit family this field is entered in — what [`parse_value`] will accept after the
-    /// number, and the base unit the parsed value comes back in.
+    /// The unit family this field is entered in, for [`parse_value`].
     pub const fn unit(self) -> Unit {
         match self {
             Self::Limiting => Unit::Number,
@@ -142,19 +136,16 @@ impl Field {
         }
     }
 
-    /// True for the fields an edit box can be opened on. `Limiting?` is a toggle, so it is
-    /// the one field that is editable without being typeable.
+    /// Whether an edit box can be opened on the field (`Limiting?` is a toggle).
     pub const fn is_typed(self) -> bool {
         !matches!(self, Self::Limiting)
     }
 }
 
-/// The field a table row edits, by row index within its block. Rows with no entry of their
-/// own (`Formula`, `MW`, `Reactant Moles`, `%Yield`, …) return `None`.
+/// The field a table row edits, by row index within its block; `None` for derived rows.
 ///
 /// The indices follow [`REACTANT_ROWS`](crate::reaction::REACTANT_ROWS) and
-/// [`PRODUCT_ROWS`](crate::reaction::PRODUCT_ROWS); `rows_and_fields_agree` pins them to the
-/// row labels so the two lists cannot drift apart.
+/// [`PRODUCT_ROWS`](crate::reaction::PRODUCT_ROWS); `rows_and_fields_agree` pins them.
 pub const fn field_at(block: BlockKind, row: usize) -> Option<Field> {
     match block {
         BlockKind::Reactants => match row {
@@ -177,7 +168,7 @@ pub const fn field_at(block: BlockKind, row: usize) -> Option<Field> {
     }
 }
 
-// ─── Typed values ────────────────────────────────────────────────────────────
+// --- Typed values ---
 
 /// The unit family of a field: which suffixes [`parse_value`] accepts, and the base unit it
 /// returns.
@@ -222,20 +213,16 @@ impl std::error::Error for ParseError {}
 
 /// Parse a typed cell value into base units (g, mL, %, mol/L, g/mL, dimensionless).
 ///
-/// The accepted spelling is exactly what the table *prints* — `1.00g`, `700.00mg`, `2.28g/mL`
-/// — so a value can be read off the figure and typed straight back in. A unit-less number is
-/// read in the field's base unit.
-///
-/// Blank input is not an error: it clears the entry (`Ok(None)`), which sends the cell back
-/// to whatever the stoichiometry computes for it.
+/// Accepts what the table prints (`700.00mg`), so a value can be typed straight back in. A
+/// unit-less number is read in the field's base unit. Blank input clears the entry
+/// (`Ok(None)`).
 pub fn parse_value(unit: Unit, text: &str) -> Result<Option<f64>, ParseError> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
 
-    // Longest numeric prefix, so `1e-3g` reads as one milligram while `1eq` reads as a bare
-    // 1 — scanning forward for the first non-digit would split both in the wrong place.
+    // Longest numeric prefix, so `1e-3g` reads as one milligram while `1eq` reads as 1.
     let mut split = None;
     for i in (1..=text.len()).rev() {
         if !text.is_char_boundary(i) {
@@ -321,16 +308,11 @@ pub fn set_field(analysis: &mut Analysis, cell: CellRef, value: Option<f64>) -> 
 }
 
 /// The *entered* value of a cell, as text [`parse_value`] reads back to exactly the same
-/// number (`1.2345g`, `0.004`) — the text an edit box starts with.
+/// number: the text an edit box starts with.
 ///
-/// The number is written in the field's base unit with Rust's shortest round-trip `f64`
-/// spelling, not with the table's two-decimal display formatting: the box is the entry
-/// itself, and seeding it with a rounded figure would overwrite `0.004` eq with `0` the
-/// moment the box is committed untouched.
-///
-/// Empty when nothing was entered there, even if the cell currently shows a computed number:
-/// the box starts blank so that opening it and pressing Enter changes nothing, and the
-/// computed value is offered as hint text instead of being frozen into an entry by accident.
+/// Written with the shortest round-trip `f64` spelling, not the table's two decimals, so
+/// committing an untouched box never rounds `0.004` eq to `0`. Empty when nothing was
+/// entered, even if the cell shows a computed number, so pressing Enter changes nothing.
 pub fn field_text(analysis: &Analysis, cell: CellRef) -> String {
     let Some(field) = cell.field() else {
         return String::new();
@@ -376,8 +358,8 @@ pub fn field_text(analysis: &Analysis, cell: CellRef) -> String {
     }
 }
 
-/// The markup of a scheme item's text — the text an edit box starts with. Empty for parts
-/// that carry no text (a structure, a `+`, an arrow label that has not been written yet).
+/// The markup of a scheme item's text, which an edit box starts with. Empty for parts that
+/// carry no text.
 pub fn scheme_text(scheme: &ReactionScheme, index: usize, part: SchemePart) -> String {
     let text_markup = |l: &ArrowLabel| l.as_text().map(|t| t.to_markup()).unwrap_or_default();
     match (scheme.items.get(index), part) {
@@ -401,10 +383,10 @@ pub fn scheme_arrow_structure(scheme: &ReactionScheme, index: usize, part: Schem
 /// Draw `molecule` on an arrow's above/below label. Returns `false` (changing nothing) when
 /// the item is not an arrow or the part is not an arrow band.
 ///
-/// When the band already holds a structure, this redraws *that* structure: it keeps its
-/// [`StructureId`](super::scheme::StructureId), the same as editing it in place. Text or
-/// nothing on the band is replaced by a new structure with a fresh id. To put an existing
-/// [`SchemeStructure`] (id and all) on a band, use [`place_scheme_arrow_structure`].
+/// A structure already on the band is redrawn and keeps its
+/// [`StructureId`](super::scheme::StructureId); text or nothing becomes a new structure with a
+/// fresh id. To move an existing [`SchemeStructure`] onto a band, use
+/// [`place_scheme_arrow_structure`].
 pub fn set_scheme_arrow_structure(
     scheme: &mut ReactionScheme,
     index: usize,
@@ -421,13 +403,9 @@ pub fn set_scheme_arrow_structure(
     true
 }
 
-/// Put `structure` on an arrow's above/below label as it is, keeping its
-/// [`StructureId`](super::scheme::StructureId), and replacing whatever the band held. Returns
-/// `false` (changing nothing, and dropping `structure`) when the item is not an arrow or the
-/// part is not an arrow band — check the target first when the structure must not be lost.
-///
-/// This is how a structure *moves* onto a band (from the line, or from another band), as
-/// opposed to [`set_scheme_arrow_structure`], which draws a molecule there.
+/// Put `structure` on an arrow's above/below label as it is (id included), replacing
+/// whatever the band held. Returns `false` (changing nothing, and **dropping** `structure`)
+/// when the item is not an arrow or the part is not an arrow band.
 pub fn place_scheme_arrow_structure(
     scheme: &mut ReactionScheme,
     index: usize,
@@ -452,19 +430,16 @@ pub fn take_scheme_arrow_structure(
     let slot = arrow_label_mut(scheme, index, part)?;
     match std::mem::replace(slot, ArrowLabel::Empty) {
         ArrowLabel::Structure(s) => Some(s),
-        // Text (or nothing) leaves the slot empty and reports no structure taken.
         _ => None,
     }
 }
 
-/// Move the main-line structure at `from` onto an arrow's above/below slot, taking it off the
-/// reaction line. The target slot must be empty and the two items must be a structure and an
-/// arrow; otherwise nothing changes and `None` comes back. On success the arrow's (possibly
-/// shifted, since a line item was removed) index is returned.
+/// Move the main-line structure at `from` onto an arrow's above/below slot. The slot must not
+/// hold a structure; otherwise nothing changes and `None` comes back. On success the arrow's
+/// (possibly shifted) index is returned.
 ///
-/// The caller is expected to follow up with
-/// [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme) so the table columns
-/// follow the moved structure (by its id) back into scheme order.
+/// Like the other moves here, follow up with
+/// [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme).
 pub fn move_line_structure_to_arrow_slot(
     scheme: &mut ReactionScheme,
     from: usize,
@@ -479,7 +454,7 @@ pub fn move_line_structure_to_arrow_slot(
     if !matches!(scheme.items.get(from), Some(SchemeItem::Structure(_))) {
         return None;
     }
-    // Both ends were checked above, so the structure always lands: it moves whole, id included.
+    // Both ends were checked above, so the structure always lands.
     let Some(SchemeItem::Structure(structure)) = scheme.remove(from) else {
         unreachable!("item {from} was checked to be a structure");
     };
@@ -487,15 +462,9 @@ pub fn move_line_structure_to_arrow_slot(
     place_scheme_arrow_structure(scheme, target, part, structure).then_some(target)
 }
 
-/// Swap a main-line structure with a structure already riding on an arrow slot, losslessly:
-/// the arrow slot ends up holding the (former) main-line structure and the main-line position
-/// holds what the slot had. Neither leaves the figure, so this is the *occupied*-slot
-/// counterpart of [`move_line_structure_to_arrow_slot`] (which only accepts an empty slot).
-///
-/// Returns `false` (changing nothing) unless `from` is a main-line structure **and** the slot
-/// holds a structure; a text- or empty-occupied slot is not swappable. The caller should follow
-/// up with [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme) so the
-/// columns, which follow their structures by id, are put back in scheme order.
+/// Swap a main-line structure with the structure on an arrow slot, each keeping its id: the
+/// occupied-slot counterpart of [`move_line_structure_to_arrow_slot`]. Returns `false`
+/// (changing nothing) unless `from` is a main-line structure and the slot holds a structure.
 pub fn swap_line_structure_with_arrow_slot(
     scheme: &mut ReactionScheme,
     from: usize,
@@ -508,7 +477,6 @@ pub fn swap_line_structure_with_arrow_slot(
     if !matches!(scheme.items.get(from), Some(SchemeItem::Structure(_))) {
         return false;
     }
-    // Trade the two structures whole, so each keeps its id at its new place.
     let Some(mut moving) = take_scheme_arrow_structure(scheme, arrow_index, part) else {
         unreachable!("the slot was checked to hold a structure");
     };
@@ -518,14 +486,9 @@ pub fn swap_line_structure_with_arrow_slot(
     place_scheme_arrow_structure(scheme, arrow_index, part, moving)
 }
 
-/// Move the structure on an arrow band back onto the reaction line: insert it as a new
-/// [`SchemeItem::Structure`] at `insert_at` (a slot in `0..=items.len()`, as
-/// [`scheme_drop_index`] reports) and clear the band to [`ArrowLabel::Empty`]. Returns the
-/// index the structure landed at, or `None` when the band carries no structure.
-///
-/// Nothing is removed, so `insert_at` is used directly. The caller should follow up with
-/// [`sync_structures_from_scheme`](Reaction::sync_structures_from_scheme) so the columns
-/// re-derive around the structure that rejoined the line.
+/// Move the structure on an arrow band back onto the reaction line at `insert_at` (a slot in
+/// `0..=items.len()`, as [`scheme_drop_index`] reports), emptying the band. Returns the index
+/// the structure landed at, or `None` when the band carries no structure.
 pub fn move_arrow_structure_to_line(
     scheme: &mut ReactionScheme,
     index: usize,
@@ -538,7 +501,6 @@ pub fn move_arrow_structure_to_line(
     Some(at)
 }
 
-/// The arrow band's label, mutably, when the item is an arrow and the part names a band.
 fn arrow_label_mut(scheme: &mut ReactionScheme, index: usize, part: SchemePart) -> Option<&mut ArrowLabel> {
     match (scheme.items.get_mut(index), part) {
         (Some(SchemeItem::Arrow(a)), SchemePart::ArrowAbove) => Some(&mut a.above),
@@ -556,15 +518,12 @@ fn arrow_label(scheme: &ReactionScheme, index: usize, part: SchemePart) -> Optio
     }
 }
 
-/// Whether an arrow band currently holds *text* — a target a dragged structure must not
-/// clobber, so the drag routing steers clear of it (a line structure dropped there reorders
-/// along the line instead).
+/// Whether an arrow band holds *text*, which a dragged structure must not clobber.
 fn arrow_slot_holds_text(scheme: &ReactionScheme, index: usize, part: SchemePart) -> bool {
     arrow_label(scheme, index, part).is_some_and(|l| l.as_text().is_some())
 }
 
-/// Whether an arrow's above/below slot currently holds a *structure* (rather than text or
-/// nothing) — the parts a text edit box must refuse to open on.
+/// Whether an arrow's above/below slot holds a *structure*, where no text box may open.
 fn scheme_part_holds_structure(scheme: &ReactionScheme, index: usize, part: SchemePart) -> bool {
     scheme_arrow_structure(scheme, index, part).is_some()
 }
@@ -582,14 +541,9 @@ pub fn set_scheme_text(scheme: &mut ReactionScheme, index: usize, part: SchemePa
     true
 }
 
-/// Run the automatic 2-D layout cleanup ([`crate::molecule::cleanup`]) on the structure at
-/// `index`, rewriting its atom coordinates in place. Returns `false` when the item at that
-/// index is not a structure (or the index is out of range), leaving the scheme untouched.
-///
-/// This is the synchronous, one-shot relaxation — fine for the small structures a scheme
-/// carries. The interactive canvas editor streams the same computation off a background
-/// thread instead (see [`ChemStructEditor::toggle_cleanup`](crate::widget::ChemStructEditor));
-/// a scheme structure is redrawn from scratch every frame, so it just takes the final result.
+/// Run the 2-D layout cleanup ([`crate::molecule::cleanup`]) on the structure at `index`,
+/// synchronously (fine for scheme-sized structures). Returns `false` when the item is not a
+/// structure.
 pub fn cleanup_scheme_structure(scheme: &mut ReactionScheme, index: usize) -> bool {
     match scheme.items.get_mut(index) {
         Some(SchemeItem::Structure(mol)) => {
@@ -600,7 +554,7 @@ pub fn cleanup_scheme_structure(scheme: &mut ReactionScheme, index: usize) -> bo
     }
 }
 
-// ─── Geometry ────────────────────────────────────────────────────────────────
+// --- Geometry ---
 
 /// Screen rect of a table cell, for a figure whose top-left corner is at `top_left`.
 /// `None` when the block is absent or the row/column is out of range.
@@ -621,11 +575,10 @@ pub fn cell_rect(layout: &FigureLayout, top_left: Pos2, cell: CellRef) -> Option
 /// Screen rect of one part of a scheme item, for a figure whose top-left corner is at
 /// `top_left`.
 ///
-/// An arrow's two text bands are the halves of its box split at its row's reaction line, each
-/// grown to at least [`ARROW_HIT_HALF_HEIGHT`]. A structure's box stops at its compound label,
-/// which is a part of its own — or, with no label yet, a band under the structure where one
-/// would go. A line break is a narrow band at the end of its row. Every other part is the
-/// item's own box.
+/// An arrow's two bands are the halves of its box split at the reaction line, each at least
+/// [`ARROW_HIT_HALF_HEIGHT`] tall. A structure's box stops at its compound label, a part of its
+/// own (with no label, a band where one would go). A line break is a narrow band at the end
+/// of its row.
 pub fn scheme_item_rect(layout: &FigureLayout, top_left: Pos2, index: usize, part: SchemePart) -> Option<Rect> {
     let origin = top_left + layout.scheme_offset;
     let placed = layout.scheme.items.get(index)?;
@@ -670,10 +623,9 @@ pub fn scheme_item_rect(layout: &FigureLayout, top_left: Pos2, index: usize, par
 }
 
 /// Where a scheme item dragged to `pointer` would drop: an insertion slot in
-/// `0..=items.len()`. The pointer picks a row; the slot is after every item of the rows above
-/// and after the items of its row whose horizontal centre sits left of the pointer — before
-/// the row's line break, so a drop at the end of a row stays on it. Independent of which item
-/// is being dragged, so the caller converts it to a final index itself.
+/// `0..=items.len()`, after the items of the pointer's row whose centre sits left of it but
+/// before the row's line break. Independent of which item is dragged; the caller converts it
+/// to a final index.
 pub fn scheme_drop_index(layout: &FigureLayout, top_left: Pos2, pointer: Pos2) -> usize {
     let origin = top_left + layout.scheme_offset;
     let scheme = &layout.scheme;
@@ -688,7 +640,7 @@ pub fn scheme_drop_index(layout: &FigureLayout, top_left: Pos2, pointer: Pos2) -
             .count()
 }
 
-/// The arrow above/below band under `pointer`, if any — a drop slot for a dragged structure.
+/// The arrow above/below band under `pointer`, if any: a drop slot for a dragged structure.
 pub fn arrow_slot_at(
     scheme: &ReactionScheme,
     layout: &FigureLayout,
@@ -737,17 +689,13 @@ fn scheme_item_parts(item: &SchemeItem) -> &'static [SchemePart] {
 }
 
 /// What is under `pos` in a figure drawn with its top-left corner at `top_left`.
-///
-/// The scheme is tested before the table; the two halves are stacked and never overlap, so
-/// the order only settles which one claims the gap between them (neither does).
 pub fn hit_test(scheme: &ReactionScheme, layout: &FigureLayout, top_left: Pos2, pos: Pos2) -> Option<Hit> {
     for (index, placed) in layout.scheme.items.iter().enumerate() {
         let parts = match scheme.items.get(index) {
             Some(item) if matches!(placed.kind, PlacedKind::Arrow { .. }) == matches!(item, SchemeItem::Arrow(_)) => {
                 scheme_item_parts(item)
             }
-            // Layout and scheme are built from the same list; a mismatch means a stale
-            // layout, and hitting nothing is better than answering with the wrong item.
+            // A mismatch means a stale layout: hit nothing rather than the wrong item.
             _ => &[],
         };
         for &part in parts {
@@ -769,8 +717,7 @@ pub fn hit_test(scheme: &ReactionScheme, layout: &FigureLayout, top_left: Pos2, 
             continue;
         }
         let x = pos.x - frame.min.x;
-        // `column_x` is the left edge of every column plus the closing edge; column 0 is the
-        // row labels, which nothing can be typed into.
+        // Column 0 is the row labels, which nothing can be typed into.
         let column = block.column_x.windows(2).position(|w| x >= w[0] && x < w[1])?;
         if column == 0 {
             return None;
@@ -780,7 +727,7 @@ pub fn hit_test(scheme: &ReactionScheme, layout: &FigureLayout, top_left: Pos2, 
     None
 }
 
-// ─── The widget ──────────────────────────────────────────────────────────────
+// --- The widget ---
 
 /// What the edit box is open on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -789,9 +736,8 @@ pub enum EditTarget {
     SchemeText { index: usize, part: SchemePart },
 }
 
-/// A drawn structure in the scheme the host can be asked to open in a canvas editor — either a
-/// main-line structure item or one riding on an arrow's above/below label. This is what a
-/// double-click leaves for the host to pick up with [`ReactionEditor::take_edit_request`].
+/// A drawn structure the host is asked to open in a canvas editor, as a double-click leaves
+/// it for [`ReactionEditor::take_edit_request`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StructureRef {
     /// A main-line [`SchemeItem::Structure`] at this scheme index.
@@ -816,15 +762,12 @@ enum DragSource {
 }
 
 impl DragSource {
-    /// True when this source *is* the given arrow slot, so the pointer resting on its own slot
-    /// is not treated as a drop target.
+    /// Whether this source *is* the given arrow slot (not a drop target for itself).
     fn is_slot(self, index: usize, part: SchemePart) -> bool {
         matches!(self, Self::ArrowLabel { index: i, part: p } if i == index && p == part)
     }
 
-    /// True when what was picked up is a structure — the only thing an arrow slot can take.
-    /// A `+`, a text item or an arrow (including one picked up by its own empty band) is not,
-    /// so passing over a band leaves it reordering along the line.
+    /// Whether what was picked up is a structure, the only thing an arrow slot can take.
     fn carries_structure(self, scheme: &ReactionScheme) -> bool {
         match self {
             Self::Item(i) => matches!(scheme.items.get(i), Some(SchemeItem::Structure(_))),
@@ -836,51 +779,39 @@ impl DragSource {
 /// A scheme item being dragged: either reordered along the line, or dropped onto an arrow slot.
 #[derive(Clone, Copy)]
 struct DragReorder {
-    /// What was picked up.
     source: DragSource,
-    /// Reorder slot for a main-line drag, and the insertion slot an arrow-label structure would
-    /// rejoin the line at: the number of items that will sit to its left (`0..=items.len()`).
+    /// The line slot the drop would land at: the number of items to its left
+    /// (`0..=items.len()`).
     insert_at: usize,
-    /// The arrow above/below slot under the pointer, when the drop would land on one. Only while
-    /// a structure is being dragged, only slots that can *accept* it — empty or
-    /// structure-occupied, never text — and never the source's own slot.
+    /// The arrow slot the drop would land on: only while a structure is dragged, only slots
+    /// that accept it (empty or holding a structure, never text), never the source's own.
     to_slot: Option<(usize, SchemePart)>,
-    /// Whether the pointer is over any arrow band. For an arrow-label source this is what tells
-    /// "resting on a band" (its own, or a text one — do nothing) apart from "over the reaction
-    /// line" (drop the structure back onto the line).
+    /// Whether the pointer is over any arrow band. For an arrow-label source this tells
+    /// "resting on a band" (do nothing) apart from "over the line" (drop back onto it).
     over_band: bool,
 }
 
 /// Interactive front end for [`ReactionView`]: the same figure, plus click-to-edit.
 ///
-/// Hold one between frames — it owns the view, which owns the structure drawing context.
-/// Adding, deleting and reordering columns and scheme items are ordinary edits of the
-/// [`Reaction`] ([`Analysis::add_reactant`], [`ReactionScheme::remove`], …); this widget
-/// covers the parts that need the drawn figure to point at.
+/// Hold one between frames. Adding and removing columns or scheme items are ordinary edits of
+/// the [`Reaction`]; this widget covers what needs the drawn figure to point at.
 pub struct ReactionEditor {
-    /// The figure renderer. Style knobs live on it.
     pub view: ReactionView,
     /// Outline colour for the hovered and selected cell.
     pub highlight: Color32,
     edit: Option<Editing>,
     selection: Option<Hit>,
     error: Option<String>,
-    /// Set when a scheme structure is double-clicked: the host reads it with
-    /// [`take_edit_request`](Self::take_edit_request) and opens that structure in a molecule
-    /// editor of its own. Names either a main-line structure or one on an arrow label.
+    /// Set when a scheme structure is double-clicked; see
+    /// [`take_edit_request`](Self::take_edit_request).
     edit_request: Option<StructureRef>,
-    /// What the pointer was over when the context menu (secondary click) opened; the host
-    /// reads it with [`context_target`](Self::context_target) to build the menu.
+    /// What the pointer was over when the context menu opened.
     context_target: Option<Hit>,
-    /// A scheme item being dragged to reorder, live for the duration of the drag.
     drag: Option<DragReorder>,
-    /// Set when a drag moved scheme structures to other positions; read and cleared by the host
-    /// with [`take_scheme_rearranged`](Self::take_scheme_rearranged).
+    /// See [`take_scheme_rearranged`](Self::take_scheme_rearranged).
     scheme_rearranged: bool,
-    /// The figure was the last thing clicked, so Delete/Backspace act on its selection. Cleared
-    /// by a press anywhere else. Deliberately not egui keyboard focus: that would mute a
-    /// neighbouring structure canvas (which ignores input while any widget holds focus) until
-    /// the user had clicked it once.
+    /// The figure was the last thing clicked, so Delete/Backspace act on its selection. Not
+    /// egui keyboard focus, which would mute a neighbouring structure canvas.
     keyboard: bool,
 }
 
@@ -906,8 +837,7 @@ impl ReactionEditor {
         }
     }
 
-    /// What was clicked last — the column or scheme item a host command such as "replace with
-    /// the structure on the canvas" applies to.
+    /// What was clicked last, which host commands apply to.
     pub fn selection(&self) -> Option<Hit> {
         self.selection
     }
@@ -917,36 +847,31 @@ impl ReactionEditor {
     }
 
     /// Take the pending "edit this structure" request, set when a scheme structure is
-    /// double-clicked. The host loads that structure — [`StructureRef::Item`] reads
-    /// `reaction.scheme.items[index]`, [`StructureRef::ArrowLabel`] reads it with
-    /// [`scheme_arrow_structure`] — into a [`ChemStructEditor`](crate::widget::ChemStructEditor)
-    /// and, once edited, writes it back through the selection this same double-click leaves.
+    /// double-clicked. The host loads it into a
+    /// [`ChemStructEditor`](crate::widget::ChemStructEditor) and writes it back through the
+    /// selection the same double-click leaves.
     pub fn take_edit_request(&mut self) -> Option<StructureRef> {
         self.edit_request.take()
     }
 
-    /// What the pointer was over when the context menu was opened (secondary click). Read this
-    /// inside a [`Response::context_menu`](egui::Response::context_menu) closure to decide what
-    /// the menu offers.
+    /// What the pointer was over when the context menu was opened, for a
+    /// [`Response::context_menu`](egui::Response::context_menu) closure.
     pub fn context_target(&self) -> Option<Hit> {
         self.context_target
     }
 
-    /// Forget the context-menu target (e.g. after the menu closes).
+    /// Forget the context-menu target (after the menu closes).
     pub fn clear_context_target(&mut self) {
         self.context_target = None;
     }
 
-    /// True while a scheme item is being dragged to reorder it.
     pub fn is_dragging(&self) -> bool {
         self.drag.is_some()
     }
 
-    /// Take whether [`show`](Self::show) has moved scheme structures to other positions since
-    /// the last call: a drag that reordered the line, moved a structure onto or off an arrow
-    /// slot, or swapped two of them. The host must re-check anything it holds by scheme
-    /// position — a [`StructureRef`] from [`take_edit_request`](Self::take_edit_request) kept
-    /// as a canvas link, say — since it may now name a different structure.
+    /// Take whether scheme structures moved to other positions since the last call. The host
+    /// must re-check anything it holds by scheme position (a kept [`StructureRef`]), since it
+    /// may now name a different structure.
     pub fn take_scheme_rearranged(&mut self) -> bool {
         std::mem::take(&mut self.scheme_rearranged)
     }
@@ -955,15 +880,13 @@ impl ReactionEditor {
     ///
     /// * a main-line structure, `+`, text item or line break is removed from the line;
     /// * a compound label is cleared, its structure kept;
-    /// * an arrow band holding a structure loses that structure (the arrow stays, the band is
-    ///   left empty). A band of text or nothing deletes nothing: the arrow and its conditions
-    ///   are removed from the context menu instead, never by a stray key;
+    /// * an arrow band holding a structure loses that structure. A band of text or nothing
+    ///   deletes nothing: an arrow is removed from the context menu, never by a stray key;
     /// * a table cell deletes nothing.
     ///
-    /// The table follows ([`Reaction::sync_structures_from_scheme`]): a removed structure takes
-    /// its column with it. Returns `true` when something was deleted; the selection is then
-    /// cleared, and [`take_scheme_rearranged`](Self::take_scheme_rearranged) reports the change,
-    /// since the items after it moved down by one.
+    /// The table follows ([`Reaction::sync_structures_from_scheme`]). Returns `true` when
+    /// something was deleted; the selection is then cleared and
+    /// [`take_scheme_rearranged`](Self::take_scheme_rearranged) reports the change.
     pub fn delete_selected(&mut self, reaction: &mut Reaction) -> bool {
         let Some(Hit::Scheme { index, part }) = self.selection else {
             return false;
@@ -972,7 +895,6 @@ impl ReactionEditor {
             SchemePart::Structure | SchemePart::Plus | SchemePart::Text | SchemePart::LineBreak => {
                 reaction.scheme.remove(index).is_some()
             }
-            // The label goes, the structure stays.
             SchemePart::CompoundLabel => {
                 !scheme_text(&reaction.scheme, index, part).is_empty()
                     && set_scheme_text(&mut reaction.scheme, index, part, "")
@@ -991,9 +913,8 @@ impl ReactionEditor {
         deleted
     }
 
-    /// Run the automatic 2-D layout cleanup on the *selected* scheme structure, if the current
-    /// selection is one. Returns the index that was cleaned up. A convenience wrapper over
-    /// [`cleanup_scheme_structure`].
+    /// [`cleanup_scheme_structure`] on the selected scheme structure, if any. Returns the index
+    /// that was cleaned up.
     pub fn cleanup_selected_structure(&mut self, reaction: &mut Reaction) -> Option<usize> {
         match self.selection {
             Some(Hit::Scheme { index, part: SchemePart::Structure })
@@ -1005,7 +926,6 @@ impl ReactionEditor {
         }
     }
 
-    /// The open edit box: what it edits, and the text in it.
     pub fn editing(&self) -> Option<(EditTarget, &str)> {
         self.edit.as_ref().map(|e| (e.target, e.text.as_str()))
     }
@@ -1017,8 +937,7 @@ impl ReactionEditor {
 
     /// Open the edit box on `target`, seeded with whatever is entered there.
     ///
-    /// Returns `false` — and leaves any open box alone — when the target carries nothing
-    /// typeable: a computed cell, `Limiting?` (a toggle), a structure or a `+`.
+    /// Returns `false`, leaving any open box alone, when the target carries nothing typeable.
     pub fn begin_edit(&mut self, target: EditTarget, reaction: &Reaction) -> bool {
         let text = match target {
             EditTarget::Cell(cell) => match cell.field() {
@@ -1026,8 +945,7 @@ impl ReactionEditor {
                 _ => return false,
             },
             EditTarget::SchemeText { index, part } => {
-                // A structure on an arrow label is edited on the canvas, not through the text
-                // box — refuse to open one on it.
+                // A structure on an arrow label is edited on the canvas, not here.
                 if !part.is_text()
                     || index >= reaction.scheme.items.len()
                     || scheme_part_holds_structure(&reaction.scheme, index, part)
@@ -1042,7 +960,7 @@ impl ReactionEditor {
         true
     }
 
-    /// Replace the text in the open box. No-op when no box is open.
+    /// No-op when no box is open.
     pub fn set_edit_text(&mut self, text: impl Into<String>) {
         if let Some(e) = self.edit.as_mut() {
             e.text = text.into();
@@ -1051,8 +969,8 @@ impl ReactionEditor {
 
     /// Apply the open box to `reaction`.
     ///
-    /// On success the box closes. On a parse error it stays open with the offending text, so
-    /// the user can fix it rather than lose it; the message is also kept in [`error`](Self::error).
+    /// On success the box closes. On a parse error it stays open with the offending text, and
+    /// the message is kept in [`error`](Self::error).
     pub fn commit_edit(&mut self, reaction: &mut Reaction) -> Result<(), ParseError> {
         let Some(editing) = self.edit.as_ref() else {
             return Ok(());
@@ -1081,7 +999,6 @@ impl ReactionEditor {
         Ok(())
     }
 
-    /// Close the edit box, discarding what was typed.
     pub fn cancel_edit(&mut self) {
         self.edit = None;
     }
@@ -1089,14 +1006,12 @@ impl ReactionEditor {
     /// Act on a click that landed on `hit`: it becomes the selection, `Limiting?` toggles,
     /// and any other editable target opens the edit box.
     ///
-    /// Clicking the reagent that is already limiting *clears* the flag rather than doing
-    /// nothing, so "this reaction has no declared limiting reagent" stays reachable from the
-    /// figure alone.
+    /// Clicking the reagent that is already limiting *clears* the flag, so "no declared
+    /// limiting reagent" stays reachable from the figure.
     pub fn click(&mut self, hit: Hit, reaction: &mut Reaction) {
         self.selection = Some(hit);
         match hit {
-            // `field_at` only ever names `Limiting` in the Reactants block, so the column
-            // index is a reactant.
+            // `field_at` only names `Limiting` in the Reactants block.
             Hit::Cell(cell) => match cell.field() {
                 Some(Field::Limiting) => {
                     let was = reaction.analysis.reactants.get(cell.column).is_some_and(|r| r.limiting);
@@ -1122,8 +1037,7 @@ impl ReactionEditor {
     pub fn show(&mut self, ui: &mut egui::Ui, reaction: &mut Reaction) -> egui::Response {
         let painter = ui.painter().clone();
         let layout = self.view.measure(&painter, reaction);
-        // `click_and_drag` so scheme items can be picked up and reordered; a press-release
-        // without movement is still a click, so cell/label editing is unchanged.
+        // A press-release without movement is still a click.
         let (rect, response) = ui.allocate_exact_size(layout.size, Sense::click_and_drag());
         if ui.is_rect_visible(rect) {
             let painter = ui.painter().clone();
@@ -1132,20 +1046,18 @@ impl ReactionEditor {
 
         let hover = response.hover_pos().and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
 
-        // ── Drag a scheme item ─────────────────────────────────────────────────
+        // --- Drag a scheme item ---
         // A main-line item reorders; a structure on an arrow label moves between slots. A drag
         // that starts on the table does nothing.
         if response.drag_started() {
             let start = response.interact_pointer_pos().and_then(|p| hit_test(&reaction.scheme, &layout, rect.min, p));
             let source = match start {
-                // A structure riding on an arrow band is picked up as a slot source.
                 Some(Hit::Scheme { index, part })
                     if matches!(part, SchemePart::ArrowAbove | SchemePart::ArrowBelow)
                         && scheme_arrow_structure(&reaction.scheme, index, part).is_some() =>
                 {
                     Some(DragSource::ArrowLabel { index, part })
                 }
-                // Anything else on the reaction line reorders along it.
                 Some(Hit::Scheme { index, .. }) => Some(DragSource::Item(index)),
                 _ => None,
             };
@@ -1154,8 +1066,7 @@ impl ReactionEditor {
                     DragSource::Item(i) => i,
                     DragSource::ArrowLabel { index, .. } => index,
                 };
-                // Picking an item up is moving on from the open box, just like clicking away.
-                // Settle it now, while the indices it names still point where they did.
+                // Settle the open box now, while the indices it names still hold.
                 self.leave_edit(ui, reaction);
                 self.drag = Some(DragReorder { source, insert_at, to_slot: None, over_band: false });
             }
@@ -1165,11 +1076,8 @@ impl ReactionEditor {
         {
             let source = drag.source;
             drag.insert_at = scheme_drop_index(&layout, rect.min, p);
-            // A drop onto an arrow band takes priority over reordering: the structure lands
-            // in that slot. Only a dragged *structure* is offered a slot, and only an
-            // *acceptable* one — not the source's own, and not a text label (dropping a
-            // structure there would clobber the text, so it is left to reorder along the
-            // line instead). Anything else stays a reorder.
+            // A drop onto an acceptable arrow band takes priority over reordering. A text band
+            // is not acceptable: the drag reorders along the line instead.
             let carries_structure = source.carries_structure(&reaction.scheme);
             drag.to_slot = arrow_slot_at(&reaction.scheme, &layout, rect.min, p).filter(|&(ti, tp)| {
                 carries_structure && !source.is_slot(ti, tp) && !arrow_slot_holds_text(&reaction.scheme, ti, tp)
@@ -1180,10 +1088,8 @@ impl ReactionEditor {
             );
         }
 
-        // Outlines over the finished figure. Nothing is drawn when the pointer is elsewhere
-        // and nothing is selected, so an idle figure is byte-for-byte the plain rendering —
-        // except for a line break, which takes no room in the figure and gets a faint marker
-        // so it can be found, selected and deleted.
+        // Outlines over the finished figure; an idle figure is the plain rendering, except for
+        // a faint marker on each line break so it can be found and deleted.
         let painter = ui.painter().clone();
         for (index, item) in reaction.scheme.items.iter().enumerate() {
             if let (SchemeItem::LineBreak, Some(r)) =
@@ -1210,23 +1116,19 @@ impl ReactionEditor {
         if let Some(hit) = self.selection {
             outline(hit, Stroke::new(1.5, self.highlight));
         }
-        // While dragging, the hover outline would just chase the pointer — the drop caret says
-        // where the item lands instead.
+        // While dragging, the drop caret replaces the hover outline.
         if self.drag.is_none() {
             if let Some(hit) = hover.filter(|h| Some(*h) != self.selection) {
                 outline(hit, Stroke::new(1.0, self.highlight.gamma_multiply(0.5)));
             }
         } else if let Some(drag) = self.drag {
             let source_hit = match drag.source {
-                // Only drawn, never kept as a selection: `Structure` is how `scheme_item_rect`
-                // gives a main-line item's whole box — for an arrow, both bands at once.
+                // `Structure` is how `scheme_item_rect` gives a main-line item's whole box.
                 DragSource::Item(index) => Hit::Scheme { index, part: SchemePart::Structure },
                 DragSource::ArrowLabel { index, part } => Hit::Scheme { index, part },
             };
             outline(source_hit, Stroke::new(1.5, self.highlight.gamma_multiply(0.7)));
-            // Landing on an arrow slot highlights that slot; otherwise a caret shows where the
-            // item drops on the reaction line — for a main-line reorder, or an arrow-label
-            // structure rejoining the line (which only happens when the pointer left the bands).
+            // Highlight the arrow slot it would land on, else a caret on the reaction line.
             if let Some((ti, tp)) = drag.to_slot {
                 outline(Hit::Scheme { index: ti, part: tp }, Stroke::new(2.0, self.highlight));
             } else {
@@ -1246,30 +1148,22 @@ impl ReactionEditor {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
 
-        // Commit the drag when it ends.
         if response.drag_stopped()
             && let Some(drag) = self.drag.take()
         {
             if let Some((ti, tp)) = drag.to_slot {
-                // A structure was dropped onto an arrow slot (move, or a lossless swap).
                 self.drop_into_arrow_slot(reaction, drag.source, ti, tp);
             } else {
                 match drag.source {
                     DragSource::Item(from) => {
-                        // Reorder along the line. `insert_at` counts items left of the
-                        // pointer, so once the moved item is pulled out its final index
-                        // shifts down by one whenever it was dropped to the right of where
-                        // it started.
+                        // `insert_at` counts items left of the pointer, the moved one included
+                        // when it was dropped to the right of where it started.
                         let target = if drag.insert_at > from { drag.insert_at - 1 } else { drag.insert_at };
                         let delta = target as isize - from as isize;
                         if let Some(landed) = reaction.scheme.move_item(from, delta) {
-                            // The columns follow their structures by id; resync so they
-                            // are put back in the scheme's new order, values and all.
                             reaction.sync_structures_from_scheme();
-                            // Dropped back in place moves nothing; any other landing does.
                             self.scheme_rearranged |= landed != from;
-                            // Select what landed by the part a click on it would give — a
-                            // `+`, text or arrow is not a structure.
+                            // Select what landed by the part a click on it would give.
                             self.selection = reaction
                                 .scheme
                                 .items
@@ -1279,9 +1173,7 @@ impl ReactionEditor {
                         }
                     }
                     DragSource::ArrowLabel { index, part } => {
-                        // Off the bands and onto the reaction line: drop the arrow structure
-                        // back onto the line as a main-line structure. Resting on any band
-                        // (its own slot, or a text one) leaves it where it was.
+                        // Resting on any band leaves it where it was.
                         if !drag.over_band {
                             self.drop_arrow_structure_onto_line(reaction, index, part, drag.insert_at);
                         }
@@ -1294,8 +1186,7 @@ impl ReactionEditor {
         // next commits the first (the box loses focus) and then opens the second.
         self.edit_overlay(ui, reaction, &layout, rect.min);
 
-        // Double-click a structure to ask the host to open it in a molecule editor — whether
-        // it is a main-line structure or one riding on an arrow label.
+        // Double-click a structure to ask the host to open it in a molecule editor.
         if response.double_clicked() {
             match hover {
                 Some(Hit::Scheme { index, part: SchemePart::Structure }) => {
@@ -1320,8 +1211,7 @@ impl ReactionEditor {
             }
         }
 
-        // Secondary click records what the pointer is over so the host's context menu (attached
-        // to the returned response) knows what it was opened on.
+        // Record what the host's context menu (on the returned response) was opened on.
         if response.secondary_clicked() {
             self.context_target = hover;
             if let Some(hit) = hover {
@@ -1329,10 +1219,9 @@ impl ReactionEditor {
             }
         }
 
-        // Delete/Backspace remove the selected scheme item — while the figure is what the user
-        // is working in: it was clicked last, no text box is taking the keys, and the pointer
-        // is not over some other part of the window (a structure canvas deletes what is under
-        // its pointer on the same keys).
+        // Delete/Backspace remove the selected scheme item while the figure was clicked last,
+        // no text box takes the keys, and the pointer is not over another part of the window
+        // (a structure canvas deletes under its pointer on the same keys).
         if ui.input(|i| i.pointer.any_pressed()) {
             self.keyboard = response.contains_pointer();
         }
@@ -1345,21 +1234,13 @@ impl ReactionEditor {
         response
     }
 
-    /// Land a dragged structure on the arrow slot `(ti, tp)`. The slot is always one the drag
-    /// routing already vetted as *acceptable* — empty or structure-occupied, never text.
-    ///
-    /// * From a **main-line** structure onto an **empty** slot: move it off the line into the
-    ///   slot, then re-derive the table columns (delete-from-line plus place-on-arrow).
-    /// * From a **main-line** structure onto a **structure-occupied** slot: swap the two
-    ///   losslessly — the line position takes the slot's structure and the slot takes the
-    ///   dragged one — then re-derive (課題A).
-    /// * From **another arrow slot**: swap the two, so above/below (or two arrows) trade
-    ///   structures.
+    /// Land a dragged structure on the arrow slot `(ti, tp)`, already vetted as acceptable
+    /// (empty or holding a structure). A main-line structure moves into an empty slot or swaps
+    /// with the structure there; one from another slot swaps with whatever the target held.
     fn drop_into_arrow_slot(&mut self, reaction: &mut Reaction, source: DragSource, ti: usize, tp: SchemePart) {
         match source {
             DragSource::Item(from) => {
                 if scheme_arrow_structure(&reaction.scheme, ti, tp).is_some() {
-                    // Occupied by a structure: trade places rather than refuse (課題A).
                     if swap_line_structure_with_arrow_slot(&mut reaction.scheme, from, ti, tp) {
                         reaction.sync_structures_from_scheme();
                         self.scheme_rearranged = true;
@@ -1372,15 +1253,12 @@ impl ReactionEditor {
                 }
             }
             DragSource::ArrowLabel { index, part } => {
-                // Check the target band before taking anything off, so a structure never
-                // leaves the figure for a target that cannot hold it.
+                // Check the target before taking anything off, so no structure is lost.
                 if arrow_label(&reaction.scheme, ti, tp).is_none()
                     || scheme_arrow_structure(&reaction.scheme, index, part).is_none()
                 {
                     return;
                 }
-                // The structures move whole, so each keeps its id. Whatever sits in the target
-                // slot goes back to the source (a swap); an empty target leaves the source empty.
                 let Some(moving) = take_scheme_arrow_structure(&mut reaction.scheme, index, part) else {
                     return;
                 };
@@ -1389,8 +1267,6 @@ impl ReactionEditor {
                 if let Some(d) = displaced {
                     place_scheme_arrow_structure(&mut reaction.scheme, index, part, d);
                 }
-                // Arrow-label structures feed reactant columns, and a swap can move which slot
-                // holds which — re-derive so the columns follow.
                 reaction.sync_structures_from_scheme();
                 self.scheme_rearranged = true;
                 self.selection = Some(Hit::Scheme { index: ti, part: tp });
@@ -1398,8 +1274,7 @@ impl ReactionEditor {
         }
     }
 
-    /// Drop the structure riding on an arrow band back onto the reaction line, inserting it at
-    /// `insert_at`, then re-derive the table columns (課題B). The band is left empty.
+    /// Drop the structure on an arrow band back onto the reaction line at `insert_at`.
     fn drop_arrow_structure_onto_line(
         &mut self,
         reaction: &mut Reaction,
@@ -1414,17 +1289,15 @@ impl ReactionEditor {
         }
     }
 
-    /// The edit box's widget id, fixed (rather than left to egui) so its keyboard focus can be
-    /// handed back from outside the overlay — see [`leave_edit`](Self::leave_edit).
+    /// The edit box's widget id, fixed so its focus can be handed back from outside the
+    /// overlay.
     fn edit_box_id(ui: &egui::Ui) -> egui::Id {
         ui.scope_id().with("reaction_cell_edit_text")
     }
 
-    /// The user moved on from the open box — clicked away from it, or picked up a scheme item
-    /// to drag. What was typed is committed. Moving on must never trap the user in a box it
-    /// refuses to close, so a bad value is dropped rather than kept — [`error`](Self::error)
-    /// says what happened. Either way the box closes and gives up the keyboard. No-op when no
-    /// box is open.
+    /// The user moved on from the open box (clicked away, or started a drag): commit what was
+    /// typed. A bad value is dropped rather than trapping the user ([`error`](Self::error) says
+    /// so). Either way the box closes and gives up the keyboard.
     fn leave_edit(&mut self, ui: &egui::Ui, reaction: &mut Reaction) {
         if self.edit.is_none() {
             return;
@@ -1436,9 +1309,8 @@ impl ReactionEditor {
         ui.ctx().memory_mut(|m| m.surrender_focus(id));
     }
 
-    /// The floating text box, in the style of the structure editor's own label editor: an
-    /// [`egui::Area`] over the cell, Enter to commit, Escape to abandon, and a commit on
-    /// focus loss so clicking away is not a trap.
+    /// The floating text box: an [`egui::Area`] over the cell, Enter to commit, Escape to
+    /// abandon, commit on focus loss.
     fn edit_overlay(&mut self, ui: &mut egui::Ui, reaction: &mut Reaction, layout: &FigureLayout, top_left: Pos2) {
         let Some(target) = self.edit.as_ref().map(|e| e.target) else {
             return;
@@ -1447,18 +1319,16 @@ impl ReactionEditor {
             EditTarget::Cell(cell) => cell_rect(layout, top_left, cell),
             EditTarget::SchemeText { index, part } => scheme_item_rect(layout, top_left, index, part),
         };
-        // The target can vanish under the box (a column deleted from the host's panel);
-        // close rather than float over nothing.
+        // The target can vanish under the box (a column deleted by the host).
         let Some(anchor) = anchor else {
             self.edit = None;
             return;
         };
 
-        // The buffer comes out of `self` for the duration of the frame, so the commit below
-        // can take `&mut self` while the text box still holds a `&mut String`.
+        // Copied out so the commit below can take `&mut self`.
         let mut text = self.edit.as_ref().map_or(String::new(), |e| e.text.clone());
 
-        // Live check, so a bad unit is flagged as it is typed rather than on Enter.
+        // Live check, so a bad unit is flagged as it is typed.
         let live_error = match target {
             EditTarget::Cell(cell) => {
                 let unit = cell.field().map_or(Unit::Number, Field::unit);
@@ -1483,17 +1353,15 @@ impl ReactionEditor {
         let box_id = Self::edit_box_id(ui);
         let area = egui::Area::new(ui.scope_id().with("reaction_cell_edit"))
             .order(egui::Order::Foreground)
-            // egui sizes a new Area with `spacing.default_area_size` (600 x 400) for its
-            // first, invisible pass, and that oversized rect is what decides hit-testing on
-            // the following frame — a click a third of the figure away would be swallowed.
-            // A realistic guess costs nothing and keeps the figure clickable throughout.
+            // egui sizes a new Area's first, invisible pass at `default_area_size` (600 x 400),
+            // and that rect decides hit-testing on the next frame, swallowing clicks on the
+            // figure. A realistic guess avoids it.
             .default_size(egui::vec2(width + 24.0, 40.0))
             .fixed_pos(anchor.min)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
                     .show(ui, |ui| {
-                        // A compound label can run over lines ("4" over "(V)"): Shift+Enter
-                        // breaks the line, Enter still commits.
+                        // A compound label can run over lines: Shift+Enter breaks the line.
                         let edit = if multiline {
                             egui::TextEdit::multiline(&mut text)
                                 .desired_rows(2)
@@ -1502,8 +1370,8 @@ impl ReactionEditor {
                             egui::TextEdit::singleline(&mut text)
                         };
                         let mut output = edit.id(box_id).desired_width(width).hint_text(hint).show(ui);
-                        // Select the seeded text on the first frame so typing replaces it —
-                        // `has_focus()` is false only before `request_focus()` below lands.
+                        // Select the seeded text on the first frame (before `request_focus()`
+                        // below lands) so typing replaces it.
                         if !output.response.has_focus() {
                             let range = egui::text::CCursorRange::two(
                                 egui::text::CCursor::new(0),
@@ -1538,8 +1406,7 @@ impl ReactionEditor {
             self.leave_edit(ui, reaction);
         }
         if self.edit.is_none() {
-            // Hand the keyboard back the moment the box closes; a TextEdit that simply stops
-            // being shown keeps its focus until egui reaps it.
+            // A TextEdit that stops being shown keeps its focus until egui reaps it.
             response.surrender_focus();
         }
     }
@@ -1572,10 +1439,9 @@ mod tests {
         });
     }
 
-    // ── Which cells are editable ────────────────────────────────────────────
+    // --- Which cells are editable ---
 
-    /// The row indices in [`field_at`] are pinned to the row *labels*, so the two lists
-    /// cannot drift apart, and every row named as editable in the design is one.
+    /// The row indices in [`field_at`] are pinned to the row *labels*.
     #[test]
     fn rows_and_fields_agree() {
         let editable_reactant = [
@@ -1614,7 +1480,7 @@ mod tests {
         assert_eq!(field_at(BlockKind::Reactants, 99), None);
     }
 
-    // ── Parsing ─────────────────────────────────────────────────────────────
+    // --- Parsing ---
 
     /// The units the table prints are the units it reads back.
     #[test]
@@ -1736,7 +1602,7 @@ mod tests {
         assert_eq!(field_text(&plain, CellRef::new(BlockKind::Reactants, 0, 4)), "1g");
     }
 
-    // ── Editing recomputes ──────────────────────────────────────────────────
+    // --- Editing recomputes ---
 
     /// Changing an input immediately changes every value derived from it.
     #[test]
@@ -1784,7 +1650,7 @@ mod tests {
         assert!(!set_field(&mut reaction.analysis, CellRef::new(BlockKind::Products, 9, 6), Some(1.0)));
     }
 
-    // ── Limiting reagent ────────────────────────────────────────────────────
+    // --- Limiting reagent ---
 
     /// Exactly one reagent is limiting, and moving the flag rescales the whole table.
     #[test]
@@ -1827,9 +1693,8 @@ mod tests {
         assert_eq!(reaction.analysis.limiting(), None, "clicking it again clears it");
     }
 
-    /// Clearing the declaration on phenol lets the fallback pick phenol again. The cell must
-    /// still show that the click did something: the declared bold-italic "Yes" becomes an
-    /// inferred regular "Yes", matching the "No" that the entered state now holds.
+    /// Clearing the declaration on phenol lets the fallback pick it again; the cell shows the
+    /// change as a regular (inferred) "Yes" instead of a bold-italic one.
     #[test]
     fn clearing_a_declared_limiting_reagent_shows_the_inferred_one() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -1856,7 +1721,7 @@ mod tests {
     }
 
     /// Deleting the limiting reagent leaves the reaction without one; the derived amounts go
-    /// blank instead of quietly rescaling to a reagent that has no amount of its own.
+    /// blank.
     #[test]
     fn deleting_the_limiting_reagent_blanks_the_derived_amounts() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -1886,7 +1751,7 @@ mod tests {
         assert_eq!(format_moles(a.limiting_moles.unwrap()).joined(), "7.05mmol");
     }
 
-    // ── Adding and deleting columns ─────────────────────────────────────────
+    // --- Adding and deleting columns ---
 
     /// Adding a column adds a column; deleting one deletes exactly that one.
     #[test]
@@ -1948,7 +1813,7 @@ mod tests {
         assert_eq!(scheme.move_item(9, 1), None);
     }
 
-    // ── Scheme text ─────────────────────────────────────────────────────────
+    // --- Scheme text ---
 
     /// Arrow labels and free text round-trip through the box as markup, subscripts included.
     #[test]
@@ -1972,10 +1837,9 @@ mod tests {
         assert!(!set_scheme_text(&mut scheme, 99, SchemePart::Text, "x"));
     }
 
-    // ── Geometry ────────────────────────────────────────────────────────────
+    // --- Geometry ---
 
-    /// Every cell of the drawn table maps back to itself: the rect the layout gives for a
-    /// cell hit-tests to that same cell, columns and rows line up, and the row-label column
+    /// The rect the layout gives for a cell hit-tests to that same cell; the row-label column
     /// is not addressable.
     #[test]
     fn cells_hit_test_to_themselves() {
@@ -2009,8 +1873,7 @@ mod tests {
         });
     }
 
-    /// The `Limiting?` cell of each column is the one the row labels say it is — the hit test
-    /// and the drawn table agree on what the user is clicking.
+    /// The hit test and the drawn table agree on where each `Limiting?` cell is.
     #[test]
     fn hit_test_finds_the_row_the_label_names() {
         let reaction = demo::williamson_ether_synthesis();
@@ -2057,8 +1920,7 @@ mod tests {
             );
         });
 
-        // A bare arrow's labels are empty, so its box is only a few pixels tall — the bands
-        // are grown so there is still something to click.
+        // A bare arrow's bands are grown so there is still something to click.
         let bare = Reaction::new(
             ReactionScheme::new().structure(demo::phenol()).plus().arrow(Arrow::new()).text("Δ"),
             Analysis::new(),
@@ -2078,10 +1940,9 @@ mod tests {
         });
     }
 
-    // ── Cleanup ─────────────────────────────────────────────────────────────
+    // --- Cleanup ---
 
-    /// Cleanup relaxes a scheme structure's coordinates in place, and leaves every other
-    /// kind of scheme item (and out-of-range indices) untouched.
+    /// Cleanup relaxes a scheme structure in place and leaves every other item untouched.
     #[test]
     fn cleanup_scheme_structure_relaxes_only_structures() {
         use crate::molecule::{BondOrder, Molecule};
@@ -2135,7 +1996,7 @@ mod tests {
         );
     }
 
-    // ── Drag to reorder ─────────────────────────────────────────────────────
+    // --- Drag to reorder ---
 
     /// The drop slot is the number of items whose centre sits left of the pointer, so it runs
     /// `0..=items.len()` across the reaction line.
@@ -2177,7 +2038,7 @@ mod tests {
         assert!(matches!(scheme.items[1], SchemeItem::Arrow(_)));
     }
 
-    // ── Structures on arrow labels ──────────────────────────────────────────
+    // --- Structures on arrow labels ---
 
     /// A structure can be placed on an arrow's above/below label, read back, hit-tested and
     /// taken off again — and a text box refuses to open on a structure label.
@@ -2269,8 +2130,8 @@ mod tests {
         );
     }
 
-    /// Dropping a main-line structure onto a slot that already holds one swaps them, losslessly
-    /// — neither leaves the figure, and the line keeps its length (課題A).
+    /// Dropping a main-line structure onto a slot that already holds one swaps them; the line
+    /// keeps its length.
     #[test]
     fn dragging_a_line_structure_onto_an_occupied_slot_swaps() {
         // [Structure(phenol), Arrow(above = biphenyl), Structure(anisole)]
@@ -2300,7 +2161,7 @@ mod tests {
     }
 
     /// Dragging a structure off an arrow band back onto the reaction line inserts it as a
-    /// main-line structure and empties the band (課題B).
+    /// main-line structure and empties the band.
     #[test]
     fn dragging_an_arrow_structure_onto_the_line_inserts_it() {
         // [Structure(phenol), Arrow(above = biphenyl), Structure(anisole)]
@@ -2324,8 +2185,8 @@ mod tests {
         assert!(move_arrow_structure_to_line(&mut scheme, 1, SchemePart::ArrowAbove, 0).is_none());
     }
 
-    /// The swap keeps the reactant→column mapping aligned: after biphenyl and phenol trade
-    /// places, re-syncing re-derives each column from the structure now standing there (課題A+C).
+    /// After biphenyl and phenol trade places, re-syncing re-derives each column from the
+    /// structure now standing there.
     #[test]
     fn swapping_keeps_reactant_columns_aligned() {
         use crate::reaction::model::{Product, Reactant};
@@ -2348,7 +2209,7 @@ mod tests {
         assert_eq!(a.reactants[1].formula.plain(), "C6H6O", "phenol now over the arrow, column 1");
     }
 
-    // ── Structure ids travel with their structure ───────────────────────────
+    // --- Structure ids travel with their structure ---
 
     use crate::reaction::StructureId;
     const ABOVE: SchemePart = SchemePart::ArrowAbove;
@@ -2415,8 +2276,7 @@ mod tests {
         assert!(scheme_arrow_structure(&scheme, 1, ABOVE).unwrap() == &demo::anisole());
     }
 
-    /// A target that is not an arrow band is refused before the structure leaves the line, so
-    /// it is never lost.
+    /// A target that is not an arrow band is refused before the structure leaves the line.
     #[test]
     fn a_line_structure_is_not_lost_on_a_non_band_target() {
         let mut scheme = id_scheme();
@@ -2495,8 +2355,7 @@ mod tests {
         assert_eq!(find_scheme_structure(&reaction.scheme, anisole), on_band(1, BELOW));
     }
 
-    /// Redrawing a structure (the canvas edit, or Replace) is an edit of the same structure: its
-    /// id stays. A band that held text or nothing gets a new structure with a fresh id.
+    /// Redrawing a structure keeps its id; a band that held text or nothing gets a fresh one.
     #[test]
     fn replacing_a_structure_keeps_its_id() {
         let mut reaction = Reaction::new(id_scheme(), Analysis::new());
@@ -2526,7 +2385,7 @@ mod tests {
         assert_ne!(line_id(&scheme, a), line_id(&scheme, b));
     }
 
-    // ── The widget ──────────────────────────────────────────────────────────
+    // --- The widget ---
 
     /// The whole edit cycle without a window: open a box on a cell, type, commit — and the
     /// derived cells follow.
@@ -2559,8 +2418,7 @@ mod tests {
         assert!(!editor.begin_edit(EditTarget::SchemeText { index: 0, part: SchemePart::Structure }, &reaction));
     }
 
-    /// Opening a box on an entered cell and committing it untouched writes back exactly the
-    /// value that was there — the table rounds to two decimals, the entry must not.
+    /// Committing an untouched box writes back exactly the entered value, unrounded.
     #[test]
     fn an_untouched_box_leaves_the_entry_exactly_as_it_was() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -2607,8 +2465,7 @@ mod tests {
         assert_eq!(reaction.analysis.products[0].purity, before.products[0].purity);
     }
 
-    /// A rejected value keeps the box open with the offending text, so nothing is lost and
-    /// nothing wrong is written.
+    /// A rejected value keeps the box open with the offending text and writes nothing.
     #[test]
     fn a_rejected_value_keeps_the_box_open() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -2656,9 +2513,8 @@ mod tests {
         assert_eq!(above.spans.iter().map(|s| s.text.as_str()).collect::<String>(), "Me2SO4");
     }
 
-    /// Deleting the selection: a main-line structure leaves the line and takes its column, a
-    /// structure on an arrow band leaves the band (the arrow stays), and a text band or a cell
-    /// deletes nothing.
+    /// Deleting the selection: a main-line structure takes its column, a band structure leaves
+    /// its band, and a text band or a cell deletes nothing.
     #[test]
     fn delete_selected_removes_the_selected_structure() {
         let mut reaction = Reaction::from_scheme(
@@ -2706,7 +2562,7 @@ mod tests {
     }
 
     /// Through the widget: click a structure, press Delete, and it is gone. A press elsewhere
-    /// first (say, on a structure canvas beside the figure) disarms the key.
+    /// first disarms the key.
     #[test]
     fn delete_key_removes_the_clicked_structure() {
         let mut reaction = Reaction::from_scheme(
@@ -2787,16 +2643,15 @@ mod tests {
         assert_eq!(formulas, ["C6H6O", "CH3I", "HNa", "CK2O3"]);
     }
 
-    /// Through the widget, with a real pointer: clicking a cell of the drawn table opens the
-    /// box on *that* cell, and clicking a computed one only selects it.
+    /// Clicking a drawn cell opens the box on *that* cell; a computed one only selects.
     #[test]
     fn clicking_the_drawn_figure_opens_the_box_on_that_cell() {
         let mut reaction = demo::williamson_ether_synthesis();
         let mut editor = ReactionEditor::new();
         let ctx = egui::Context::default();
 
-        /// One frame of the editor, returning the figure it drew: the measured layout and
-        /// the corner it was drawn at, which is what turns a [`CellRef`] into a click target.
+        /// One frame of the editor, returning the measured layout and the corner it was drawn
+        /// at.
         fn frame(
             ctx: &egui::Context,
             editor: &mut ReactionEditor,
@@ -2820,8 +2675,8 @@ mod tests {
             figure.expect("the closure runs exactly once")
         }
 
-        /// Move onto `target`, then press and release there. egui resolves a click against a
-        /// widget rect it has already seen, so the move needs a frame of its own.
+        /// Move onto `target`, then press and release there. The move needs a frame of its own:
+        /// egui resolves a click against a widget rect it has already seen.
         fn click_at(ctx: &egui::Context, editor: &mut ReactionEditor, reaction: &mut Reaction, target: Pos2) {
             let button = |pressed| egui::Event::PointerButton {
                 pos: target,
@@ -2843,17 +2698,15 @@ mod tests {
             "clicking Equivalents opens it seeded with what is entered there"
         );
 
-        // Straight on to a computed cell — the open box must not swallow the click, and the
-        // cell it lands on selects without opening anything.
+        // Straight on to a computed cell: the open box must not swallow the click.
         let moles = CellRef::new(BlockKind::Reactants, 1, 9);
         click_at(&ctx, &mut editor, &mut reaction, cell_rect(&layout, origin, moles).unwrap().center());
         assert_eq!(editor.selection(), Some(Hit::Cell(moles)));
         assert!(editor.editing().is_none(), "Reactant Moles is computed");
     }
 
-    /// Through the widget, with a real pointer: a drag that reorders the scheme is reported to
-    /// the host exactly once, so a host holding a positional [`StructureRef`] (e.g. a canvas
-    /// link) can tell its index went stale. A plain click reports nothing.
+    /// A drag that reorders the scheme is reported to the host exactly once; a plain click
+    /// reports nothing.
     #[test]
     fn a_drag_reorder_is_reported_to_the_host() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -2922,10 +2775,8 @@ mod tests {
         assert!(!editor.take_scheme_rearranged(), "and only once");
     }
 
-    /// Through the widget, with a real pointer: only a dragged *structure* is offered an arrow
-    /// slot. A `+` (or the arrow itself, picked up by one of its own empty bands) passing over a
-    /// band is still a reorder — no slot is targeted, and letting go moves it along the line.
-    /// A structure over the same band still targets it and lands there.
+    /// Only a dragged *structure* is offered an arrow slot; a `+` or the arrow itself passing
+    /// over a band is still a reorder.
     #[test]
     fn only_a_dragged_structure_targets_an_arrow_slot() {
         fn frame(
@@ -3044,10 +2895,8 @@ mod tests {
         assert!(editor.take_scheme_rearranged());
     }
 
-    /// Through the widget, with a real pointer: after a drag reorders a scheme item, the
-    /// selection names the landed item with the part [`hit_test`] gives that kind of item — a
-    /// `+` is selected as `Plus`, a text item as `Text`, an arrow as its above band — not as a
-    /// `Structure`, which would turn on the host's structure-only actions for a non-structure.
+    /// After a drag, the selection names the landed item with the part [`hit_test`] gives it
+    /// (a `+` as `Plus`), not as a `Structure`.
     #[test]
     fn a_drag_reorder_selects_the_landed_item_by_its_kind() {
         fn frame(
@@ -3161,10 +3010,8 @@ mod tests {
         assert_eq!(editor.selection(), Some(Hit::Scheme { index: 0, part: SchemePart::Structure }));
     }
 
-    /// Through the widget, with a real pointer and keyboard: picking up a scheme item while the
-    /// edit box is open leaves the box the same way clicking away does — what was typed is
-    /// committed (a bad value is dropped with its message kept), the box closes and hands the
-    /// keyboard back. Nothing typed is silently thrown away.
+    /// Picking up a scheme item while the edit box is open leaves the box as clicking away
+    /// does: what was typed is committed (a bad value dropped with its message kept).
     #[test]
     fn dragging_a_scheme_item_commits_the_open_box() {
         fn frame(
@@ -3229,11 +3076,8 @@ mod tests {
             (reaction, editor, ctx)
         }
 
-        // A good value is written, exactly as clicking away would write it.
-        //
-        // G-005 (I-070): the dragged anisole crosses the arrow, so its column turns into a
-        // reactant and takes the front; phenol's column — the one typed into — is reactant 1
-        // after the drag (this used to read reactant 0, when a column kept its kind).
+        // A good value is written. The dragged anisole crossed the arrow and became reactant 0,
+        // so phenol's column is reactant 1.
         let sample_mass = CellRef::new(BlockKind::Reactants, 0, 4);
         let (reaction, editor, ctx) = type_then_drag(sample_mass, "2.5g");
         assert_eq!(
@@ -3253,8 +3097,7 @@ mod tests {
         assert_eq!(ctx.memory(|m| m.focused()), None);
     }
 
-    /// Through the widget: the interactive path allocates and paints exactly what the plain
-    /// view does, so switching to it cannot change the figure.
+    /// The interactive path allocates and paints exactly what the plain view does.
     #[test]
     fn the_widget_paints_the_same_figure_as_the_plain_view() {
         fn texts(output: &egui::FullOutput) -> Vec<String> {
@@ -3294,12 +3137,10 @@ mod tests {
         assert_eq!(texts(&plain), texts(&edited), "an idle editor must draw exactly the plain figure");
     }
 
-    // ── Entered values stay with their compound through every move ──────────
+    // --- Entered values stay with their compound through every move ---
     //
-    // Each compound below carries values of its own, so a column that ends up beside the wrong
-    // structure (or a column left in place while its structure moved) shows up as a mismatch
-    // between the column's name, its molecule, its values and the structure its id points at.
-    // None of these moves crosses the arrow: every reactant stays a reactant.
+    // Each compound carries values of its own, so a column beside the wrong structure shows up
+    // as a mismatch. None of these moves crosses the arrow.
 
     /// One reactant column as it was entered, keyed by its name.
     struct Entered {
@@ -3462,8 +3303,7 @@ mod tests {
         assert_values_follow(&reaction, &["MeI", "phenol", "benzene", "biphenyl", "K2CO3"]);
     }
 
-    /// The drop handler's own paths: line onto an empty slot, line swapped with an occupied
-    /// slot, slot swapped with slot, slot onto an empty slot, and slot back onto the line.
+    /// Every path of the drop handler.
     #[test]
     fn values_follow_their_compound_through_drop_into_arrow_slot() {
         let mut editor = ReactionEditor::new();
@@ -3491,9 +3331,7 @@ mod tests {
         assert_values_follow(&reaction, &["MeI", "phenol", "benzene", "biphenyl", "K2CO3"]);
     }
 
-    /// Through the widget, with a real pointer: every kind of drag — a reorder along the line,
-    /// a line structure onto an empty or an occupied arrow slot, slot to slot, and slot back
-    /// onto the line — leaves limiting, sample mass and equivalents with the same compound.
+    /// Through the widget, every kind of drag leaves the entered values with the same compound.
     #[test]
     fn values_follow_their_compound_through_a_widget_drag() {
         fn frame(
@@ -3586,7 +3424,7 @@ mod tests {
         assert_values_follow(&reaction, &["MeI", "phenol", "benzene", "biphenyl", "K2CO3"]);
     }
 
-    // ── Multi-step schemes ──────────────────────────────────────────────────
+    // --- Multi-step schemes ---
 
     #[test]
     fn a_multi_step_figure_has_no_table() {

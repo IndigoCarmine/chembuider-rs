@@ -1,5 +1,5 @@
 //! Ions for mass spectrometry: which species an ESI (or similar) spectrum shows the molecule
-//! as — `[M+H]+`, `[M+Na]+`, `[M+2H]2+`, `[M-H]-`, `[2M+Na]+`, `[M+H+Na]2+`, `[M]+•`.
+//! as, such as `[M+H]+` or `[M-H]-`.
 //!
 //! An [`Ion`] is `n` molecules plus a list of [`Adduct`]s, each with a signed count: a
 //! negative count *removes* the adduct, so a deprotonation `[M-H]-` is the proton taken
@@ -215,8 +215,8 @@ impl Ion {
         self.adducts.iter().map(|(n, a)| n * a.charge).sum()
     }
 
-    /// Conventional notation: `[M+H]+`, `[2M+Na]+`, `[M+2H]2+`, `[M-H]-`, `[M+H+Na]2+`,
-    /// and `[M]+•` when the charge comes from electrons alone.
+    /// Conventional notation: `[M+H]+`, `[2M+Na]+`, and `[M]+•` when the charge comes from
+    /// electrons alone.
     pub fn notation(&self) -> String {
         let mut s = String::from("[");
         if self.molecules > 1 {

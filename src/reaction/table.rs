@@ -1,15 +1,12 @@
 //! The stoichiometry table: two framed blocks (*Reactants* and *Products*), one column per
 //! species, one row per property.
 //!
-//! Every row of a block always exists — a value that was neither entered nor derivable is
-//! simply drawn as an empty cell, exactly as ChemDraw leaves `%Weight` or `Purity` blank.
+//! Every row of a block always exists; a value that was neither entered nor derivable is an
+//! empty cell, as ChemDraw leaves `%Weight` blank.
 //!
-//! Typography follows the reference figure:
-//! * `Formula` is **bold**, with the counts as true subscripts;
-//! * a trailing unit (`g`, `mmol`, `%`) is set smaller than the number, on the same baseline;
-//! * values the user *entered* are ***bold italic***, computed ones are regular;
-//! * blocks are framed with vertical rules between columns and no horizontal rules;
-//! * the block title sits outside the frame, above its left corner, italic and letter-spaced.
+//! Typography follows the reference figure: bold `Formula` with subscript counts, units set
+//! smaller on the same baseline, entered values ***bold italic***, vertical rules only, and
+//! the italic letter-spaced title above the frame's left corner.
 
 use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
@@ -61,7 +58,6 @@ pub struct Cell {
 }
 
 impl Cell {
-    /// A cell with no value: the row exists, the number doesn't.
     pub fn empty() -> Self {
         Self::default()
     }
@@ -70,14 +66,14 @@ impl Cell {
         self.text.is_empty()
     }
 
-    /// Flattened text including the unit — `"700.00mg"`. The readable oracle for tests.
+    /// Flattened text including the unit: `"700.00mg"`.
     pub fn plain(&self) -> String {
         let mut s: String = self.text.spans.iter().map(|sp| sp.text.as_str()).collect();
         s.push_str(&self.unit);
         s
     }
 
-    /// True when the value was entered by the user (drawn bold + italic).
+    /// Whether the value was entered by the user (drawn bold + italic).
     pub fn is_entered(&self) -> bool {
         self.text.spans.first().is_some_and(|s| s.style.bold && s.style.italic)
     }
@@ -143,9 +139,8 @@ pub fn product_cells(p: &ProductAnalysis) -> Vec<Cell> {
     ]
 }
 
-/// Which half of the analysis a block shows. Carried by the block itself so that code
-/// addressing a cell (hit-testing, editing) never has to guess from the title or from how
-/// many blocks happen to be present.
+/// Which half of the analysis a block shows, so code addressing a cell never has to guess
+/// from the title or from how many blocks are present.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BlockKind {
     Reactants,
@@ -163,7 +158,7 @@ pub struct TableBlock {
     pub columns: Vec<Vec<Cell>>,
 }
 
-/// The whole stoichiometry table: the *Reactants* block and the *Products* block.
+/// The whole stoichiometry table.
 #[derive(Clone, Debug, Default)]
 pub struct AnalysisTable {
     pub blocks: Vec<TableBlock>,
@@ -203,7 +198,7 @@ impl AnalysisTable {
     }
 }
 
-// ─── Layout ──────────────────────────────────────────────────────────────────
+// --- Layout ---
 
 /// A measured table, ready to paint. All rects are relative to the table's top-left.
 pub struct TableLayout {
@@ -227,7 +222,7 @@ pub struct BlockLayout {
 }
 
 impl BlockLayout {
-    /// Bounding rect of the block including its title.
+    /// Bounding rect including the title.
     pub fn rect(&self) -> Rect {
         let title_top = self.frame.min.y - self.title.size.y;
         Rect::from_min_max(Pos2::new(self.frame.min.x, title_top.min(self.frame.min.y)), self.frame.max)
@@ -355,7 +350,7 @@ mod tests {
         AnalysisTable::from_result(&demo::williamson_ether_synthesis().analysis.compute())
     }
 
-    /// Every cell of the reference figure, as flat text. Empty strings are the blank cells.
+    /// Every cell of the reference figure, as flat text.
     #[test]
     fn reference_figure_cells() {
         let table = figure_table();
@@ -389,8 +384,6 @@ mod tests {
         );
     }
 
-    /// The typography rules: bold formula with subscripts, bold-italic entered values,
-    /// regular computed ones, units carried separately so they can be drawn smaller.
     #[test]
     fn cell_styling_matches_the_figure() {
         use crate::widget::rich_text::Script;
@@ -432,8 +425,7 @@ mod tests {
         assert_eq!(phenol[1].unit, "", "MW is dimensionless");
     }
 
-    /// With no reagent declared limiting, the fallback still picks one to scale from. That
-    /// pick is inferred, not entered, so it reads "Yes" in the regular weight.
+    /// A limiting reagent picked by the fallback reads "Yes" in the regular weight.
     #[test]
     fn inferred_limiting_reagent_is_not_styled_as_entered() {
         let mut reaction = demo::williamson_ether_synthesis();
@@ -445,7 +437,6 @@ mod tests {
         assert_eq!(table.blocks[0].columns[1][2].plain(), "No");
     }
 
-    /// Rows always exist; missing values are empty cells.
     #[test]
     fn every_row_is_present_even_when_blank() {
         let table = figure_table();
@@ -465,7 +456,7 @@ mod tests {
         }
     }
 
-    // ── Layout ──────────────────────────────────────────────────────────────
+    // --- Layout ---
 
     fn with_painter(mut f: impl FnMut(&Painter)) {
         let ctx = egui::Context::default();
@@ -476,8 +467,6 @@ mod tests {
         let _ = crate::testkit::run_ui(&ctx, raw, |ui| f(ui.painter()));
     }
 
-    /// Geometry: two separate frames side by side, a label column plus one column per
-    /// species, uniform rows, and the title sitting above the frame's left corner.
     #[test]
     fn table_layout_geometry() {
         let table = figure_table();
@@ -538,7 +527,6 @@ mod tests {
         });
     }
 
-    /// Painting emits one frame per block, the internal column rules, and the cell text.
     #[test]
     fn painting_emits_frames_and_text() {
         let table = figure_table();

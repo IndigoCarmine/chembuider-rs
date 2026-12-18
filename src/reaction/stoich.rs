@@ -10,14 +10,11 @@
 //! * %Weight — `reactant mass = sample mass × %Weight`, so a back-filled sample mass is
 //!   `mass / %Weight`
 //! * liquids — `volume = sample mass / density`; solutions — `moles = molarity × volume`
-//!
-//! Each number remembers whether it was [`Origin::Entered`] by the user or [`Origin::Computed`]
-//! from the rest, because the table draws entered values in **bold italic**.
 
 use super::formula::MolecularFormula;
 use super::model::{Analysis, Product, Reactant};
 
-/// Where a number in the table came from. Entered values are drawn bold + italic.
+/// Where a number in the table came from. Entered values are drawn **bold italic**.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     /// Typed in by the user.
@@ -55,9 +52,8 @@ pub struct ReactantAnalysis {
     pub mw: Option<f64>,
     /// Whether this reagent sets the scale — declared, or picked by the fallback.
     pub limiting: bool,
-    /// How it became limiting: [`Origin::Entered`] when the user declared it,
-    /// [`Origin::Computed`] when no reagent is declared and the fallback picked this one.
-    /// `None` exactly when [`limiting`](Self::limiting) is `false`.
+    /// [`Origin::Entered`] when the user declared it limiting, [`Origin::Computed`] when the
+    /// fallback picked it. `None` exactly when [`limiting`](Self::limiting) is `false`.
     pub limiting_origin: Option<Origin>,
     pub equivalents: Option<Quantity>,
     /// `Sample Mass`, g — entered when the reagent was weighed out, otherwise the mass of
@@ -187,9 +183,8 @@ fn analyse_reactant(
         _ => None,
     };
 
-    // Reactant Mass is the pure reagent; Reactant Mass = Sample Mass × %Weight, so the
-    // material to weigh out or measure is the pure mass divided by the assay — the inverse of
-    // the conversion in `entered_moles`. A 0 % assay supplies no reagent at any amount.
+    // Reactant Mass is the pure reagent, so the material to weigh out is it divided by the
+    // assay (the inverse of `entered_moles`). A 0 % assay supplies no reagent at any amount.
     let mass = match (moles, mw) {
         (Some(n), Some(mw)) => Some(Quantity::computed(n.value * mw)),
         _ => None,
@@ -212,8 +207,7 @@ fn analyse_reactant(
         limiting: is_limiting,
         limiting_origin,
         equivalents,
-        // What you weigh out: the entered mass, or — for a reagent whose amount follows from
-        // its equivalents — the mass you *would* weigh out, back-filled like ChemDraw does.
+        // The entered mass, or the mass its equivalents call for, back-filled like ChemDraw.
         sample_mass: match r.sample_mass {
             Some(m) => Some(Quantity::entered(m.as_grams())),
             None => material_mass,
@@ -265,7 +259,7 @@ fn analyse_product(p: &Product, limiting_moles: Option<f64>) -> ProductAnalysis 
     }
 }
 
-// ─── Display formatting ──────────────────────────────────────────────────────
+// --- Display formatting ---
 
 /// A number formatted for the table: the digits, and the unit that follows them in a
 /// smaller font (empty when the value is dimensionless).
@@ -280,7 +274,7 @@ impl Formatted {
         Self { number: format!("{value:.2}"), unit }
     }
 
-    /// `"700.00mg"` — how the value reads as one string (used by tests and `Debug` output).
+    /// `"700.00mg"`: the value as one string.
     pub fn joined(&self) -> String {
         format!("{}{}", self.number, self.unit)
     }
@@ -346,7 +340,6 @@ mod tests {
         demo::williamson_ether_synthesis().analysis.compute()
     }
 
-    /// Every number of the reference figure, formatted exactly as it is printed there.
     #[test]
     fn reference_figure_numbers() {
         let a = figure();
@@ -403,7 +396,6 @@ mod tests {
         assert!(p.purity.is_none());
     }
 
-    /// Entered vs computed drives the bold-italic styling, so pin it down.
     #[test]
     fn origins_match_the_figure() {
         let a = figure();
@@ -455,8 +447,7 @@ mod tests {
     }
 
     /// %Weight on a reagent measured by equivalents: Reactant Mass stays the pure reagent,
-    /// while the back-filled Sample Mass and the density-derived Volume are of the impure
-    /// material — the inverse of how an entered sample is turned into moles.
+    /// while the back-filled Sample Mass and the Volume are of the impure material.
     #[test]
     fn assay_scales_back_filled_sample_mass_and_volume() {
         use crate::reaction::model::{Analysis, Reactant};
@@ -476,8 +467,7 @@ mod tests {
             assert!((sample.value - 2.0 * pure).abs() < 1e-9, "sample mass = mass / assay");
         }
 
-        // Feeding the derived volume back through `density × volume × assay / MW` gives the
-        // same moles.
+        // The derived volume gives back the same moles.
         let mei = &a.reactants[2];
         let volume = mei.volume.unwrap();
         assert!(!volume.is_entered());
@@ -485,8 +475,7 @@ mod tests {
         assert!((moles - mei.moles.unwrap().value).abs() < 1e-12);
         assert_eq!(format_volume(volume.value).joined(), "1.32mL");
 
-        // And the round trip holds the other way: entering the back-filled sample mass as a
-        // weighed amount reproduces the same moles.
+        // So does entering the back-filled sample mass as a weighed amount.
         let back = Analysis::new()
             .reactant(
                 Reactant::new(demo::methyl_iodide())

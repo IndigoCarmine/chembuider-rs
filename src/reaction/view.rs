@@ -1,8 +1,7 @@
 //! [`ReactionView`] — the whole figure (scheme above, stoichiometry table below) as one
 //! drawable unit.
 //!
-//! The view owns the drawing context structures need (a throw-away [`ChemStructEditor`]),
-//! so keep one around between frames rather than building it per frame.
+//! The view owns a drawing context for structures, so keep one between frames.
 //!
 //! ```no_run
 //! use chembuider_rs::egui;
@@ -30,15 +29,12 @@ use super::scheme::{ReactionScheme, SchemeLayout, measure_scheme, paint_scheme};
 use super::style::ReactionStyle;
 use super::table::{AnalysisTable, TableLayout, measure_table, paint_table};
 
-/// A measured figure: both halves plus where the table goes relative to the figure's
-/// top-left.
+/// A measured figure. Offsets are from the figure's top-left.
 pub struct FigureLayout {
     pub scheme: SchemeLayout,
     pub table: AnalysisTable,
     pub table_layout: TableLayout,
-    /// Offset of the table's top-left from the figure's top-left.
     pub table_offset: Vec2,
-    /// Offset of the scheme's top-left from the figure's top-left.
     pub scheme_offset: Vec2,
     /// Total size, margins included.
     pub size: Vec2,
@@ -46,11 +42,10 @@ pub struct FigureLayout {
 
 /// Draws a [`Reaction`]: the scheme, then the stoichiometry table underneath.
 pub struct ReactionView {
-    /// Figure style (arrow metrics, fonts, table padding …).
     pub style: ReactionStyle,
-    /// Structure drawing style — the same knobs the editor uses for bonds and labels.
+    /// Structure drawing style: the same knobs the editor uses for bonds and labels.
     pub structure_style: StyleConfig,
-    /// Drawing context for structures: the editor's renderer works off one of these.
+    /// Drawing context for structures.
     scratch: ChemStructEditor,
 }
 
@@ -60,10 +55,9 @@ impl Default for ReactionView {
     }
 }
 
-/// How a figure draws its structures by default: in its own pixel sizes, labels as large as
-/// its 13 px text and lines as wide as its 1.5 px arrows beside a 40 px bond
-/// ([`ReactionStyle::default`]). The editor's style ([`StyleConfig::default`]) is ChemDraw's
-/// proportions to the editor's 75 px bond, which would dwarf a figure's bonds.
+/// The default structure style, in the figure's pixel sizes: labels as large as its 13 px
+/// text, lines as wide as its 1.5 px arrows. [`StyleConfig::default`] is scaled to the
+/// editor's 75 px bond and would dwarf the figure's 40 px bonds.
 fn figure_structure_style() -> StyleConfig {
     StyleConfig {
         label_size: 13.0,
@@ -112,8 +106,7 @@ impl ReactionView {
 
         let m = self.style.margin;
         let gap = if reaction.scheme.is_empty() || table.is_empty() { 0.0 } else { self.style.scheme_table_gap };
-        // The two halves are centred on each other: a narrow scheme sits over the middle of
-        // a wide table, as in the reference figure.
+        // The two halves are centred on each other, as in the reference figure.
         let content = scheme.size.x.max(table_layout.size.x);
         let scheme_offset = Vec2::new(m + (content - scheme.size.x) * 0.5, m);
         let table_offset = Vec2::new(m + (content - table_layout.size.x) * 0.5, m + scheme.size.y + gap);
@@ -122,7 +115,6 @@ impl ReactionView {
         FigureLayout { scheme, table, table_layout, table_offset, scheme_offset, size }
     }
 
-    /// Paint a figure that has already been measured.
     pub fn paint_layout(&mut self, layout: &FigureLayout, painter: &Painter, top_left: Pos2, reaction: &Reaction) {
         if self.style.white_background {
             painter.rect_filled(Rect::from_min_size(top_left, layout.size), 0.0, Color32::WHITE);
@@ -139,19 +131,16 @@ impl ReactionView {
         paint_table(&layout.table_layout, painter, top_left + layout.table_offset, &self.style);
     }
 
-    /// The figure's scheme as a ChemDraw document, laid out in ChemDraw's units with this
-    /// view's style (see [`cdxml`](super::cdxml)). Write it with [`ReactionView::scheme_cdxml`]
-    /// or [`ReactionView::scheme_cdx`]; the table is not part of it.
+    /// The figure's scheme (not the table) as a ChemDraw document, laid out in ChemDraw's
+    /// units with this view's style (see [`cdxml`](super::cdxml)).
     pub fn scheme_document(&mut self, painter: &Painter, scheme: &ReactionScheme) -> CdxObject {
         super::cdxml::scheme_document(scheme, painter, &self.style, &mut self.scratch)
     }
 
-    /// The figure's scheme as CDXML text.
     pub fn scheme_cdxml(&mut self, painter: &Painter, scheme: &ReactionScheme) -> String {
         crate::molecule::cdx::cdxml_of_document(&self.scheme_document(painter, scheme))
     }
 
-    /// The figure's scheme as a binary CDX file.
     pub fn scheme_cdx(&mut self, painter: &Painter, scheme: &ReactionScheme) -> Vec<u8> {
         crate::molecule::cdx_codec::write(&self.scheme_document(painter, scheme))
     }
@@ -181,7 +170,6 @@ mod tests {
     use super::*;
     use crate::reaction::demo;
 
-    /// The figure stacks the scheme above the table, both inside the allocated rect.
     #[test]
     fn figure_stacks_scheme_above_table() {
         let reaction = demo::williamson_ether_synthesis();
@@ -216,8 +204,8 @@ mod tests {
         });
     }
 
-    /// Through the widget path: the allocated rect matches the measured size, and the
-    /// frame paints both the structures (bond lines) and the table text.
+    /// Through the widget path: the allocated rect matches the measured size, and both
+    /// structures and table text are painted.
     #[test]
     fn widget_paints_scheme_and_table() {
         let reaction = demo::williamson_ether_synthesis();
@@ -267,22 +255,17 @@ mod tests {
         assert!(lines > 20, "expected the structures to paint their bonds, got {lines}");
     }
 
-    // ─── Characterization: what the figure paints ────────────────────────────────
+    // --- Characterization: what the figure paints ---
     //
-    // These pin the figure's layout (every placed rect, origin and offset) and the shape list
-    // the view paints — paint order, coordinates, colours and label text — so restructuring
-    // how structures are drawn (scratch editor → scene → renderer) can be shown not to change
-    // the picture. The expected values record current behaviour, not a spec. In particular
-    // the reaction figure paints ring fills and the over-valence warning ring, as the canvas
-    // does, and its arrow is the canvas's notched one.
+    // These pin the figure's layout and the shapes it paints (order, coordinates, colours,
+    // text). The expected values record current behaviour, not a spec.
 
     use crate::molecule::BondOrder;
     use crate::reaction::scheme::{PlacedArrowLabel, PlacedKind};
     use crate::reaction::{Analysis, Arrow, ReactionScheme};
     use crate::testkit::shape_fingerprint;
 
-    /// Fill colour given to the benzene's ring fill in [`decorated_reaction`]; the figure paints
-    /// it, as the canvas does.
+    /// Fill colour of the benzene's ring fill in [`decorated_reaction`].
     const RING_FILL: [u8; 4] = [0, 200, 0, 128];
 
     fn fp_num(v: f32) -> String {
@@ -364,9 +347,8 @@ mod tests {
         (layout_fp, shape_fingerprint(&output.shapes))
     }
 
-    /// A scheme that reaches every structure path the figure has: a ring-filled benzene, a
-    /// `+`, an over-valence C≡O, an arrow carrying a structure on *both* sides, free text, and
-    /// phenol (a labelled product). The table is empty, so the figure is the scheme alone.
+    /// A scheme that reaches every structure path the figure has (ring fill, over-valence
+    /// C≡O, structures on both sides of an arrow, free text), with no table.
     fn decorated_reaction() -> Reaction {
         let mut filled = demo::benzene();
         let ring: Vec<u32> = filled.atoms.iter().map(|a| a.id).collect();
@@ -447,9 +429,8 @@ mod tests {
         s
     }
 
-    /// One structure carrying every special bond kind — solid wedge, hashed wedge, bold,
-    /// dashed and wavy — next to a double bond, labelled atoms (OH, NH2) and an over-valence
-    /// C≡O, so each bond kind's widths, dashes and fills are pinned under a non-default style.
+    /// One structure carrying every special bond kind, a double bond, labelled atoms and an
+    /// over-valence C≡O.
     fn every_bond_kind() -> crate::molecule::Molecule {
         use crate::molecule::BondStereo;
         let mut m = crate::molecule::Molecule::default();
@@ -540,9 +521,8 @@ mod tests {
         assert_pinned("decorated shapes", &decorated_fingerprints().1, DECORATED_SHAPES);
     }
 
-    /// The reaction figure paints the benzene's ring fill, as the canvas does, and the
-    /// over-valence warning ring (red dashes) — independently of the pinned text, so this
-    /// property survives a deliberate re-pin.
+    /// The figure paints the ring fill and the over-valence warning ring; checked apart from
+    /// the pinned text so it survives a re-pin.
     #[test]
     fn figure_paints_ring_fills_and_warns_on_valence() {
         let (_, shapes) = decorated_fingerprints();
