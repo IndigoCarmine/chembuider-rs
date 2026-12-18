@@ -294,6 +294,11 @@ pub fn system_families() -> &'static [String] {
     })
 }
 
+/// Whether the system has a font of family `name` (case-insensitive). Symbol always counts.
+pub fn is_installed(name: &str) -> bool {
+    name.eq_ignore_ascii_case(SYMBOL) || system_families().iter().any(|f| f.eq_ignore_ascii_case(name))
+}
+
 // ─── CJK UI font ─────────────────────────────────────────────────────────────
 
 /// Simplified Chinese UI fonts: Windows, macOS, Linux.

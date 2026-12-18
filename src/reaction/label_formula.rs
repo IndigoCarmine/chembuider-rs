@@ -5,9 +5,9 @@
 //!
 //! # Groups
 //!
-//! The abbreviations are [`FormulaGroup`]s: the built-in fragments, counted as the substituent
-//! each expands into. They are process-wide because [`MolecularFormula::of`] is called with
-//! nothing but a molecule.
+//! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_formula_groups`])
+//! because [`MolecularFormula::of`] is called with nothing but a molecule. Until the app sets
+//! its own, they are the built-in fragments, counted as the substituent each expands into.
 //!
 //! # Grammar
 //!
@@ -39,7 +39,7 @@
 //! an otherwise well-formed formula cannot be read, [`LabelFormulaError::UnknownGroup`] names it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use super::formula::{
     ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_of,
@@ -217,12 +217,26 @@ fn is_element_token(symbol: &str) -> bool {
     atomic_weight(symbol).is_some() && !ABBREVIATION_SYMBOLS.contains(&symbol)
 }
 
-/// The groups labels are read with: the built-in fragments ([`fragment_groups`]).
+static GROUPS: RwLock<Option<Arc<GroupTable>>> = RwLock::new(None);
+
+/// The groups labels are read with: those last given to [`set_formula_groups`], or the
+/// built-in fragments ([`fragment_groups`]) when none were.
 pub fn formula_groups() -> Arc<GroupTable> {
+    if let Some(table) = GROUPS.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return table.clone();
+    }
     static BUILT_IN: OnceLock<Arc<GroupTable>> = OnceLock::new();
     BUILT_IN
         .get_or_init(|| Arc::new(GroupTable::new(fragment_groups(&crate::config::Config::embedded().fragments))))
         .clone()
+}
+
+/// Replace the groups every label formula is read with, for the whole process: an app calls
+/// this with its fragments ([`fragment_groups`]) and its formula-only groups
+/// ([`FormulaGroup::written`]) whenever they change. Where two groups share a spelling, the
+/// later one has it.
+pub fn set_formula_groups(groups: Vec<FormulaGroup>) {
+    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(GroupTable::new(groups)));
 }
 
 // --- Reading ---
