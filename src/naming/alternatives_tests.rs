@@ -1,7 +1,5 @@
-//! Alternative names (OPE-24): the other names IUPAC 2013 accepts beside the preferred IUPAC
-//! name — functional class (radicofunctional), retained, additive, conjunctive and systematic
-//! names — for the examples of Wikipedia (ja) "IUPAC命名法" (oldid 111380645) and of IUPAC 2013.
-//! Every structure's PIN is checked too: the alternatives never change it.
+//! Alternative names for the examples of Wikipedia (ja) "IUPAC命名法" (oldid 111380645) and
+//! IUPAC 2013. Every structure's PIN is checked too: alternatives never change it.
 
 use super::{NameKind, NameResult, iupac_alternatives, iupac_name, iupac_naming};
 use crate::molecule::smiles::parser::parse;
@@ -47,17 +45,14 @@ fn check_absent(cases: &[(&str, &str)]) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// Functional class names of alcohols, halides and ethers (the alkyl group, then the class
-/// name: P-63.1.5, P-63.2.1.1, P-61.3.2), and amines named with "amine" after the group
-/// (P-62.2.1.1.2).
+/// Functional class names (P-63.1.5, P-63.2.1.1, P-61.3.2) and "…amine" (P-62.2.1.1.2).
 #[test]
 fn radicofunctional_names() {
     check(&[
         ("CO", "methanol", Radicofunctional, "methyl alcohol"),
         ("CCCO", "propan-1-ol", Radicofunctional, "propyl alcohol"),
         ("CCCCCl", "1-chlorobutane", Radicofunctional, "butyl chloride"),
-        // Wikipedia: "methyl amine"; the substituent group and "amine" form one word
-        // (P-62.2.1.1.2: "methylamine").
+        // Wikipedia: "methyl amine"; one word (P-62.2.1.1.2).
         ("CN", "methanamine", Radicofunctional, "methylamine"),
         ("COCC", "methoxyethane", Radicofunctional, "ethyl methyl ether"),
         // Alphanumerical order, "tert" not counted; two identical groups multiplied.
@@ -84,8 +79,7 @@ fn radicofunctional_names() {
     ]);
 }
 
-/// Retained names for general nomenclature (P-63.1.1.2 glycerol, P-65.1.1.2 propionic and
-/// succinic acid, P-29.6.2.3 ethylene, IR-3.4.3 ozone), of the unsubstituted compounds.
+/// Retained names of unsubstituted compounds (P-63.1.1.2, P-65.1.1.2, P-29.6.2.3, IR-3.4.3).
 #[test]
 fn retained_names() {
     check(&[
@@ -96,8 +90,7 @@ fn retained_names() {
         ("CCC(=O)OCC", "ethyl propanoate", Retained, "ethyl propionate"),
         ("CCC(=O)OC(=O)CC", "propanoic anhydride", Retained, "propionic anhydride"),
         ("CCC(Cl)=O", "propanoyl chloride", Retained, "propionyl chloride"),
-        // Wikipedia: "ozone"; the Red Book gives "trioxygen" first (IR-3.4.3) and "ozone" as
-        // the acceptable alternative — of the open, bent O–O–O molecule only.
+        // "ozone" is the alternative to "trioxygen" (IR-3.4.3), for the open O–O–O only.
         ("O=[O+][O-]", "trioxygen", Retained, "ozone"),
         ("O=O=O", "trioxygen", Retained, "ozone"),
         ("*CC*", "ethane-1,2-diyl", Retained, "ethylene"),
@@ -106,10 +99,7 @@ fn retained_names() {
     assert!(alternatives("O=O").is_empty(), "{:?}", alternatives("O=O"));
 }
 
-/// Traditional names IUPAC 2013 no longer recommends, given because the issue (and Wikipedia)
-/// lists them: ε-caprolactone and ε-caprolactam (P-65.6.3.5 rejects such names: "not
-/// γ-butyrolactone"), the group propylene (1979/1993 rules; P-29.6.2.3 lists ethylene but not
-/// propylene) and "per" (P-14.3.4.5: no longer recommended).
+/// Traditional names no longer recommended (P-65.6.3.5, P-29.6.2.3, P-14.3.4.5).
 #[test]
 fn traditional_names() {
     check(&[
@@ -122,8 +112,7 @@ fn traditional_names() {
     ]);
 }
 
-/// The recognisers of exact structures tell a ring from a chain: an isomer drawn as a ring is
-/// another compound and has none of the open-chain compound's names, and the other way round.
+/// Ring and chain isomers do not share each other's alternative names.
 #[test]
 fn rings_are_not_chains() {
     check_absent(&[
@@ -151,9 +140,7 @@ fn rings_are_not_chains() {
     ]);
 }
 
-/// Retained names are not derivatised (P-65.1.1.2: no substitution on these names; Wikipedia's
-/// "1-chloro-2-propyl" for what is not "1-chloroisopropyl"): an alternative is never a retained
-/// name with substituents, and never names a compound other than the retained one.
+/// Retained names are never given substituents (P-65.1.1.2).
 #[test]
 fn retained_names_are_not_derivatised() {
     assert_eq!(pin("*C(C)CCl"), "1-chloropropan-2-yl");
@@ -179,10 +166,8 @@ fn retained_names_are_not_derivatised() {
     ]);
 }
 
-/// Systematic names other than the PIN: the retained preferred names written systematically
-/// (P-65.1.1.1, P-65.5.1, P-65.7.2, P-66.6.1.1.1), "per" for complete substitution, the
-/// lactones and lactams named from the hydroxy and amino acids, the amine as a prefix, and
-/// [n]annulene (P-22.1.2).
+/// Systematic names other than the PIN: "methanal", "hexano-6-lactone", "aminomethane",
+/// "\[14\]annulene" (P-22.1.2).
 #[test]
 fn systematic_names() {
     check(&[
@@ -201,9 +186,7 @@ fn systematic_names() {
         ("NC1=CC=CC=C1", "aniline", Systematic, "benzenamine"),
         ("OC(=O)C1=CC=C(C)C=C1", "4-methylbenzoic acid", Systematic, "4-methylbenzene-1-carboxylic acid"),
         ("OC(=O)CCl", "chloroacetic acid", Systematic, "2-chloroethanoic acid"),
-        // Wikipedia and the issue write "6-hexanelactone" and "6-hexanelactam"; IUPAC 2013
-        // (P-65.6.3.5.1 method (2), P-66.1.5.1 method (2): "butano-4-lactone",
-        // "butano-4-lactam") writes "hexano-6-lactone", and the 2013 form is the one given.
+        // Wikipedia: "6-hexanelactone"; the 2013 form is "hexano-6-lactone" (P-65.6.3.5.1).
         ("O=C1CCCCCO1", "oxepan-2-one", Systematic, "hexano-6-lactone"),
         ("O=C1CCCCCN1", "azepan-2-one", Systematic, "hexano-6-lactam"),
         ("O=C1CCCO1", "oxolan-2-one", Systematic, "butano-4-lactone"),
@@ -235,15 +218,13 @@ fn systematic_names() {
     ]);
 }
 
-/// Additive names (P-31.1.4.2.4: hydro prefixes): tetrahydrofuran for oxolane, whose PIN is
-/// the Hantzsch–Widman name.
+/// Additive names (P-31.1.4.2.4): tetrahydrofuran for oxolane.
 #[test]
 fn additive_names() {
     check(&[("C1CCOC1", "oxolane", Additive, "tetrahydrofuran")]);
 }
 
-/// Conjunctive names (P-15.6): the ring's name in front of the chain's, the chain carrying the
-/// principal group at its end; the PIN is substitutive (P-15.6.0: not used in PINs).
+/// Conjunctive names (P-15.6): "cyclohexanemethanol".
 #[test]
 fn conjunctive_names() {
     check(&[
@@ -265,8 +246,7 @@ fn no_subtractive_or_japanese_names() {
     }
 }
 
-/// The alternatives never repeat the PIN or one another, and come in a fixed order: by kind,
-/// then as generated.
+/// No duplicates of the PIN or each other; ordered by kind, then as generated.
 #[test]
 fn alternatives_are_distinct_and_ordered() {
     let all = [
@@ -331,8 +311,7 @@ fn alternatives_of_several_compounds() {
     assert!(alternatives("").is_empty());
 }
 
-/// Salts of one cation and one anion of the tables without multiplying prefixes, as IR-5.2
-/// allows where the fixed charges fix the stoichiometry; the PIN states every proportion.
+/// Salts of one table cation and one table anion without multiplying prefixes (IR-5.2).
 #[test]
 fn salts_without_multiplying_prefixes() {
     check(&[

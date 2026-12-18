@@ -1,27 +1,22 @@
 //! Substitutive naming: choose the parent (chain or ring), number it, name what hangs on it.
 //!
-//! The same procedure names the whole molecule and every substituent. A substituent is a
-//! *unit* whose "principal group" is its free valence (or, for an acyl group, its C=O carbon),
-//! so choosing a substituent's chain and numbering it follow the very rules the molecule's
-//! parent does — which is how IUPAC 2013 defines them.
+//! The same procedure names the whole molecule and every substituent: a substituent is a unit
+//! whose "principal group" is its free valence (or an acyl group's C=O carbon), as IUPAC 2013
+//! defines it.
 //!
-//! The order in which candidate parents and numberings are compared (P-44, P-45, P-31.1.4):
+//! Candidate parents and numberings are compared in this order (P-44, P-45, P-31.1.4):
 //!
-//! 1. most principal characteristic groups (or the free valence) on the parent;
-//! 2. a ring rather than a chain (P-44.1.2.2, 2013 rule: rings are always senior);
-//! 3. for rings: the most rings (a bicycle or spiro system before a monocycle), the most ring
-//!    atoms, then the most multiple bonds (P-44.2.1, P-44.4.1.1) — benzene before cyclohexene
-//!    before cyclohexane — a ring assembly of identical rings (biphenyl) being one parent; for
-//!    chains: the most skeletal atoms, then the most multiple bonds, then double bonds;
-//! 4. in a von Baeyer system, within its fixed numbering, lowest locants for its heteroatoms
-//!    together, then for O, S and N in turn (P-23.3.2, P-24.2.4.1);
+//! 1. most principal characteristic groups (or free valences) on the parent;
+//! 2. a ring rather than a chain (P-44.1.2.2);
+//! 3. rings: most rings, most ring atoms, most multiple bonds (P-44.2.1, P-44.4.1.1), an
+//!    assembly of identical rings counting as one parent; chains: most skeletal atoms, most
+//!    multiple bonds, most double bonds;
+//! 4. von Baeyer systems: lowest locants for heteroatoms, then O, S, N (P-23.3.2, P-24.2.4.1);
 //! 5. lowest locants for the principal groups / free valence;
-//! 6. lowest locants for all multiple bonds together, then for double bonds (in a von Baeyer
-//!    system: first the fewest compound locants, then the locants without those in
-//!    parentheses, then all of them, P-31.1.4.2);
-//! 7. most substituent prefixes, then lowest locants for them all together;
-//! 8. lowest locants for the prefix cited first in alphanumerical order, then the
-//!    alphanumerically first name.
+//! 6. lowest locants for multiple bonds, then double bonds (von Baeyer: fewest compound
+//!    locants first, P-31.1.4.2);
+//! 7. most prefixes, then lowest locants for them all;
+//! 8. lowest locants for the prefix cited first alphanumerically, then the first name.
 
 use std::cell::RefCell;
 use std::cmp::Reverse;
@@ -48,8 +43,7 @@ pub(crate) struct Prefix {
     /// The prefix contains the whole name of a parent hydride ("cyclohexanecarbonyl",
     /// "cyclopropanecarboxamido"), which encloses it even when it is simple (P-16.5.1.4).
     pub hydride: bool,
-    /// Its "-yl" may contract to "-oxy" when an oxygen follows: methyl → methoxy,
-    /// 2-chloroethyl → 2-chloroethoxy, phenyl → phenoxy, tert-butyl → tert-butoxy.
+    /// Its "-yl" may contract to "-oxy" when an oxygen follows: methyl → methoxy.
     pub oxy: bool,
 }
 
@@ -76,7 +70,6 @@ impl Prefix {
 /// compares them: 1 < 1' < 1'' < 2 (P-31.1.4). Only ring assemblies have primed locants.
 const PRIMES: u32 = 16;
 
-/// The locant `n` (unprimed).
 fn loc(n: usize) -> u32 {
     n as u32 * PRIMES
 }
@@ -153,14 +146,14 @@ enum Mode {
     FreeValence { atom: usize, order: u8 },
     /// An acyl substituent whose C=O carbon `atom` carries the free valence (acetyl, benzoyl).
     Acyl { atom: usize },
-    /// The amide whose C=O carbon is `atom`, named as a substituent through its nitrogen: an
-    /// acylamino prefix, the amide's name ending in "amido" ("acetamido", P-66.1.1.4.3).
+    /// The amide whose C=O carbon is `atom`, as an acylamino prefix through its nitrogen:
+    /// "acetamido" (P-66.1.1.4.3).
     Amido { atom: usize },
-    /// A substituent group drawn on its own with several free valences, all single bonds on
-    /// carbon ([`Graph::free`]): propane-1,3-diyl, methylene, 1,4-phenylene.
+    /// A group drawn on its own with several free valences, all single bonds on carbon
+    /// ([`Graph::free`]): "propane-1,3-diyl".
     Valences,
-    /// A substituent group drawn on its own whose free valences are all on C=O carbons, one on
-    /// each: oxalyl, butanedioyl, benzene-1,4-dicarbonyl (P-65.1.7).
+    /// A group drawn on its own with one free valence on each of several C=O carbons:
+    /// "butanedioyl" (P-65.1.7).
     Acyls,
 }
 
@@ -186,10 +179,8 @@ enum Suffix {
 type Key =
     (Reverse<usize>, Reverse<usize>, Reverse<usize>, Vec<u32>, Vec<u32>, Vec<u32>, Vec<u32>, Reverse<usize>, Vec<u32>);
 
-/// Which locants of its parent a name leaves out, and so the stereodescriptors there
-/// (P-93.4.1.1: "When no locant is required in the name …, no locant is necessary before the
-/// stereodescriptor"): "(R)-bromo(chloro)(fluoro)methane", "(E)-1,2-dichloroethene",
-/// "(Z)-cyclooctene".
+/// Which locants of its parent a name leaves out; the stereodescriptors there then cite none
+/// either (P-93.4.1.1): "(Z)-cyclooctene".
 #[derive(Clone, Copy, Default)]
 struct Uncited {
     /// The locants of the parent's atoms: methane, a monosubstituted ring.
@@ -217,24 +208,18 @@ struct Eval {
     key: Key,
 }
 
-/// The vocabulary a name is written in: the preferred IUPAC name's, or that of one of the other
-/// names IUPAC 2013 accepts in general nomenclature (OPE-24). Each style changes only what it
-/// says; the rest of the name is the PIN's.
+/// The vocabulary a name is written in: the PIN's, or that of another name IUPAC 2013 accepts.
+/// Each style changes only what it says; the rest of the name is the PIN's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Style {
     #[default]
     Preferred,
-    /// Systematic names for the retained preferred ones: methanal, ethanoic acid, ethanoyl
-    /// chloride, ethanedioic acid, benzenecarboxylic acid, benzenol, methylbenzene (P-65.1.1.1,
-    /// P-66.6.1.1.1, P-22.1.3); substituted, with the locants a systematic name cites
-    /// ("2-chloroethanoic acid", "4-methylbenzene-1-carboxylic acid").
+    /// Systematic names for retained preferred ones (P-65.1.1.1, P-66.6.1.1.1, P-22.1.3):
+    /// "ethanoic acid", "methylbenzene", with the locants a systematic name cites.
     Systematic,
-    /// The names retained for general nomenclature only, of the unsubstituted acids
-    /// (P-65.1.1.2, which allows them no substitution): propionic acid, propionate, propionyl,
-    /// succinic acid, succinate.
+    /// General-nomenclature names of unsubstituted acids only (P-65.1.1.2): "propionic acid".
     Retained,
-    /// "per" for a chain whose every hydrogen one halogen replaces: perbromoethane
-    /// (P-14.3.4.5: not in PINs).
+    /// "per" for a chain fully substituted by one halogen: "perbromoethane" (P-14.3.4.5).
     Per,
 }
 
@@ -261,12 +246,11 @@ impl<'a> Namer<'a> {
         }
     }
 
-    /// The namer writing names in `style`.
     pub(crate) fn with_style(self, style: Style) -> Self {
         Namer { style, ..self }
     }
 
-    /// The namer citing the descriptors of `units` (P-93).
+    /// Cite the descriptors of `units` (P-93).
     pub(crate) fn with_stereo(self, units: &'a [Unit]) -> Self {
         Namer { stereo: units, ..self }
     }
@@ -315,8 +299,7 @@ impl<'a> Namer<'a> {
     }
 
     /// The name of a substituent group drawn with attachment points (P-29): "pentyl",
-    /// "pentyloxy", "hexanoyl", "1-chloropropan-2-yl"; with several free valences on carbon,
-    /// "propane-1,3-diyl", "methylene", "1,4-phenylene".
+    /// "propane-1,3-diyl".
     fn substituent(&self) -> Result<String, Unsupported> {
         let g = self.g;
         if g.net_charge() != 0 {
@@ -351,9 +334,8 @@ impl<'a> Namer<'a> {
         }
     }
 
-    /// An acyclic anhydride (P-65.7.1, P-65.7.2): the names of its two acids, "acid" replaced
-    /// by "anhydride" — "propanoic anhydride", "chloroacetic anhydride" — or, for two different
-    /// acids, both cited in alphanumerical order: "acetic propanoic anhydride".
+    /// An acyclic anhydride (P-65.7.1, P-65.7.2): "propanoic anhydride"; two different acids in
+    /// alphanumerical order, "acetic propanoic anhydride".
     fn anhydride(&self) -> Result<String, Unsupported> {
         let (g, p) = (self.g, self.p);
         let internal = || "internal error: anhydride".to_string();
@@ -527,10 +509,9 @@ impl<'a> Namer<'a> {
             _ => self.chains(mode, region, false),
         };
         let mut chain_max = chains.iter().map(|c| self.counts(&pgs, c, false)).max();
-        // More than two acid (amide, nitrile…) groups on one unbranched chain: all of them are
-        // expressed by the "carboxylic acid" kind of suffix, the chain not including their
-        // carbons (P-65.1.2.2.1: propane-1,2,3-tricarboxylic acid). Otherwise two end the chain
-        // ("dioic acid") and the others are prefixes: 3-(carboxymethyl)heptanedioic acid.
+        // More than two acid (amide, nitrile…) groups on one unbranched chain all take the
+        // "carboxylic acid" kind of suffix, the chain without their carbons (P-65.1.2.2.1).
+        // Otherwise two end the chain and the others are prefixes.
         let mut attached = false;
         let carbon_groups = match mode {
             Mode::Molecule => p.principal.is_some_and(Class::has_carbon),
@@ -553,9 +534,8 @@ impl<'a> Namer<'a> {
                 _ => false,
             },
         };
-        // A group's free valences must all be on its parent: a parent with fewer would name a
-        // different group with fewer valences (the others lost in its prefixes). Groups whose
-        // valences lie on several parents are compound or multiplied (P-29.4.2).
+        // A group's free valences must all be on its parent, or the name would lose some in
+        // its prefixes. Valences on several parents need compound names (P-29.4.2).
         if matches!(mode, Mode::Valences | Mode::Acyls)
             && (if pick_ring { ring_max } else { chain_max }) != Some(pgs.len())
         {
@@ -710,13 +690,11 @@ impl<'a> Namer<'a> {
         Ok(senior)
     }
 
-    /// Every numbering of a ring parent. A carbocycle is numbered from any atom in either
-    /// direction, a heterocycle in the ways its table entry allows. An assembly (P-28.3) is
-    /// numbered ring by ring from one end, the rings getting unprimed, primed, double-primed …
-    /// locants; each carbocycle is numbered from its bond to the previous ring (the first ring:
-    /// to the next one), and an inner ring in the direction that gives its bond to the next
-    /// ring the lower locant. Heterocycles keep their own numbering, and the bonds between them
-    /// take the lowest locants (2,2'-bipyridine, 2,3'-bipyridine).
+    /// Every numbering of a ring parent. A carbocycle is numbered from any atom either way, a
+    /// heterocycle as its table entry allows. An assembly (P-28.3) is numbered ring by ring
+    /// from one end with unprimed, primed, … locants: each carbocycle from its bond to the
+    /// previous ring, toward the lower locant for the next bond; heterocycles keep their own
+    /// numbering, the bonds between them taking the lowest locants.
     fn ring_numberings(&self, rp: &RingParent) -> Vec<Numbering> {
         let rings = &self.p.rings;
         let walks = |ring: usize, start: usize| -> Vec<Vec<usize>> {
@@ -1150,8 +1128,8 @@ impl<'a> Namer<'a> {
     }
 
     /// The functional class words around the parent name `text`: an ester's alkyl group
-    /// ("ethyl propanoate"), an acyl halide's halides ("acetyl chloride", "butanedioyl bromide
-    /// chloride", "propanedioyl dichloride": P-65.5.1, in alphabetical order).
+    /// ("ethyl propanoate") or an acyl halide's halides in alphabetical order ("butanedioyl
+    /// bromide chloride", P-65.5.1).
     fn with_ester(&self, e: &Eval, region: &[bool], text: String) -> Result<String, Unsupported> {
         let (g, p) = (self.g, self.p);
         Ok(match (p.principal, e.rprime) {
@@ -1180,11 +1158,9 @@ impl<'a> Namer<'a> {
         })
     }
 
-    /// Different halides are cited without locants (P-65.5.1), so the name fits one structure
-    /// only when every arrangement of the halides over the acyl halide `groups` (C=O carbon,
-    /// halogen) is the same compound: here, when there are two kinds, one of them once, and a
-    /// symmetry of the structure maps each group onto every other ("butanedioyl bromide
-    /// chloride", "benzene-1,3,5-tricarbonyl bromide dichloride"). `halides` is sorted.
+    /// Different halides are cited without locants (P-65.5.1), so the name must fit one
+    /// structure: accepted only for two kinds, one of them once, with a symmetry mapping each
+    /// acyl halide group (C=O carbon, halogen) onto every other. `halides` is sorted.
     fn halides_interchangeable(&self, groups: &[(usize, usize)], halides: &[&str]) -> Result<(), Unsupported> {
         let g = self.g;
         let mut kinds = halides.to_vec();
@@ -1523,11 +1499,9 @@ fn retained_benzene(groups: &[(Prefix, Vec<Loc>)]) -> Option<String> {
     }
 }
 
-/// The name of a ring assembly parent (P-28.2): "1,1'-biphenyl", "1,1':4',1''-terphenyl",
-/// "1,1'-bi(cyclohexane)", with its prefixes and its suffix or free valence:
-/// "4,4'-dichloro-1,1'-biphenyl", "[1,1'-biphenyl]-4-carboxylic acid", "[1,1'-biphenyl]-4-yl".
-/// The brackets around the assembly do not count as enclosing marks of the prefix
-/// ("([1,1'-biphenyl]-4-yl)", P-16.5.4).
+/// The name of a ring assembly parent (P-28.2) with its prefixes and suffix:
+/// "[1,1'-biphenyl]-4-carboxylic acid". The brackets around the assembly do not count as
+/// enclosing marks of the prefix (P-16.5.4).
 fn assembly_name(
     e: &Eval,
     rings: usize,
@@ -1568,10 +1542,8 @@ fn assembly_name(
     Ok((text, depth, order))
 }
 
-/// The name of a heterocyclic parent (P-22.2, P-31.1.4.2.4): "pyridine", "1H-pyrrole",
-/// "2-methylpyridine", "1-methyl-1H-pyrrole", "pyridin-3-ol", "pyridine-3-carboxylic acid",
-/// "piperidin-1-yl". Every locant is cited, even for a single prefix: the ring is not
-/// homogeneous. The final "e" of the ring name is elided before a vowel.
+/// The name of a heterocyclic parent (P-22.2, P-31.1.4.2.4): "1-methyl-1H-pyrrole". Every
+/// locant is cited, even for a single prefix, since the ring is not homogeneous.
 fn hetero_name(e: &Eval, h: &HeteroRing, suffix: Suffix, groups: &[(Prefix, Vec<Loc>)]) -> (String, usize, Vec<Loc>) {
     let indicated = if h.indicated { "1H-" } else { "" };
     let core = match suffix {
@@ -1596,11 +1568,9 @@ fn hetero_name(e: &Eval, h: &HeteroRing, suffix: Suffix, groups: &[(Prefix, Vec<
     (text, depth, order)
 }
 
-/// The name of a von Baeyer parent (P-23.2, P-24.2.1, P-31.1.4): the heteroatoms by
-/// replacement prefixes in the order O, S, N ("4-thia-1-aza", P-23.3.2), the descriptor and
-/// the hydride's stem — "bicyclo[3.2.0]heptane", "1,4-dioxaspiro[4.5]decane",
-/// "bicyclo[4.2.0]oct-1(6)-ene" — with its prefixes and suffix: "bicyclo[2.2.1]heptan-2-one",
-/// "spiro[4.5]decan-8-yl". Every locant is cited.
+/// The name of a von Baeyer parent (P-23.2, P-24.2.1, P-31.1.4), heteroatoms as replacement
+/// prefixes in the order O, S, N (P-23.3.2): "4-thia-1-azabicyclo[3.2.0]heptane". Every locant
+/// is cited.
 fn poly_name(
     g: &Graph,
     e: &Eval,
@@ -1652,8 +1622,7 @@ fn poly_name(
     Ok((text, depth, order))
 }
 
-/// The hydride name with its unsaturation: "butane", "but-2-ene", "buta-1,3-diene",
-/// "but-1-en-3-yne", "cyclohexene".
+/// The hydride name with its unsaturation: "but-1-en-3-yne".
 fn unsaturation(base: &str, mults: &[(u32, u8)], cite: bool) -> String {
     let locs = |order: u8| -> Vec<String> { mults.iter().filter(|m| m.1 == order).map(|m| loc_text(m.0)).collect() };
     unsaturation_cited(base, &locs(2), &locs(3), cite)

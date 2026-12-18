@@ -1,8 +1,6 @@
-//! The alternative names of one structure that come from its structure rather than from the
-//! engine's styles ([`Style`](super::engine::Style)): functional class names, the retained names
-//! keyed by structure, additive, conjunctive and [n]annulene names, the amine as a prefix, and
-//! cis/trans (OPE-24). Each recogniser matches a narrow, exactly described structure and gives
-//! nothing otherwise: an alternative is left out rather than guessed.
+//! Alternative names recognised from the structure rather than made by an engine
+//! [`Style`](super::engine::Style). Each recogniser matches one narrow, exact structure and
+//! gives nothing otherwise: an alternative is left out rather than guessed.
 
 use super::NameKind;
 use super::engine::Namer;
@@ -20,10 +18,8 @@ pub(crate) fn of_structure(
     cited: bool,
 ) -> Vec<(NameKind, String)> {
     let mut out = Vec::new();
-    // A name written without the descriptors would name the compound without its
-    // configuration: only cis/trans, which states it, is given for a structure with any — and
-    // [n]annulene, a name that states no configuration by definition, for a ring whose only
-    // stereogenic units are its double bonds (a polygon draws them Z).
+    // A name without the descriptors would drop the configuration: with any, only cis/trans
+    // and [n]annulene (which by definition states none) are given.
     if units.iter().any(|u| u.descriptor.is_ok()) {
         if cited && let Some(n) = cis_trans(g, p, units) {
             out.push((NameKind::Systematic, n));
@@ -52,22 +48,18 @@ pub(crate) fn of_structure(
     out
 }
 
-/// Whether every bond of `a` is single.
 fn saturated(g: &Graph, a: usize) -> bool {
     g.adj[a].iter().all(|&(_, o)| o == 1)
 }
 
-/// The atoms other than carbon.
 fn heteroatoms(g: &Graph) -> Vec<usize> {
     (0..g.len()).filter(|&a| g.el[a] != El::C).collect()
 }
 
-/// Functional class names (P-63.1.5 alcohols, P-63.2.1.1 ethers, P-61.3.2 halides: the group,
-/// then the class name) and the amine named after its group (P-62.2.1.1.2): "methyl alcohol",
-/// "ethyl methyl ether", "butyl chloride", "methylamine". Only for a hydrocarbyl group (the one
-/// heteroatom of the structure is the group's), on a saturated carbon for the alcohol, halide
-/// and amine (a phenol is not an alcohol), and for the amine only a group whose name needs no
-/// enclosing marks ("cyclohexylamine"; "propan-2-ylamine" or "(propan-2-yl)amine"? not decided).
+/// Functional class names (P-63.1.5 alcohols, P-63.2.1.1 ethers, P-61.3.2 halides) and the
+/// amine named after its group (P-62.2.1.1.2): "methyl alcohol", "methylamine". Only with one
+/// heteroatom, on a saturated carbon (a phenol is not an alcohol); amines only where the group
+/// needs no enclosing marks ("(propan-2-yl)amine" is not decided).
 fn radicofunctional(g: &Graph, p: &Perceived, namer: &Namer) -> Option<String> {
     let [x] = heteroatoms(g)[..] else {
         return None;
@@ -105,9 +97,7 @@ fn radicofunctional(g: &Graph, p: &Perceived, namer: &Namer) -> Option<String> {
     }
 }
 
-/// Glycerol (P-63.1.1.2: general nomenclature), propane-1,2,3-triol itself: three carbons in an
-/// open chain, each with one hydroxy group, and nothing else (cyclopropane-1,2,3-triol is not
-/// glycerol).
+/// Glycerol (P-63.1.1.2), propane-1,2,3-triol itself (not the cyclopropane triol).
 fn glycerol(g: &Graph, p: &Perceived) -> Option<String> {
     let carbons: Vec<usize> = (0..g.len()).filter(|&a| g.el[a] == El::C).collect();
     let oxygens: Vec<usize> = (0..g.len()).filter(|&a| g.el[a] == El::O).collect();
@@ -131,12 +121,9 @@ fn only_ring<'p>(g: &Graph, p: &'p Perceived, outside: usize) -> Option<&'p [usi
     }
 }
 
-/// An unsubstituted saturated lactone or lactam of four to eight ring members (oxetan-2-one …
-/// oxocan-2-one). `traditional`: only ε-caprolactone and ε-caprolactam (the seven-membered
-/// ones), traditional names IUPAC 2013 no longer recommends (P-65.6.3.5: "not
-/// γ-butyrolactone"). Otherwise the systematic name from the hydroxy or amino acid, the
-/// 2013 form of P-65.6.3.5.1 method (2) and P-66.1.5.1 method (2): "butano-4-lactone",
-/// "hexano-6-lactone", "hexano-6-lactam" (not the older "6-hexanelactone" of Wikipedia).
+/// An unsubstituted saturated lactone or lactam of four to eight ring members. `traditional`:
+/// only "ε-caprolactone"/"ε-caprolactam" (P-65.6.3.5 no longer recommends them); otherwise the
+/// systematic "hexano-6-lactone" (P-65.6.3.5.1 and P-66.1.5.1 method (2); not "6-hexanelactone").
 fn lactone(g: &Graph, p: &Perceived, traditional: bool) -> Option<String> {
     let ring = only_ring(g, p, 1)?;
     let m = ring.len();
@@ -173,8 +160,7 @@ fn lactone(g: &Graph, p: &Perceived, traditional: bool) -> Option<String> {
     Some(format!("{}ano-{k}-{word}", stem(k)?))
 }
 
-/// Tetrahydrofuran (P-31.1.4.2.4, an additive name: furan with four added hydrogens), oxolane
-/// itself.
+/// Tetrahydrofuran (additive name, P-31.1.4.2.4) for oxolane itself.
 fn oxolane(g: &Graph, p: &Perceived) -> Option<String> {
     let ring = only_ring(g, p, 0)?;
     let oxygens = ring.iter().filter(|&&a| g.el[a] == El::O).count();
@@ -182,10 +168,8 @@ fn oxolane(g: &Graph, p: &Perceived) -> Option<String> {
     (ring.len() == 5 && oxygens == 1 && ch2 == 4).then(|| "tetrahydrofuran".to_string())
 }
 
-/// Conjunctive names (P-15.6, not used in PINs): an unsubstituted benzene or cycloalkane ring
-/// with one unbranched saturated chain ending in the principal group, the ring's name before
-/// the chain's: "cyclohexanemethanol", "cyclohexaneethanol", "benzenemethanol" (hydroxy on the
-/// first or second carbon of the chain), "cyclohexaneacetic acid".
+/// Conjunctive names (P-15.6): an unsubstituted benzene or cycloalkane ring with one unbranched
+/// saturated chain ending in the principal group: "cyclohexanemethanol", "cyclohexaneacetic acid".
 fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
     let [r] = &p.rings[..] else {
         return None;
@@ -239,9 +223,7 @@ fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
     Some(format!("{ring_name}{chain_name}"))
 }
 
-/// The amines named substitutively with "amino" prefixes on the hydrocarbon (general
-/// nomenclature): "aminomethane", "1,2-diaminoethane". Only primary amines (–NH2) on a
-/// hydrocarbon; an N-substituted amine is left out.
+/// Primary amines (–NH2) on a hydrocarbon with "amino" prefixes: "1,2-diaminoethane".
 fn amino_prefix(g: &Graph, p: &Perceived) -> Option<String> {
     let hetero = heteroatoms(g);
     let primary = |n: usize| g.el[n] == El::N && p.amine[n] && g.h[n] == 2 && matches!(g.adj[n][..], [(_, 1)]);
@@ -254,9 +236,8 @@ fn amino_prefix(g: &Graph, p: &Perceived) -> Option<String> {
     name.contains("amino").then_some(name)
 }
 
-/// [n]annulene (P-22.1.2: general nomenclature) for the unsubstituted fully conjugated
-/// monocyclic hydrocarbons CnHn of an even number n ≥ 8 of carbons (benzene is not
-/// "[6]annulene"; an odd ring needs indicated hydrogen).
+/// \[n\]annulene (P-22.1.2) for unsubstituted fully conjugated CnHn rings, n even and ≥ 8
+/// (benzene is not "\[6\]annulene"; an odd ring needs indicated hydrogen).
 fn annulene(g: &Graph, p: &Perceived) -> Option<String> {
     let ring = only_ring(g, p, 0)?;
     let n = ring.len();
@@ -265,10 +246,8 @@ fn annulene(g: &Graph, p: &Perceived) -> Option<String> {
     (n >= 8 && n % 2 == 0 && conjugated).then(|| format!("[{n}]annulene"))
 }
 
-/// The substituent groups –CH2–CH2– "ethylene" (retained, P-29.6.2.3: general nomenclature)
-/// and –CH(CH3)–CH2– "propylene" (traditional, of the 1979 and 1993 rules; P-29.6.2.3 does not
-/// list it), unsubstituted; their PINs are ethane-1,2-diyl and propane-1,2-diyl. Only the
-/// groups: propene is not "propylene" here.
+/// The unsubstituted groups –CH2–CH2– "ethylene" (retained, P-29.6.2.3) and –CH(CH3)–CH2–
+/// "propylene" (traditional; P-29.6.2.3 does not list it). Propene is not "propylene".
 fn substituent_group(g: &Graph) -> Option<(NameKind, String)> {
     let all_carbon_saturated = (0..g.len()).all(|a| g.el[a] == El::C && saturated(g, a));
     let free: Vec<usize> = g.free.iter().map(|&(a, _)| a).collect();

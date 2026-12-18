@@ -1,13 +1,10 @@
 //! Ions and salts: the cations the namer knows by name, and the name of a salt from its ions.
 //!
-//! A salt is drawn as separate structures, each carrying its charges: "[K+].CCC(=O)[O-]". Each
-//! ion is named on its own — a cation from [`CATIONS`], an inorganic anion from the tables of
-//! `inorganic.rs` ("chloride", "sulfate"), an organic one by the substitutive engine
-//! ("propanoate") — and [`salt`] puts them together (IR-5.4, P-65.6.2.1, P-72): the cations in
-//! alphabetical order with their multiplying prefixes, then the anion: "potassium propanoate",
-//! "disodium butanedioate", "ammonium potassium hexanedioate", "calcium dichloride",
-//! "tricalcium bis(phosphate)". The names are kept in parts ([`IonName`], [`Salt`]) so that a
-//! translation can render them.
+//! A salt is drawn as separate charged structures: "[K+].CCC(=O)[O-]". Each ion is named on its
+//! own (a cation from [`CATIONS`], an inorganic anion from `inorganic.rs`, an organic one by the
+//! substitutive engine) and [`salt`] puts them together (IR-5.4, P-65.6.2.1, P-72): "disodium
+//! butanedioate". Names are kept in parts ([`IonName`], [`Salt`]) so that a translation can
+//! render them.
 
 use crate::molecule::{Molecule, charged_valence};
 
@@ -27,9 +24,8 @@ const fn cation(symbol: &'static str, hydrogens: u8, charge: i8, name: &'static 
 }
 
 /// The cations the namer knows (IR-5.3.2, P-73.1): ammonium and the metals of one common
-/// charge — the alkali and alkaline-earth metals, aluminium, zinc and cadmium — whose salts
-/// need no oxidation number (IR-5.4.2.2). Their names are the element names
-/// (`inorganic::element_name`).
+/// charge, whose salts need no oxidation number (IR-5.4.2.2). Metal names equal the element
+/// names (`inorganic::element_name`).
 pub(crate) const CATIONS: &[Cation] = &[
     cation("Li", 0, 1, "lithium"),
     cation("Na", 0, 1, "sodium"),
@@ -95,7 +91,6 @@ pub(crate) enum IonName {
 }
 
 impl IonName {
-    /// The English name.
     pub(crate) fn english(&self) -> &str {
         match self {
             IonName::Table { name, .. } => name,
@@ -185,10 +180,9 @@ pub(crate) fn salt_name(ions: &[Ion]) -> Result<String, String> {
     salt(ions).map(|s| s.english())
 }
 
-/// The name of the salt made of `ions` without multiplying prefixes, "calcium chloride",
-/// which IR-5.2 allows "if there is no ambiguity about the stoichiometry": for one cation and
-/// one anion of the tables, whose fixed charges fix the proportion (with two cations they do
-/// not: AlK(SO₄)₂ and AlK₃(SO₄)₃). `None` for other salts, and where the name has no prefix.
+/// The salt name without multiplying prefixes, "calcium chloride", which IR-5.2 allows "if there
+/// is no ambiguity about the stoichiometry": only for one table cation and one table anion
+/// (two cations do not fix the proportion). `None` otherwise, or where the name has no prefix.
 pub(crate) fn salt_name_unmultiplied(ions: &[Ion]) -> Option<String> {
     let s = salt(ions).ok()?;
     match (&s.cations[..], &s.anion) {
@@ -211,7 +205,6 @@ mod tests {
         Ion { name: IonName::Organic(name.into()), charge }
     }
 
-    /// The cations of the metals are named as their elements.
     #[test]
     fn cation_names_are_the_element_names() {
         for c in CATIONS.iter().filter(|c| c.hydrogens == 0) {
