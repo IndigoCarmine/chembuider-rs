@@ -1,23 +1,13 @@
-//! Reaction cleanup: tidy a reaction scheme drawn on the page around its arrows.
+//! Reaction cleanup: tidy a reaction scheme around its arrows.
 //!
-//! The arrows are the reference and stay where they are. Every structure is redrawn by the 2-D
-//! cleanup ([`cleanup_2d`]) on its own, and then everything on a reaction line — structures,
-//! `+` signs and other text — is centred on the height of the arrows and spaced evenly from left
-//! to right, keeping its left-to-right order.
+//! The arrows stay where they are. Every structure is redrawn by [`cleanup_2d`] on its own, then
+//! everything on a reaction line is centred on the arrows' height and spaced evenly, keeping its
+//! left-to-right order. A stretch that cannot be laid out without going over an arrow is left
+//! exactly as drawn (see [`arrange_reaction`]). What rides on an arrow stays with it; a caption
+//! under a structure goes with the structure.
 //!
-//! The one exception is a stretch of a line (between two arrows, or outside them) that cannot
-//! be laid out without putting something over an arrow — the room between two arrows is too
-//! narrow for its cleaned-up structures, say: that stretch is left exactly as drawn, its
-//! structures not cleaned up, and has to be widened by hand (see [`arrange_reaction`]).
-//!
-//! What rides on an arrow (conditions written over or under the shaft, a reagent drawn there)
-//! belongs to the arrow and stays with it; a caption just under a structure (a compound number)
-//! goes where its structure goes. Reaction tables and brackets are left alone (brackets stand
-//! where their atoms are).
-//!
-//! The placement itself is the pure [`arrange_reaction`]; [`Molecule::cleanup_reaction_scheme`]
-//! measures the drawing, cleans the structures and applies it. Text has no size without fonts,
-//! so the caller measures the drawing ([`Extents`]).
+//! The placement is the pure [`arrange_reaction`]; text has no size without fonts, so the caller
+//! of [`Molecule::cleanup_reaction_scheme`] measures the drawing ([`Extents`]).
 
 use std::collections::{HashMap, HashSet};
 
@@ -116,35 +106,21 @@ pub struct LineItem {
 /// is centred on its reaction line and spaced evenly along it, in its present left-to-right
 /// order.
 ///
-/// * **Lines.** Arrows are taken left to right; each joins a line when its shaft is at most
-///   [`LINE_TOLERANCE`] (half a bond) from the shaft of *every* arrow already on that line and
-///   it overlaps none of them across the page (two arrows one over the other are never one
-///   line) — the nearest such line, else it starts a new one. So the shafts of one line are
-///   all within half a bond of each other: a staircase of arrows, each a little lower than the
-///   last, is not chained into one line, and a second row is never joined to the first through
-///   it. Every other item joins the line with an arrow nearest to its height — however far
-///   that is: text far from every line (a title, a footnote) is pulled onto the nearest one
-///   too. With no arrow nothing moves.
-/// * **Stretches.** A line's arrows, left to right, cut it into stretches: before the first
-///   arrow, between each two neighbouring arrows, after the last. Every arrow of the line is a
-///   fixed end, so an item never goes over an arrow of its line or past it to another stretch.
-/// * **Height.** The items of a stretch are centred on the shaft of the arrow leading into it
-///   (the one on its left, as a product sits on the arrow that makes it); before the first
-///   arrow, on the first arrow's shaft. That is always a real shaft, never a height between
-///   two, and at most half a bond from the shaft nearest to where the item was.
-/// * **Spacing.** Between two arrows, the items share the room the arrows leave in equal gaps
-///   (both ends are fixed, so the gap is whatever that room allows). Before the first arrow and
-///   after the last, items are laid out from the arrow outward with the line's gap — the mean
-///   of the gaps between neighbours on the line now, at least [`MIN_GAP`].
-/// * **Left as drawn.** A stretch is left exactly as it is when it cannot be laid out between
-///   two arrows too narrow for its items even with no gaps (spreading them would push them over
-///   the arrows or past them, and lining them up would pile them onto the arrows and each
-///   other, so the room has to be widened by hand), or when, laid out, one of its items would
-///   overlap an arrow of any line or an item of another stretch where that ends up (one left
-///   as drawn: where and as it was drawn, not cleaned up). Where
-///   two stretches laid out would overlap each other, the one on the upper line (or further
-///   left on one line) is laid out and the other left as drawn. [`plan_reaction`] tells which
-///   items these are.
+/// * **Lines.** Arrows are taken left to right; each joins the nearest line whose every shaft
+///   is within [`LINE_TOLERANCE`] of its own and which it does not overlap across the page,
+///   else it starts a new one (so a staircase of arrows is not chained into one line). Every
+///   other item joins the line nearest its height, however far. With no arrow nothing moves.
+/// * **Stretches.** A line's arrows cut it into stretches (before the first, between
+///   neighbours, after the last); an item never leaves its stretch.
+/// * **Height.** A stretch is centred on the shaft of the arrow on its left (before the first
+///   arrow, on the first arrow's shaft): always a real shaft, never between two.
+/// * **Spacing.** Between two arrows the items share the room in equal gaps. Outside them they
+///   are laid out from the arrow outward with the line's gap: the mean of its current gaps, at
+///   least [`MIN_GAP`].
+/// * **Left as drawn.** A stretch is left exactly as it is when its items do not fit between
+///   its arrows even with no gaps, or when, laid out, one of them would overlap an arrow or an
+///   item of another stretch. Of two colliding stretches the one on the upper line (or further
+///   left) is laid out. [`plan_reaction`] tells which items these are.
 pub fn arrange_reaction(items: &[LineItem]) -> Vec<[f32; 2]> {
     plan_reaction(items, &[]).into_iter().map(|d| d.unwrap_or([0.0; 2])).collect()
 }
@@ -157,8 +133,8 @@ pub fn arrange_reaction(items: &[LineItem]) -> Vec<[f32; 2]> {
 pub fn plan_reaction(items: &[LineItem], obstacles: &[Bounds]) -> Vec<Option<[f32; 2]>> {
     let mut lines = reaction_lines(items);
     let stretches: Vec<Stretch> = if lines.is_empty() {
-        // No line: each item stays where it is (upper ones, then left ones, first), unless even
-        // that puts it in the way, as below.
+        // No line: each item stays where it is (upper, then left ones first) unless that puts
+        // it in the way, as below.
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by(|&a, &b| {
             let (a, b) = (items[a].bounds.center(), items[b].bounds.center());
@@ -179,12 +155,10 @@ pub fn plan_reaction(items: &[LineItem], obstacles: &[Bounds]) -> Vec<Option<[f3
         rows.into_iter().flat_map(|row| arrange_line(items, row)).collect()
     };
 
-    // Each stretch is laid out unless that puts one of its items over an obstacle, an arrow or
-    // an item of another stretch: one left as drawn (where it was drawn, its drawn shape), or
-    // one laid out ahead of it. A stretch
-    // after it gives way instead, and when that leaves its items as drawn in the way, the
-    // next round puts this one back too; rounds go on until nothing changes.
-    // Each item's stretch and its place in it.
+    // A stretch is laid out unless one of its items would overlap an obstacle, an item left as
+    // drawn, or an item of an earlier stretch laid out. Giving way can put a later stretch's
+    // drawn items in the way of another, so rounds repeat until nothing changes.
+    // `slot`: each item's stretch and its place in it.
     let mut slot: Vec<Option<(usize, usize)>> = vec![None; items.len()];
     for (s, stretch) in stretches.iter().enumerate() {
         for (n, &k) in stretch.items.iter().enumerate() {
@@ -375,11 +349,9 @@ impl Molecule {
         self.objects.iter().any(|o| o.as_arrow().and_then(arrow_frame).is_some())
     }
 
-    /// Clean up the reaction scheme on the page: keep every arrow where it is, redraw each
-    /// structure with the 2-D cleanup, and line up and space everything else along the arrows
-    /// (see the [module docs](self) and [`arrange_reaction`]). `measure` gives the drawing's
-    /// boxes; it is called once before the structures are cleaned and once after. A stretch
-    /// [`plan_reaction`] cannot lay out is put back exactly as drawn: atoms and captions.
+    /// Clean up the reaction scheme on the page (see the [module docs](self)). `measure` gives
+    /// the drawing's boxes; it is called once before the structures are cleaned and once after.
+    /// A stretch [`plan_reaction`] cannot lay out is put back exactly as drawn.
     ///
     /// Returns `false`, changing nothing, when the page has no arrow to line things up on.
     pub fn cleanup_reaction_scheme(&mut self, mut measure: impl FnMut(&Molecule) -> Extents) -> bool {
@@ -487,8 +459,7 @@ impl Molecule {
                 }
             }
             // Only an arrow running across the page makes a reaction line; one running up or
-            // down (to the next row) stays where it is with what rides on it, and nothing is
-            // put over it.
+            // down is an obstacle.
             if (a.head[0] - a.tail[0]).abs() < (a.head[1] - a.tail[1]).abs() {
                 obstacles.push(bounds);
                 continue;
@@ -515,9 +486,8 @@ impl Molecule {
             items.push(LineItem { bounds: *b, drawn: drawn_text_boxes[t], center_y: b.center()[1], arrow: false });
         }
 
-        // The layout is worked out on the cleaned-up structures, since their size sets the
-        // spacing; a stretch that cannot be laid out with them is put back as it was drawn —
-        // its structures uncleaned, their captions unmoved — rather than left half done.
+        // Laid out on the cleaned-up structures, since their size sets the spacing; a stretch
+        // that cannot be laid out is put back as drawn rather than left half done.
         let moves = plan_reaction(&items, &obstacles);
         for (member, d) in members.iter().zip(moves) {
             match (member, d) {
@@ -569,7 +539,6 @@ impl Molecule {
             .unwrap_or(Bounds::new([0.0; 2], [0.0; 2]))
     }
 
-    /// Move the atoms `atoms` by `d`.
     fn translate_atoms(&mut self, atoms: &[u32], d: [f32; 2]) {
         let ids: HashSet<u32> = atoms.iter().copied().collect();
         for atom in self.atoms.iter_mut().filter(|a| ids.contains(&a.id)) {
@@ -772,8 +741,8 @@ mod tests {
         }
     }
 
-    /// The reviewer's probe: the intermediate stays between the arrows (0.06 apart) and sits on
-    /// a real shaft (0.04 apart), not halfway between them.
+    /// The intermediate stays between the arrows (0.06 apart) and sits on a real shaft (0.04
+    /// apart), not halfway between them.
     #[test]
     fn an_intermediate_stays_between_nearly_level_arrows_on_a_real_shaft() {
         for dy in [0.06, 0.04] {
@@ -848,8 +817,8 @@ mod tests {
         }
     }
 
-    /// The reviewer's probe: two nearby lines (arrows 0.9 apart in height). Laying out the second
-    /// would put C on top of B, laid out on the first; C is left as drawn instead.
+    /// Two nearby lines (arrows 0.9 apart in height): laying out the second would put C on top
+    /// of B, laid out on the first; C is left as drawn instead.
     #[test]
     fn a_line_never_puts_an_item_onto_another_lines_item() {
         let items = [
@@ -896,7 +865,7 @@ mod tests {
             assert_no_new_overlaps(&items, &after);
             assert!(after[0].center_y.abs() < EPS, "the reactant on the first shaft: {after:?}");
         }
-        // The Codex probe: an item exactly on the third shaft stays on it.
+        // An item exactly on the third shaft stays on it.
         let items = [
             item(0.0, 2.0, 0.0, 0.4, true),
             item(10.0, 12.0, 0.7, 0.4, true),
@@ -907,9 +876,7 @@ mod tests {
         assert!(moves[3][1].abs() < EPS, "kept on its own shaft: {moves:?}");
     }
 
-    /// A staircase beside a real second row: the second row's arrow (over the first one) is
-    /// never joined with the first row, its product stays on its shaft and the first row's
-    /// reactant on the first.
+    /// A staircase beside a real second row: the second row is never joined with the first.
     #[test]
     fn a_staircase_leaves_a_second_row_alone() {
         for steps in [4, 5] {
@@ -1165,7 +1132,7 @@ mod tests {
             assert!(!Bounds::new(at, at).overlaps(&down_box) && !overlap(&atoms_box(&mol, &p), &down_box));
         }
 
-        // The Codex probe: a lone carbon below the arrow down the page is not put onto its shaft.
+        // A lone carbon below the arrow down the page is not put onto its shaft.
         let mut mol = Molecule::default();
         mol.add_arrow([0.0, 0.0], [4.0, 0.0], ArrowKind::Reaction);
         let down = mol.add_arrow([8.5, -1.0], [8.5, 1.0], ArrowKind::Reaction);
@@ -1330,8 +1297,8 @@ mod tests {
         assert_no_new_collisions(&before, &mol);
     }
 
-    /// The Codex probe, through the editor with its real fonts: A cleaned up and laid out must
-    /// not cross B, which is left as drawn; and it is one undo step.
+    /// Through the editor with its real fonts: A cleaned up and laid out must not cross B,
+    /// which is left as drawn; and it is one undo step.
     #[test]
     fn the_editor_never_lays_a_structure_across_one_left_as_drawn() {
         let mut editor = crate::widget::ChemStructEditor::default();

@@ -1,18 +1,12 @@
 //! Polymer and repeating-unit brackets: ChemDraw's *bracketed groups*.
 //!
-//! A [`Bracket`] encloses a set of atoms and says what the enclosure means ([`BracketUsage`]): a
-//! structural repeat unit `[…]n`, a multiple group `[…]3`, one unit of a copolymer, … It lives
-//! in [`Molecule::objects`](super::Molecule::objects) as
-//! [`PageObject::Bracket`](super::PageObject::Bracket), beside arrows and text, so undo, JSON
-//! saving and the shared scene cover it as they cover them.
+//! A [`Bracket`] encloses a set of atoms and says what the enclosure means ([`BracketUsage`]).
+//! It lives in [`Molecule::objects`](super::Molecule::objects).
 //!
-//! Only the enclosed atoms are stored. The bonds that cross the brackets and where the two
-//! bracket marks stand are worked out from the drawing whenever they are needed
-//! ([`crossing_bonds`], [`geometry`]), so the brackets follow their atoms as they are moved,
-//! rotated or cleaned up, and never point at a bond that is gone. ChemDraw places them the same
-//! way: one bracket across each crossing bond, at its middle, both standing square to the line
-//! through the two crossings; with no crossing bond (a multiple group or a mixture drawn as a
-//! whole structure) the brackets stand left and right of the enclosed atoms.
+//! Only the enclosed atoms are stored; the crossing bonds and the marks' positions are worked
+//! out from the drawing when needed ([`crossing_bonds`], [`geometry`]), so brackets follow
+//! their atoms. As in ChemDraw, one mark crosses each crossing bond at its middle, both square
+//! to the line through the two crossings; with no crossing bond they stand left and right.
 
 use std::collections::HashSet;
 
@@ -181,9 +175,7 @@ impl RepeatPattern {
 
 /// The shape of the bracket marks.
 ///
-/// A saved shape this version does not know (one a newer version added) reads as `Square`,
-/// ChemDraw's default: the shape is only drawing, and the bracket means what its
-/// [`BracketUsage`] says either way.
+/// A saved shape this version does not know reads as `Square`, ChemDraw's default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum BracketShape {
     /// `( )`.
@@ -530,16 +522,13 @@ pub fn atoms_for_selection(mol: &Molecule, selected: &HashSet<u32>) -> Vec<u32> 
 }
 
 /// `mol` with every bracket that has a [repeat count](Bracket::repeat_count) written out: its
-/// atoms drawn that many times, the brackets gone. `Me–[CH2–CH2–O]3–Me` becomes the chain
-/// `CH3(CH2CH2O)3CH3`, each copy one step further along the chain (the part beyond it moved on
-/// to follow), so the result is the molecule the drawing stands for.
+/// atoms drawn that many times, the brackets gone (`Me–[CH2–CH2–O]3–Me` becomes
+/// `CH3(CH2CH2O)3CH3`, the part beyond moved on to follow).
 ///
-/// A unit crossed by two bonds is chained head to tail, the second crossing bond's order
-/// joining one copy to the next; a multiple group crossed by one bond has every copy bonded to
-/// the same outer atom (`N–[CH3]3`), one crossed by none stands that many times apart. Brackets
-/// that cannot be written out are kept as they are: a label that is no number (`n`), a polymer
-/// unit not crossed by exactly two bonds, a multiple group crossed by more, and brackets that
-/// share atoms with other brackets.
+/// A unit crossed by two bonds is chained head to tail; a multiple group crossed by one bond has
+/// every copy bonded to the same outer atom (`N–[CH3]3`), one crossed by none stands apart.
+/// Brackets kept as they are: a label that is no number (`n`), a polymer unit not crossed by
+/// exactly two bonds, a multiple group crossed by more, and brackets sharing atoms.
 pub fn expand(mol: &Molecule) -> Molecule {
     let mut out = mol.clone();
     let ids: Vec<u32> = mol.brackets().filter(|b| b.repeat_count().is_some()).map(|b| b.id).collect();
@@ -662,8 +651,7 @@ mod tests {
     use super::*;
     use crate::molecule::{BondOrder, PageObject};
 
-    /// A bracket shape a newer version added reads as square, so the bracket (and the molecule
-    /// it is saved in) still reads; the shapes this version knows read as themselves.
+    /// An unknown saved bracket shape reads as square; known ones read as themselves.
     #[test]
     fn a_bracket_shape_this_version_does_not_know_reads_square() {
         assert_eq!(serde_json::from_str::<BracketShape>(r#""Angle""#).unwrap(), BracketShape::Square);
