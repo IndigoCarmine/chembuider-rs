@@ -1,21 +1,14 @@
 //! Order- and id-independent comparison of molecules.
 //!
-//! [`Molecule`] atom ids are a function of construction history — `add_atom` always
-//! allocates a fresh id — so two chemically identical structures built by different routes
-//! share no ids and list their atoms in different orders. Comparing them therefore needs
-//! graph isomorphism over the chemical labels, not structural equality.
+//! Atom ids depend on construction history, so comparing molecules needs graph isomorphism
+//! over the chemical labels, not structural equality.
 //!
-//! Two entry points, with different guarantees:
+//! - [`canonical_key`] is a fast, hashable string from 1-WL refinement: equal molecules give
+//!   equal keys, but different ones could in principle collide. Use it for bucketing and messages.
+//! - [`is_isomorphic`] is **exact** (the colouring only prunes a backtracking search). Use it
+//!   for assertions.
 //!
-//! - [`canonical_key`] is a fast, sortable, hashable string. Equal molecules always produce
-//!   equal keys, but it is a refinement heuristic (1-dimensional Weisfeiler-Leman), so in
-//!   principle two *different* molecules could collide. Use it for bucketing, dedup and
-//!   human-readable failure messages.
-//! - [`is_isomorphic`] is **exact**. It uses the same colouring only to prune, then verifies
-//!   with backtracking search. Use it for assertions.
-//!
-//! Atom **positions are deliberately ignored**: 2D cleanup moves atoms freely without
-//! changing the chemistry.
+//! Atom **positions are ignored**.
 
 use super::{BondOrder, BondStereo, Molecule};
 use std::collections::HashMap;
@@ -29,11 +22,9 @@ struct Graph<'a> {
 
 /// A bond's chemical identity from one endpoint's point of view.
 ///
-/// `from_begin` records which end we are looking from, but **only for wedges**. A wedge is
-/// directional — its narrow end sits at `begin`, so A→B is not the same bond as B→A — while
-/// every other bond type is symmetric. Recording direction for symmetric bonds would make a
-/// molecule differ from itself whenever a bond happened to be stored end-swapped, which is
-/// exactly what varies between construction routes.
+/// `from_begin` records which end we are looking from, but **only for directional bonds**
+/// (wedges, dative): recording it for symmetric bonds would make a molecule differ from itself
+/// whenever a bond is stored end-swapped.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 struct BondLabel {
     order: u8,
@@ -95,14 +86,11 @@ impl<'a> Graph<'a> {
         self.mol.atoms.len()
     }
 
-    /// Element + formal charge — the part of an atom's identity that does not depend on
-    /// the rest of the graph.
     fn atom_label(&self, i: usize) -> (&str, i8) {
         let a = &self.mol.atoms[i];
         (a.element.as_str(), a.charge)
     }
 
-    /// Connected components as index lists.
     fn components(&self) -> Vec<Vec<usize>> {
         let mut seen = vec![false; self.len()];
         let mut out = Vec::new();
@@ -130,10 +118,8 @@ impl<'a> Graph<'a> {
 
     /// Length of the shortest cycle through each atom (`0` if the atom is acyclic).
     ///
-    /// This is what separates "two cyclopropanes" from "one cyclohexane": both are all-carbon,
-    /// all-degree-2, all-single-bond, so plain 1-WL cannot tell them apart. Component
-    /// splitting also catches that particular pair, but the girth term additionally separates
-    /// fused ring systems of equal size and degree sequence, which splitting does not.
+    /// Plain 1-WL cannot tell "two cyclopropanes" from "one cyclohexane"; the girth term also
+    /// separates fused ring systems of equal size and degree sequence.
     fn girths(&self) -> Vec<u32> {
         (0..self.len()).map(|root| self.girth_at(root)).collect()
     }
@@ -164,9 +150,7 @@ impl<'a> Graph<'a> {
         if best == u32::MAX { 0 } else { best }
     }
 
-    /// Stable 1-WL colouring, restricted to `subset`.
-    ///
-    /// Returns one colour per atom index in `subset` order.
+    /// Stable 1-WL colouring, restricted to `subset`, in `subset` order.
     fn wl_colors(&self, subset: &[usize]) -> Vec<u64> {
         let in_subset: HashMap<usize, usize> = subset.iter().enumerate().map(|(k, &i)| (i, k)).collect();
         let girth = self.girths();
@@ -182,8 +166,7 @@ impl<'a> Graph<'a> {
             })
             .collect();
 
-        // Refine until the partition stops changing. n rounds is the standard bound: each
-        // round either splits a class or the partition is already stable.
+        // Refine until the partition stops changing; n rounds is the standard bound.
         for _ in 0..subset.len() {
             let mut next = Vec::with_capacity(subset.len());
             for (k, &i) in subset.iter().enumerate() {
@@ -210,8 +193,8 @@ fn hash_of<T: std::hash::Hash>(v: &T) -> u64 {
 
 /// A canonical string for `mol`, invariant under atom id and ordering.
 ///
-/// Equal molecules always produce equal keys. Different molecules *almost* always produce
-/// different keys — see the module docs; use [`is_isomorphic`] when you need certainty.
+/// Different molecules *almost* always produce different keys; use [`is_isomorphic`] when you
+/// need certainty.
 pub fn canonical_key(mol: &Molecule) -> String {
     let g = Graph::new(mol);
 
@@ -255,10 +238,8 @@ pub fn canonical_key(mol: &Molecule) -> String {
     parts.join("+")
 }
 
-/// Exact graph isomorphism over element, charge, bond order and bond stereo.
-///
-/// Positions are ignored. This is the assertion-grade comparison: the WL colouring only
-/// restricts the candidate set, and a match is confirmed by explicit backtracking search.
+/// Exact graph isomorphism over element, charge, bond order and bond stereo; positions are
+/// ignored.
 pub fn is_isomorphic(a: &Molecule, b: &Molecule) -> bool {
     if a.atoms.len() != b.atoms.len() || a.bonds.len() != b.bonds.len() {
         return false;
@@ -448,8 +429,7 @@ mod tests {
         assert!(!is_isomorphic(&base, &wedged), "bond stereo");
     }
 
-    /// The classic 1-WL blind spot: two triangles vs one hexagon. Same atom count, same bond
-    /// count, all carbon, every atom degree 2, every bond single.
+    /// The classic 1-WL blind spot: two triangles vs one hexagon.
     #[test]
     fn two_cyclopropanes_are_not_one_cyclohexane() {
         let mut two = ring(3);

@@ -1,18 +1,9 @@
-//! Designs for a structure on a slide or in a graphical abstract (TOC), in two independent
-//! parts and the presets made of them:
+//! Designs for a structure on a slide or in a graphical abstract: a **line style**
+//! ([`LineStyle`]), a **colour style** ([`ColorStyle`]), and **presets** ([`PresetDesign`])
+//! combining the two with a line width and label face.
 //!
-//! - a **line style** ([`LineStyle`]): how a bond's lines are computed — plain, rounded, a
-//!   fountain pen's nib, a pencil's paths, chalk's particles, … (its own module);
-//! - a **colour style** ([`ColorStyle`]): what colours the bonds and labels take — an ink, an
-//!   accent for some elements or a gradient, a marker's band under the lines, a glow;
-//! - a **preset design** ([`PresetDesign`]): a line style and a colour style, with the line
-//!   width and the label face that suit them.
-//!
-//! Each is applied once to atoms of a drawing (`apply`): it sets the bonds' and atoms' own
-//! formatting (colour, width, line style, band, label face, the structure's shadow), the same
-//! formatting the editor's format menu sets one by one. So every picture of the structure and
-//! every file it is saved in keeps it, and ChemDraw shows all of it but the line style and the
-//! band. Atoms and bonds drawn afterwards are not in it until it is applied again.
+//! Each is applied once (`apply`) and sets the atoms' and bonds' own formatting, as the format
+//! menu does, so files keep it; atoms drawn afterwards are not in it until applied again.
 
 use super::{LineStyle, Molecule, Shadow};
 use crate::widget::fonts::FontName;
@@ -60,13 +51,10 @@ pub struct PresetDesign {
     pub number: u8,
     /// Its name in English: "Classic editorial".
     pub name: &'static str,
-    /// How the bonds' lines are drawn.
     pub line: LineStyle,
-    /// What colours they and the labels take.
     pub color: &'static ColorStyle,
     /// The bonds' line width, in points.
     pub width: f32,
-    /// Whether the labels are bold.
     pub bold: bool,
     /// The labels' font; `None` keeps the document's.
     pub font: Option<&'static str>,
