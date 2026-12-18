@@ -10,7 +10,6 @@ use crate::widget::{ChemStructEditor, Tool};
 
 pub(crate) struct Curly;
 
-/// The kind of arrow the tool draws.
 fn kind(editor: &ChemStructEditor) -> CurlyKind {
     match &editor.tool {
         Tool::CurlyArrow(kind) => *kind,

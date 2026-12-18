@@ -141,8 +141,8 @@ fn the_text_tool_types_a_text_and_enter_commits_it() {
     assert_eq!(t[0].text, "H_2O, 25 \u{b0}C");
     assert!((t[0].pos[0] - 1.0).abs() < 1e-3, "{:?}", t[0]);
     assert_eq!(d.editor.undo_stack.len(), 1, "one undo step");
-    // Drawn, and so hit-testable, from the next frame on.
-    // (Two frames: the closed text box still holds the pointer for one.)
+    // Drawn, and so hit-testable, from the next frame on (two frames: the closed text box still
+    // holds the pointer for one).
     d.frame(vec![egui::Event::PointerMoved(at([1.1, 2.0]))]);
     d.frame(vec![egui::Event::PointerMoved(at([1.1, 2.0]))]);
     assert_eq!(d.editor.hovered_object, Some(t[0].id), "{:?} {:?}", d.editor.last_object_rects, at([1.1, 2.0]));

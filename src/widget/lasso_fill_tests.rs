@@ -1,9 +1,8 @@
 //! The lasso's translucent fill must cover what the lasso selects, and nothing else.
 //!
-//! These drive a Select-tool drag through real frames, tessellate what the editor paints with
-//! egui's own tessellator, and sample the fill triangles on a pixel grid. The sampled fill is
-//! compared with the inside of the lasso polygon by the rule the lasso selects by
-//! ([`is_point_in_polygon`], even-odd), so what is shaded is what will be selected.
+//! A Select-tool drag runs through real frames; what is painted is tessellated with egui's own
+//! tessellator and sampled on a pixel grid, then compared with the lasso polygon's inside by
+//! the selection rule ([`is_point_in_polygon`], even-odd).
 
 use super::ChemStructEditor;
 use super::interact::is_point_in_polygon;
@@ -14,7 +13,6 @@ fn fill_color() -> egui::Color32 {
     egui::Color32::from_rgba_unmultiplied(100, 150, 255, 30)
 }
 
-/// The lasso outline colour.
 const OUTLINE: egui::Color32 = egui::Color32::from_rgb(80, 130, 255);
 
 /// Drag the Select tool from `path[0]` through the rest of `path` (one pointer move per frame)

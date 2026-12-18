@@ -1,55 +1,16 @@
 //! Search for a keyboard-only key sequence that builds a given structure.
 //!
-//! [`keyboard_tests`](super::keyboard_tests) holds hand-authored witnesses; there are 123
-//! structures to witness, and hand-authoring them is both tedious and brittle. This module
-//! finds them instead, using the **real editor as the simulator**: a candidate sequence is
-//! "correct" exactly when driving [`ChemStructEditor`] with it produces something
-//! [`is_isomorphic`] to the target. Nothing here models the editor's semantics twice.
+//! The **real editor is the simulator**: a candidate is correct exactly when driving
+//! [`ChemStructEditor`] with it produces something [`is_isomorphic`] to the target. Nothing here
+//! models the editor's semantics twice.
 //!
-//! ## Shape of the search
+//! The unit of search is a **move**: an arrow-key navigation prefix (enumerated up front with
+//! [`navigate_direction`](super::interact::navigate_direction)) followed by exactly one mutating
+//! key, since arrows alone change nothing a score can see. Each node caches a [`State`], so
+//! expanding it replays just that move's frames. [`fit`] prunes partial builds that can no
+//! longer become the target, and the per-target [`Plan`] restricts the keys tried.
 //!
-//! A blind search over single chords does not work, for two reasons:
-//!
-//! - Arrow keys do not change the molecule at all, so they fan out enormously while making no
-//!   progress that any goal-directed score can see.
-//! - Replaying a whole sequence from scratch for every candidate is quadratic in depth.
-//!
-//! So the unit of search is a **move**: an arrow-key navigation prefix followed by exactly one
-//! mutating key. Navigation is enumerated up front (breadth-first over
-//! [`navigate_direction`](super::interact::navigate_direction), the editor's own rule), which
-//! collapses the "free" branching into the move itself. And each node caches a [`State`] — the
-//! only editor fields a keyboard-only continuation can read — so expanding a node replays just
-//! that move's two or three frames.
-//!
-//! ## What prunes the space
-//!
-//! [`fit`] asks whether the partially-built molecule can still *become* the target: every built
-//! atom must map to a distinct target atom, with every built bond present in the target and no
-//! atom already over-connected. A neutral carbon is treated as a wildcard because the normal
-//! idiom is to lay down a carbon skeleton and retarget atoms afterwards (`c 1 1 O` is ethanol),
-//! so intermediate states are legitimately all-carbon. That makes the check a strong but
-//! *deliberately incomplete* filter — it is a search heuristic, not a proof of unreachability.
-//!
-//! The same mapping then drives move generation: only atoms the target still wants something
-//! from (a missing neighbour, a different element, a different charge) are worth acting on, and
-//! only with the key the target actually calls for. That is what keeps the branching factor
-//! near 20 instead of near 200.
-//!
-//! ## Alphabet
-//!
-//! Restricted per target — a structure with no five-ring never tries `5`. Two entries are
-//! macros rather than single keys, both for elements with no bare-atom binding:
-//! [`element_key`]'s `s Delete` (insert S–H, strip the H) and [`label_move`]'s
-//! `` ` text:<elem> Enter `` (type the element into the label editor). The label route reaches
-//! *any* element and is therefore the general answer, but it is offered **only** where no key
-//! exists: it costs three tokens against one, and letting it compete everywhere would multiply
-//! the branching factor across the whole goal set to reach states the cheaper key already
-//! reaches.
-//!
-//! ## Determinism
-//!
-//! No randomness, and no iteration over a `HashMap` whose order could reach the output: every
-//! ranking ends in a comparison on the sequence text itself.
+//! Deterministic: no randomness, and every ranking ends in a comparison on the sequence text.
 
 use super::ChemStructEditor;
 use super::interact::navigate_direction;
@@ -58,9 +19,7 @@ use crate::molecule::{BondOrder, Molecule};
 use crate::testkit::kbd_frame;
 use std::collections::{HashMap, HashSet, VecDeque};
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Simulator
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Simulator ---
 
 /// Everything a keyboard-only continuation can depend on.
 ///
@@ -94,8 +53,7 @@ impl Sim {
         self.editor.hotspot_atom = s.hotspot_atom;
         self.editor.hotspot_bond = None;
         self.editor.last_mouse_mol = s.last_mouse_mol;
-        // Left to grow, the undo stack would clone the molecule once per frame for the whole
-        // search. Nothing here presses Ctrl+Z.
+        // Left to grow, the undo stack would clone the molecule once per frame.
         self.editor.undo_stack.clear();
         self.editor.redo_stack.clear();
         self.editor.selected_atoms.clear();
@@ -127,9 +85,7 @@ pub(super) fn build(seq: &str) -> Molecule {
     sim.editor.molecule
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Graph view
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Graph view ---
 
 /// Index-space adjacency, which is what both the fit search and the scoring want.
 struct Graph {
@@ -264,9 +220,7 @@ impl Graph {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Fit: can this partial build still become the target?
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Fit: can this partial build still become the target? ---
 
 /// A mapping of every built atom onto a distinct target atom, plus how much of it is already
 /// chemically right.
@@ -283,15 +237,13 @@ struct Fit {
 /// "no mapping", so a hard case degrades into a weaker heuristic instead of a wrong prune.
 const FIT_BUDGET: u32 = 60_000;
 
-/// Whether `built` can still be grown into `target`, and the best correspondence found.
+/// Whether `built` can still be grown into `target`, and the best correspondence found. A
+/// heuristic filter, not a proof of unreachability.
 ///
-/// A **neutral carbon is a wildcard**: every element key retargets an atom in place, and the
-/// natural idiom lays down a carbon skeleton first (`c 1 1 O`), so an all-carbon intermediate
-/// must not be rejected. Non-carbon built atoms are held to their element — retargeting an
-/// already-placed heteroatom is legal in the editor but never a route worth searching.
-///
-/// Bond *order* is ignored for admissibility (`1`/`2`/`3` rewrite it at any time) and only
-/// scored.
+/// A **neutral carbon is a wildcard**: element keys retarget atoms in place and the natural
+/// idiom lays down a carbon skeleton first (`c 1 1 O`), so an all-carbon intermediate must not
+/// be rejected. Non-carbon built atoms are held to their element. Bond *order* is only scored,
+/// not checked (`1`/`2`/`3` rewrite it at any time).
 fn fit(b: &Graph, t: &Graph) -> Option<Fit> {
     if b.len() > t.len() || b.bonds > t.bonds {
         return None;
@@ -390,22 +342,14 @@ fn remaining(b: &Graph, t: &Graph, f: &Fit) -> usize {
     missing_atoms + (b.len() - f.elem_ok) + (b.bonds - f.order_ok) + missing_bonds.saturating_sub(missing_atoms)
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Per-target key alphabet
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Per-target key alphabet ---
 
 /// The key that turns the hotspot atom into a bare atom of `elem`.
 ///
-/// Lowercase heteroatom keys insert *groups* carrying explicit hydrogens (OH, NH2, SH) and the
-/// fixtures have none, so only the bare forms are listed.
-///
-/// Sulfur is the odd one out: there is no bare-S key, so `s` inserts S–H and parks the hotspot
-/// on that H, which then has to be deleted. That works because `Delete` steps the hotspot to a
-/// former neighbour of the atom it removes — here, the sulfur itself — so the macro leaves the
-/// hotspot exactly where an ordinary element key would have.
-///
-/// P and Si have no key of any kind (`p` → PH2, `S` → SiH3, both with more hydrogens than one
-/// `Delete` can strip). They go through [`label_move`] instead.
+/// Lowercase heteroatom keys insert groups with explicit hydrogens (OH, NH2), which the fixtures
+/// lack, so only bare forms are listed. Sulfur has no bare key: `s Delete` inserts S–H and
+/// deletes the H, and `Delete` steps the hotspot back to the sulfur. P and Si have no key that
+/// one `Delete` can fix (`p` → PH2, `S` → SiH3); they go through [`label_move`].
 fn element_key(elem: &str) -> Option<&'static str> {
     Some(match elem {
         "C" => "c",
@@ -420,15 +364,10 @@ fn element_key(elem: &str) -> Option<&'static str> {
     })
 }
 
-/// Set the hotspot atom's element by typing it into the label editor.
+/// Set the hotspot atom's element by typing it into the label editor (`` ` ``, text, Enter).
 ///
-/// The general escape hatch: `` ` `` opens the editor with the current element pre-selected,
-/// the typed text replaces it, and Enter writes it straight into `atom.element`. That reaches
-/// *any* element, including the ones with no binding at all.
-///
-/// Deliberately **not** offered for elements [`element_key`] already covers. It costs three
-/// tokens against one and would multiply the branching factor for every structure in the goal
-/// set, to reach states the cheaper key already reaches.
+/// Reaches any element, but is offered **only** where [`element_key`] has none: it costs three
+/// tokens against one and would multiply the branching factor across the whole goal set.
 fn label_move(elem: &str) -> String {
     format!("` text:{elem} Enter")
 }
@@ -446,10 +385,7 @@ fn ring_key(n: usize) -> Option<&'static str> {
     })
 }
 
-/// Keys worth trying for one particular target.
-///
-/// Restricting up front is what makes the search tractable: a target with no triple bond never
-/// tries `3`, one with no five-ring never tries `5`, and so on.
+/// Keys worth trying for one particular target: a target with no five-ring never tries `5`.
 struct Plan {
     /// Applied to an atom the target still wants a neighbour on.
     growth: Vec<&'static str>,
@@ -517,9 +453,7 @@ impl Plan {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Move generation
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Move generation ---
 
 const DIRS: [(&str, f32, f32); 4] =
     [("ArrowRight", 1.0, 0.0), ("ArrowLeft", -1.0, 0.0), ("ArrowUp", 0.0, -1.0), ("ArrowDown", 0.0, 1.0)];
@@ -549,13 +483,10 @@ fn nav_paths(mol: &Molecule, start: u32) -> Vec<(u32, String)> {
 
 /// A bond action: aim at the bond with `Shift+<arrow>`, act, then repeat the arrow **unshifted**.
 ///
-/// That trailing arrow is not cosmetic. A bond target outlives its own action (a ring moves it on
-/// to a bond of that ring, ready for the next), and while one is set every atom key is routed to
-/// the bond instead of the atom — so without clearing it the next move would be silently
-/// misinterpreted. Space would clear it too, but Space also drops
-/// the atom hotspot, which nothing can re-acquire from the keyboard. The unshifted arrow is
-/// always available here: `Shift+<arrow>` only found a bond because that direction has a
-/// neighbour, and fusing onto a bond never moves the atoms already present.
+/// The trailing arrow clears the bond target, which outlives its action and would route the
+/// next atom key to the bond. Space would clear it too but also drops the atom hotspot, which
+/// the keyboard cannot re-acquire. The unshifted arrow always works here: `Shift+<arrow>` found a
+/// neighbour that way, and fusing onto a bond never moves existing atoms.
 fn bond_move(nav: &str, dir: &str, key: &str) -> String {
     let head = if nav.is_empty() { String::new() } else { format!("{nav} ") };
     format!("{head}Shift+{dir} {key} {dir}")
@@ -638,9 +569,7 @@ fn moves(state: &State, built: &Graph, target: &Graph, f: &Fit, plan: &Plan) -> 
     out
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Beam search
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Beam search ---
 
 pub(super) struct Opts {
     pub beam: usize,
@@ -735,18 +664,14 @@ pub(super) fn solve(target: &Molecule, opts: &Opts) -> Option<String> {
     None
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Tests
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Tests ---
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testkit::{load_fixture, script_fixtures};
 
-    /// The solver must keep working, so a couple of tiny targets are solved on every run.
-    /// Both are also in the golden table, so a regression shows up as "the search broke"
-    /// rather than "the goldens are stale".
+    /// The solver still solves a couple of tiny targets (also in the golden table).
     #[test]
     fn solves_small_targets_quickly() {
         for name in ["benzene", "ethanol"] {
@@ -757,10 +682,8 @@ mod tests {
         }
     }
 
-    /// The label route is the fallback, not the default. If a bare-atom key ever appears for P
-    /// or Si this test says so, and the alphabet should switch to it; if one is ever *lost* for
-    /// an element that has one today, the solver would quietly get slower rather than fail, so
-    /// both directions are pinned.
+    /// Pins which elements have a bare-atom key: P and Si must use the label route, the rest
+    /// must not.
     #[test]
     fn only_elements_without_a_key_go_through_the_label_editor() {
         for elem in ["C", "O", "N", "F", "Cl", "Br", "I", "S"] {
@@ -783,8 +706,7 @@ mod tests {
         assert_eq!(sim.editor.molecule.atoms.len(), 3, "building must continue after a label move");
     }
 
-    /// Arrow navigation is enumerated from `navigate_direction` rather than replayed, so this
-    /// pins the two to each other: if the widget's rule changes, the enumeration must too.
+    /// Pins the enumerated arrow navigation to `navigate_direction`.
     #[test]
     fn nav_enumeration_matches_the_editor() {
         let mut sim = Sim::new();
@@ -799,9 +721,7 @@ mod tests {
         }
     }
 
-    /// A bond move must leave no bond target behind, or the next move's atom key would be
-    /// routed to the bond instead. This is the invariant `bond_move`'s trailing arrow exists
-    /// to maintain.
+    /// A bond move leaves no bond target behind (what `bond_move`'s trailing arrow is for).
     #[test]
     fn a_bond_move_clears_its_own_target() {
         let mut sim = Sim::new();

@@ -10,7 +10,6 @@ use crate::widget::{ChemStructEditor, Tool};
 
 pub(crate) struct Arrow;
 
-/// The kind of arrow the tool draws.
 fn kind(editor: &ChemStructEditor) -> ArrowKind {
     match &editor.tool {
         Tool::Arrow(kind) => *kind,

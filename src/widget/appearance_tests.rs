@@ -1,6 +1,6 @@
-//! What the canvas paints for the appearance settings (OPE-16): a bond's line colour, an atom
-//! label's and a page text's colour — each independent of the others — and the drop shadows
-//! of the structures, painted before every structure's ring fills, bonds and labels.
+//! What the canvas paints for the appearance settings: bond line, atom label and page text
+//! colours, each independent of the others, and the structures' drop shadows, painted before
+//! every structure's ring fills, bonds and labels.
 
 use super::ChemStructEditor;
 use crate::molecule::{BondOrder, PageObject, Shadow};
@@ -224,9 +224,8 @@ fn the_shadow_is_painted_first_in_its_colour_and_offset() {
     assert_eq!(most_alpha_in(image, rect, text_rect(&shapes, "THF").translate(d).expand(2.0)), 0.0);
 }
 
-/// A blurred shadow fades out over its blur: across the red bond's, its alpha falls off from
-/// the middle as a Gaussian of half the blur radius would (10 px here: a standard deviation of
-/// 5 px), and the texture reaches three standard deviations past the bond.
+/// A blurred shadow fades across the red bond as a Gaussian with σ = half the blur radius, and
+/// the texture reaches three σ past the bond.
 #[test]
 fn a_blurred_shadow_fades_out_over_its_blur() {
     let mut e = coloured();

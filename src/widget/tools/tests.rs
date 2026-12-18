@@ -126,8 +126,7 @@ fn delete_removes_the_selection_in_every_tool() {
     }
 }
 
-/// A click that changes nothing leaves no undo step behind (one used to be pushed before every
-/// Bond-tool click, so undo then seemed to do nothing).
+/// A click that changes nothing leaves no undo step behind.
 #[test]
 fn a_click_that_changes_nothing_leaves_no_undo_step() {
     for tool in [Tool::Select, Tool::Eraser] {
@@ -217,8 +216,7 @@ fn escape_mid_drag_puts_the_atom_back() {
     assert!(editor.undo_stack.is_empty());
 }
 
-/// Tab used to hand egui's keyboard focus to the canvas (or a button), after which the canvas
-/// took it for a text field having the keyboard and ignored every key and click.
+/// Tab keeps egui's keyboard focus on the canvas, so the canvas still takes keys and clicks.
 #[test]
 fn tab_does_not_lock_the_canvas() {
     let ctx = egui::Context::default();
@@ -314,8 +312,7 @@ fn substituent_angle(editor: &ChemStructEditor, from: u32, ring: &[u32]) -> f32 
 }
 
 /// What grows out of a ring N–H takes the H's place, straight out of the ring, by a key or by a
-/// click. The H used to be counted as a bond while the direction was chosen and only then
-/// removed, so the new bond came out squeezed between it and the ring.
+/// click.
 #[test]
 fn a_bond_out_of_a_ring_nh_takes_the_place_of_the_h() {
     for how in ["key 1", "click"] {
@@ -371,9 +368,8 @@ fn length_3d(editor: &ChemStructEditor, a: u32, b: u32) -> f32 {
     ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
 }
 
-/// A drag from an atom turns its structure in space as the pointer goes, about the structure's
-/// centroid: the bonds keep their length in space, the drawing is the projection, and the
-/// release keeps it as one undo step. A structure not dragged stays flat.
+/// A drag from an atom turns its structure in space about its centroid, live, as one undo step;
+/// bond lengths in space are kept and a structure not dragged stays flat.
 #[test]
 fn the_3d_tool_turns_the_structure_dragged_in_one_undo_step() {
     let ctx = egui::Context::default();
@@ -469,9 +465,8 @@ fn all_still_selected(editor: &ChemStructEditor) -> bool {
     editor.selected_atoms.len() == 2 && editor.selected_bonds.len() == 1 && editor.selected_objects.len() == 1
 }
 
-/// Escape clears the selection (atoms, bonds and page objects) in every tool, whether the pointer
-/// is on an atom, on empty canvas, or away from the canvas, and after a press has given the
-/// canvas the keyboard. It changes nothing in the drawing and leaves no undo step.
+/// Escape clears the selection in every tool, wherever the pointer is, without changing the
+/// drawing or leaving an undo step.
 #[test]
 fn escape_clears_the_selection_in_every_tool() {
     let empty = mid() + egui::vec2(-200.0, -150.0);
@@ -509,9 +504,8 @@ fn escape_clears_the_selection_in_every_tool() {
     }
 }
 
-/// Escape first gives up what is in progress, keeping the selection: a drag (a lasso, a move, a
-/// bond, an arrow, a curly arrow or a 3D turn being drawn), from empty canvas or from an atom, is
-/// given up and what it moved put back. The next Escape clears the selection.
+/// Escape first gives up a drag in progress (putting back what it moved) and keeps the
+/// selection; the next Escape clears the selection.
 #[test]
 fn escape_gives_up_a_drag_before_it_clears_the_selection() {
     for tool in EVERY_TOOL {
@@ -589,10 +583,8 @@ fn host_frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<eg
     open
 }
 
-/// A right-button drag pans the view in every tool, from wherever it starts (here a bond),
-/// once it has moved past egui's drag threshold. It is not a click: the host's context menu
-/// stays shut and no bond is kept for it; and nothing else happens: no selection change, no
-/// drawing, no undo step.
+/// A right-button drag past egui's drag threshold pans the view in every tool, from wherever it
+/// starts; it is not a click (no context menu) and changes nothing else.
 #[test]
 fn a_right_drag_pans_in_every_tool_and_opens_no_menu() {
     for tool in EVERY_TOOL {
@@ -699,10 +691,8 @@ fn a_double_click_on_empty_canvas_fits_the_drawing() {
     }
 }
 
-/// Where a double-click means something else, the view stays: on an atom (its molecule is
-/// selected), on a text (it is edited), on the end of the selected arrow, and with the tools
-/// whose click on empty canvas draws (the Bond tool puts an atom and a bond from it, the Arrow
-/// tool two arrows, the Text tool opens a text).
+/// Where a double-click means something else (an atom, a text, the selected arrow's end, a tool
+/// that draws on empty canvas), the view stays.
 #[test]
 fn a_double_click_elsewhere_or_in_a_drawing_tool_keeps_the_view() {
     let corner = CANVAS.min + egui::vec2(40.0, 40.0);
@@ -798,9 +788,8 @@ fn moves(before: &crate::molecule::Molecule, after: &crate::molecule::Molecule) 
     out
 }
 
-/// Shift+drag moves the whole selection (atoms and page objects) by the drag, from wherever it
-/// starts (empty canvas, an unselected atom, a bond), in every tool but the Arrow and Curly arrow
-/// tools, as one undo step. What is not selected stays, the atom the drag starts on included.
+/// Shift+drag moves the whole selection by the drag as one undo step, from wherever it starts, in
+/// every tool but Arrow and Curly arrow. What is not selected stays.
 #[test]
 fn shift_drag_moves_the_selection_from_anywhere_in_every_tool() {
     for tool in [Tool::Select, Tool::Bond, Tool::Eraser, Tool::Text, Tool::Rotate3D] {
@@ -851,10 +840,8 @@ fn shift_drag_moves_a_selected_object_alone() {
     assert_eq!(moved[0].0, arrow);
 }
 
-/// Where Shift has a meaning of its own in a drag it keeps it: the Arrow tool draws an arrow in
-/// any direction, the Curly arrow tool draws a curly arrow, the rotation handle turns freely and
-/// the selected arrow's end points any way. Ctrl (the rectangle) and Alt (rotation) win over
-/// Shift, and with nothing selected a Shift+drag does what a drag does.
+/// Where Shift has its own meaning in a drag it keeps it (Arrow, Curly arrow, rotation handle,
+/// selected arrow end); Ctrl and Alt win over Shift; with nothing selected Shift+drag is a drag.
 #[test]
 fn shift_drag_keeps_its_own_meaning_where_it_has_one() {
     let empty = mid() + egui::vec2(-200.0, 100.0);

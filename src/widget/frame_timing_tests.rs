@@ -1,15 +1,10 @@
-//! Frame-split invariance: the same input must build the same structure however it is batched.
+//! Frame-split invariance: the same input must build the same structure however it is batched
+//! into frames (a fast typist or a slow frame puts several keystrokes in one).
+//! [`assert_split_invariant`] replays one script under several batchings against the slow,
+//! one-action-per-frame replay.
 //!
-//! A real backend hands the widget whatever arrived since the last frame. A fast typist, a
-//! slow frame (a big drawing, a running cleanup) or simply key rollover puts two or three
-//! keystrokes in one frame; a slow typist gets one keystroke per frame with idle frames in
-//! between. The editor must not care: [`assert_split_invariant`] replays one script of user
-//! actions under several batchings and requires every one of them to build the structure the
-//! slow, one-action-per-frame replay builds.
-//!
-//! Unlike [`crate::testkit::chord`], the actions here carry what egui-winit really sends for
-//! a keystroke: the `ModifiersChanged` events around a chord, and the `Text` event a
-//! printable key produces, so the label editor sees typing exactly as it would in the app.
+//! Unlike [`crate::testkit::chord`], actions carry what egui-winit really sends: the
+//! `ModifiersChanged` events around a chord and the `Text` event of a printable key.
 
 use crate::molecule::canonical::canonical_key;
 use crate::testkit::{CANVAS, chord, run_ui};
@@ -172,12 +167,8 @@ fn assert_split_invariant(
 }
 
 /// As [`assert_split_invariant`], for a script that also moves or clicks the pointer, short of
-/// putting the *whole* script in one frame.
-///
-/// That one is out of reach, and not only for the widget: egui works out the pointer once a
-/// frame, and the keystrokes the widget hands on to the next frame (`carried_keys`) cannot take
-/// the pointer as it was with them. Two or three actions to a frame — what a quick user or a
-/// slow frame really produces — must still all agree.
+/// putting the *whole* script in one frame: egui works out the pointer once a frame, and keys
+/// carried to the next frame (`carried_keys`) cannot see the pointer as it was with them.
 fn assert_pointer_split_invariant(
     setup: &dyn Fn(&egui::Context, &mut ChemStructEditor),
     actions: &[Action],
@@ -244,9 +235,7 @@ fn atoms_are(n: usize) -> impl Fn(&ChemStructEditor) -> Result<(), String> {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Fragment keys from the keyboard hotspot
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Fragment keys from the keyboard hotspot ---
 
 #[test]
 fn fragment_keys_on_the_hotspot_ignore_frame_batching() {
@@ -265,9 +254,7 @@ fn fragment_keys_on_the_hotspot_ignore_frame_batching() {
     }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Arrows, then a fragment key
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Arrows, then a fragment key ---
 
 #[test]
 fn an_arrow_then_a_fragment_key_ignores_frame_batching() {
@@ -293,9 +280,7 @@ fn an_arrow_then_a_shifted_fragment_key_ignores_frame_batching() {
     assert_split_invariant(&no_setup, &keys("c 1 1 ArrowLeft E"), &atoms_are(6));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// Undo / redo straight after an insertion
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- Undo / redo straight after an insertion ---
 
 #[test]
 fn undo_and_redo_after_a_fragment_ignore_frame_batching() {
@@ -306,9 +291,7 @@ fn undo_and_redo_after_a_fragment_ignore_frame_batching() {
     assert_split_invariant(&no_setup, &keys("c 1 a e Ctrl+Z Ctrl+Z Ctrl+Y"), &atoms_are(7));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The label editor
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The label editor ---
 
 fn label_script(label: &str, then: &str) -> Vec<Action> {
     let mut a = keys("c 1 `");
@@ -346,10 +329,7 @@ fn a_typed_fragment_label_expands_whatever_the_batching() {
 fn building_goes_on_after_a_label_whatever_the_batching() {
     // A second label straight after the first: the hotspot stays on the ipso carbon, and
     // ArrowUp walks back to the methyl carbon, where OMe expands into a methoxy group.
-    //
-    // ArrowLeft would not do: the methyl carbon and the ring carbon below the ipso one are
-    // mirror images about the horizontal, both 60° from left, so it may pick the ring carbon,
-    // where OMe (three bond orders on its O) has no reading and stays a label.
+    // (ArrowLeft is ambiguous here: the ring carbon below is equally 60° from left.)
     let mut script = label_script("Ph", "Enter x");
     script.extend(keys("ArrowUp `"));
     script.extend(typed("OMe"));
@@ -387,9 +367,7 @@ fn relabelling_and_cancelling_ignore_frame_batching() {
     assert_split_invariant(&no_setup, &label_script("Ph", "Escape"), &labelled("C"));
 }
 
-// ═══════════════════════════════════════════════════════════════════════════════
-// The pointer
-// ═══════════════════════════════════════════════════════════════════════════════
+// --- The pointer ---
 
 /// Setup: `c 1 1`, three carbons, then Space to drop the hotspot, so only the pointer aims.
 fn three_carbons(ctx: &egui::Context, editor: &mut ChemStructEditor) {
