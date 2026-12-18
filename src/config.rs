@@ -331,19 +331,6 @@ impl Config {
         cfg
     }
 
-    /// Read atom labels' formulas and weights with these fragments, the ones Expand resolves
-    /// labels with, built-in and the user's alike: a label `MOM` gets a weight once a `MOM`
-    /// fragment is among [`Config::fragments`]. Call it whenever the editor's config is loaded
-    /// or its fragments change.
-    ///
-    /// It holds for the whole process, because
-    /// [`MolecularFormula::of`](crate::reaction::MolecularFormula::of) is called with nothing
-    /// but a molecule (the reaction table, the analysis panel). Until it is called, labels are
-    /// read with the built-in fragments.
-    pub fn use_fragments_for_formulas(&self) {
-        crate::reaction::label_formula::read_labels_with(&self.fragments);
-    }
-
     /// Whether `dir` holds a saved config: a `chembuilder_config.json` ([`CONFIG_FILE_NAME`])
     /// file, which [`Config::load_from`] reads. A `fragments/` directory alone does not count,
     /// since [`Config::save_to`] always writes the config file.

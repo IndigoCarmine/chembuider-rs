@@ -2,7 +2,7 @@
 //! as it expands. Formulas are read process-wide, so this is a test binary of its own: setting
 //! the fragments here cannot change what the library's unit tests read.
 
-use chembuider_rs::reaction::MolecularFormula;
+use chembuider_rs::reaction::{MolecularFormula, fragment_groups, set_formula_groups};
 use chembuider_rs::{BondOrder, Config, Molecule};
 
 /// Methoxymethyl, `CH2-O-CH3`, attached by its CH2: no built-in fragment.
@@ -46,10 +46,10 @@ fn a_label_naming_a_user_fragment_has_a_formula_and_a_weight() {
     // Expand knows it.
     assert!(chembuider_rs::label_chain::resolve_label(&config, "MOM").is_some());
     let phenyl = read("Ph");
-    // Until the config's fragments are given, only the built-in ones are read: MOM is unknown.
+    // Until the app registers the config's fragments, only the built-in ones are read.
     assert_eq!(read("MOM").1, None);
 
-    config.use_fragments_for_formulas();
+    set_formula_groups(fragment_groups(&config.fragments));
 
     // CH3-CH2-O-CH3.
     assert_eq!(read("MOM"), ("C3H8O".to_string(), Some("60.10".to_string())));

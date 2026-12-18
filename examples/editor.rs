@@ -11,6 +11,7 @@
 use chembuider_rs::molecule::cdx::molecule_to_cdxml;
 use chembuider_rs::molecule::mol2::to_mol2_string;
 use chembuider_rs::molecule::smiles::to_smiles;
+use chembuider_rs::reaction::{fragment_groups, set_formula_groups};
 use chembuider_rs::widget::analysis::AnalysisPanel;
 use chembuider_rs::{BondStereo, ChemStructEditor, Config, Molecule, Tool, bond_menu};
 use eframe::{App, egui};
@@ -76,7 +77,8 @@ impl Default for EditorApp {
         // A host app may load user shortcuts/fragments from disk; the widget itself never does.
         let mut editor = ChemStructEditor::default();
         editor.config = Config::load();
-        editor.config.use_fragments_for_formulas();
+        // Labels naming the user's fragments get a formula too, as they expand.
+        set_formula_groups(fragment_groups(&editor.config.fragments));
         Self {
             editor,
             status: "Ready — Bond tool active. Click to place atoms, drag between atoms to draw bonds.".to_string(),
@@ -188,6 +190,7 @@ impl App for EditorApp {
                 if ui.button("➕ Save Fragment").clicked() {
                     match self.editor.save_selection_as_fragment(&self.fragment_name) {
                         Ok(n) => {
+                            set_formula_groups(fragment_groups(&self.editor.config.fragments));
                             self.status = format!(
                                 "Saved fragment '{}' ({} atoms) to fragments/{}.json",
                                 self.fragment_name.trim(),

@@ -5,11 +5,9 @@
 //!
 //! # Groups
 //!
-//! The abbreviations are [`FormulaGroup`]s: the fragments, counted as the substituent each
-//! expands into. They are process-wide because [`MolecularFormula::of`] is called with nothing
-//! but a molecule: the built-in fragments, until the app gives the fragments of the config its
-//! editor works with ([`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas)),
-//! so that a label reads as the same fragments Expand resolves it with.
+//! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_formula_groups`])
+//! because [`MolecularFormula::of`] is called with nothing but a molecule. Until the app sets
+//! its own, they are the built-in fragments, counted as the substituent each expands into.
 //!
 //! # Grammar
 //!
@@ -219,12 +217,10 @@ fn is_element_token(symbol: &str) -> bool {
     atomic_weight(symbol).is_some() && !ABBREVIATION_SYMBOLS.contains(&symbol)
 }
 
-/// The groups of the fragments last given to [`read_labels_with`], if any.
 static GROUPS: RwLock<Option<Arc<GroupTable>>> = RwLock::new(None);
 
-/// The groups labels are read with: those of the fragments of the config last given
-/// ([`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas)), or of
-/// the built-in fragments when none was ([`fragment_groups`]).
+/// The groups labels are read with: those last given to [`set_formula_groups`], or the
+/// built-in fragments ([`fragment_groups`]) when none were.
 pub fn formula_groups() -> Arc<GroupTable> {
     if let Some(table) = GROUPS.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
         return table.clone();
@@ -235,12 +231,12 @@ pub fn formula_groups() -> Arc<GroupTable> {
         .clone()
 }
 
-/// Read every label, for the whole process, with the groups of `fragments`: the built-in ones
-/// and the user's, as a loaded [`Config`](crate::Config) holds them. Called through
-/// [`Config::use_fragments_for_formulas`](crate::Config::use_fragments_for_formulas).
-pub(crate) fn read_labels_with(fragments: &[FragmentDef]) {
-    let table = Arc::new(GroupTable::new(fragment_groups(fragments)));
-    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(table);
+/// Replace the groups every label formula is read with, for the whole process: an app calls
+/// this with its fragments ([`fragment_groups`]) and its formula-only groups
+/// ([`FormulaGroup::written`]) whenever they change. Where two groups share a spelling, the
+/// later one has it.
+pub fn set_formula_groups(groups: Vec<FormulaGroup>) {
+    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(GroupTable::new(groups)));
 }
 
 // --- Reading ---
