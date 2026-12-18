@@ -1,14 +1,10 @@
 //! Free-form objects on the page beside the structures: reaction arrows, text (reaction
 //! conditions, captions) and reaction (stoichiometry) tables.
 //!
-//! They live in [`Molecule::objects`](super::Molecule::objects), next to the atoms and bonds,
-//! so everything that already handles a drawing as one value — the editor's undo/redo
-//! snapshots, a host's "is the document dirty" comparison, JSON saving, the shared scene that
-//! the canvas and the image exports draw — covers them without a second code path. Ring fills
-//! set the precedent: page decoration that is not chemistry, kept on the molecule.
+//! They live in [`Molecule::objects`](super::Molecule::objects), so undo snapshots, dirty
+//! checks, JSON saving and the shared scene cover them without a second code path.
 //!
-//! Coordinates are molecule units (a bond is 1.5, y grows downward), the same as atoms, so a
-//! CDX file's page coordinates map onto them with the same scale (see `molecule::cdx`).
+//! Coordinates are molecule units (a bond is 1.5, y grows downward), the same as atoms.
 
 use serde::{Deserialize, Serialize};
 
@@ -28,17 +24,14 @@ pub enum ArrowKind {
 }
 
 /// Which point of a text's first line [`PageText::pos`] is: ChemDraw's text justification.
-///
-/// A saved alignment this version does not know (one a newer version added) reads as `Left`,
-/// ChemDraw's default: the text keeps its words and only sits differently on its point.
+/// An unknown saved alignment (from a newer version) reads as `Left`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum TextAlign {
     /// `pos` is the middle of the baseline; every line is centred on it.
     Center = 1,
     /// `pos` is the right end of the baseline.
     Right = 2,
-    // Last, as `#[serde(other)]` must be: a name this version does not know reads as this.
-    // The discriminants are written out so that each keeps the value it has with `Left` first.
+    // Last, as `#[serde(other)]` requires; explicit discriminants keep `Left` at 0.
     /// `pos` is the left end of the baseline (ChemDraw's default for typed text).
     #[default]
     #[serde(other)]
@@ -53,8 +46,8 @@ pub struct PageArrow {
     pub head: [f32; 2],
     pub kind: ArrowKind,
     /// The id of the ChemDraw object this arrow was read from (the `arrow` object, or a legacy
-    /// line `graphic` when the file has no arrow object for it). Saving back into that file
-    /// rewrites that object instead of adding a second arrow. `None` for an arrow drawn here.
+    /// line `graphic`), so saving back rewrites it instead of adding a second arrow. `None` for
+    /// an arrow drawn here.
     #[serde(default)]
     pub source: Option<u32>,
 }
@@ -73,9 +66,8 @@ pub struct PageText {
     /// The id of the ChemDraw text object this was read from; see [`PageArrow::source`].
     #[serde(default)]
     pub source: Option<u32>,
-    /// The colour of the whole text (straight RGBA); `None` draws it in the style's colour, as
-    /// before colours existed. One colour for the text, not one per run: the markup has no
-    /// colour of its own.
+    /// The colour of the whole text (straight RGBA); `None` draws it in the style's colour. The
+    /// markup has no per-run colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<[u8; 4]>,
 }
@@ -134,12 +126,11 @@ impl TableEntry {
     }
 }
 
-/// A stoichiometry table (ChemDraw's "Reaction Analysis" stoichiometry grid) placed on the
-/// page: a *Reactants* block and a *Products* block, one column per structure, describing the
-/// reaction of one arrow — the structures before the arrow (and the reagents drawn over it)
-/// are its reactants, the ones after it its products. Which structures those are is worked out
-/// from the drawing every time (see [`Molecule::reaction_table_columns`](super::Molecule::reaction_table_columns)),
-/// so the table follows the scheme as it is edited; only the entered quantities are stored.
+/// A stoichiometry table (ChemDraw's "Reaction Analysis" grid) for the reaction of one arrow:
+/// a *Reactants* and a *Products* block, one column per structure. The columns' structures are
+/// worked out from the drawing every time
+/// ([`Molecule::reaction_table_columns`](super::Molecule::reaction_table_columns)); only the
+/// entered quantities are stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReactionTable {
     pub id: u32,
@@ -183,7 +174,6 @@ impl PageObject {
         }
     }
 
-    /// Give the object a new id.
     pub fn set_id(&mut self, id: u32) {
         match self {
             PageObject::Arrow(a) => a.id = id,
@@ -244,9 +234,8 @@ impl PageObject {
         }
     }
 
-    /// Mirror the object's reference points in the line through `a` and `b` (two different
-    /// points). As with [`rotate_about`](Self::rotate_about), a text keeps its orientation, as
-    /// does a table; only their anchors move.
+    /// Mirror the object's reference points in the line through `a` and `b`. As with
+    /// [`rotate_about`](Self::rotate_about), texts and tables keep their orientation.
     pub fn reflect_about(&mut self, a: [f32; 2], b: [f32; 2]) {
         let reflect = |p: &mut [f32; 2]| *p = reflect_point(*p, a, b);
         match self {
@@ -357,8 +346,7 @@ pub fn snap_direction(tail: [f32; 2], head: [f32; 2], step_deg: f32) -> [f32; 2]
 mod tests {
     use super::*;
 
-    /// An alignment a newer version added reads as left, so the text (and the molecule it is
-    /// saved in) still reads; the alignments this version knows read as themselves.
+    /// An unknown alignment reads as left; known ones round-trip.
     #[test]
     fn an_alignment_this_version_does_not_know_reads_left() {
         assert_eq!(serde_json::from_str::<TextAlign>(r#""Justified""#).unwrap(), TextAlign::Left);

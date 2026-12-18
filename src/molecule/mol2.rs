@@ -7,11 +7,8 @@ pub fn to_mol2_string(mol: &Molecule) -> String {
     s.push_str(&format!("{}\n", mol.name));
     s.push_str(&format!("{} {} 0 0 0\n", mol.atoms.len(), mol.bonds.len()));
     s.push_str("SMALL\n");
-    // Formal charges are carried by the SYBYL atom type (N.4, N.pl3, O.co2; see
-    // `tripos_atom_type`), not by the charge column. That column holds *partial* charges, and
-    // RDKit and Open Babel read it as partial charges, never as formal ones; writing integer
-    // formal charges there under USER_CHARGES would misstate the partial charges and still not
-    // restore the formal charge. So the header honestly says there are no partial charges.
+    // The charge column is *partial* charges (RDKit and Open Babel read it so); formal charges
+    // go only into the atom type (`tripos_atom_type`), hence NO_CHARGES.
     s.push_str("NO_CHARGES\n");
     s.push('\n');
 
@@ -71,17 +68,13 @@ pub fn to_mol2_string(mol: &Molecule) -> String {
 /// | other   | labels, metals, `D`, …                                                  | `Du`    |
 ///
 /// Deliberately never written:
-/// - `C.ar` / `N.ar` (and `ar` bonds): the editor stores rings in Kekulé form with no aromatic
-///   flag (see `smiles.rs`), so an aromatic type would be a guess. Kekulé rings are typed by
-///   their bond orders (`C.2`, `N.2`), and readers perceive aromaticity from them.
-/// - `C.cat` (guanidinium carbon only) and phosphate `O.co2`: Tripos defines them over a
-///   delocalised group, and how readers combine them with explicitly drawn single/double bonds
-///   is not certain, so those atoms get the ordinary bond-order type.
-/// - `N.pl3` for neutral conjugated nitrogens (aniline, enamine, pyrrole): telling them apart
-///   needs conjugation perception, so they stay `N.3`.
+/// - `C.ar` / `N.ar` (and `ar` bonds): rings are stored in Kekulé form with no aromatic flag,
+///   so they are typed by bond order and readers perceive aromaticity.
+/// - `C.cat` and phosphate `O.co2`: defined over a delocalised group; how readers combine them
+///   with drawn single/double bonds is uncertain.
+/// - `N.pl3` for neutral conjugated nitrogens: would need conjugation perception.
 ///
-/// Formal charge is expressed only through these types (`N.4`, `N.pl3`, `O.co2`); a charge with
-/// no dedicated type (e.g. an alkoxide `O.3`) has no other representation in the file.
+/// A formal charge with no dedicated type (e.g. an alkoxide `O.3`) is lost in the file.
 fn tripos_atom_type(mol: &Molecule, atom: &Atom) -> &'static str {
     let bonds = mol.bonds_for_atom(atom.id);
     let count = |order: BondOrder| bonds.iter().filter(|b| b.order == order).count();

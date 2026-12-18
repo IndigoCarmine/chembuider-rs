@@ -1,25 +1,16 @@
 //! A `Molecule` as ChemDraw's binary CDX and back: the "ChemDraw Interchange Format" on the
 //! clipboard and the `CONTENTS` of a ChemDraw object embedded in an Office document.
 //!
-//! The layout follows what ChemDraw 26 itself writes (pinned by the fixtures in
-//! `tests/fixtures/chemdraw26_*.cdx`, saved by ChemDraw):
-//! - one fragment per connected structure, on one page, with ChemDraw's own document style
-//!   (bond length 14.4 pt, Arial 10 pt labels, line widths);
-//! - an atom with a label carries its hydrogen count and a text object ("NH2", "O-") in
-//!   ChemDraw's formula face; carbons without a charge carry neither. The label's runs are in
-//!   the atom's bold, italic, font and size ([`Atom::label_style`](super::Atom::label_style);
-//!   10 pt Arial when it has none), and a label read whole in one of them gives it the atom;
-//! - hydrogens folded into a label ("NH2") are not nodes of their own, only the count;
+//! The layout follows what ChemDraw 26 writes (fixtures `tests/fixtures/chemdraw26_*.cdx`):
+//! - one fragment per connected structure, on one page, in ChemDraw's document style;
+//! - a labelled atom carries its hydrogen count and a text object in formula face; hydrogens
+//!   folded into a label ("NH2") are not nodes, only the count;
 //! - a label that is no element ("Ph", "CO_2Et") is a node of no element with its text;
-//! - wedges, hashes, bold, dashed and wavy bonds are the bond's display.
-//! - a ring fill is a filled curve behind its fragment, a drop shadow an object tag of the
-//!   fragment ([`cdx_appearance`](super::cdx_appearance)).
-//! - what a document read says of a node or bond that the editor does not model (an isotope,
-//!   a radical, enhanced stereo, query data, another program's object tags) is kept with its
-//!   atom or bond and written back while the edits leave it true ([`cdx_kept`](super::cdx_kept)).
+//! - what the editor does not model (isotopes, query data, other programs' tags) is kept per
+//!   atom or bond and written back while still true ([`cdx_kept`](super::cdx_kept)).
 //!
-//! Positions are in 1/65536 pt, y down, as on screen: [`SCALE`] maps the editor's 1.5-unit bond
-//! onto ChemDraw's 14.4 pt one.
+//! Positions are in 1/65536 pt, y down: [`SCALE`] maps the editor's 1.5-unit bond onto
+//! ChemDraw's 14.4 pt one.
 
 use super::cdx_codec::{self, CdxObject};
 use super::cdx_colors::ColorTable;
@@ -77,22 +68,15 @@ const NODE_EXTERNAL_CONNECTION_POINT: i16 = 12;
 const ALIGN_LEFT: u8 = 1;
 const ALIGN_RIGHT: u8 = 3;
 
-/// The most atoms, and the most bonds, a document's structures may make for [`read_cdx`] to
-/// read it: its nodes and bonds, and the hydrogens (with their bonds) that the nodes' hydrogen
-/// counts add, counted as if every node got them. The largest real drawings (a long polymer, a
-/// big reaction scheme in ChemDraw) have a few thousand atoms and bonds; these leave a margin
-/// of more than twenty times that. A CDX beyond them is no drawing to edit but bytes that would
-/// keep the reader, and an Office host waiting on a Render or Import, busy (a bare node and
-/// bond take about 30 bytes, so a pipe frame of 256 MiB could hold millions), and the editor's
-/// own work on a molecule (drawing, looking atoms and bonds up) is not made for such sizes
-/// either.
+/// The most atoms, and the most bonds, [`read_cdx`] accepts, counting the hydrogens that
+/// nodes' hydrogen counts add. Real drawings have a few thousand; anything far beyond is hostile
+/// bytes that would keep the reader (and an Office host waiting on Render or Import) busy.
 pub(crate) const MAX_READ_ATOMS: usize = 100_000;
 /// See [`MAX_READ_ATOMS`].
 pub(crate) const MAX_READ_BONDS: usize = 100_000;
 
-/// ChemDraw's document style, as ChemDraw 26 writes it: bond length (14.4 pt), spacing and line
-/// widths, the label and caption styles (Arial 10 pt, formula face), the colour and font tables.
-/// Copying them makes a structure from here look exactly like one drawn in ChemDraw.
+/// ChemDraw 26's document style: bond length (14.4 pt), spacing and line widths, label and
+/// caption styles (Arial 10 pt, formula face), the colour and font tables.
 const DOCUMENT_STYLE: [(u16, &str); 14] = [
     (0x080a, "03006000c8000300"),
     (0x080b, "03000000c8000300"),
@@ -329,8 +313,7 @@ fn label_runs(rich: &RichText) -> (Vec<LabelRun>, String) {
     (runs, text)
 }
 
-/// How an atom is written as a node of a ChemDraw document. One set of rules for both of
-/// ChemDraw's formats, the binary CDX here and its XML form ([`molecule_to_cdxml`]), so the two
+/// How an atom is written as a node. Shared by CDX and CDXML ([`molecule_to_cdxml`]) so the two
 /// describe the same structure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NodeRules {
@@ -519,12 +502,10 @@ pub(crate) fn fragments_mapped(
         *next += 1;
         *next
     };
-    // Every atom is looked up here, and its neighbours with it: from an index built once, as
-    // the molecule's own lookups scan all atoms and bonds each time.
+    // The molecule's own lookups scan; index once.
     let index = MolIndex::new(mol);
     let visible: Vec<&super::Atom> = mol.atoms.iter().filter(|a| is_node(&index, a.id)).collect();
-    // The structures, in the order of their first node: each one's nodes in atom order and its
-    // bonds in bond order. A structure is everything bonded to its first node, through any atom.
+    // Structures in the order of their first node; nodes in atom order, bonds in bond order.
     let mut structure_of: HashMap<u32, usize> = HashMap::new();
     let mut structures: Vec<(Vec<&super::Atom>, Vec<&super::Bond>)> = Vec::new();
     for &atom in &visible {
@@ -554,14 +535,12 @@ pub(crate) fn fragments_mapped(
             structures[structure_of[&bond.begin]].1.push(bond);
         }
     }
-    // The drop shadow each structure casts, by its atoms (none at all, as a rule).
     let shadows: HashMap<u32, super::Shadow> = if mol.atoms.iter().any(|a| a.shadow.is_some()) {
         mol.structure_shadows().into_iter().flat_map(|(atoms, s)| atoms.into_iter().map(move |a| (a, s))).collect()
     } else {
         HashMap::new()
     };
-    // The depth of each atom of a structure turned in 3D (none at all in a flat drawing): its
-    // nodes are written with `xyz` too, every one of them, so ChemDraw can turn it on.
+    // Every node of a structure turned in 3D gets `xyz` too, so ChemDraw can keep turning it.
     let depths = mol.depths();
     let mut out = Vec::new();
     let mut fragment_ids = Vec::with_capacity(structures.len());
@@ -780,15 +759,11 @@ fn strip_structures(obj: &mut CdxObject) {
 }
 
 /// `original` (a ChemDraw document) with its structures and the arrows, texts, tables and
-/// polymer brackets the editor reads ([`read_cdx`]) replaced by `mol`'s. An arrow or text that came from the document goes
-/// back as its own ChemDraw object, under its id, with only what was edited rewritten; one
-/// deleted in the editor is gone. The document's settings and everything else on the page —
-/// shapes, curved arrows, reaction schemes — stay as they were, so editing an object
-/// made in ChemDraw loses nothing the editor cannot show. The structures are written anew, but
-/// each atom and bond read from the document carries back what ChemDraw said of it that the
-/// editor does not model (an isotope, a radical, enhanced stereo, query data, object tags) for
-/// as long as the edits leave it true ([`cdx_kept`](super::cdx_kept) has the rules). Not a CDX
-/// document: a new one, as [`molecule_to_cdx_document`].
+/// brackets the editor reads ([`read_cdx`]) replaced by `mol`'s. An object read from the
+/// document goes back under its id with only what was edited rewritten; everything else on the
+/// page and the document settings stay as they were. Structures are written anew, carrying what
+/// [`cdx_kept`](super::cdx_kept) kept. If `original` is not CDX, a new document as
+/// [`molecule_to_cdx_document`].
 pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     let Some(mut doc) = cdx_codec::parse(original).filter(|d| d.tag == OBJ_DOCUMENT) else {
         return molecule_to_cdx_document(mol);
@@ -808,9 +783,8 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     }
     // What is written goes on the first page: what names no colour there is in the page's.
     let mut colors = colors.inside(doc.children.iter().find(|c| c.tag == OBJ_PAGE).expect("a page"));
-    // A drawing still on the page stays where it is, beside the objects kept from the file
-    // (ChemDraw's own drawings often come within the margin a new document keeps); only one
-    // dragged off the page's top or left edge is moved back onto it.
+    // Only a drawing dragged off the top or left edge moves: ChemDraw's own drawings often sit
+    // within the margin, beside the kept objects.
     let shift = shift_onto_page(mol, 0.0);
     let mut ids = WrittenIds::default();
     let mut new = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
@@ -838,10 +812,8 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
 }
 
 /// Read one fragment's own nodes and bonds into `mol` (not the hidden insides of an
-/// abbreviation, which ChemDraw keeps as a fragment inside its node). The colours they name are
-/// those of `colors`, the document's colour table (what names none is in the colour of the
-/// fragment's container, [`ColorTable::inside`]); the fonts its labels name, those of `fonts`,
-/// the document's font table.
+/// abbreviation, which ChemDraw keeps as a fragment inside its node). `colors` and `fonts` are
+/// the document's tables; `colors` should already be [`ColorTable::inside`] the container.
 pub(crate) fn read_fragment(frag: &CdxObject, mol: &mut Molecule, colors: &ColorTable, fonts: &cdx_fonts::FontTable) {
     read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts);
 }
@@ -860,9 +832,8 @@ fn read_fragment_mapped(
     let mut atoms: HashMap<u32, u32> = HashMap::new();
     // Atoms ChemDraw gives a hydrogen count (NH4+, H2O on their own), with their position.
     let mut hydrogens: Vec<(u32, [f32; 2], usize)> = Vec::new();
-    // The fragment's bonds so far (atom pair, lower id first) and the atoms they join. The atoms
-    // are new to `mol`, so no bond read before can join them: these are all a repeated bond
-    // can repeat, and looking them up here keeps reading linear in the fragment's size.
+    // The fragment's bonds (lower id first) and atoms they join: the atoms are new, so only
+    // these can be repeated, and checking here keeps reading linear.
     let mut bonds: HashSet<(u32, u32)> = HashSet::new();
     let mut bonded: HashSet<u32> = HashSet::new();
     let (first, first_bond) = (mol.atoms.len(), mol.bonds.len());
@@ -1109,23 +1080,18 @@ pub fn cdxml_of_document(doc: &CdxObject) -> String {
     cdx_table::widths_to_cdxml(cdx_file_rs::cdxml::write_cdxml(&doc.clone().into()))
 }
 
-// ─── Document tags ───────────────────────────────────────────────────────────
+// --- Document tags ---
 //
-// A program's own data for a whole document: a persistent object tag (kCDXObj_ObjectTag,
-// CDXML `<objecttag>`) directly inside the document object, beside its pages. ChemDraw keeps
-// it when it saves the document again and shows nothing of it, and it is the one thing of
-// one's own CDXML can carry: the codec leaves out elements and attributes it does not know.
-// Reading a document ([`read_cdx`]) looks only at its pages, so a tag changes nothing read.
+// A program's own data for a whole document: an object tag (kCDXObj_ObjectTag, CDXML
+// `<objecttag>`) directly inside the document, beside its pages. ChemDraw keeps it on save, and
+// it is the only custom data CDXML can carry (the codec drops unknown elements and attributes).
 //
-// The value is a CDXString, whose text is Latin-1, and CDXML turns a line break in it into a
-// carriage return. So that any text comes back as it was, through CDX and CDXML alike, it is
-// stored as printable ASCII: each byte of its UTF-8 that is a control character, not ASCII, or
-// `%` is written `%XX` (upper-case hex). JSON keeps its look: `{"v":1}` is stored as it is.
+// The value is a CDXString (Latin-1) and CDXML turns a line break into a carriage return, so
+// text is stored as printable ASCII: each UTF-8 byte that is a control character, non-ASCII or
+// `%` is written `%XX`.
 //
-// Taking out a tag [`set_document_tag`] added gives back the bytes the document wrote before
-// ([`cdx_codec::write`]), through CDX as it is. CDXML gives back the same drawing but not quite
-// the same tree the first time (property order, a text's UTF-8 copy, ids of objects written
-// without one); a document that has been through CDXML once comes back the same.
+// Through CDXML the first round trip changes the tree slightly (property order, the UTF-8 copy
+// of a text, ids of objects written without one); after that it is stable.
 
 /// The text of the document's object tag named `name` (directly inside the document, not on a
 /// page), as [`set_document_tag`] stored it. `None` when the document has no such tag or the
@@ -1134,10 +1100,8 @@ pub fn document_tag(doc: &CdxObject, name: &str) -> Option<String> {
     cdx_appearance::tag_text(cdx_appearance::tag_named(doc, name)?).map(|stored| decode_tag_text(&stored))
 }
 
-/// Give the document an object tag named `name` holding `value`: the one it has under that
-/// name gets the new value, keeping its id and place; otherwise a new tag goes after
-/// everything else in the document, with the next id after the largest the document uses.
-/// Either way the document then has exactly one tag of that name.
+/// Give the document exactly one object tag named `name` holding `value`: an existing one keeps
+/// its id and place; otherwise a new tag goes last, with the next unused id.
 pub fn set_document_tag(doc: &mut CdxObject, name: &str, value: &str) {
     let stored = encode_tag_text(value);
     match doc.children.iter().position(|c| cdx_appearance::is_tag_named(c, name)) {
@@ -1202,7 +1166,6 @@ fn decode_tag_text(stored: &str) -> String {
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
-/// The structures of a document object tree; see [`read_cdx`].
 /// A width in points as a CDX coordinate (1/65536 pt).
 fn coordinate(points: f32) -> i32 {
     (points as f64 * 65536.0).round() as i32
@@ -1349,9 +1312,7 @@ mod tests {
         assert!(back.molecule.atoms.is_empty());
     }
 
-    /// Verify our reader against a REAL ChemDraw CDX (a brominated naphthol captured from
-    /// ChemDraw's clipboard via the `clipdump` tool). This pins our parsing to ChemDraw's
-    /// actual byte layout — coordinate order, element/bond property tags, u32 bond refs.
+    /// Reads a real ChemDraw clipboard CDX (a brominated naphthol), pinning ChemDraw's byte layout.
     #[test]
     fn parse_real_chemdraw_cdx() {
         let bytes = include_bytes!("../../tests/fixtures/chemdraw_real.cdx");
@@ -1487,9 +1448,8 @@ mod tests {
             && ids.contains(&b.prop_u32(PROP_BOND_END).unwrap())));
     }
 
-    /// "Ac" and "Ts" on an atom are the acetyl and tosyl labels (`assets/fragments/Ac.json`,
-    /// `Ts.json`), not actinium and tennessine: they are written as labels, as "Ph" is, and
-    /// come back as the same labels.
+    /// "Ac" and "Ts" are the acetyl and tosyl labels, not actinium and tennessine: written and
+    /// read back as labels.
     #[test]
     fn acetyl_and_tosyl_labels_are_written_as_labels_not_elements() {
         let mut mol = Molecule::default();
@@ -1554,9 +1514,8 @@ mod tests {
         mol
     }
 
-    /// The bond styles of the bond context menu that the first CDX writer had no value for —
-    /// quadruple, plain hashed, hollow wedge, dative — and a chosen double-bond side all
-    /// survive a write and read, with each bond's direction kept.
+    /// Quadruple, hashed, hollow wedge, dative and a chosen double-bond side survive a round
+    /// trip, with each bond's direction kept.
     #[test]
     fn round_trips_the_bond_menus_orders_styles_and_double_positions() {
         use DoublePosition::*;
@@ -1702,9 +1661,8 @@ mod tests {
         assert_eq!(unique.len(), ids.len(), "no id is used twice");
     }
 
-    /// A CDX document with one fragment per entry of `chains`: a chain of that many carbons,
-    /// each with a hydrogen count of `hydrogens` when that is not 0, and the chain's bonds, each
-    /// from one carbon to the next, given `passes` times (none at all when 0).
+    /// A CDX document with one carbon chain per entry of `chains`, each node with hydrogen count
+    /// `hydrogens` (if not 0), and the chain's bonds repeated `passes` times.
     fn chain_document(chains: &[usize], passes: usize, hydrogens: i16) -> Vec<u8> {
         let mut next = 1;
         let mut id = || {
@@ -1790,10 +1748,8 @@ mod tests {
         }
     }
 
-    /// A molecule touching every rule the writers have: labels (elements, abbreviations with
-    /// markup, deuterium), charges, hydrogens folded into a label and one drawn on purpose, every
-    /// bond order and display, a ring fill, a lone ion, and structures whose atoms and bonds are
-    /// interleaved in the lists.
+    /// A molecule touching every writer rule: labels, charges, folded and explicit hydrogens,
+    /// every bond display, a ring fill, a lone ion, and interleaved structures.
     fn writer_fixture() -> Molecule {
         let mut m = Molecule::default();
         let group_h = |m: &mut Molecule, heavy: u32, pos: [f32; 2]| {
@@ -1865,12 +1821,8 @@ mod tests {
         bytes
     }
 
-    /// The writer writes [`writer_fixture`] byte for byte as they did when the golden files were
-    /// saved (before the writers looked atoms up from an index), so a change to how they find
-    /// their way around the molecule changes nothing they write.
-    ///
-    /// The golden file was saved when ring fills were not written, so it is the fixture without
-    /// its fill. With the fill, the file is that one plus the fill's curve and colour.
+    /// [`writer_fixture`] is written byte for byte as the golden file. The golden file has no
+    /// ring fill; with the fill, the output is that plus the fill's curve and colour.
     #[test]
     fn writers_keep_their_output() {
         let golden = include_bytes!("../../tests/fixtures/writer_golden.cdx");
@@ -1931,7 +1883,7 @@ mod tests {
         }
     }
 
-    // ── CDXML: the same document, written as XML ────────────────────────────
+    // --- CDXML ---
 
     fn count(hay: &str, needle: &str) -> usize {
         hay.matches(needle).count()

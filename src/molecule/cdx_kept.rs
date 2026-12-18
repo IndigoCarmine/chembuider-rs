@@ -1,63 +1,43 @@
 //! What a ChemDraw document says about an atom or a bond that the editor does not model: kept
 //! with the atom or bond it was read into, so that saving writes it back instead of dropping it.
 //!
-//! Reading a node or bond ([`read_node`], [`read_bond`]) keeps the properties and object tags
-//! that [`read_cdx`](super::cdx::read_cdx) does not turn into the atom or bond: an isotope, a
-//! radical, enhanced stereo, query restrictions (substituents, ring bond count, unsaturation,
-//! ring or chain topology, reaction participation), a query bond order such as "single or
-//! double", atom numbers, another program's object tags, and whatever property a newer ChemDraw
-//! adds. They live in [`Molecule::chemdraw`](super::Molecule), keyed by the id of the atom or
-//! bond, and are saved with the molecule. Writing ([`write_node`], [`write_bond`]) puts back on
-//! the node or bond what still holds. This is one mechanism for every property, not one per
-//! property: what the editor models is written by the writer, everything else passes through.
+//! Reading ([`read_node`], [`read_bond`]) keeps every property and object tag that
+//! [`read_cdx`](super::cdx::read_cdx) does not turn into the atom or bond (isotope, radical,
+//! enhanced stereo, query data, other programs' tags, properties of newer ChemDraws), in
+//! [`Molecule::chemdraw`](super::Molecule) keyed by atom or bond id. Writing ([`write_node`],
+//! [`write_bond`]) puts back what still holds. One mechanism for every property.
 //!
 //! # What is never kept
 //!
-//! - What the writer writes or derives itself, so that nothing is written twice or contradicts
-//!   the drawing: positions and boxes, the element, node type, charge and hydrogen count, a
-//!   bond's ends, order, display, double-bond position and line width, label text and label
-//!   style, and this library's own object tags (`ChemBuilder/…`). That holds for an own tag of
-//!   a later version than this library reads too (`cdx_appearance`): it is not read, so the
-//!   bond reads as if it had none, and it is not kept either, so a save writes the bond as it
-//!   is drawn here rather than beside a look or underlay that no longer matches what was edited.
-//! - What names other objects by id (a node's bond ordering or attachments, an alternative
-//!   group, a bond's circular ordering or crossing bonds, a bond's attachment points): ids are
-//!   given anew when written, so these would point at the wrong objects.
-//! - What names an entry of the document's colour or font table: a fresh document has other
-//!   tables.
-//! - What ChemDraw derives from the structure and would contradict an edited one: CIP labels
-//!   (R/S, E/Z), the geometry of an atom's bonds and chemical warnings.
-//! - ChemDraw's bookkeeping, which it writes on every node and bond and gives anew whenever it
-//!   saves: the z-order, its atom ids, the "needs clean" flag. So a drawing ChemDraw saved
-//!   without a change keeps nothing, and reads as the same molecule as before.
-//! - The insides of an abbreviation (a fragment in a node) and the data of node types the
-//!   writer does not write (nicknames, fragments, formulas, link nodes): such a node is
-//!   written as a label, as before. An element list (`[C,N]`) or a generic nickname (`R`) is
-//!   the exception: its node type and data are all in the node's own properties, so it is
-//!   written back as one.
+//! - What the writer writes itself: positions and boxes, element, node type, charge, hydrogen
+//!   count, a bond's ends, order, display, double position and line width, label text and
+//!   style, and this library's own `ChemBuilder/…` tags (even of a later version, so a save
+//!   never writes a stale look beside an edited bond).
+//! - What names other objects by id (bond ordering, attachments, crossing bonds): ids are given
+//!   anew when written.
+//! - What names a colour or font table entry: a fresh document has other tables.
+//! - What ChemDraw derives and an edit could contradict: CIP labels, bond geometry, warnings.
+//! - ChemDraw's bookkeeping, rewritten on every save (z-order, atom ids, "needs clean"), so an
+//!   unchanged ChemDraw drawing keeps nothing.
+//! - Abbreviation insides and data of node types written as labels. Element lists (`[C,N]`)
+//!   and generic nicknames (`R`) are the exception: their data is all in the node, so they are
+//!   written back as such.
 //!
 //! # When an edit drops what is kept
 //!
-//! Each rule compares the atom or bond as it is when written with what was read, so no edit
-//! has to remember to clear anything:
+//! Each rule compares the atom or bond at write time with what was read, so no edit has to
+//! clear anything:
 //!
-//! - A deleted atom or bond takes its data with it.
-//! - An atom whose element (or label) is not the one read keeps nothing: what ChemDraw said
-//!   was said of that element (its isotope, radical, query restrictions, object tags).
-//! - An atom's stereo data (enhanced stereo type and group, its show flag, implied wedged or
-//!   hashed hydrogens) holds only while the atom's bonds are the ones read: the same bonds,
-//!   between the same atoms, of the same order and stereo.
-//! - A bond whose order, stereo or atoms are not the ones read drops what depends on its order:
-//!   an order the editor shows as another (a query "single or double", "any", aromatic,
-//!   ionic or hydrogen bonds read as single), a display the editor does not have (a wavy
-//!   wedge, a dotted bond), the display of a double bond's second line.
-//! - Everything else on a bond (ring or chain topology, reaction participation, object tags)
-//!   stays as long as the bond does; everything else on an atom as long as its element.
-//! - A copy of an atom or bond (pasted, duplicated) is a new atom or bond and keeps nothing.
+//! - A deleted atom or bond takes its data with it; a copy keeps nothing.
+//! - An atom whose element (or label) changed keeps nothing.
+//! - An atom's stereo data (enhanced stereo, implied wedged/hashed H) holds only while its bonds
+//!   are the ones read (same atoms, order and stereo).
+//! - A bond whose order, stereo or atoms changed drops what depends on its order: an order the
+//!   editor shows as another (query "single or double", aromatic, ionic), a display it lacks,
+//!   the display of a double bond's second line.
+//! - Everything else stays as long as the bond exists, or the atom keeps its element.
 //!
-//! Positions inside a kept object tag (one ChemDraw shows beside its atom) move with the atom
-//! or bond. An object tag's fonts and colours name the tables of the document it came from,
-//! which saving into that document keeps.
+//! Positions inside a kept object tag move with the atom or bond.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -293,10 +273,9 @@ pub(crate) struct KeptBond {
     tags: Vec<KeptObject>,
 }
 
-/// Everything kept of a molecule's nodes and bonds, by atom and bond id: nothing at all (and
-/// no allocation) for a molecule drawn here. Shared between the copies of a molecule (an undo
-/// history holds many), as reading is the only thing that adds to it; one pointer wide, as
-/// every molecule carries it.
+/// Everything kept of a molecule's nodes and bonds, by atom and bond id. `None` (no
+/// allocation) for a molecule drawn here; shared via `Arc` between copies (undo history), as
+/// only reading adds to it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(from = "KeptData", into = "KeptData")]
 pub(crate) struct Kept(Option<Arc<KeptData>>);
@@ -444,9 +423,8 @@ fn bonds_of(index: &impl super::lookup::AtomLookup, atom: u32) -> Vec<BondAsRead
 }
 
 /// Read what is kept of `obj`, the ChemDraw bond that the last of `mol`'s bonds was just read
-/// from, between atoms at `ends`. `written_order` is the order the writer gives the bond as
-/// read: when it is not the bond's own order (a query order, aromatic, ionic), the bond's own
-/// is kept, and so is a display the reader does not know.
+/// from, between atoms at `ends`. When `written_order` (what the writer would write) differs
+/// from the file's order, the file's is kept; so is a display the reader does not know.
 pub(crate) fn read_bond(obj: &CdxObject, written_order: i16, ends: ([f32; 2], [f32; 2]), mol: &mut super::Molecule) {
     let Some(read) = mol.bonds.last().map(BondAsRead::of) else { return };
     let mut props: Vec<(u16, Bytes)> = Vec::new();
@@ -478,9 +456,8 @@ fn cdx_middle(a: [f32; 2], b: [f32; 2]) -> [i32; 2] {
     [c(0), c(1)]
 }
 
-/// How far to move what was at `was` to have it at `now` (CDX units): nothing for what moved
-/// no more than the rounding of a round trip through the editor's `f32` positions (a few
-/// units, more far from the origin), so a drawing saved unchanged keeps every byte.
+/// How far to move what was at `was` to have it at `now` (CDX units): zero within the `f32`
+/// round-trip rounding, so a drawing saved unchanged keeps every byte.
 fn delta(was: Option<[i32; 2]>, now: (f64, f64)) -> (i32, i32) {
     let Some([x, y]) = was else { return (0, 0) };
     let (dx, dy) = (now.0 - x as f64, now.1 - y as f64);

@@ -24,7 +24,6 @@ impl CdxObject {
         Self { tag, id, ..Default::default() }
     }
 
-    /// The value of property `tag`, if present.
     pub fn prop(&self, tag: u16) -> Option<&[u8]> {
         self.props.iter().find(|(t, _)| *t == tag).map(|(_, v)| v.as_slice())
     }

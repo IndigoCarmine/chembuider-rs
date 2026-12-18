@@ -5,14 +5,10 @@
 //! runs (the CDXString of its Text property) each give the font id, face, size (in 1/20 pt) and
 //! colour of the characters from their start on.
 //!
-//! Reading turns a run's font and size into the span's [`font`](SpanStyle::font) and
-//! [`size`](SpanStyle::size); the document default, 10 pt Arial, is left as `None` so text in
-//! ChemDraw's own style reads as plain markup. An atom's label is read the same way, and a font
-//! or size over all of it becomes the atom's
-//! ([`LabelStyle`](crate::molecule::LabelStyle)); a label is written in the atom's. Writing does the reverse, adding to the font table
-//! the fonts it does not list yet (and only then rewriting it, so a document whose texts are not
-//! touched keeps its table byte for byte). A Symbol run is written as it is held, ASCII in the
-//! Symbol font (character set Symbol, 42), which is what ChemDraw shows as Greek.
+//! Reading leaves the document default, 10 pt Arial, as `None` so ChemDraw-styled text reads
+//! as plain markup. Writing adds missing fonts to the table and rewrites it only then, so an
+//! untouched document keeps its table byte for byte. A Symbol run is ASCII in the Symbol font
+//! (character set 42), which ChemDraw shows as Greek.
 
 use super::cdx;
 use super::cdx_codec::CdxObject;
@@ -41,7 +37,6 @@ pub(crate) struct FontTable {
 }
 
 impl FontTable {
-    /// The font table of `doc` (empty when it has none).
     pub fn of(doc: &CdxObject) -> Self {
         doc.prop(PROP_FONT_TABLE).map(Self::parse).unwrap_or_default()
     }
@@ -72,7 +67,6 @@ impl FontTable {
         v
     }
 
-    /// The name of font `id`.
     pub fn name(&self, id: u16) -> Option<&str> {
         self.fonts.iter().find(|(i, _, _)| *i == id).map(|(_, _, n)| n.as_str())
     }

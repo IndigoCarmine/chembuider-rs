@@ -22,7 +22,7 @@
 //! frames and rules are not in the file: ChemDraw draws them.
 //!
 //! Reading takes the entered quantities (and each column's fragment and shown formula);
-//! everything else is recomputed. Writing builds the whole grid the way ChemDraw does.
+//! everything else is recomputed.
 
 use std::collections::HashMap;
 
@@ -149,7 +149,7 @@ fn reference_value(fragment: u32) -> Vec<u8> {
     }
 }
 
-// ─── Reading ─────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 /// A ChemDraw stoichiometry grid as a reaction table: its corner, and per column what the
 /// user entered, the fragment it describes and the formula it showed.
@@ -205,10 +205,8 @@ pub(crate) fn read_grid(grid: &CdxObject) -> Option<ReactionTable> {
     Some(table)
 }
 
-/// The largest id a document uses for objects of its own: the component and datum ids inside
-/// stoichiometry grids are local to their grid (ChemDraw numbers them from 1 in every grid,
-/// and builds the datum ids from them), so they are left out, or new ids would jump past a
-/// million for no reason.
+/// The largest id a document uses, leaving out the grid-local component and datum ids (datum
+/// ids are built by shifting, so counting them would push new ids past a million).
 pub(crate) fn document_max_id(obj: &CdxObject) -> u32 {
     let own = if matches!(obj.tag, OBJ_SG_COMPONENT | OBJ_SG_DATUM) { 0 } else { obj.id };
     obj.children.iter().map(document_max_id).fold(own, u32::max)
@@ -233,14 +231,12 @@ pub(crate) fn grid_extent(grid: &CdxObject) -> Option<[f64; 4]> {
     Some([x, y, right, y + (TABLE_FRAME_TOP as f64 + ROWS * TABLE_ROW_HEIGHT as f64) * PT])
 }
 
-// ─── CDXML ───────────────────────────────────────────────────────────────────
+// --- CDXML ---
 
-/// CDXML spells a component's `Width` its own way: ChemDraw writes it as an integer in CDX
-/// units (`Width="5534515"`, the 84.45 pt label column of its `ReactionAnalysis` document),
-/// where every other coordinate, a page's `Width` among them, is written in points. The CDXML
-/// codec knows `Width` only as a coordinate, so a component's width is turned from points
-/// into CDX units after writing, and back before reading. ChemDraw reads a width in points as
-/// CDX units — nearly nothing — and stacks every column on the first.
+/// ChemDraw writes a component's CDXML `Width` as an integer in CDX units (`Width="5534515"`
+/// for 84.45 pt), where every other coordinate is in points. The codec knows `Width` only as a
+/// coordinate, so it is converted after writing and before reading; a width in points would
+/// read in ChemDraw as nearly nothing, stacking every column on the first.
 const COMPONENT_ELEMENT: &str = "sgcomponent";
 const WIDTH_ATTRIBUTE: &str = "Width";
 
@@ -253,14 +249,10 @@ pub(crate) fn widths_to_cdxml(xml: String) -> String {
     .unwrap_or(xml)
 }
 
-/// A component's `Width` whose size is below this may be in points, from it up it is in CDX
-/// units. ChemDraw writes CDX units; earlier versions of this crate wrote points, as the codec
-/// writes every coordinate (trailing zeros trimmed: the minimum column went out as
-/// `Width="40"`), and a coordinate is an `i32` of CDX units, so those stay below 32768 pt. A
-/// width from here up read as points would run past the `i32` and be cut to its end, so it is
-/// read as CDX units, the one way it holds. Below, the file does not say which it is: a width
-/// is taken for points, as every earlier file's is, and a CDX width of 1 to 32767 units (under
-/// half a point) is read as that many points. Zero, a hidden column, is zero either way.
+/// A component's `Width` at or above this is in CDX units; below it, points. Older files from
+/// this crate wrote points, which as an `i32` coordinate stay below 32768 pt; a value this large
+/// read as points would overflow, so it must be CDX units. A CDX width under half a point is
+/// misread as points, which is harmless.
 const POINTS_BELOW: f64 = 32768.0;
 
 /// `xml` with each component's width in points, for the codec to read: a width in CDX units
@@ -276,10 +268,8 @@ pub(crate) fn widths_from_cdxml(xml: &str) -> std::borrow::Cow<'_, str> {
 }
 
 /// `xml` with the `Width` of every `sgcomponent` start tag replaced by what `f` makes of its
-/// value as XML reads it ([`attribute_value`]), left as it is where `f` gives nothing; `None`
-/// when nothing changed. Tags are found as XML has them: not inside comments, CDATA sections,
-/// processing instructions or declarations, and their attributes with whitespace around `=`
-/// and either quote.
+/// decoded value ([`attribute_value`]), kept where `f` gives nothing; `None` when nothing
+/// changed. Skips comments, CDATA, processing instructions and declarations.
 fn rewrite_component_widths(xml: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
     let mut out = String::with_capacity(xml.len() + 64);
     let mut copied = 0;
@@ -353,9 +343,8 @@ fn non_element_end(markup: &str) -> Option<usize> {
 }
 
 /// Each attribute of the tag `markup` (from its `<`, its name ending at `from`) given to
-/// `visit` as its name and the byte range of its value, as XML spells an attribute: `name`,
-/// optional whitespace, `=`, optional whitespace, a value in `"` or `'`. Returns where the tag
-/// ends, past its `>`; a quoted `>` does not end it. What is not an attribute is passed over.
+/// `visit` as its name and the byte range of its value. Returns where the tag ends, past its
+/// `>`; a quoted `>` does not end it.
 fn start_tag_attributes(markup: &str, from: usize, mut visit: impl FnMut(&str, std::ops::Range<usize>)) -> usize {
     let skip_space = |i: usize| markup[i..].find(|c: char| !c.is_ascii_whitespace()).map_or(markup.len(), |n| i + n);
     // Where the value quoted at `i` closes.
@@ -395,10 +384,8 @@ fn start_tag_attributes(markup: &str, from: usize, mut visit: impl FnMut(&str, s
     markup.len()
 }
 
-/// The attribute value `raw` as XML reads it, as the codec does: its character references
-/// (`&#53;`, `&#x35;`) and predefined entities (`&lt;`, `&gt;`, `&amp;`, `&apos;`, `&quot;`)
-/// replaced by what they stand for. `None` where a reference is not one of these or names no
-/// character.
+/// The attribute value `raw` with character references and the predefined entities decoded, as
+/// the codec does. `None` for any other or invalid reference.
 fn attribute_value(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
     if !raw.contains('&') {
         return Some(std::borrow::Cow::Borrowed(raw));
@@ -429,7 +416,7 @@ fn attribute_value(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
     Some(std::borrow::Cow::Owned(out))
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 /// Width of `text` in 10 pt Arial (CDX units) times `scale`, a little wider when bold.
 fn text_width(text: &str, bold: bool, scale: f64) -> f64 {
@@ -1125,8 +1112,6 @@ mod tests {
 
     #[test]
     fn a_width_is_read_as_points_only_where_points_can_hold_it() {
-        // An earlier version wrote points; ChemDraw writes CDX units. Points reach no further
-        // than 32768 either way, an `i32` of CDX units; from there on a width is CDX units.
         for (w, pt) in [
             ("40", "40"),
             ("40.02", "40.02"),
@@ -1147,8 +1132,6 @@ mod tests {
 
     #[test]
     fn a_width_of_a_few_cdx_units_is_taken_for_points() {
-        // What stays ambiguous: a width under half a point in CDX units, 1 to 32767, reads as
-        // that many points, as an earlier version's would. A hidden column, 0, is 0 either way.
         for (w, units) in [("1", 65536), ("40", 40 * 65536), ("32767", 32767 * 65536), ("0", 0), ("-0", 0)] {
             let grid = grid_of(&cdx::cdxml_document(&analysis_with_first_width(&format!("Width=\"{w}\""))).unwrap());
             assert_eq!(widths(&grid)[0], units, "{w}");
@@ -1158,7 +1141,6 @@ mod tests {
 
     #[test]
     fn a_width_points_cannot_hold_is_never_saturated() {
-        // Read as points, 32768 and up would run past an `i32` of CDX units and stop at its end.
         for w in [32768, 65535, -32768, -40000, -65536, i32::MAX, i32::MIN + 1] {
             let xml = analysis_with_first_width(&format!("Width=\"{w}\""));
             let grid = grid_of(&cdx::cdxml_document(&xml).unwrap());
@@ -1217,8 +1199,6 @@ mod tests {
 
     #[test]
     fn chemdraws_cdxml_grid_widths_are_cdx_units() {
-        // ChemDraw writes a component's Width in CDXML as an integer in CDX units (1/65536 pt),
-        // not in points as other coordinates: `Width="5534515"` is the 84.45 pt label column.
         let xml = String::from_utf8(fixture("chemdraw25_reaction_analysis.cdxml")).unwrap();
         assert_eq!(cdxml_widths(&xml), ["5534515", "5639372", "3968204", "3968204"]);
         let grid = grid_of(&cdx::cdxml_document(&xml).unwrap());
@@ -1266,10 +1246,7 @@ mod tests {
 
     #[test]
     fn grid_widths_saved_in_points_by_earlier_versions_still_read() {
-        // Before ChemDraw's spelling was followed, the codec wrote the widths in points as it
-        // writes every coordinate, trailing zeros trimmed: the minimum column went out as
-        // `Width="40"`. Those files read as they were meant, and are saved as ChemDraw spells
-        // them.
+        // Older files have widths in points (`Width="40"`); they read right and save in CDX units.
         let m = drawn_with_hydrogen();
         let doc = cdx_codec::parse(&molecule_to_cdx_document(&m)).unwrap();
         let written = widths(&grid_of(&doc));
@@ -1341,9 +1318,7 @@ mod tests {
         out
     }
 
-    /// The x ranges (points) of the columns ChemDraw lays out from a CDXML text: the widths as
-    /// it reads them (integers in CDX units), side by side from the grid's corner, the blocks
-    /// [`TABLE_BLOCK_GAP`] apart.
+    /// The x ranges (points) of the columns ChemDraw lays out from a CDXML text.
     fn column_ranges(xml: &str, grid: &CdxObject) -> Vec<(f64, f64)> {
         let widths: Vec<f64> = cdxml_widths(xml).iter().map(|w| w.parse::<f64>().unwrap().trunc() / PT).collect();
         let by_id: HashMap<u32, f64> =

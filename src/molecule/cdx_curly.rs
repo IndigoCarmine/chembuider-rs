@@ -1,23 +1,17 @@
 //! Curly arrows ([`CurlyArrow`]) in a ChemDraw document.
 //!
 //! ChemDraw draws a curved arrow as an `arrow` object whose `AngularSize` is not 0: an arc of
-//! the circle about `Center3D` (its axes ending at `MajorAxisEnd3D` and `MinorAxisEnd3D`), from
-//! `Tail3D` to `Head3D`, turning `AngularSize` degrees — counterclockwise on the page when
-//! positive (ChemDraw writes a 180° arrow from left to right bending below, a −180° one bending
-//! above). Its head is `ArrowheadHead`: `Full`, or `HalfLeft` / `HalfRight` for a fish-hook. Since
-//! ChemDraw 9 the arrow supersedes an older arc `graphic` (`GraphicType="Arc"`, its "bounding
-//! box" holding the head and the centre, its angle rounded to 90, 120, 180 or 270°), kept for
-//! older readers. ChemDraw 23 also ties an arrow to what it starts and ends on: `ArrowSource`
-//! and `ArrowTarget` hold the id of a node or a bond. Any other curved arrow is a Bézier
-//! `curve` (`CurvePoints`: each knot as control-in, knot, control-out) with arrowheads.
+//! the circle about `Center3D`, from `Tail3D` to `Head3D`, turning `AngularSize` degrees —
+//! counterclockwise on the page when positive (a 180° arrow from left to right bends below).
+//! `ArrowheadHead` is `Full`, or `HalfLeft` / `HalfRight` for a fish-hook. Since ChemDraw 9 the
+//! arrow supersedes an older arc `graphic` (its "bounding box" holding the head and the centre,
+//! its angle rounded to 90, 120, 180 or 270°). ChemDraw 23 adds `ArrowSource` / `ArrowTarget`
+//! (a node or bond id). Any other curved arrow is a Bézier `curve` (`CurvePoints`: each knot as
+//! control-in, knot, control-out) with arrowheads.
 //!
-//! **Writing** puts each curly arrow on the page as it is drawn here: an arc as an `arrow` (with
-//! the graphic it supersedes, and `ArrowSource` / `ArrowTarget` for an end on an atom or a
-//! bond), any other shape — the automatic S of a bond carried by an atom to a partner, a shape
-//! set by hand — as a `curve`. So ChemDraw shows the arrow this editor shows. What ChemDraw has
-//! no word for, the arrow's meaning, goes into an object tag on it, [`CURLY_TAG`], naming its
-//! roles by the ids of the nodes and bonds they were written as, and a hand-set shape when it
-//! has one:
+//! **Writing**: an arc as an `arrow` plus the graphic it supersedes; any other shape as a
+//! `curve`. The arrow's meaning goes into an object tag, [`CURLY_TAG`], naming its roles by the
+//! ids of the nodes and bonds they were written as:
 //!
 //! ```text
 //! <curve id="30" CurvePoints="..." ArrowheadHead="Full" ArrowheadType="Solid" ...>
@@ -28,17 +22,13 @@
 //!
 //! (`source` is `lonepair:N`, `bond:B` with `onto=N`, or `free`; `target` is `atom:N`, `bond:B`,
 //! `between:N:M` or `free`; `auto=0` comes with `path=` the hand-set shape, as
-//! [`CurlyArrow::path`] holds it.) The tags of earlier versions read too: version 1 and 2 named
-//! the ends `tail=atom:N`, `tail=bond:B:SIDE` (the `onto` atom), `head=…`, and version 2 a
-//! `path`; an arrow of theirs without a path is drawn automatically now.
+//! [`CurlyArrow::path`] holds it.) Versions 1 and 2 named the ends `tail=atom:N`,
+//! `tail=bond:B:SIDE`, `head=…`; they still read.
 //!
-//! **Reading** takes an arrow with the tag back as its roles say, provided the tag still fits
-//! the arrow: ChemDraw keeps a persistent tag, but if the arrow or its atoms were moved there,
-//! or ChemDraw gave the objects new ids, the atoms and bonds the tag names are no longer at the
-//! arrow's ends, and the tag is not trusted. An arrow without a tag that holds (one drawn in
-//! ChemDraw) keeps the shape the file draws, as a hand-set one, its ends tied to what
-//! `ArrowSource` / `ArrowTarget` name, or else to a bond or atom they clearly stand on
-//! ([`curly::end_near`]), or else left free where they are.
+//! **Reading** trusts the tag only if what it names still stands at the arrow's ends (ChemDraw
+//! keeps the tag even when the arrow is moved or ids change). Otherwise the arrow keeps the
+//! file's shape as a hand-set one, its ends tied to `ArrowSource` / `ArrowTarget`, else to what
+//! they clearly stand on ([`curly::end_near`]), else left free.
 
 use std::collections::HashMap;
 
@@ -98,13 +88,11 @@ const CURVE_HALF_ARROW_AT_END: i16 = 0x0020;
 
 /// The name of the object tag that holds a curly arrow's meaning.
 pub(crate) const CURLY_TAG: &str = "ChemBuilder/CurlyArrow";
-/// The version of the tag's value this writes; a reader takes this one and earlier ones. 1: the
-/// ends (`tail`, `head`), angle, skew, kind and dots; 2: and a hand-set `path`; 3: the roles
-/// (`source`, `onto`, `target`), `flip`, and whether the arrow is drawn automatically.
+/// The tag version written; earlier ones read too. 2 added `path`; 3 the roles (`source`,
+/// `onto`, `target`), `flip` and `auto`.
 const TAG_VERSION: u32 = 3;
-/// How far an atom or bond the tag names may lie from the arrow's end in the file (molecule
-/// units, a bond is 1.5) for the tag to be trusted: about where an arrow's end is drawn beside
-/// what it stands on.
+/// How far what the tag names may lie from the arrow's end in the file (molecule units, a bond
+/// is 1.5) for the tag to be trusted.
 const TAG_REACH: f32 = 1.1;
 /// The smallest turn written as an arc, in degrees: ChemDraw's arc needs a centre, and a nearly
 /// straight arc's centre is far away (at 2°, 29 chords off).
@@ -136,7 +124,7 @@ fn to_mol(p: (f64, f64)) -> [f32; 2] {
     [(p.0 / SCALE) as f32, (p.1 / SCALE) as f32]
 }
 
-// ─── Reading ─────────────────────────────────────────────────────────────────
+// --- Reading ---
 
 /// Whether a ChemDraw `arrow` is a curved arrow this editor draws as a curly arrow: an arc, solid,
 /// one shaft, neither crossed out nor a dipole, with a full or half head and nothing at its tail.
@@ -437,7 +425,7 @@ pub(crate) fn link(arrow: &mut CurlyArrow, links: &Links, mol: &Molecule, ids: &
     }
 }
 
-// ─── Writing ─────────────────────────────────────────────────────────────────
+// --- Writing ---
 
 /// The id ChemDraw's `ArrowSource` / `ArrowTarget` takes for an end: a node, or a bond.
 fn native_id(end: &CurlyEnd, ids: &WrittenIds) -> Option<u32> {
@@ -642,11 +630,9 @@ fn set_curve(
 }
 
 /// The ChemDraw objects for `arrow` on `mol`, moved by `shift`: the objects it was read from
-/// (`original`, rewritten), or new ones with new ids from `next` — an arc graphic and the
-/// `arrow` superseding it for an arrow drawn as an arc, a `curve` for any other. An arrow whose
-/// shape changed kind since it was read is written as its new kind (a ChemDraw arc kept as the
-/// shape it was, which this editor holds as a hand-set curve, comes back a `curve` under the
-/// arc's id). Nothing when the arrow cannot be placed.
+/// (`original`, rewritten), or new ones with ids from `next`. An arrow whose shape changed kind
+/// is written as its new kind under the old id (a ChemDraw arc read as a hand-set shape comes
+/// back a `curve`). Nothing when the arrow cannot be placed.
 pub(crate) fn write(
     mol: &Molecule,
     arrow: &CurlyArrow,
