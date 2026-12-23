@@ -32,6 +32,7 @@ use ::egui::{
 pub fn paint(painter: &Painter, list: &DisplayList, tint: impl Fn(Tag) -> Option<Color32>) {
     paint_shadows(painter, list);
     paint_layer(painter, list, Layer::RingFill, &tint);
+    paint_layer(painter, list, Layer::LowLabel, &tint);
     paint_layer(painter, list, Layer::Bond, &tint);
     paint_cuts(painter, list);
     paint_layer(painter, list, Layer::Label, &tint);
@@ -183,12 +184,18 @@ pub fn color32([r, g, b, a]: [u8; 4]) -> Color32 {
 
 /// The polygon `points` filled with `color`, without an outline. egui fills a path as a fan,
 /// which is right for a convex polygon only: a concave one (a macrocycle's ring fill bent
-/// round, a U) is meshed instead ([`fill_mesh`]), its edges without egui's anti-aliasing.
+/// round, a U) is meshed instead ([`fill_mesh`]). A mesh has no anti-aliased edge, so an opaque
+/// one gets a hairline of its colour round it, which has (on a translucent one it would show).
 pub fn polygon(points: &[Pos2], color: Color32) -> Shape {
     if is_convex(points) {
         Shape::convex_polygon(points.to_vec(), color, Stroke::NONE)
     } else {
-        fill_mesh(points, color).into()
+        let mesh = fill_mesh(points, color).into();
+        if color.is_opaque() {
+            Shape::Vec(vec![mesh, Shape::closed_line(points.to_vec(), Stroke::new(0.5, color))])
+        } else {
+            mesh
+        }
     }
 }
 

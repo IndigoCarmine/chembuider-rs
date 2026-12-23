@@ -70,6 +70,7 @@ pub fn draw_structures(editor: &ChemStructEditor, painter: &egui::Painter, cente
     let tint = |tag| bond_tint(editor, tag);
     render::paint_shadows(painter, list);
     render::paint_layer(painter, list, Layer::RingFill, tint);
+    render::paint_layer(painter, list, Layer::LowLabel, tint);
     render::paint_layer(painter, list, Layer::Bond, tint);
     render::paint_cuts(painter, list);
     draw_atom_labels(editor, painter, center, list);
@@ -157,7 +158,7 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
             painter.line_segment([s.a, s.b], egui::Stroke::new(s.width, color));
         }
         for fill in &obj.fills {
-            painter.add(egui::Shape::convex_polygon(fill.clone(), color, egui::Stroke::NONE));
+            painter.add(crate::render::egui::polygon(fill, color));
         }
         for line in &obj.texts {
             line.galley.paint(painter, line.rect.min);

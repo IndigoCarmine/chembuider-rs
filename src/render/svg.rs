@@ -6,7 +6,7 @@
 //! is ([`crate::molecule::svg::molecule_to_svg_with`]).
 
 use super::display::{Cap, DisplayList, Item, Layer, Prim};
-use crate::widget::fonts::FontName;
+use crate::widget::fonts::{DRAWING_FONTS, FontName, drawing_font, split_styled_name};
 use crate::widget::rich_text::RichGalley;
 use std::sync::{Arc, OnceLock};
 
@@ -35,15 +35,15 @@ pub struct SvgOptions {
 }
 
 impl Default for SvgOptions {
-    /// As the exported pictures are drawn: in egui's font, with the shadows.
+    /// As the exported pictures are drawn: in the drawing's fonts, with the shadows.
     fn default() -> Self {
         Self { font: SvgFont::EguiBundled, shadows: true }
     }
 }
 
 /// System fonts plus egui's own bundled proportional font, loaded once. The returned family name
-/// is egui's font (so SVG labels rasterize with the same glyphs the widget shows); it falls back
-/// to `"sans-serif"` if the bundled font can't be extracted.
+/// is egui's font, the last resort for a drawing's text (so that SVG labels rasterize with the
+/// glyphs the widget shows); it falls back to `"sans-serif"` if that font can't be extracted.
 pub(crate) fn egui_font() -> (Arc<fontdb::Database>, String) {
     static DB: OnceLock<(Arc<fontdb::Database>, String)> = OnceLock::new();
     DB.get_or_init(|| {
@@ -88,15 +88,39 @@ fn svg_paint(attr: &str, rgba: [u8; 4]) -> String {
     }
 }
 
-/// A glyph's SVG font family: its span's named font first, then `font`'s.
+/// A glyph's SVG font family: its span's named font first, then `font`'s; for the standard font
+/// of drawings ([`drawing_font`]) that one, then the others with its metrics.
 fn glyph_family(named: Option<FontName>, font: SvgFont) -> String {
     let family = match font {
         SvgFont::EguiBundled => egui_font().1,
         SvgFont::HostSansSerif => String::from("sans-serif"),
     };
-    match named {
-        Some(f) => format!("{}, {family}", svg_family(f.as_str())),
-        None => family,
+    let standard = drawing_font().map(|f| f.as_str());
+    let named = named.map(|f| split_styled_name(f.as_str()).0);
+    match (named.or(standard), standard) {
+        (None, _) => family,
+        (Some(f), Some(standard)) if f.eq_ignore_ascii_case(standard) => {
+            let alike = DRAWING_FONTS.into_iter().filter(|a| *a != standard);
+            let mut list: Vec<String> = std::iter::once(standard).chain(alike).map(svg_family).collect();
+            list.push(family);
+            if font == SvgFont::EguiBundled {
+                list.push(String::from("sans-serif"));
+            }
+            list.join(", ")
+        }
+        (Some(f), _) => format!("{}, {family}", svg_family(f)),
+    }
+}
+
+/// The weight and style attributes of a glyph: `italic`, or what its named font's own name says
+/// ("Arial Bold").
+fn glyph_style(named: Option<FontName>, italic: bool) -> &'static str {
+    let (_, bold, slanted) = named.map_or(("", false, false), |f| split_styled_name(f.as_str()));
+    match (bold, italic || slanted) {
+        (false, false) => "",
+        (false, true) => r#" font-style="italic""#,
+        (true, false) => r#" font-weight="bold""#,
+        (true, true) => r#" font-weight="bold" font-style="italic""#,
     }
 }
 
@@ -182,7 +206,7 @@ pub(crate) fn push_shadows_svg(s: &mut String, list: &DisplayList, bounds: egui:
 }
 
 /// The glyphs of `galley`, laid out from `base`, each a `<text>` at egui's own position, in
-/// egui's font (as the raster and EMF paths draw them).
+/// the drawing's fonts (as the raster and EMF paths draw them).
 #[cfg(windows)]
 pub(crate) fn push_glyphs_svg(s: &mut String, base: egui::Pos2, galley: &RichGalley) {
     push_glyphs_in(s, base, galley, SvgFont::EguiBundled);
@@ -192,7 +216,7 @@ pub(crate) fn push_glyphs_svg(s: &mut String, base: egui::Pos2, galley: &RichGal
 fn push_glyphs_in(s: &mut String, base: egui::Pos2, galley: &RichGalley, font: SvgFont) {
     for g in galley.glyph_placements() {
         let ch = xml_escape(g.chr);
-        let style_attr = if g.italic { r#" font-style="italic""# } else { "" };
+        let style_attr = glyph_style(g.font, g.italic);
         let y = base.y + g.baseline_y;
         let family = glyph_family(g.font, font);
         let fill = svg_paint("fill", g.color.to_srgba_unmultiplied());

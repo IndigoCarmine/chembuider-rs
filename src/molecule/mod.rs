@@ -8,6 +8,7 @@ pub(crate) mod cdx_colors;
 pub(crate) mod cdx_curly;
 pub(crate) mod cdx_fonts;
 pub(crate) mod cdx_kept;
+pub(crate) mod cdx_look;
 pub(crate) mod cdx_page;
 pub(crate) mod cdx_table;
 #[cfg(test)]
@@ -386,6 +387,9 @@ pub struct Molecule {
     /// tags), by atom and bond id, for writing it back ([`cdx_kept`]). Saved with the
     /// molecule, for the atoms and bonds it still has.
     pub(crate) chemdraw: cdx_kept::Kept,
+    /// How the ChemDraw document it was read from draws it ([`cdx_look`]); `None` for a molecule
+    /// that came from no such document.
+    pub(crate) look: Option<cdx_look::Shared>,
 }
 
 /// What a saved [`Molecule`] holds: everything but the id allocator, which is re-derived on
@@ -402,6 +406,8 @@ struct MoleculeData {
     objects: Vec<PageObject>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    look: Option<cdx_look::Look>,
 }
 
 impl From<MoleculeData> for Molecule {
@@ -415,6 +421,7 @@ impl From<MoleculeData> for Molecule {
             .max();
         Self {
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
+            look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
             atoms: d.atoms,
             bonds: d.bonds,
@@ -429,7 +436,16 @@ impl From<MoleculeData> for Molecule {
 impl From<Molecule> for MoleculeData {
     fn from(m: Molecule) -> Self {
         let chemdraw = kept_of(m.chemdraw, &m.atoms, &m.bonds);
-        Self { name: m.name, atoms: m.atoms, bonds: m.bonds, ring_fills: m.ring_fills, objects: m.objects, chemdraw }
+        let look = look_of(m.look.map(|l| std::sync::Arc::unwrap_or_clone(l.0)), &m.atoms, &m.bonds);
+        Self {
+            name: m.name,
+            atoms: m.atoms,
+            bonds: m.bonds,
+            ring_fills: m.ring_fills,
+            objects: m.objects,
+            chemdraw,
+            look,
+        }
     }
 }
 
@@ -438,6 +454,14 @@ impl From<Molecule> for MoleculeData {
 fn kept_of(mut kept: cdx_kept::Kept, atoms: &[Atom], bonds: &[Bond]) -> cdx_kept::Kept {
     kept.retain(&atoms.iter().map(|a| a.id).collect(), &bonds.iter().map(|b| b.id).collect());
     kept
+}
+
+/// [`kept_of`], for how the document drew them.
+fn look_of(mut look: Option<cdx_look::Look>, atoms: &[Atom], bonds: &[Bond]) -> Option<cdx_look::Look> {
+    if let Some(look) = &mut look {
+        look.retain(&atoms.iter().map(|a| a.id).collect(), &bonds.iter().map(|b| b.id).collect());
+    }
+    look
 }
 
 impl Default for Molecule {
@@ -451,6 +475,7 @@ impl Default for Molecule {
             next_id: 1,
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
+            look: None,
         }
     }
 }
@@ -641,6 +666,26 @@ impl Molecule {
 
     pub fn atom_by_id(&self, id: u32) -> Option<&Atom> {
         self.atoms.iter().find(|a| a.id == id)
+    }
+
+    /// How long the bonds of this drawing are meant to be: as its ChemDraw document says, or
+    /// the editor's own length.
+    pub fn bond_length(&self) -> f32 {
+        let own = crate::widget::DEFAULT_BOND_LENGTH;
+        // `DEFAULT_BOND_LENGTH` is 14.4 pt.
+        self.look.as_ref().and_then(|l| l.bond_length).map_or(own, |pt| pt / 14.4 * own)
+    }
+
+    /// Put atoms (by id) where a clean-up laid them out: flat anew, so a depth they had
+    /// ([`Atom::z`]) goes. An id not here any more is ignored.
+    pub(crate) fn lay_out_flat(&mut self, positions: Vec<(u32, [f32; 2])>) {
+        let positions: std::collections::HashMap<u32, [f32; 2]> = positions.into_iter().collect();
+        for atom in &mut self.atoms {
+            if let Some(&pos) = positions.get(&atom.id) {
+                atom.pos = pos;
+                atom.z = None;
+            }
+        }
     }
 
     pub fn atom_by_id_mut(&mut self, id: u32) -> Option<&mut Atom> {

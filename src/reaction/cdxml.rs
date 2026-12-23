@@ -128,6 +128,7 @@ fn chemdraw_points() -> StyleConfig {
         wavy_amplitude: s.wavy_amplitude * k,
         label_trim_pad: s.label_trim_pad * k,
         label_bg_pad: s.label_bg_pad * k,
+        chemdraw_look: s.chemdraw_look,
     }
 }
 

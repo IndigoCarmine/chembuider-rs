@@ -82,6 +82,8 @@ pub struct SceneLabel {
     /// to the atom stop and what the white background hides. The line box is too tall: it would
     /// swallow a steep bond between two labels (an N–H at 60°).
     pub mask: Rect,
+    /// The bonds are drawn over it (a ChemDraw document's stacking order), not it over them.
+    pub under_bonds: bool,
 }
 
 /// A stroked line segment (bond line, hash, dash, wavy segment).
@@ -267,9 +269,31 @@ impl MoleculeScene {
         layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
         ring_fills: bool,
     ) -> Self {
-        let labels = build_labels(mol, style, xf, layout);
-        let bonds = build_bonds(mol, style, xf, &labels);
-        let ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
+        let look = look_applies(mol, style, xf).then(|| super::chemdraw_look::picture(mol, style)).flatten();
+        let mut layout = layout;
+        let (labels, bonds) = match &look {
+            Some(look) => {
+                let mut labels = look_labels(mol, look, xf, &mut layout);
+                let bonds = look_bonds(mol, style, look, xf, &labels);
+                // The bonds already stop at the letters; nothing is cut away under a label.
+                labels.values_mut().for_each(|l| l.mask = Rect::NOTHING);
+                (labels, bonds)
+            }
+            None => {
+                let labels = build_labels(mol, style, xf, &mut layout);
+                let bonds = build_bonds(mol, style, xf, &labels);
+                (labels, bonds)
+            }
+        };
+        let mut ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
+        if let Some(look) = &look {
+            // After the ring fills, whose places the shadows go by.
+            ring_fills.extend(look.backdrop.iter().map(|(points, rgba)| ScenePolygon {
+                points: look_points(points, xf),
+                color: color32(*rgba),
+                rgba: *rgba,
+            }));
+        }
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
         MoleculeScene { ring_fills, bonds, labels, label_bg_pad, objects: Vec::new(), shadows }
@@ -353,7 +377,7 @@ pub fn build_labels(
     xf: RenderTransform,
     mut layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> HashMap<u32, SceneLabel> {
-    let text_style = RichTextStyle::new(style.label_size * xf.visual_scale, Color32::BLACK);
+    let text_style = RichTextStyle::drawing(style.label_size * xf.visual_scale, Color32::BLACK);
     let colored = |c: Option<[u8; 4]>| c.map(|c| RichTextStyle { color: color32(c), ..text_style.clone() });
     let index = MolIndex::new(mol);
     let mut map = HashMap::new();
@@ -370,9 +394,142 @@ pub fn build_labels(
         let sp = xf.apply(atom.pos);
         let rect = Rect::from_min_size(sp - anchor, galley.size());
         let mask = galley.ink_rect().map_or(rect, |ink| ink.translate(rect.min.to_vec2()));
-        map.insert(atom.id, SceneLabel { galley, rect, mask });
+        map.insert(atom.id, SceneLabel { galley, rect, mask, under_bonds: false });
     }
     map
+}
+
+// ─── ChemDraw's look ──────────────────────────────────────────────────────────
+
+/// Points of a [`chemdraw_look::Picture`](super::chemdraw_look::Picture) in target pixels.
+fn look_points(points: &[super::chemdraw_look::P], xf: RenderTransform) -> Vec<Pos2> {
+    let scale = f64::from(xf.coord_scale) / super::chemdraw_look::PER_UNIT;
+    let (x, y) = (f64::from(xf.offset.x), f64::from(xf.offset.y));
+    points.iter().map(|p| Pos2::new((p[0] * scale + x) as f32, (p[1] * scale + y) as f32)).collect()
+}
+
+/// The text of `runs` laid out on ChemDraw's own baseline, and the rect it covers. Each character
+/// is a part of its own, at its true distance: egui rounds a line's advances to whole pixels.
+fn look_text(
+    runs: &[super::chemdraw_look::LabelRun],
+    color: Color32,
+    xf: RenderTransform,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> (RichGalley, Rect) {
+    let scale = xf.coord_scale / super::chemdraw_look::PER_UNIT as f32;
+    let mut parts = Vec::new();
+    let mut rect = Rect::NOTHING;
+    for run in runs {
+        let style = SpanStyle { font: Some(run.font), ..SpanStyle::default() };
+        let text_style = RichTextStyle::drawing(run.size as f32 * scale, color);
+        for &(c, x) in &run.chars {
+            let galley = RichText::new().span(c.to_string(), style).layout_with(&text_style, &mut *layout);
+            let start = look_points(&[[run.at[0] + x, run.at[1]]], xf)[0] - Vec2::new(0.0, galley.baseline());
+            rect = rect.union(Rect::from_min_size(start, galley.size()));
+            // From the picture's origin for now.
+            parts.extend(galley.parts.into_iter().map(|mut part| {
+                part.offset += start.to_vec2();
+                part
+            }));
+        }
+    }
+    if parts.is_empty() {
+        rect = Rect::from_min_size(Pos2::ZERO, Vec2::ZERO);
+    }
+    for part in &mut parts {
+        part.offset -= rect.min.to_vec2();
+    }
+    (RichGalley { parts, size: rect.size() }, rect)
+}
+
+/// The labels of `look`.
+fn look_labels(
+    mol: &Molecule,
+    look: &super::chemdraw_look::Picture,
+    xf: RenderTransform,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> HashMap<u32, SceneLabel> {
+    let mut map = HashMap::with_capacity(look.labels.len());
+    for atom in &mol.atoms {
+        let Some(runs) = look.labels.get(&atom.id) else { continue };
+        let (galley, rect) = look_text(runs, atom.color.map_or(Color32::BLACK, color32), xf, layout);
+        let mask = galley.ink_rect().map_or(rect, |ink| ink.translate(rect.min.to_vec2()));
+        map.insert(atom.id, SceneLabel { galley, rect, mask, under_bonds: look.under.contains(&atom.id) });
+    }
+    map
+}
+
+/// Whether ChemDraw's look applies under `xf`: it is in its document's own sizes, so it is only
+/// for a picture whose lines and letters are scaled as its positions are.
+fn look_applies(mol: &Molecule, style: &StyleConfig, xf: RenderTransform) -> bool {
+    style.chemdraw_look
+        && mol.look.is_some()
+        && (xf.coord_scale - super::SCALE_FACTOR * xf.visual_scale).abs() < 1e-3 * xf.coord_scale
+}
+
+/// A page object as its ChemDraw document draws it, if that says more than the editor does.
+fn look_object(
+    object: &PageObject,
+    mol: &Molecule,
+    style: &StyleConfig,
+    xf: RenderTransform,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> Option<SceneObject> {
+    let marks = super::chemdraw_look::marks(mol, object, style)?;
+    let mut rect = Rect::NOTHING;
+    let strokes: Vec<SceneStroke> = marks
+        .shaft
+        .iter()
+        .map(|&(a, b, w)| {
+            let p = look_points(&[a, b], xf);
+            let width = (w / super::chemdraw_look::PER_UNIT) as f32 * xf.coord_scale;
+            rect = rect.union(Rect::from_two_pos(p[0], p[1]).expand(width * 0.5));
+            SceneStroke { a: p[0], b: p[1], width }
+        })
+        .collect();
+    let fills: Vec<Vec<Pos2>> = marks.fills.iter().map(|f| look_points(f, xf)).collect();
+    fills.iter().flatten().for_each(|p| rect.extend_with(*p));
+    let texts: Vec<SceneText> = marks
+        .runs
+        .iter()
+        .map(|run| {
+            let (galley, r) = look_text(std::slice::from_ref(run), Color32::BLACK, xf, layout);
+            rect = rect.union(r);
+            SceneText { galley, rect: r }
+        })
+        .collect();
+    Some(SceneObject { object_id: object.id(), strokes, fills, texts, rect })
+}
+
+/// The bonds of `look`, and as [`build_bonds`] draws them those it has none for.
+fn look_bonds(
+    mol: &Molecule,
+    style: &StyleConfig,
+    look: &super::chemdraw_look::Picture,
+    xf: RenderTransform,
+    labels: &HashMap<u32, SceneLabel>,
+) -> Vec<SceneBond> {
+    let others: Vec<&crate::molecule::Bond> = mol.bonds.iter().filter(|b| !look.bonds.contains_key(&b.id)).collect();
+    let mut others = if others.is_empty() {
+        HashMap::new()
+    } else {
+        bonds_of(mol, others.into_iter(), style, xf, labels).into_iter().map(|b| (b.bond_id, b)).collect()
+    };
+    let colors: HashMap<u32, Option<[u8; 4]>> = mol.bonds.iter().map(|b| (b.id, b.color)).collect();
+    look.order
+        .iter()
+        .filter_map(|&bond_id| match look.bonds.get(&bond_id) {
+            Some(shapes) => Some(SceneBond {
+                bond_id,
+                strokes: Vec::new(),
+                fills: shapes.iter().map(|s| look_points(s, xf)).collect(),
+                washes: Vec::new(),
+                under: Vec::new(),
+                color: colors.get(&bond_id).copied().flatten(),
+            }),
+            None => others.remove(&bond_id),
+        })
+        .collect()
 }
 
 // ─── Page objects ─────────────────────────────────────────────────────────────
@@ -398,6 +555,17 @@ pub fn build_object(
     xf: RenderTransform,
     layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> SceneObject {
+    let mut layout = layout;
+    let mut style = std::borrow::Cow::Borrowed(style);
+    if let Some(look) = mol.look.as_ref().filter(|_| look_applies(mol, &style, xf)) {
+        if let Some(drawn) = look_object(object, mol, &style, xf, &mut layout) {
+            return drawn;
+        }
+        // The rest in the editor's shapes, with the document's lines.
+        style.to_mut().bond_width *= (look.line * 20.0 / super::chemdraw_look::PER_UNIT) as f32 * super::SCALE_FACTOR
+            / StyleConfig::default().bond_width;
+    }
+    let style = &*style;
     match object {
         PageObject::Arrow(a) => {
             let width = style.bond_width * xf.visual_scale;
@@ -414,7 +582,7 @@ pub fn build_object(
             SceneObject { object_id: a.id, strokes, fills, texts: Vec::new(), rect: rect.expand(width * 0.5) }
         }
         PageObject::Text(t) => {
-            let texts = text_lines(t, style, xf, layout);
+            let texts = text_lines(t, style, xf, layout, look_applies(mol, style, xf));
             let rect = texts.iter().map(|l| l.rect).reduce(|a, b| a.union(b)).unwrap_or_else(|| {
                 let size = style.label_size * xf.visual_scale;
                 Rect::from_min_size(xf.apply(t.pos) - Vec2::new(0.0, size * 0.8), Vec2::new(1.0, size))
@@ -563,7 +731,7 @@ pub fn build_bracket(
         let label = b.label.trim();
         if !label.is_empty() {
             let text_style =
-                RichTextStyle::new(style.label_size * BRACKET_LABEL_SCALE * xf.visual_scale, Color32::BLACK);
+                RichTextStyle::drawing(style.label_size * BRACKET_LABEL_SCALE * xf.visual_scale, Color32::BLACK);
             let galley = RichText::plain(label).layout_with(&text_style, &mut layout);
             let at = xf.apply(g.label_at);
             let r = Rect::from_min_size(Pos2::new(at.x, at.y - galley.baseline()), galley.size());
@@ -624,8 +792,8 @@ pub fn build_table(
     let blocks = state.blocks();
     let pt = style.label_size * xf.visual_scale / 10.0;
     let width = style.bond_width * xf.visual_scale;
-    let text_style = RichTextStyle::new(10.0 * pt, Color32::BLACK);
-    let unit_style = RichTextStyle::new(10.0 * pt * TABLE_UNIT_SCALE, Color32::BLACK);
+    let text_style = RichTextStyle::drawing(10.0 * pt, Color32::BLACK);
+    let unit_style = RichTextStyle::drawing(10.0 * pt * TABLE_UNIT_SCALE, Color32::BLACK);
     let origin = xf.apply(table.pos);
     let frame_top = origin.y + TABLE_FRAME_TOP * pt;
     let rows = blocks.iter().map(|b| b.row_labels.len()).max().unwrap_or(0);
@@ -719,6 +887,18 @@ pub fn build_table(
     TableScene { object: SceneObject { object_id: table.id, strokes, fills: Vec::new(), texts, rect }, cells }
 }
 
+/// Set the Symbol text of `line` as Unicode in Times New Roman, whose Greek has Symbol's shapes,
+/// where the system has it (the editor's base font, which draws it otherwise, is a sans-serif).
+fn greek_in_serif(line: &mut RichText) {
+    const SERIF: &str = "Times New Roman";
+    for span in line.spans.iter_mut().filter(|s| s.style.is_symbol()) {
+        if super::fonts::is_installed(SERIF) {
+            span.text = super::fonts::display_text(span.style.font, &span.text).into_owned();
+            span.style.font = Some(super::fonts::FontName::new(SERIF));
+        }
+    }
+}
+
 /// The lines of a page text laid out and placed: line `k`'s baseline is `k` line heights below
 /// the anchor, and each line sits right of, around or left of the anchor by its alignment.
 fn text_lines(
@@ -726,12 +906,16 @@ fn text_lines(
     style: &StyleConfig,
     xf: RenderTransform,
     mut layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+    chemdraw_look: bool,
 ) -> Vec<SceneText> {
     let size = style.label_size * xf.visual_scale;
-    let text_style = RichTextStyle::new(size, t.color.map_or(Color32::BLACK, color32));
+    let text_style = RichTextStyle::drawing(size, t.color.map_or(Color32::BLACK, color32));
     let anchor = xf.apply(t.pos);
     let mut out = Vec::new();
-    for (k, line) in t.lines().iter().enumerate() {
+    for (k, line) in t.lines().iter_mut().enumerate() {
+        if chemdraw_look {
+            greek_in_serif(line);
+        }
         let galley = line.layout_with(&text_style, &mut layout);
         if galley.parts.is_empty() {
             continue;
@@ -827,6 +1011,17 @@ pub fn build_bonds(
     xf: RenderTransform,
     labels: &HashMap<u32, SceneLabel>,
 ) -> Vec<SceneBond> {
+    bonds_of(mol, mol.bonds.iter(), style, xf, labels)
+}
+
+/// [`build_bonds`] for some of the molecule's bonds.
+fn bonds_of<'m>(
+    mol: &'m Molecule,
+    bonds: impl Iterator<Item = &'m crate::molecule::Bond>,
+    style: &StyleConfig,
+    xf: RenderTransform,
+    labels: &HashMap<u32, SceneLabel>,
+) -> Vec<SceneBond> {
     let vs = xf.visual_scale;
     let index = MolIndex::new(mol);
     // Where a structure is turned in 3D, its atoms' depths in pixels: the lines of a multiple
@@ -834,7 +1029,7 @@ pub fn build_bonds(
     let depths = mol.depths();
     let depth_px = |id: u32| depths.get(&id).map(|z| z * xf.coord_scale);
     let mut out = Vec::new();
-    for bond in &mol.bonds {
+    for bond in bonds {
         let width = style.bond_width * vs * bond.line_scale();
         if folded_h(&index, bond.begin) || folded_h(&index, bond.end) {
             continue;

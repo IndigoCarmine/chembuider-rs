@@ -341,6 +341,25 @@ fn the_editor_draws_a_chemdraw_document_in_chemdraws_proportions() {
     assert!((product.min.x / pt - 283.29).abs() < 5.0, "product column at {} pt", product.min.x / pt);
 }
 
+/// In the program, where the system has Arial or a font with its metrics, the table's columns are
+/// ChemDraw's to a point.
+#[test]
+fn the_standard_fonts_columns_are_chemdraws() {
+    let m = read_cdxml(&chemdraw()).unwrap().molecule;
+    let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
+    crate::widget::fonts::tests::with_drawing_font(|font| {
+        let mut fonts = crate::widget::fonts::standalone_fonts();
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
+        let t = build_table(table, &m, &StyleConfig::default(), xf, |job| view.layout_job(job));
+        for (kind, x) in [(BlockKind::Reactants, 134.81), (BlockKind::Products, 283.29)] {
+            let cell = t.cells.iter().find(|(c, _)| *c == CellRef::new(kind, 0, 0)).unwrap().1;
+            let at = cell.min.x / px_per_pt();
+            assert!((at - x).abs() < 1.0, "{font:?}: {kind:?} column at {at} pt, ChemDraw's at {x}");
+        }
+    });
+}
+
 /// Writes files for a manual check in ChemDraw:
 /// `cargo test --lib write_chemdraw_check_files -- --ignored`, then open
 /// `target/ope7-check/*.cdxml`.

@@ -360,6 +360,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tiny-skia",
+ "ttf-parser",
  "uuid",
  "wasm-bindgen",
  "wasm-bindgen-futures",

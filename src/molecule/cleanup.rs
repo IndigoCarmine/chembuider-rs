@@ -1,5 +1,6 @@
 use super::Molecule;
 use std::collections::{HashMap, HashSet};
+use std::ops::Index;
 
 const L: f32 = 1.5;
 
@@ -17,6 +18,38 @@ const F_INC: f32 = 1.1; // dt growth factor
 const F_DEC: f32 = 0.5; // dt shrink factor on genuine overshoot
 const ALPHA_START: f32 = 0.1; // initial velocity-mixing weight
 const F_ALPHA: f32 = 0.99; // alpha decay factor when making progress
+
+/// A value per atom of a clean-up. Inside this module an atom goes by its place in the
+/// molecule's atom list, not by its id ([`CleanupState::ids`] leads back), so looking one up
+/// costs nothing: the relaxation does so millions of times.
+struct PerAtom<T>(Vec<T>);
+
+impl<T> PerAtom<T> {
+    fn get_mut(&mut self, atom: &u32) -> Option<&mut T> {
+        self.0.get_mut(*atom as usize)
+    }
+
+    fn insert(&mut self, atom: u32, value: T) {
+        self.0[atom as usize] = value;
+    }
+
+    fn values_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.0.iter_mut()
+    }
+
+    #[cfg(test)]
+    fn values(&self) -> impl Iterator<Item = &T> {
+        self.0.iter()
+    }
+}
+
+impl<T> Index<&u32> for PerAtom<T> {
+    type Output = T;
+
+    fn index(&self, atom: &u32) -> &T {
+        &self.0[*atom as usize]
+    }
+}
 
 struct RelaxParams {
     k_bond: f32,
@@ -61,7 +94,7 @@ const PARAMS: RelaxParams = RelaxParams {
 // ─── Ring detection ───────────────────────────────────────────────────────────
 
 /// Find fundamental cycles via iterative DFS.  One cycle per back-edge.
-fn find_simple_cycles(adj: &HashMap<u32, Vec<u32>>, atom_ids: &[u32]) -> Vec<Vec<u32>> {
+fn find_simple_cycles(adj: &PerAtom<Vec<u32>>, atom_ids: &[u32]) -> Vec<Vec<u32>> {
     if atom_ids.is_empty() {
         return vec![];
     }
@@ -129,7 +162,7 @@ fn segments_cross(p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], p4: [f32; 2]) -> boo
 }
 
 /// True when at least one pair of non-adjacent ring bonds cross each other.
-fn ring_has_crossing(pos: &HashMap<u32, [f32; 2]>, ring: &[u32]) -> bool {
+fn ring_has_crossing(pos: &PerAtom<[f32; 2]>, ring: &[u32]) -> bool {
     let n = ring.len();
     for i in 0..n {
         let pa = pos[&ring[i]];
@@ -150,7 +183,7 @@ fn ring_has_crossing(pos: &HashMap<u32, [f32; 2]>, ring: &[u32]) -> bool {
 /// For each ring that has actual bond crossings, apply the minimum-displacement
 /// permutation of positions within the ring that restores a valid (non-crossing)
 /// angular traversal order.  Rings that are already valid are left untouched.
-fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
+fn fix_ring_crossings(pos: &mut PerAtom<[f32; 2]>, cycles: &[Vec<u32>]) {
     // Process smallest rings first so fused-ring corrections don't propagate upward.
     let mut rings: Vec<&Vec<u32>> = cycles.iter().collect();
     rings.sort_by_key(|r| r.len());
@@ -225,8 +258,14 @@ fn fix_ring_crossings(pos: &mut HashMap<u32, [f32; 2]>, cycles: &[Vec<u32>]) {
 /// `new_partial` to clean up a selection), advance with `step`, and write back to the molecule
 /// with `apply`.
 pub struct CleanupState {
-    pos: HashMap<u32, [f32; 2]>,
-    vel: HashMap<u32, [f32; 2]>,
+    // The ids in the molecule of the atoms, which everything below numbers from 0.
+    ids: Vec<u32>,
+    // Page units per unit of the relaxation, whose bonds are `L` long: 1 unless the document
+    // has a bond length of its own (see `Molecule::bond_length`).
+    unit: f32,
+    pos: PerAtom<[f32; 2]>,
+    vel: PerAtom<[f32; 2]>,
+    #[cfg(test)]
     atom_ids: Vec<u32>,
     // The atoms the relaxation moves, in `atom_ids` order: all of them, or for a selection
     // cleanup the selected ones (the others still exert forces but never move).
@@ -240,14 +279,10 @@ pub struct CleanupState {
     // step of a whole-page cleanup.
     on_origin: bool,
     // F(x_current), used for the first half-kick of the next VV step.
-    forces: HashMap<u32, [f32; 2]>,
+    forces: PerAtom<[f32; 2]>,
+    #[cfg(test)]
     bonds: Vec<(u32, u32)>,
-    adj: HashMap<u32, Vec<u32>>,
-    bonded: HashSet<(u32, u32)>, // both orderings
-    dative: Dative,
-    // sp-hybridized centers that want linear (180°) geometry: a degree-2 atom with a
-    // triple bond, or the central atom of two cumulated double bonds (allene).
-    linear_atoms: HashSet<u32>,
+    field: ForceField,
     // Fundamental cycles, for the phase-2 ring-crossing fix.
     cycles: Vec<Vec<u32>>,
     // FIRE adaptive state
@@ -289,25 +324,40 @@ impl CleanupState {
     }
 
     fn build(mol: &Molecule, selection: Option<&HashSet<u32>>) -> Self {
-        let atom_ids: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
-        let mut pos: HashMap<u32, [f32; 2]> = mol.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let ids: Vec<u32> = mol.atoms.iter().map(|a| a.id).collect();
+        let place: HashMap<u32, u32> = ids.iter().zip(0..).map(|(&id, k)| (id, k)).collect();
+        // The skeleton, with the atoms numbered by their place (see `PerAtom`).
+        let mol = &Molecule {
+            atoms: mol.atoms.iter().zip(0..).map(|(a, id)| super::Atom { id, ..a.clone() }).collect(),
+            bonds: mol
+                .bonds
+                .iter()
+                .filter_map(|b| {
+                    let (&begin, &end) = (place.get(&b.begin)?, place.get(&b.end)?);
+                    Some(super::Bond { begin, end, ..b.clone() })
+                })
+                .collect(),
+            look: mol.look.clone(),
+            ..Default::default()
+        };
+        let selection: Option<HashSet<u32>> =
+            selection.map(|s| s.iter().filter_map(|id| place.get(id).copied()).collect());
+        let selection = selection.as_ref();
+
+        let atom_ids: Vec<u32> = (0..ids.len() as u32).collect();
+        let unit = mol.bond_length() / L;
+        let mut pos = PerAtom(mol.atoms.iter().map(|a| [a.pos[0] / unit, a.pos[1] / unit]).collect());
         // Before the dative spread below moves anything.
         let drawn_centroid = (selection.is_none() && !atom_ids.is_empty()).then(|| centroid_of(&atom_ids, &pos));
-        let vel: HashMap<u32, [f32; 2]> = atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
-        let mut forces: HashMap<u32, [f32; 2]> = atom_ids.iter().map(|&id| (id, [0.0_f32; 2])).collect();
+        let vel = PerAtom(vec![[0.0_f32; 2]; ids.len()]);
+        let mut forces = PerAtom(vec![[0.0_f32; 2]; ids.len()]);
 
         let bonds: Vec<(u32, u32)> = mol.bonds.iter().map(|b| (b.begin, b.end)).collect();
 
-        let mut adj: HashMap<u32, Vec<u32>> = atom_ids.iter().map(|&id| (id, Vec::new())).collect();
+        let mut adj: PerAtom<Vec<u32>> = PerAtom(vec![Vec::new(); ids.len()]);
         for &(a, b) in &bonds {
             adj.get_mut(&a).unwrap().push(b);
             adj.get_mut(&b).unwrap().push(a);
-        }
-
-        let mut bonded: HashSet<(u32, u32)> = HashSet::with_capacity(bonds.len() * 2);
-        for &(a, b) in &bonds {
-            bonded.insert((a, b));
-            bonded.insert((b, a));
         }
 
         let linear_atoms = linear_centers(mol);
@@ -346,23 +396,25 @@ impl CleanupState {
         }
 
         // Pre-compute initial forces so the first VV half-kick uses real forces, not zeros.
-        compute_forces(&pos, &bonds, &adj, &atom_ids, &bonded, &linear_atoms, &dative, &PARAMS, &mut forces);
+        let mut field = ForceField::new(bonds.clone(), adj, linear_atoms, dative, &movable);
+        field.compute(&pos, &PARAMS, &mut forces);
 
         let ref_pos: Vec<[f32; 2]> = movable.iter().map(|id| pos[id]).collect();
 
         CleanupState {
+            ids,
+            unit,
             pos,
             vel,
+            #[cfg(test)]
             atom_ids,
             movable,
             free_groups,
             drawn_centroid,
             forces,
+            #[cfg(test)]
             bonds,
-            adj,
-            bonded,
-            dative,
-            linear_atoms,
+            field,
             cycles,
             dt: PARAMS.dt_init,
             alpha: ALPHA_START,
@@ -383,10 +435,8 @@ impl CleanupState {
 
     /// Put the atoms back at a `relaxed_positions` snapshot, bit for bit, and restart from rest.
     fn restore_relaxed(&mut self, snapshot: &[(u32, [f32; 2])]) {
-        for &(id, p) in snapshot {
-            if let Some(q) = self.pos.get_mut(&id) {
-                *q = p;
-            }
+        for (atom, &(_, p)) in self.movable.iter().zip(snapshot) {
+            *self.pos.get_mut(atom).unwrap() = p;
         }
         self.restart_from_current_positions();
     }
@@ -404,17 +454,7 @@ impl CleanupState {
             self.ref_pos[k] = self.pos[&id];
         }
         self.steps_since_ref = 0;
-        compute_forces(
-            &self.pos,
-            &self.bonds,
-            &self.adj,
-            &self.atom_ids,
-            &self.bonded,
-            &self.linear_atoms,
-            &self.dative,
-            &PARAMS,
-            &mut self.forces,
-        );
+        self.field.compute(&self.pos, &PARAMS, &mut self.forces);
     }
 
     /// How many rings are drawn with their own bonds crossing: the defect `apply_ring_fix`
@@ -462,17 +502,7 @@ impl CleanupState {
             self.on_origin |= self.drawn_centroid.is_some();
 
             // 3. Compute forces at the new positions (overwrites self.forces).
-            compute_forces(
-                &self.pos,
-                &self.bonds,
-                &self.adj,
-                &self.atom_ids,
-                &self.bonded,
-                &self.linear_atoms,
-                &self.dative,
-                p,
-                &mut self.forces,
-            );
+            self.field.compute(&self.pos, p, &mut self.forces);
 
             // 4. Second half-kick — velocity is now the full VV velocity at the new position.
             for &id in &self.movable {
@@ -599,33 +629,29 @@ impl CleanupState {
     /// Write the positions of the atoms that move back to the molecule.  They are laid out flat
     /// anew, so a depth they had ([`Atom::z`](super::Atom::z)) goes.
     pub fn apply(&self, mol: &mut Molecule) {
-        for &id in &self.movable {
-            if let Some(atom) = mol.atom_by_id_mut(id) {
-                atom.pos = self.on_page(self.pos[&id]);
-                atom.z = None;
-            }
-        }
+        mol.lay_out_flat(self.positions());
     }
 
     /// Page positions of the atoms that move (atom_ids order), for live preview.  Unselected
     /// atoms of a selection cleanup are left out: the editor copies these into the live
     /// molecule every frame, and listing a held atom would undo a drag made during the run.
     pub fn positions(&self) -> Vec<(u32, [f32; 2])> {
-        self.movable.iter().map(|&id| (id, self.on_page(self.pos[&id]))).collect()
+        self.movable.iter().map(|k| (self.ids[*k as usize], self.on_page(self.pos[k]))).collect()
     }
 
     /// `positions` in the frame the relaxation works in (see `drawn_centroid`), for
     /// `restore_relaxed`.
     fn relaxed_positions(&self) -> Vec<(u32, [f32; 2])> {
-        self.movable.iter().map(|&id| (id, self.pos[&id])).collect()
+        self.movable.iter().map(|k| (self.ids[*k as usize], self.pos[k])).collect()
     }
 
     /// A relaxed position moved back to where the drawing is on the page.
     fn on_page(&self, p: [f32; 2]) -> [f32; 2] {
-        match (self.on_origin, self.drawn_centroid) {
+        let p = match (self.on_origin, self.drawn_centroid) {
             (true, Some(o)) => [p[0] + o[0], p[1] + o[1]],
             _ => p,
-        }
+        };
+        [p[0] * self.unit, p[1] * self.unit]
     }
 }
 
@@ -1080,122 +1106,203 @@ fn linear_centers(mol: &Molecule) -> HashSet<u32> {
         .collect()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn compute_forces(
-    pos: &HashMap<u32, [f32; 2]>,
-    bonds: &[(u32, u32)],
-    adj: &HashMap<u32, Vec<u32>>,
-    atom_ids: &[u32],
-    bonded: &HashSet<(u32, u32)>,
-    linear_atoms: &HashSet<u32>,
-    dative: &Dative,
-    p: &RelaxParams,
-    forces: &mut HashMap<u32, [f32; 2]>,
-) {
-    for f in forces.values_mut() {
-        *f = [0.0, 0.0];
-    }
+/// How much further than the repulsion reaches [`ForceField::near`] lists the atoms, so the
+/// lists stay right until an atom has moved half of it.
+const SKIN: f32 = 0.5;
 
-    let length = |a: u32, b: u32| {
-        let (pa, pb) = (pos[&a], pos[&b]);
-        ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2)).sqrt()
-    };
-    // Each structure's dative bonds pull towards their mean length (see DATIVE_WEAKER). The
-    // mean moving with them adds nothing to the force: the deviations from a mean sum to
-    // zero, so this is the gradient of Σ ½k(d − mean)² + ½k'·n·(mean − L)².
-    let mut dative_mean: HashMap<usize, f32> = HashMap::new();
-    for group in &dative.groups {
-        let mean = group.iter().map(|&i| length(bonds[i].0, bonds[i].1)).sum::<f32>() / group.len() as f32;
-        for &i in group {
-            dative_mean.insert(i, mean);
+/// The forces of the relaxation on the atoms that move. What a step costs goes by their number:
+/// the rest of the page is only looked at to list the atoms near them.
+struct ForceField {
+    adj: PerAtom<Vec<u32>>,
+    // sp-hybridized centers that want linear (180°) geometry: a degree-2 atom with a
+    // triple bond, or the central atom of two cumulated double bonds (allene).
+    linear_atoms: HashSet<u32>,
+    dative: Dative,
+    movable: Vec<u32>,
+    /// The bonds that pull on an atom that moves, each with its group in `dative_ends`.
+    bonds: Vec<((u32, u32), Option<usize>)>,
+    /// The ends of the dative bonds of each structure, whose mean length they pull towards.
+    dative_ends: Vec<Vec<(u32, u32)>>,
+    /// The atoms whose bends move an atom that moves, and whether they have a dative bond.
+    centers: Vec<(u32, bool)>,
+    /// Per atom in `movable`: the atoms not bonded to it that may come within reach, in atom
+    /// order, with the distance up to which they push it.
+    near: Vec<Vec<(u32, f32)>>,
+    /// Where the atoms in `movable` were when `near` was listed.
+    listed_at: Vec<[f32; 2]>,
+}
+
+impl ForceField {
+    fn new(
+        bonds: Vec<(u32, u32)>,
+        adj: PerAtom<Vec<u32>>,
+        linear_atoms: HashSet<u32>,
+        dative: Dative,
+        movable: &[u32],
+    ) -> Self {
+        let mut moves = vec![false; adj.0.len()];
+        for &id in movable {
+            moves[id as usize] = true;
         }
-    }
-
-    // Bond stretching: soft potential — harmonic near L, constant-force cap beyond bond_cap
-    for (i, &(begin, end)) in bonds.iter().enumerate() {
-        let pi = pos[&begin];
-        let pj = pos[&end];
-        let dx = pj[0] - pi[0];
-        let dy = pj[1] - pi[1];
-        let d = (dx * dx + dy * dy).sqrt().max(0.001);
-        let mag = match dative_mean.get(&i) {
-            Some(&mean) => {
-                let k = p.k_bond * DATIVE_WEAKER;
-                k * (d - mean).clamp(-p.bond_cap, p.bond_cap)
-                    + k * DATIVE_ANCHOR * (mean - L).clamp(-p.bond_cap, p.bond_cap)
+        let moves = |id: u32| moves[id as usize];
+        let mut group_of = vec![None; bonds.len()];
+        for (g, group) in dative.groups.iter().enumerate() {
+            for &i in group {
+                group_of[i] = Some(g);
             }
-            None => p.k_bond * (d - L).clamp(-p.bond_cap, p.bond_cap),
-        };
-        let fx = mag * dx / d;
-        let fy = mag * dy / d;
-        {
-            let f = forces.get_mut(&begin).unwrap();
-            f[0] += fx;
-            f[1] += fy;
         }
-        {
-            let f = forces.get_mut(&end).unwrap();
-            f[0] -= fx;
-            f[1] -= fy;
+        let dative_ends = dative.groups.iter().map(|g| g.iter().map(|&i| bonds[i]).collect()).collect();
+        let pulling = bonds.into_iter().zip(group_of).filter(|&((a, b), _)| moves(a) || moves(b)).collect();
+        let centers = (0..adj.0.len() as u32)
+            .filter(|&c| moves(c) || adj[&c].iter().any(|&n| moves(n)))
+            .map(|c| (c, adj[&c].iter().any(|&n| dative.pairs.contains(&(c, n)))))
+            .collect();
+        ForceField {
+            adj,
+            linear_atoms,
+            dative,
+            movable: movable.to_vec(),
+            bonds: pulling,
+            dative_ends,
+            centers,
+            near: Vec::new(),
+            listed_at: Vec::new(),
         }
     }
 
-    // Angle bending (see `bend`). An atom with dative bonds is bent twice: at full strength
-    // among its other bonds, as if the dative ones were not there (a pyridine nitrogen keeps
-    // its ring angle, a metal's ordinary ligands their spread), and an order of magnitude
-    // more weakly at the gaps next to a dative bond, among all its bonds (the arrow leaves a
-    // donor along its lone pair; a metal's arrows spread evenly).
-    for &c_id in atom_ids {
-        let neighbors = &adj[&c_id];
-        let linear = linear_atoms.contains(&c_id);
-        if !neighbors.iter().any(|&n| dative.pairs.contains(&(c_id, n))) {
-            bend(c_id, neighbors, linear, |_, _| 1.0, pos, p, forces);
-            continue;
-        }
-        let own: Vec<u32> = neighbors.iter().copied().filter(|&n| !dative.pairs.contains(&(c_id, n))).collect();
-        bend(c_id, &own, linear, |_, _| 1.0, pos, p, forces);
-        let at_arrow = |a: u32, b: u32| {
-            if dative.pairs.contains(&(c_id, a)) || dative.pairs.contains(&(c_id, b)) { DATIVE_WEAKER } else { 0.0 }
+    /// List the atoms near each moving atom again, if one has moved far enough to matter.
+    fn update_near(&mut self, pos: &PerAtom<[f32; 2]>) {
+        let still = |(id, was): (&u32, &[f32; 2])| {
+            let p = pos[id];
+            (p[0] - was[0]).powi(2) + (p[1] - was[1]).powi(2) <= (SKIN / 2.0).powi(2)
         };
-        bend(c_id, neighbors, dative.linear.contains(&c_id), at_arrow, pos, p, forces);
-    }
-
-    // Non-bonded repulsion: soft 1/r² within half a bond length.  The parts of a complex (its
-    // ligands, its metal) keep a whole bond length apart, so a ligand the weak arrows let move
-    // is pushed off the others instead of being drawn across them.
-    //
-    // The force is shifted to reach zero at the cutoff, k(1/r² − 1/reach²).  A jump there
-    // would let a crowded drawing stall short of a minimum, and a second cleanup would then
-    // move it (platform-dependently).
-    for i in 0..atom_ids.len() {
-        for j in (i + 1)..atom_ids.len() {
-            let id_i = atom_ids[i];
-            let id_j = atom_ids[j];
-            if bonded.contains(&(id_i, id_j)) {
-                continue;
+        if self.listed_at.len() == self.movable.len() && self.movable.iter().zip(&self.listed_at).all(still) {
+            return;
+        }
+        // No pair reaches further than `L`. Cells this wide have all the atoms near one in the
+        // cells around its own, which sorted by row and column are three runs.
+        let width = L + SKIN;
+        let cell = |p: [f32; 2]| ((p[1] / width).floor() as i32, (p[0] / width).floor() as i32);
+        let mut cells: Vec<((i32, i32), u32)> = pos.0.iter().zip(0..).map(|(&p, id)| (cell(p), id)).collect();
+        cells.sort_unstable();
+        self.near.resize(self.movable.len(), Vec::new());
+        for (id, near) in self.movable.iter().zip(&mut self.near) {
+            near.clear();
+            let p = pos[id];
+            let (row, column) = cell(p);
+            for row in row.saturating_sub(1)..=row.saturating_add(1) {
+                let start = cells.partition_point(|&(c, _)| c < (row, column.saturating_sub(1)));
+                let run = cells[start..].iter().take_while(|&&(c, _)| c <= (row, column.saturating_add(1)));
+                for &(_, other) in run {
+                    if other == *id || self.adj[id].contains(&other) {
+                        continue;
+                    }
+                    let reach = if self.dative.apart(*id, other) { L } else { L * 0.5 };
+                    let q = pos[&other];
+                    if (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) < (reach + SKIN).powi(2) {
+                        near.push((other, reach));
+                    }
+                }
             }
-            let pi = pos[&id_i];
-            let pj = pos[&id_j];
+            // The order the forces are added up in, on which their last bit depends.
+            near.sort_unstable_by_key(|&(other, _)| other);
+        }
+        self.listed_at.clear();
+        self.listed_at.extend(self.movable.iter().map(|id| pos[id]));
+    }
+
+    /// The forces at `pos` on the atoms that move (those listed for others mean nothing).
+    fn compute(&mut self, pos: &PerAtom<[f32; 2]>, p: &RelaxParams, forces: &mut PerAtom<[f32; 2]>) {
+        self.update_near(pos);
+        let ForceField { adj, linear_atoms, dative, .. } = &*self;
+        for f in forces.values_mut() {
+            *f = [0.0, 0.0];
+        }
+
+        let length = |a: u32, b: u32| {
+            let (pa, pb) = (pos[&a], pos[&b]);
+            ((pb[0] - pa[0]).powi(2) + (pb[1] - pa[1]).powi(2)).sqrt()
+        };
+        // Each structure's dative bonds pull towards their mean length (see DATIVE_WEAKER). The
+        // mean moving with them adds nothing to the force: the deviations from a mean sum to
+        // zero, so this is the gradient of Σ ½k(d − mean)² + ½k'·n·(mean − L)².
+        let dative_mean: Vec<f32> = self
+            .dative_ends
+            .iter()
+            .map(|group| group.iter().map(|&(a, b)| length(a, b)).sum::<f32>() / group.len() as f32)
+            .collect();
+
+        // Bond stretching: soft potential — harmonic near L, constant-force cap beyond bond_cap
+        for &((begin, end), group) in &self.bonds {
+            let pi = pos[&begin];
+            let pj = pos[&end];
             let dx = pj[0] - pi[0];
             let dy = pj[1] - pi[1];
-            let d2 = (dx * dx + dy * dy).max(0.0001);
-            let d = d2.sqrt();
-            let reach = if dative.apart(id_i, id_j) { L } else { L * 0.5 };
-            if d >= reach {
-                continue;
-            }
-            let mag = (p.k_rep * (1.0 / d2 - 1.0 / (reach * reach))).min(p.rep_cap);
+            let d = (dx * dx + dy * dy).sqrt().max(0.001);
+            let mag = match group.map(|g| dative_mean[g]) {
+                Some(mean) => {
+                    let k = p.k_bond * DATIVE_WEAKER;
+                    k * (d - mean).clamp(-p.bond_cap, p.bond_cap)
+                        + k * DATIVE_ANCHOR * (mean - L).clamp(-p.bond_cap, p.bond_cap)
+                }
+                None => p.k_bond * (d - L).clamp(-p.bond_cap, p.bond_cap),
+            };
             let fx = mag * dx / d;
             let fy = mag * dy / d;
             {
-                let f = forces.get_mut(&id_i).unwrap();
+                let f = forces.get_mut(&begin).unwrap();
+                f[0] += fx;
+                f[1] += fy;
+            }
+            {
+                let f = forces.get_mut(&end).unwrap();
                 f[0] -= fx;
                 f[1] -= fy;
             }
-            {
-                let f = forces.get_mut(&id_j).unwrap();
-                f[0] += fx;
-                f[1] += fy;
+        }
+
+        // Angle bending (see `bend`). An atom with dative bonds is bent twice: at full strength
+        // among its other bonds, as if the dative ones were not there (a pyridine nitrogen keeps
+        // its ring angle, a metal's ordinary ligands their spread), and an order of magnitude
+        // more weakly at the gaps next to a dative bond, among all its bonds (the arrow leaves a
+        // donor along its lone pair; a metal's arrows spread evenly).
+        for &(c_id, has_arrow) in &self.centers {
+            let neighbors = &adj[&c_id];
+            let linear = linear_atoms.contains(&c_id);
+            if !has_arrow {
+                bend(c_id, neighbors, linear, |_, _| 1.0, pos, p, forces);
+                continue;
+            }
+            let own: Vec<u32> = neighbors.iter().copied().filter(|&n| !dative.pairs.contains(&(c_id, n))).collect();
+            bend(c_id, &own, linear, |_, _| 1.0, pos, p, forces);
+            let at_arrow = |a: u32, b: u32| {
+                if dative.pairs.contains(&(c_id, a)) || dative.pairs.contains(&(c_id, b)) { DATIVE_WEAKER } else { 0.0 }
+            };
+            bend(c_id, neighbors, dative.linear.contains(&c_id), at_arrow, pos, p, forces);
+        }
+
+        // Non-bonded repulsion: soft 1/r² within half a bond length.  The parts of a complex (its
+        // ligands, its metal) keep a whole bond length apart, so a ligand the weak arrows let move
+        // is pushed off the others instead of being drawn across them.
+        //
+        // The force is shifted to reach zero at the cutoff, k(1/r² − 1/reach²).  A jump there
+        // would let a crowded drawing stall short of a minimum, and a second cleanup would then
+        // move it (platform-dependently).
+        for (id, near) in self.movable.iter().zip(&self.near) {
+            let pi = pos[id];
+            for &(other, reach) in near {
+                let pj = pos[&other];
+                let dx = pj[0] - pi[0];
+                let dy = pj[1] - pi[1];
+                let d2 = (dx * dx + dy * dy).max(0.0001);
+                let d = d2.sqrt();
+                if d >= reach {
+                    continue;
+                }
+                let mag = (p.k_rep * (1.0 / d2 - 1.0 / (reach * reach))).min(p.rep_cap);
+                let f = forces.get_mut(id).unwrap();
+                f[0] -= mag * dx / d;
+                f[1] -= mag * dy / d;
             }
         }
     }
@@ -1211,9 +1318,9 @@ fn bend(
     neighbors: &[u32],
     linear: bool,
     weight: impl Fn(u32, u32) -> f32,
-    pos: &HashMap<u32, [f32; 2]>,
+    pos: &PerAtom<[f32; 2]>,
     p: &RelaxParams,
-    forces: &mut HashMap<u32, [f32; 2]>,
+    forces: &mut PerAtom<[f32; 2]>,
 ) {
     let n = neighbors.len();
     if n < 2 {
@@ -1375,8 +1482,8 @@ impl Dative {
     /// Before a whole clean-up: move the ligands of each complex out from its metals, each as
     /// drawn, until no bond of one part crosses a bond of another (or an arrow).  The
     /// relaxation cannot pull a ligand back out through another; once apart, the parts keep a
-    /// bond length from each other (see `compute_forces`).
-    fn spread(&self, pos: &mut HashMap<u32, [f32; 2]>, bonds: &[(u32, u32)]) {
+    /// bond length from each other (see `ForceField::update_near`).
+    fn spread(&self, pos: &mut PerAtom<[f32; 2]>, bonds: &[(u32, u32)]) {
         if self.is_empty() {
             return;
         }
@@ -1420,7 +1527,7 @@ impl Dative {
 
     /// Whether a bond of one part of a complex crosses a bond of another part, or an arrow
     /// crosses any bond.
-    fn parts_cross(&self, pos: &HashMap<u32, [f32; 2]>, bonds: &[(u32, u32)]) -> bool {
+    fn parts_cross(&self, pos: &PerAtom<[f32; 2]>, bonds: &[(u32, u32)]) -> bool {
         let part_of = |&(a, b): &(u32, u32)| {
             if self.pairs.contains(&(a, b)) { None } else { self.part.get(&a).copied() }
         };
@@ -1440,10 +1547,9 @@ impl Dative {
     }
 
     /// `adj` without the dative bonds.
-    fn covalent_adj(&self, adj: &HashMap<u32, Vec<u32>>) -> HashMap<u32, Vec<u32>> {
-        adj.iter()
-            .map(|(&a, ns)| (a, ns.iter().copied().filter(|&b| !self.pairs.contains(&(a, b))).collect()))
-            .collect()
+    fn covalent_adj(&self, adj: &PerAtom<Vec<u32>>) -> PerAtom<Vec<u32>> {
+        let own = |(ns, a): (&Vec<u32>, u32)| ns.iter().copied().filter(|&b| !self.pairs.contains(&(a, b))).collect();
+        PerAtom(adj.0.iter().zip(0..).map(own).collect())
     }
 
     /// Whether `a` and `b` are in different parts of one complex.
@@ -1475,7 +1581,7 @@ fn components(n: usize, edges: impl Iterator<Item = (usize, usize)>) -> Vec<usiz
 }
 
 /// The centroid of the atoms `ids` (at least one).
-fn centroid_of(ids: &[u32], pos: &HashMap<u32, [f32; 2]>) -> [f32; 2] {
+fn centroid_of(ids: &[u32], pos: &PerAtom<[f32; 2]>) -> [f32; 2] {
     let n = ids.len() as f32;
     let (sx, sy) = ids.iter().fold((0.0_f32, 0.0_f32), |(ax, ay), id| (ax + pos[id][0], ay + pos[id][1]));
     [sx / n, sy / n]
@@ -1483,7 +1589,7 @@ fn centroid_of(ids: &[u32], pos: &HashMap<u32, [f32; 2]>) -> [f32; 2] {
 
 /// Move the atoms `ids` together so their centroid is at `target`.  (Subtracting a zero
 /// `target` is exact, so recentring on the origin is unchanged by the parameter.)
-fn recenter(pos: &mut HashMap<u32, [f32; 2]>, ids: &[u32], target: [f32; 2]) {
+fn recenter(pos: &mut PerAtom<[f32; 2]>, ids: &[u32], target: [f32; 2]) {
     if ids.is_empty() {
         return;
     }
@@ -1504,10 +1610,10 @@ fn recenter(pos: &mut HashMap<u32, [f32; 2]>, ids: &[u32], target: [f32; 2]) {
 /// (`movable`, in atom order) that have no bond to an unselected atom, each with its current
 /// centroid.
 fn free_groups_of(
-    adj: &HashMap<u32, Vec<u32>>,
+    adj: &PerAtom<Vec<u32>>,
     movable: &[u32],
     sel: &HashSet<u32>,
-    pos: &HashMap<u32, [f32; 2]>,
+    pos: &PerAtom<[f32; 2]>,
 ) -> Vec<FreeGroup> {
     let mut seen: HashSet<u32> = HashSet::new();
     let mut groups = Vec::new();
@@ -1544,12 +1650,7 @@ const COINCIDENT: f32 = 1e-4;
 /// moves, so the pair would stay stuck.  The atom moves away from the other's remaining
 /// neighbours, or with none along a direction set by its place in `movable` (deterministic, so
 /// the job and `cleanup_2d_partial` agree).
-fn separate_coincident(
-    pos: &mut HashMap<u32, [f32; 2]>,
-    adj: &HashMap<u32, Vec<u32>>,
-    atom_ids: &[u32],
-    movable: &[u32],
-) {
+fn separate_coincident(pos: &mut PerAtom<[f32; 2]>, adj: &PerAtom<Vec<u32>>, atom_ids: &[u32], movable: &[u32]) {
     for (k, &id) in movable.iter().enumerate() {
         let p = pos[&id];
         let Some(&other) = atom_ids.iter().find(|&&o| {
@@ -1579,7 +1680,7 @@ fn separate_coincident(
 /// zero-energy modes; any residual spin would keep motion-based convergence from ever firing.
 /// Draining them also keeps the orientation the user drew.  Assumes `ids` are centred on
 /// `center`.
-fn remove_rigid_motion(pos: &HashMap<u32, [f32; 2]>, vel: &mut HashMap<u32, [f32; 2]>, ids: &[u32], center: [f32; 2]) {
+fn remove_rigid_motion(pos: &PerAtom<[f32; 2]>, vel: &mut PerAtom<[f32; 2]>, ids: &[u32], center: [f32; 2]) {
     if ids.len() < 2 {
         return;
     }

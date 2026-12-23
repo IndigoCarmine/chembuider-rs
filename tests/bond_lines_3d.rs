@@ -121,10 +121,14 @@ fn bits(p: egui::Pos2) -> String {
     format!("{:08x},{:08x}", p.x.to_bits(), p.y.to_bits())
 }
 
-/// The bond geometry of `mol` under `xf`, one line per stroke and fill.
+/// The bond geometry of `mol` under `xf`, one line per stroke and fill, in the editor's own
+/// drawing (a ChemDraw document's look has tests of its own).
 fn bond_geometry(mol: &Molecule, xf: RenderTransform) -> String {
     let mut out = String::new();
-    for bond in scene(mol, xf).bonds {
+    let style = StyleConfig { chemdraw_look: false, ..StyleConfig::default() };
+    let mut fonts = fonts();
+    let mut view = fonts.with_pixels_per_point(1.0);
+    for bond in MoleculeScene::build(mol, &style, xf, |j| view.layout_job(j)).bonds {
         for s in &bond.strokes {
             writeln!(out, "{} s {} {} {:08x}", bond.bond_id, bits(s.a), bits(s.b), s.width.to_bits()).unwrap();
         }

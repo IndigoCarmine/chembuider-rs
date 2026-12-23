@@ -30,6 +30,8 @@ tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "
 # System fonts for named fonts in rich text (font lists, font data for egui and the exports).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 fontdb = "0.23"
+# Glyph advances and outlines for the ChemDraw look (the version fontdb brings).
+ttf-parser = "0.25"
 
 # Example apps only. glow, not wgpu: wgpu-hal's Direct3D12 layer fails to build on this toolchain.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

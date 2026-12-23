@@ -49,7 +49,8 @@ pub const SCRIPT_SCALE: f32 = 0.7;
 pub const SUPERSCRIPT_RISE: f32 = 0.38;
 /// How far (in fractions of the base font size) the subscript baseline is lowered.
 pub const SUBSCRIPT_DROP: f32 = 0.16;
-/// Horizontal offset (in fractions of the base font size) of the faux-bold double-strike.
+/// Horizontal offset (in fractions of the base font size) of the faux-bold double-strike, for
+/// bold text in a font without a bold face.
 const BOLD_STRIKE: f32 = 0.04;
 
 /// Vertical placement of a span relative to the main baseline.
@@ -448,33 +449,41 @@ impl RichText {
                 Script::Super => (SCRIPT_SCALE, -SUPERSCRIPT_RISE * base),
                 Script::Sub => (SCRIPT_SCALE, SUBSCRIPT_DROP * base),
             };
-            let family = span.style.font.map_or_else(|| style.family.clone(), |f| f.family(&style.family));
             let color = span.style.color.unwrap_or(style.color);
-            let format = TextFormat {
-                font_id: FontId::new(base * scale, family),
-                color,
-                italics: span.style.italic,
-                ..Default::default()
-            };
-            let mut job = LayoutJob::default();
-            job.append(&fonts::display_text(span.style.font, &span.text), 0.0, format);
-            let galley = layout(job);
+            let text = fonts::display_text(span.style.font, &span.text);
+            for piece in pieces(&span.style, &style.family, &text) {
+                let mut lay = |family: FontFamily, italics: bool| {
+                    let font_id = FontId::new(base * scale, family);
+                    let mut job = LayoutJob::default();
+                    job.append(piece.text, 0.0, TextFormat { font_id, color, italics, ..Default::default() });
+                    layout(job)
+                };
+                let (mut font, mut bold, mut slant) = (piece.font, piece.strike, piece.slant);
+                let family = font.map_or_else(|| style.family.clone(), |f| f.family(&style.family));
+                let mut galley = lay(family.clone(), slant);
+                // Without the named fonts (`fonts::SystemFontProvider`; a context has them from
+                // the frame after `fonts::install`), draw in egui's proportional font.
+                if family != FontFamily::Proportional && has_no_font(&galley, base * scale) {
+                    (font, bold, slant) = (span.style.font, span.style.bold, span.style.italic);
+                    galley = lay(FontFamily::Proportional, slant);
+                }
 
-            let baseline = galley_baseline(&galley);
-            let bold_offset = span.style.bold.then(|| (base * BOLD_STRIKE).max(0.3));
-            let advance = galley.rect.width() + bold_offset.unwrap_or(0.0);
-            placed.push(Pending {
-                galley,
-                x: pen_x,
-                baseline,
-                shift,
-                bold_offset,
-                size: base * scale,
-                italic: span.style.italic,
-                font: span.style.font.filter(|f| !f.is_symbol()),
-                color,
-            });
-            pen_x += advance;
+                let baseline = galley_baseline(&galley);
+                let bold_offset = bold.then(|| (base * BOLD_STRIKE).max(0.3));
+                let advance = galley.rect.width() + bold_offset.unwrap_or(0.0);
+                placed.push(Pending {
+                    galley,
+                    x: pen_x,
+                    baseline,
+                    shift,
+                    bold_offset,
+                    size: base * scale,
+                    italic: span.style.italic,
+                    font: font.filter(|f| !f.is_symbol()),
+                    color,
+                });
+                pen_x += advance;
+            }
         }
 
         if placed.is_empty() {
@@ -506,6 +515,74 @@ impl RichText {
         let galley = self.layout_with(style, |job| painter.layout_job(job));
         galley.paint_anchored(painter, anchor, align)
     }
+}
+
+/// Whether `galley`, all in one family at `size`, was laid out in a family egui has no font for:
+/// it draws a box for each character then, with made-up metrics (epaint's
+/// `StyledMetrics::without_font`).
+fn has_no_font(galley: &egui::Galley, size: f32) -> bool {
+    use egui::emath::GuiRounding as _;
+    let (ascent, height) = ((0.8 * size).round_ui(), (1.2 * size).round_ui());
+    let mut glyphs = galley.rows.iter().flat_map(|row| &row.glyphs).peekable();
+    glyphs.peek().is_some() && glyphs.all(|g| g.font_face_ascent == ascent && g.font_face_height == height)
+}
+
+/// A piece of a span's text set in one face.
+struct Piece<'t> {
+    text: &'t str,
+    /// The face's own name ("Arial Bold"), or the span's font.
+    font: Option<FontName>,
+    /// Faux bold and faux italic: what the face is not itself.
+    strike: bool,
+    slant: bool,
+}
+
+/// `text` in the faces it is set in: bold in the font's own bold face where the system has one,
+/// and so italic in a `base` font that is a named one (in a font the span names, italic alone is
+/// slanted). The characters that face lacks are pieces of their own, struck and slanted.
+fn pieces<'t>(style: &SpanStyle, base: &FontFamily, text: &'t str) -> Vec<Piece<'t>> {
+    let faux = |text| Piece { text, font: style.font, strike: style.bold, slant: style.italic };
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        // Symbol text is drawn in the base font.
+        let named = style.font.filter(|f| !f.is_symbol());
+        let font = named.or_else(|| match base {
+            FontFamily::Name(name) => Some(FontName::new(name)),
+            _ => None,
+        });
+        let styled = style.bold || (style.italic && named.is_none());
+        if let Some(face) = font.filter(|_| styled).and_then(|font| fonts::styled_face(font, style.bold, style.italic))
+        {
+            let mut out = Vec::new();
+            let mut start = 0;
+            let mut has = None;
+            let mut push = |text: &'t str, has: bool| {
+                out.push(if has {
+                    Piece {
+                        text,
+                        font: Some(face.name),
+                        strike: style.bold && !face.bold,
+                        slant: style.italic && !face.italic,
+                    }
+                } else {
+                    faux(text)
+                });
+            };
+            for (at, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+                let now = face.has(c);
+                if has.is_some_and(|has| has != now) {
+                    push(&text[start..at], !now);
+                    start = at;
+                }
+                has = Some(now);
+            }
+            push(&text[start..], has.unwrap_or(true));
+            return out;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = base;
+    vec![faux(text)]
 }
 
 /// The font spec of a `{@Font,size:` group whose spec starts at `chars[start]`: the font, the
@@ -592,6 +669,12 @@ impl RichTextStyle {
     pub fn new(size: f32, color: Color32) -> Self {
         Self { size, color, ..Default::default() }
     }
+
+    /// The style of a drawing's text: in the drawing's standard font ([`fonts::drawing_family`])
+    /// where a span names none.
+    pub fn drawing(size: f32, color: Color32) -> Self {
+        Self { size, color, family: fonts::drawing_family() }
+    }
 }
 
 /// One laid-out span: a galley plus where it goes relative to the text's top-left.
@@ -600,15 +683,18 @@ pub struct RichGalleyPart {
     /// Offset of the galley's top-left from the [`RichGalley`]'s top-left.
     pub offset: Vec2,
     /// `Some(dx)` for faux-bold: the galley is painted twice, the second time shifted
-    /// right by `dx` (double-strike emboldening — egui's default fonts have no bold face).
+    /// right by `dx` (double-strike emboldening — egui's default fonts have no bold face). Bold
+    /// text in a font whose bold face the system has, a drawing's standard font too, is set in
+    /// that face instead
+    /// ([`font`](Self::font) names it) and has none.
     pub bold_offset: Option<f32>,
     /// Font size this span was laid out at (base size, or `size * SCRIPT_SCALE` for scripts).
     /// Backends that re-emit the text (e.g. SVG export) need it to match the glyph size.
     pub size: f32,
     /// Whether this span is italic (shape differs; SVG export needs it).
     pub italic: bool,
-    /// The named font the span is drawn in, `None` for the base font. Symbol text is drawn
-    /// as Unicode in the base font, so it has none here.
+    /// The named font the span is drawn in ("Arial Bold" for bold Arial set in its own bold
+    /// face), `None` for the base font. Symbol text is drawn as Unicode in the base font.
     pub font: Option<FontName>,
     /// The colour the span is drawn in: its own, or the style's (SVG export needs it).
     pub color: Color32,
@@ -1083,6 +1169,59 @@ mod tests {
         assert!((bold.size.x - (plain.size.x + dx)).abs() < 0.01);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn layout_in_system_fonts(rt: &RichText) -> RichGalley {
+        let mut fonts = fonts::standalone_fonts();
+        let mut view = fonts.with_pixels_per_point(1.0);
+        rt.layout_with(&RichTextStyle::new(20.0, Color32::BLACK), |job| view.layout_job(job))
+    }
+
+    /// Bold text in a font whose bold face the system has is set in that face, once, and is as
+    /// wide as the face says; a true italic face is not slanted again.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bold_in_an_installed_font_is_its_bold_face_drawn_once() {
+        let mut seen = 0;
+        for name in ["Arial", "Georgia", "Times New Roman", "DejaVu Sans"] {
+            let font = Some(FontName::new(name));
+            for italic in [false, true] {
+                if fonts::system_face(name, true, italic).is_none() {
+                    continue;
+                }
+                seen += 1;
+                let style = SpanStyle { bold: true, italic, font, ..Default::default() };
+                let g = layout_in_system_fonts(&RichText::new().span("Bromide", style));
+                let part = &g.parts[0];
+                assert_eq!(part.bold_offset, None, "{name}");
+                assert_eq!(part.font.unwrap().as_str(), fonts::styled_name(name, true, italic));
+                assert!(!part.galley.job.sections[0].format.italics, "{name}: slanted by its own shapes");
+                assert_eq!(g.size.x, part.galley.rect.width());
+                assert_eq!(g.glyph_placements().len(), 7);
+                let plain = layout_in_system_fonts(&RichText::new().span("Bromide", SpanStyle { font, ..normal() }));
+                assert!(g.size.x > plain.size.x, "{name}: the bold face is wider");
+            }
+        }
+        if seen == 0 {
+            eprintln!("skipped: none of the fonts is installed");
+        }
+    }
+
+    /// What has no bold face is still struck twice: the base font, Symbol, a font that is not
+    /// installed, and characters the bold face lacks (a fallback font draws those).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn bold_without_a_bold_face_is_struck() {
+        for (font, text) in
+            [(None, "Br"), (Some("Symbol"), "p"), (Some("No Such Font 12345"), "Br"), (Some("Arial"), "\u{10FFFD}")]
+        {
+            let font = font.map(FontName::new);
+            let style = SpanStyle { bold: true, font, ..Default::default() };
+            let g = layout_in_system_fonts(&RichText::new().span(text, style));
+            assert!(g.parts[0].bold_offset.is_some(), "{font:?}");
+            assert_eq!(g.parts[0].font, font.filter(|f| !f.is_symbol()));
+        }
+    }
+
     #[test]
     fn empty_text_lays_out_to_nothing() {
         let style = RichTextStyle::default();
@@ -1146,5 +1285,54 @@ mod tests {
         }
         let text_shapes: usize = output.shapes.iter().map(|c| count_text(&c.shape)).sum();
         assert!(text_shapes >= 3, "SO_4^{{2-}} should paint at least 3 galleys (SO / 4 / 2-), got {text_shapes}");
+    }
+
+    fn set(markup: &str, fonts: &mut egui::epaint::text::Fonts) -> Vec<(String, Option<String>, bool, bool)> {
+        let mut view = fonts.with_pixels_per_point(1.0);
+        let galley = RichText::parse(markup)
+            .layout_with(&RichTextStyle::drawing(40.0, Color32::BLACK), |job| view.layout_job(job));
+        let parts = galley.parts.iter().map(|p| {
+            let text = p.galley.text().to_owned();
+            let slanted = p.galley.job.sections[0].format.italics;
+            (text, p.font.map(|f| f.as_str().to_owned()), p.bold_offset.is_some(), slanted)
+        });
+        parts.collect()
+    }
+
+    /// Bold and italic of the standard font are its own faces, drawn once; what they lack is
+    /// struck and slanted in a fallback font.
+    #[test]
+    fn the_standard_fonts_bold_and_italic_are_its_own_faces() {
+        fonts::tests::with_drawing_font(|font| {
+            let mut stack = fonts::standalone_fonts();
+            for (markup, bold, italic) in [("**NH**", true, false), ("//NH//", false, true), ("**//NH//**", true, true)]
+            {
+                let Some(face) = fonts::styled_face(font, bold, italic).filter(|f| f.italic == italic) else {
+                    continue;
+                };
+                let name = Some(face.name.as_str().to_owned());
+                assert_eq!(set(markup, &mut stack), [("NH".to_owned(), name, false, false)]);
+            }
+            let Some(bold) = fonts::styled_face(font, true, false) else { return };
+            let name = Some(bold.name.as_str().to_owned());
+            // Greek, typed or as Symbol text, is in the bold face; Japanese is not.
+            if bold.has('α') {
+                assert_eq!(set("**{@Symbol:a}**", &mut stack), [("α".to_owned(), name.clone(), false, false)]);
+            }
+            if !bold.has('温') {
+                let parts = set("**T温**", &mut stack);
+                assert_eq!(parts, [("T".to_owned(), name, false, false), ("温".to_owned(), None, true, false)]);
+            }
+        });
+    }
+
+    /// Before the named fonts are there (a context's first frame), a drawing is in egui's font,
+    /// not in boxes.
+    #[test]
+    fn without_the_named_fonts_a_drawing_is_in_eguis_font() {
+        let plain = || egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        let before = set("**NH**", &mut plain());
+        assert_eq!(before, [("NH".to_owned(), None, true, false)]);
+        fonts::tests::with_drawing_font(|_| assert_eq!(set("**NH**", &mut plain()), before));
     }
 }
