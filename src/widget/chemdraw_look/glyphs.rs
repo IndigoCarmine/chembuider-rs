@@ -19,7 +19,8 @@ pub(super) struct Face {
 
 impl Face {
     /// The face a document's font `name` is drawn in: Arial where the system lacks it, as
-    /// ChemDraw does (a file from a Mac names Helvetica Bold). `None` without Arial either.
+    /// ChemDraw does (a file from a Mac names Helvetica Bold), or a font with Arial's metrics
+    /// (Linux has Liberation Sans). `None` without any of them.
     pub fn of(name: &str, bold: bool, italic: bool) -> Option<Self> {
         let named = name.to_lowercase();
         let own = Face { family: name.to_owned(), bold, italic };
@@ -28,7 +29,7 @@ impl Face {
         }
         let (bold, italic) =
             (bold || named.contains("bold"), italic || named.contains("italic") || named.contains("oblique"));
-        Some(Face { family: "Arial".to_owned(), bold, italic }).filter(has)
+        fonts::DRAWING_FONTS.iter().map(|f| Face { family: (*f).to_owned(), bold, italic }).find(has)
     }
 
     /// The name the text layout knows it by (see [`fonts::styled_name`]).
