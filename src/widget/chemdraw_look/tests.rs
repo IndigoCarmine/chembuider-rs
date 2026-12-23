@@ -163,6 +163,10 @@ fn every_edit_shows_in_the_look() {
     use crate::molecule::{BondStereo, BracketShape, DoublePosition, LineStyle, PageObject, RingFill, TextAlign};
     use crate::widget::fonts;
 
+    // To see a change of font the system must have it: Linux has Liberation Serif for Times.
+    let serif = ["Times New Roman", "Liberation Serif"].into_iter().find(|f| fonts::is_installed(f));
+    let serif = FontName::new(serif.expect("a serif font to change to"));
+
     type Edit = Box<dyn Fn(&mut Molecule)>;
     let edits = |mol: &Molecule| {
         let mut out: Vec<(String, Edit)> = Vec::new();
@@ -190,7 +194,7 @@ fn every_edit_shows_in_the_look() {
             edit!(atoms, a.id, "bold", |x| x.label_style.bold ^= true);
             edit!(atoms, a.id, "italic", |x| x.label_style.italic ^= true);
             edit!(atoms, a.id, "size", |x| x.label_style.size = Some(17.0));
-            edit!(atoms, a.id, "font", |x| x.label_style.font = Some(FontName::new("Times New Roman")));
+            edit!(atoms, a.id, "font", |x| x.label_style.font = Some(serif));
             let id = a.id;
             out.push((format!("atom {id}: deleted"), Box::new(move |m| m.remove_atom(id))));
             out.push((
