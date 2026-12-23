@@ -18,12 +18,13 @@ pub(super) struct Face {
 }
 
 impl Face {
-    /// The face a document's font `name` is drawn in: Arial where the system lacks it, as
-    /// ChemDraw does (a file from a Mac names Helvetica Bold), or a font with Arial's metrics
-    /// (Linux has Liberation Sans). `None` without any of them.
+    /// The face a document's font `name` is drawn in, which may say its style itself (a file from
+    /// a Mac names Helvetica Bold): Arial where the system lacks it, as ChemDraw does, or a font
+    /// with Arial's metrics (Linux has Liberation Sans). `None` without any of them.
     pub fn of(name: &str, bold: bool, italic: bool) -> Option<Self> {
         let named = name.to_lowercase();
-        let own = Face { family: name.to_owned(), bold, italic };
+        let (family, says_bold, says_italic) = fonts::split_styled_name(name);
+        let own = Face { family: family.to_owned(), bold: bold || says_bold, italic: italic || says_italic };
         if has(&own) {
             return Some(own);
         }
@@ -328,6 +329,19 @@ mod gdiplus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// "Helvetica Bold" is Helvetica's bold face where the system has Helvetica, not Arial's:
+    /// the face the label has once its style is set apart from the name.
+    #[test]
+    fn a_name_with_its_style_is_that_face_of_its_family() {
+        let family = ["Helvetica", "Times New Roman", "Liberation Serif"].into_iter().find(|f| fonts::is_installed(f));
+        let family = family.expect("a font that is not the standard one");
+        let face = |bold, italic| Some(Face { family: family.to_owned(), bold, italic });
+        assert_eq!(Face::of(&format!("{family} Bold"), false, false), face(true, false));
+        assert_eq!(Face::of(&format!("{family} Bold"), true, false), Face::of(family, true, false));
+        assert_eq!(Face::of(&format!("{family} Bold Italic"), false, false), face(true, true));
+        assert_eq!(Face::of("No Such Font Bold", false, false), Face::of("Arial", true, false));
+    }
 
     /// The portable outline scan stands in for GDI+ to about a unit.
     #[test]

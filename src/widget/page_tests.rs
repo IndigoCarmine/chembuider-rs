@@ -568,11 +568,33 @@ fn the_reaction_cleanup_without_an_arrow_leaves_a_plain_cleanup_running() {
     assert!(editor.is_cleaning(), "the plain cleanup was not stopped");
 }
 
+/// A cleanup that never ends by itself: the built-in one may be done within the frame that
+/// started it.
+struct Endless;
+
+impl crate::molecule::cleanup::CleanupEngine for Endless {
+    fn start(&self, _: &Molecule) -> crate::molecule::cleanup::CleanupJob {
+        crate::molecule::cleanup::CleanupJob::from_run(Endless)
+    }
+}
+
+impl crate::molecule::cleanup::CleanupRun for Endless {
+    fn cancel(&self) {}
+    fn is_done(&self) -> bool {
+        false
+    }
+    fn latest(&self) -> Vec<(u32, [f32; 2])> {
+        Vec::new()
+    }
+    fn join(self: Box<Self>) {}
+}
+
 /// Ctrl+Shift+K runs the reaction cleanup (at once, not in the background); Ctrl+K alone still
 /// starts the plain cleanup.
 #[test]
 fn ctrl_shift_k_cleans_up_the_reaction() {
     let mut d = Driver::new(Tool::Select);
+    d.editor.set_cleanup_engine(Endless);
     sloppy_scheme(&mut d.editor);
     let mut direct = ChemStructEditor { molecule: d.editor.molecule.clone(), ..Default::default() };
     assert!(direct.cleanup_reaction());
