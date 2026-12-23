@@ -39,6 +39,9 @@ impl Default for RenderOpts {
 pub enum Layer {
     /// A ring's coloured interior.
     RingFill,
+    /// The label of an atom the bonds are drawn over
+    /// ([`SceneLabel::under_bonds`](crate::widget::scene::SceneLabel::under_bonds)).
+    LowLabel,
     /// A bond's lines and wedges.
     Bond,
     /// An atom's label.
@@ -52,7 +55,7 @@ impl Layer {
     /// Whether the label cuts ([`DisplayList::cuts`]) take this layer's items away, in the
     /// items themselves and in the shadows they cast.
     pub fn is_cut(self) -> bool {
-        matches!(self, Layer::RingFill | Layer::Bond)
+        matches!(self, Layer::RingFill | Layer::LowLabel | Layer::Bond)
     }
 }
 
@@ -123,7 +126,8 @@ pub struct DisplayList<'a> {
     /// round ends), the labels (by atom id) and the page objects (in the molecule's order).
     pub items: Vec<Item<'a>>,
     /// What the labels cut away under them: what the letters cover (not the line box) grown by
-    /// the label background's padding. One per label item, in their order.
+    /// the label background's padding. One per label item, in their order; none for a label
+    /// whose bonds stop at its letters by themselves.
     pub cuts: Vec<Rect>,
     /// The structures' drop shadows, in the order of the structures; none without
     /// [`RenderOpts::shadows`].
@@ -148,6 +152,22 @@ impl<'a> DisplayList<'a> {
                 items.len() - 1
             })
             .collect();
+
+        // The labels come out of a map: in atom order, so that every picture of the same
+        // structure is drawn the same way.
+        let mut labels: Vec<_> = scene.labels.iter().collect();
+        labels.sort_unstable_by_key(|(atom, _)| **atom);
+        let (low, labels): (Vec<_>, Vec<_>) = labels.into_iter().partition(|(_, l)| l.under_bonds);
+        let mut label_items = HashMap::with_capacity(scene.labels.len());
+        let label_item = |z: Layer, atom: u32, label: &'a crate::widget::scene::SceneLabel| Item {
+            z,
+            tag: Tag::Atom(atom),
+            prim: Prim::Glyphs { galley: &label.galley, origin: label.rect.min },
+        };
+        for (&atom, label) in low {
+            label_items.insert(atom, items.len());
+            items.push(label_item(Layer::LowLabel, atom, label));
+        }
 
         // The items of each bond, as a range.
         let bonds: Vec<std::ops::Range<usize>> = scene
@@ -176,20 +196,14 @@ impl<'a> DisplayList<'a> {
             })
             .collect();
 
-        // The labels come out of a map: in atom order, so that every picture of the same
-        // structure is drawn the same way.
-        let mut labels: Vec<_> = scene.labels.iter().collect();
-        labels.sort_unstable_by_key(|(atom, _)| **atom);
         let mut cuts = Vec::with_capacity(labels.len());
-        let mut label_items = HashMap::with_capacity(labels.len());
         for (&atom, label) in labels {
             label_items.insert(atom, items.len());
-            items.push(Item {
-                z: Layer::Label,
-                tag: Tag::Atom(atom),
-                prim: Prim::Glyphs { galley: &label.galley, origin: label.rect.min },
-            });
-            cuts.push(label.mask.expand(scene.label_bg_pad));
+            items.push(label_item(Layer::Label, atom, label));
+            // A label whose bonds stop at its letters already has an empty mask.
+            if label.mask.is_positive() {
+                cuts.push(label.mask.expand(scene.label_bg_pad));
+            }
         }
 
         for obj in &scene.objects {

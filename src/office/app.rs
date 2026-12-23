@@ -271,7 +271,9 @@ fn add_cjk_font(ctx: &egui::Context, lang: Language) {
         return;
     };
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("japanese".into(), Arc::new(egui::FontData::from_owned(data)));
+    let data = egui::FontData::from_owned(data);
+    crate::widget::fonts::add_fallback_font("japanese", data.clone());
+    fonts.font_data.insert("japanese".into(), Arc::new(data));
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
         fonts.families.entry(family).or_default().push("japanese".into());
     }

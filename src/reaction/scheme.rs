@@ -124,6 +124,8 @@ impl PartialEq<Molecule> for SchemeStructure {
 
 /// One element of a reaction scheme, drawn left to right.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+// A scheme has a handful of items.
+#[allow(clippy::large_enum_variant)]
 pub enum SchemeItem {
     /// A drawn structure, centred on the reaction line.
     Structure(SchemeStructure),
@@ -828,7 +830,8 @@ fn text_layout(text: &RichText, size: f32, painter: &Painter) -> RunLayout {
     if text.is_empty() {
         return RunLayout::EMPTY;
     }
-    let style = RichTextStyle::new(size, Color32::BLACK);
+    crate::widget::fonts::install(painter.ctx());
+    let style = RichTextStyle::drawing(size, Color32::BLACK);
     let runs = [Run::new(text.clone())];
     layout_runs(&runs, &style, 0.0, |job| painter.layout_job(job))
 }

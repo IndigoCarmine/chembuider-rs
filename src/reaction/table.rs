@@ -231,11 +231,12 @@ impl BlockLayout {
 
 /// Measure the table with the fonts of `painter`.
 pub fn measure_table(table: &AnalysisTable, painter: &Painter, style: &ReactionStyle) -> TableLayout {
-    let cell_style = RichTextStyle::new(style.table_font_size, Color32::BLACK);
+    crate::widget::fonts::install(painter.ctx());
+    let cell_style = RichTextStyle::drawing(style.table_font_size, Color32::BLACK);
     let title_style = RichTextStyle {
         size: style.title_font_size,
         color: Color32::BLACK,
-        family: style.title_family.clone().unwrap_or(egui::FontFamily::Proportional),
+        family: style.title_family.clone().unwrap_or_else(crate::widget::fonts::drawing_family),
     };
     let lay =
         |runs: &[Run], s: &RichTextStyle, tracking: f32| layout_runs(runs, s, tracking, |job| painter.layout_job(job));

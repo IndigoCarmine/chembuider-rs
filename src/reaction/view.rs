@@ -71,6 +71,7 @@ fn figure_structure_style() -> StyleConfig {
         wavy_amplitude: 3.0,
         label_trim_pad: 2.0,
         label_bg_pad: 1.0,
+        chemdraw_look: StyleConfig::default().chemdraw_look,
     }
 }
 
@@ -410,6 +411,7 @@ mod tests {
             wavy_amplitude: 4.5,
             label_trim_pad: 3.5,
             label_bg_pad: 2.0,
+            chemdraw_look: StyleConfig::default().chemdraw_look,
         };
         for (name, value, default) in [
             ("label_size", s.label_size, d.label_size),

@@ -80,11 +80,40 @@ fn convert_font_text(text: &str, from: Option<FontName>, to: Option<FontName>) -
     }
 }
 
+/// `font` once its text is no longer bold, or italic (`change`): "Arial Bold", ChemDraw's name
+/// for a face, is bold whatever the text's own style is, so it goes back to Arial (`None`, the
+/// base font). `None` for a change that leaves the font alone.
+fn font_without(font: FontName, change: FormatChange) -> Option<Option<FontName>> {
+    let (family, bold, italic) = fonts::unstyled_name(font);
+    let keep = match change {
+        FormatChange::Bold(false) if bold => italic.then_some("Italic"),
+        FormatChange::Italic(false) if italic => bold.then_some("Bold"),
+        _ => return None,
+    };
+    Some(match keep {
+        Some(style) => Some(FontName::new(&format!("{} {style}", family.as_str()))),
+        None => Some(family).filter(|f| !f.as_str().eq_ignore_ascii_case("Arial")),
+    })
+}
+
+/// `style`, bold or italic too when its font is a face that is.
+fn with_named_style(mut style: SpanStyle) -> SpanStyle {
+    if let Some(font) = style.font {
+        let (_, bold, italic) = fonts::unstyled_name(font);
+        style.bold |= bold;
+        style.italic |= italic;
+    }
+    style
+}
+
 /// `rich` with `change` applied to the characters in `range`. A font change leaves Symbol
 /// text in Symbol (as ChemDraw keeps Greek Greek when a caption's font changes); only
 /// [`FormatChange::Symbol`] or choosing Symbol itself moves text in or out of it.
 pub fn apply_to(rich: &RichText, range: Range<usize>, change: FormatChange) -> RichText {
     rich.map_range(range, |text, style| {
+        if let Some(font) = style.font.and_then(|f| font_without(f, change)) {
+            style.font = font;
+        }
         let font = match change {
             FormatChange::Font(f) if style.is_symbol() && !f.is_some_and(|f| f.is_symbol()) => None,
             FormatChange::Font(f) => Some(f),
@@ -156,6 +185,18 @@ fn fill_style(style: &mut SpanStyle, base: &SpanStyle) {
 }
 
 impl ChemStructEditor {
+    /// Whether `atom` has a label on the canvas: the editor's own, or one its ChemDraw document
+    /// shows (a `CH3` at the end of a chain).
+    fn has_drawn_label(&self, index: &MolIndex, atom: &crate::molecule::Atom) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.config.style.chemdraw_look
+            && let Some(label) = self.molecule.look.as_ref().and_then(|l| l.label_of(atom, index))
+        {
+            return label.is_some();
+        }
+        should_show_label(index, atom.id)
+    }
+
     /// The format of what the user is working on; see [`TextFormat`].
     pub fn text_format(&self) -> TextFormat {
         if let Some(edit) = &self.text_edit {
@@ -167,7 +208,7 @@ impl ChemStructEditor {
                 Some(s) if s.start > 0 => s.start - 1..s.start,
                 _ => 0..1,
             };
-            let mut style = rich.styles_in(at).first().copied().unwrap_or_default();
+            let mut style = with_named_style(rich.styles_in(at).first().copied().unwrap_or_default());
             if edit.id.is_none() {
                 fill_style(&mut style, &self.new_text_style);
             }
@@ -182,6 +223,7 @@ impl ChemStructEditor {
         let selected = self.selected_texts();
         if let Some(first) = selected.first().and_then(|id| self.molecule.object_by_id(*id)).and_then(|o| o.as_text()) {
             let style = first.lines().iter().find_map(|l| l.spans.first().map(|s| s.style)).unwrap_or_default();
+            let style = with_named_style(style);
             return TextFormat { style, symbol_typing: false, target: FormatTarget::Selected(selected.len()), labels };
         }
         // Labels alone: a change is theirs only, so the format is the first one's.
@@ -201,7 +243,7 @@ impl ChemStructEditor {
         self.molecule
             .atoms
             .iter()
-            .filter(|a| self.selected_atoms.contains(&a.id) && should_show_label(&index, a.id))
+            .filter(|a| self.selected_atoms.contains(&a.id) && self.has_drawn_label(&index, a))
             .collect()
     }
 
@@ -214,7 +256,7 @@ impl ChemStructEditor {
             .into_iter()
             .flat_map(|atom| atom_label(&index, atom).rich.spans)
             .filter(|span| !span.text.is_empty())
-            .map(|span| span.style)
+            .map(|span| with_named_style(span.style))
             .collect()
     }
 
@@ -227,6 +269,9 @@ impl ChemStructEditor {
     /// the markup gives part of it goes, except Symbol's Greek.
     fn restyled_label(atom: &crate::molecule::Atom, change: FormatChange) -> Option<(LabelStyle, Option<String>)> {
         let mut style = atom.label_style;
+        if let Some(font) = style.font.and_then(|f| font_without(f, change)) {
+            style.font = font;
+        }
         let (on, has): (bool, fn(&SpanStyle) -> bool) = match change {
             FormatChange::Bold(on) => {
                 style.bold = on;

@@ -17,7 +17,7 @@ use super::cdx_colors::ColorTable;
 use super::depict;
 use super::lookup::{AtomLookup, MolIndex};
 use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
-use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_page, cdx_table};
+use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page, cdx_table};
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
 use std::collections::{HashMap, HashSet};
@@ -100,8 +100,8 @@ pub(crate) const LABEL_FONT: u16 = 3;
 pub(super) const LABEL_SIZE: u16 = 200;
 /// Formula face: digits become subscripts and a trailing charge a superscript.
 const FACE_FORMULA: u16 = 0x60;
-const FACE_BOLD: u16 = 0x01;
-const FACE_ITALIC: u16 = 0x02;
+pub(crate) const FACE_BOLD: u16 = 0x01;
+pub(crate) const FACE_ITALIC: u16 = 0x02;
 const FACE_SUBSCRIPT: u16 = 0x20;
 const FACE_SUPERSCRIPT: u16 = 0x40;
 
@@ -246,6 +246,55 @@ fn label_object(id: u32, at: (f64, f64), label: &NodeLabel, color: u16, fonts: &
     t.set(PROP_2D_POSITION, point(origin.0, origin.1));
     t.set(PROP_BOUNDING_BOX, rect(bbox));
     t.set(PROP_LABEL_ALIGNMENT, vec![if label.right { ALIGN_RIGHT } else { ALIGN_LEFT }]);
+    t.set(PROP_TEXT, text.clone());
+    t.set(PROP_UTF8_TEXT, text);
+    t
+}
+
+/// The text object labelling an atom at `at` (CDX units) as its ChemDraw document had it, in the
+/// atom's `style` now: written toward the same side, with the same second line and moved by hand
+/// as far.
+fn stored_label_object(
+    id: u32,
+    at: (f64, f64),
+    label: &cdx_look::LabelLook,
+    style: super::LabelStyle,
+    color: u16,
+    fonts: &mut cdx_fonts::FontTable,
+) -> CdxObject {
+    let now = label.in_style(style);
+    let points = |l: &cdx_look::LabelLook| l.runs.first().map_or(10.0, |r| r.size);
+    let first = label.text.chars().next().map_or(0.0, |c| arial_width(c) / PT / 10.0);
+    // A larger letter centred on the atom starts further out, on a lower baseline.
+    let by = crate::widget::chemdraw_look::label_shift(label, &now).unwrap_or_else(|| {
+        let grown = points(&now) - points(label);
+        [-first * grown / 2.0, grown * LABEL_BASELINE / PT / 10.0]
+    });
+    let side = if label.justify == 0 { by[0] } else { 0.0 };
+    let origin = (at.0 + (label.at[0] + side) * PT, at.1 + (label.at[1] + by[1]) * PT);
+    let runs: Vec<cdx_fonts::StyleRun> = now
+        .runs
+        .iter()
+        .map(|r| cdx_fonts::StyleRun {
+            start: r.start,
+            font: fonts.id_for(&r.font),
+            face: r.face,
+            size: cdx_fonts::twentieths(Some(r.size as f32)),
+            color,
+        })
+        .collect();
+    let scale = points(&now) / 10.0;
+    let width = label.text.chars().map(arial_width).sum::<f64>() * scale;
+    let left = match label.justify {
+        -1 => at.0 + first * points(&now) * PT / 2.0 - width,
+        1 => at.0 - width / 2.0,
+        _ => origin.0,
+    };
+    let text = cdx_fonts::string_of(&runs, &label.text, false);
+    let mut t = CdxObject::new(OBJ_TEXT, id);
+    t.set(PROP_2D_POSITION, point(origin.0, origin.1));
+    t.set(PROP_BOUNDING_BOX, rect([left, origin.1 - 7.2 * PT * scale, left + width, origin.1 + 2.1 * PT * scale]));
+    now.write_layout(&mut t);
     t.set(PROP_TEXT, text.clone());
     t.set(PROP_UTF8_TEXT, text);
     t
@@ -574,7 +623,18 @@ pub(crate) fn fragments_mapped(
                 node.set(PROP_ATOM_CHARGE, vec![rules.charge as u8]);
             }
             cdx_colors::set_foreground(&mut node, atom.color, colors);
-            if let Some(label) = &rules.label {
+            let look = mol.look.as_ref();
+            if let Some(z) = look.and_then(|l| l.atoms.get(&atom.id)?.z) {
+                cdx_look::set_z(&mut node, z);
+            }
+            let theirs = look.and_then(|l| l.label_of(atom, &index));
+            if let Some(Some(label)) = theirs {
+                let color = colors.index_of(atom.color);
+                node.children.push(stored_label_object(id(), at, label, atom.label_style, color, fonts));
+            } else if let Some(label) = &rules.label
+                // A lone carbon the document shows no letter for stays so.
+                && !(theirs.is_some() && rules.kind == NodeKind::Carbon)
+            {
                 node.children.push(label_object(id(), at, label, colors.index_of(atom.color), fonts));
             }
             if let Some(kept) = mol.chemdraw.node(atom.id) {
@@ -617,6 +677,9 @@ pub(crate) fn fragments_mapped(
             if let Some(position) = position {
                 b.set(PROP_BOND_DOUBLE_POSITION, position.to_le_bytes().to_vec());
             }
+            if let Some(look) = mol.look.as_ref().and_then(|l| l.bonds.get(&bond.id)) {
+                look.write(&mut b, bond);
+            }
             cdx_colors::set_foreground(&mut b, bond.color, colors);
             if let Some(width) = bond.width {
                 b.set(PROP_LINE_WIDTH, coordinate(width).to_le_bytes().to_vec());
@@ -645,6 +708,9 @@ pub(crate) fn fragments_mapped(
     }
     for (atom, k) in structure_of {
         ids.fragment_of.insert(atom, fragment_ids[k]);
+    }
+    if let Some(look) = &mol.look {
+        look.write_crossings(&mut out, &ids.bond_of);
     }
     out
 }
@@ -815,7 +881,7 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
 /// abbreviation, which ChemDraw keeps as a fragment inside its node). `colors` and `fonts` are
 /// the document's tables; `colors` should already be [`ColorTable::inside`] the container.
 pub(crate) fn read_fragment(frag: &CdxObject, mol: &mut Molecule, colors: &ColorTable, fonts: &cdx_fonts::FontTable) {
-    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts);
+    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts, &mut cdx_look::Reader::none());
 }
 
 /// [`read_fragment`], recording in `atoms_of` the atom each node became (and, under the
@@ -826,6 +892,7 @@ fn read_fragment_mapped(
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
     fonts: &cdx_fonts::FontTable,
+    look: &mut cdx_look::Reader,
 ) {
     // The colour of the fragment's nodes and bonds that name none of their own.
     let colors = &colors.inside(frag);
@@ -836,6 +903,8 @@ fn read_fragment_mapped(
     // these can be repeated, and checking here keeps reading linear.
     let mut bonds: HashSet<(u32, u32)> = HashSet::new();
     let mut bonded: HashSet<u32> = HashSet::new();
+    // The atoms of each CDX bond, for the coloured rings.
+    let mut bond_ends: HashMap<u32, [u32; 2]> = HashMap::new();
     let (first, first_bond) = (mol.atoms.len(), mol.bonds.len());
     // Where each atom read is, for what is kept of the bonds between them.
     let mut positions: HashMap<u32, [f32; 2]> = HashMap::new();
@@ -913,6 +982,7 @@ fn read_fragment_mapped(
             a.label_style = label_style;
         }
         cdx_kept::read_node(node, mol);
+        look.node(node, atom, fonts);
         positions.insert(atom, pos);
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);
@@ -963,9 +1033,16 @@ fn read_fragment_mapped(
                 (last.line_style, last.line_params) = cdx_appearance::read_line_style(bond).unwrap_or_default();
                 last.underlay = cdx_appearance::read_underlay(bond);
             }
+            if let Some(last) = mol.bonds.last() {
+                look.bond(bond, frag, last.id);
+            }
+            bond_ends.insert(bond.id, [a, b]);
             cdx_kept::read_bond(bond, written, (positions[&a], positions[&b]), mol);
             bonded.extend([a, b]);
         }
+    }
+    for (ring, color) in cdx_look::colored_rings(frag, &bond_ends) {
+        mol.set_ring_fill(ring, colors.rgba(color).unwrap_or([0, 0, 0, 255]));
     }
     // An atom on its own shows no hydrogens here unless it has them: ChemDraw's NH4+ would
     // come back as N+. They are the label's (group) hydrogens, as an `n` key's NH2 has.
@@ -1038,6 +1115,7 @@ fn read_container(
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
     fonts: &cdx_fonts::FontTable,
+    look: &mut cdx_look::Reader,
 ) {
     // The colour what `obj` holds is in when it names none.
     let colors = &colors.inside(obj);
@@ -1045,12 +1123,12 @@ fn read_container(
         match child.tag {
             OBJ_FRAGMENT => {
                 let before = mol.atoms.len();
-                read_fragment_mapped(child, mol, atoms_of, colors, fonts);
+                read_fragment_mapped(child, mol, atoms_of, colors, fonts, look);
                 if let Some(a) = mol.atoms.get(before) {
                     first_atom.insert(child.id, a.id);
                 }
             }
-            OBJ_GROUP => read_container(child, mol, others, taken, first_atom, atoms_of, colors, fonts),
+            OBJ_GROUP => read_container(child, mol, others, taken, first_atom, atoms_of, colors, fonts, look),
             _ if taken.contains(&child.id) => {}
             _ => *others += 1,
         }
@@ -1219,6 +1297,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
     }
     let fonts = cdx_fonts::FontTable::of(doc);
     let colors = ColorTable::of(doc);
+    let mut look = cdx_look::Reader::new(doc);
     let mut molecule = Molecule::default();
     let mut other_objects = 0;
     let mut first_atom = HashMap::new();
@@ -1242,7 +1321,9 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             &mut atoms_of,
             &colors,
             &fonts,
+            &mut look,
         );
+        look.boxes(page);
         let mut bonds = HashMap::new();
         cdx_curly::bond_nodes(page, &mut bonds);
         for mut c in converted {
@@ -1262,6 +1343,9 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             object_of.extend(c.ids.iter().map(|&cdx_id| (cdx_id, id)));
         }
     }
+    for page in pages() {
+        look.marks(page, &object_of, &fonts);
+    }
     cdx_appearance::link_ring_fills(&mut molecule, fills.into_iter().map(|(_, f)| f).collect());
     let steps: Vec<&CdxObject> = pages().flat_map(cdx_page::reaction_steps).collect();
     for object in &mut molecule.objects {
@@ -1269,6 +1353,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
+    look.finish(&mut molecule);
     Some(CdxImport { molecule, other_objects })
 }
 

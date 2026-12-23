@@ -83,8 +83,8 @@ pub struct ReactionStyle {
     /// Gap between a block title and the frame below it.
     #[serde(default = "def_title_gap")]
     pub title_gap: f32,
-    /// Font family for block titles. `None` uses [`FontFamily::Proportional`](egui::FontFamily).
-    /// egui ships no serif face, so a host that wants ChemDraw's italic serif must install one
+    /// Font family for block titles. `None` uses the standard font of drawings
+    /// ([`drawing_family`](crate::widget::fonts::drawing_family)). egui ships no serif face, so a host that wants ChemDraw's italic serif must install one
     /// with [`egui::Context::set_fonts`]. Not serialized.
     #[serde(skip)]
     pub title_family: Option<egui::FontFamily>,

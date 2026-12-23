@@ -103,6 +103,25 @@ mod tests {
         assert_eq!(host.replace("sans-serif", &egui).len(), bundled.len(), "{host}\n{bundled}");
     }
 
+    /// Text without a font is named by the standard font of drawings, then the fonts like it, then
+    /// the one asked for.
+    #[test]
+    fn standard_text_is_named_arial_or_a_font_like_it() {
+        crate::widget::fonts::tests::with_drawing_font(|font| {
+            let egui = egui_font().1;
+            for (asked, last) in [
+                (SvgFont::EguiBundled, format!("{egui}, sans-serif")),
+                (SvgFont::HostSansSerif, "sans-serif".to_owned()),
+            ] {
+                let svg = with(asked, true);
+                let first = format!(r#"font-family="'{}', '"#, font.as_str());
+                assert!(svg.contains(&first) && svg.contains(&format!(r#"', {last}" fill"#)), "{svg}");
+                let named = last.trim_end_matches(", sans-serif");
+                assert!(svg.contains(&format!(r#"font-family="'Times New Roman', {named}""#)), "{svg}");
+            }
+        });
+    }
+
     #[test]
     fn shadows_off_leaves_out_the_shadow_filter() {
         for font in [SvgFont::EguiBundled, SvgFont::HostSansSerif] {

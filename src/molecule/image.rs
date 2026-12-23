@@ -4,7 +4,7 @@
 //!
 //! Both paths build their geometry from [`crate::widget::scene`], the same primitives the
 //! on-screen editor draws, so the picture matches the canvas (scale [`SCALE_FACTOR`]). Label
-//! glyphs sit at egui's own layout coordinates in egui's bundled font.
+//! glyphs sit at egui's own layout coordinates in the drawing's fonts (Arial by default).
 //!
 //! The SVG is written by [`crate::render::svg`] (API re-exported here), the EMF by
 //! [`crate::render::emf`].
@@ -300,6 +300,51 @@ mod tests {
             fn DeleteEnhMetaFile(h: isize) -> i32;
         }
         unsafe { DeleteEnhMetaFile(emf) };
+    }
+
+    /// Bold in a font with a bold face is in the SVG once, as that family with the weight bold,
+    /// and once in the metafile's outlines; saving keeps the font's own name and the bold.
+    #[test]
+    fn bold_in_a_named_font_is_drawn_once_and_saved_by_name() {
+        use crate::molecule::cdx;
+        if crate::widget::fonts::system_face("Georgia", true, false).is_none() {
+            eprintln!("skipped: no Georgia Bold");
+            return;
+        }
+        let mut mol = Molecule::default();
+        mol.add_text([0.0, 0.0], "{@Georgia:**x**}");
+        let svg = molecule_to_svg(&mol).unwrap();
+        assert_eq!(svg.matches(">x</text>").count(), 1, "{svg}");
+        assert!(svg.contains("font-family=\"'Georgia', ") && svg.contains(r#" font-weight="bold""#), "{svg}");
+        let start = svg.find("<text").unwrap();
+        let glyphs = &svg[start..svg.rfind("</text>").unwrap() + 7];
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(50.0, 50.0));
+        assert_eq!(glyph_outlines(bounds, |s| s.push_str(glyphs)).len(), 1);
+
+        // The base font has no bold face: twice, and not made bold a second way.
+        let mut base = Molecule::default();
+        base.add_text([0.0, 0.0], "**x**");
+        let svg = molecule_to_svg(&base).unwrap();
+        assert_eq!(svg.matches(">x</text>").count(), 2, "{svg}");
+        assert!(!svg.contains("font-weight"), "{svg}");
+
+        let texts = |m: &Molecule| m.objects.iter().filter_map(|o| Some(o.as_text()?.text.clone())).collect::<Vec<_>>();
+        let (xml, bytes) = (cdx::molecule_to_cdxml(&mol), cdx::molecule_to_cdx_document(&mol));
+        let json = serde_json::to_string(&mol).unwrap();
+        assert!(!xml.contains("Georgia Bold") && !json.contains("Georgia Bold"));
+        for back in [
+            cdx::read_cdxml(&xml).unwrap().molecule,
+            cdx::read_cdx(&bytes).unwrap().molecule,
+            serde_json::from_str(&json).unwrap(),
+        ] {
+            let lines = back.objects[0].as_text().unwrap().lines();
+            let style = lines[0].spans[0].style;
+            assert!(
+                style.bold && style.font == Some(crate::widget::fonts::FontName::new("Georgia")),
+                "{:?}",
+                texts(&back)
+            );
+        }
     }
 
     #[test]

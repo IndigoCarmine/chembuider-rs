@@ -2,6 +2,7 @@ pub mod analysis;
 #[cfg(test)]
 mod appearance_tests;
 pub mod bond_menu;
+pub(crate) mod chemdraw_look;
 #[cfg(test)]
 mod curly_tests;
 pub mod draw;
@@ -1388,13 +1389,7 @@ impl ChemStructEditor {
         // guaranteed final.  Checked the other way round, a run finishing between the two
         // calls would end the cleanup on the preview read just before its final positions.
         let done = job.is_done();
-        for (id, pos) in job.latest() {
-            if let Some(atom) = self.molecule.atom_by_id_mut(id) {
-                atom.pos = pos;
-                // Laid out flat anew: a depth from a 3D turn no longer fits it.
-                atom.z = None;
-            }
-        }
+        self.molecule.lay_out_flat(job.latest());
         if done {
             self.cleanup_job.take().unwrap().join();
             false
@@ -2360,7 +2355,7 @@ impl ChemStructEditor {
                     .id(box_id)
                     .desired_width((size * 12.0).max(120.0))
                     .desired_rows(rows)
-                    .font(egui::FontId::proportional(size))
+                    .font(egui::FontId::new(size, fonts::drawing_family()))
                     .hint_text("H_2O, 25 \u{b0}C")
                     .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
                     .show(ui);
@@ -2374,7 +2369,7 @@ impl ChemStructEditor {
                     );
                 }
                 for line in &preview {
-                    ui.add(rich_text::RichLabel::new(line.clone()).size(size));
+                    ui.add(rich_text::RichLabel::new(line.clone()).size(size).family(fonts::drawing_family()));
                 }
                 output.response
             });
@@ -2432,7 +2427,7 @@ impl ChemStructEditor {
             .show(ui.ctx(), |ui| {
                 let response = egui::TextEdit::singleline(&mut edit.text)
                     .desired_width(rect.width().max(80.0))
-                    .font(egui::FontId::proportional(size))
+                    .font(egui::FontId::new(size, fonts::drawing_family()))
                     .show(ui)
                     .response;
                 if let Some(error) = &edit.error {
@@ -2764,7 +2759,7 @@ impl ChemStructEditor {
                     let response = egui::TextEdit::singleline(text)
                         .id(box_id)
                         .desired_width(80.0)
-                        .font(egui::FontId::proportional(label_size))
+                        .font(egui::FontId::new(label_size, fonts::drawing_family()))
                         .show(ui)
                         .response;
                     // egui lays a new `Area` out in an invisible sizing pass, where the box lets

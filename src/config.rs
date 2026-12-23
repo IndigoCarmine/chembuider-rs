@@ -157,6 +157,12 @@ pub struct StyleConfig {
     /// `label_trim_pad` so the background never overpaints a trimmed bond tip.
     #[serde(default = "def_label_bg_pad")]
     pub label_bg_pad: f32,
+    /// Draw a structure read from a ChemDraw document as ChemDraw draws it: its document's line,
+    /// bold and hash widths, mitred joints, bonds stopped at the letters themselves and broken
+    /// where another passes over them, labels in the document's font. Off, and for every other
+    /// structure, the values above say how it is drawn.
+    #[serde(default = "def_chemdraw_look")]
+    pub chemdraw_look: bool,
 }
 
 /// One point of a ChemDraw document in the editor's pixels at zoom 1: a document's bond is
@@ -200,6 +206,10 @@ fn def_label_bg_pad() -> f32 {
     0.8 * PT
 }
 
+fn def_chemdraw_look() -> bool {
+    true
+}
+
 impl StyleConfig {
     /// ChemDraw's drawing style (its ACS-like default: 10 pt labels and 0.6 pt lines on a
     /// 14.4 pt bond), in the editor's pixels: how a structure is drawn for a document, so it
@@ -223,6 +233,7 @@ impl Default for StyleConfig {
             wavy_amplitude: def_wavy_amplitude(),
             label_trim_pad: def_label_trim_pad(),
             label_bg_pad: def_label_bg_pad(),
+            chemdraw_look: def_chemdraw_look(),
         }
     }
 }

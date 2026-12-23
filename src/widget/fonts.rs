@@ -1,7 +1,8 @@
 //! Named fonts for rich text: the font a span is set in ([`FontName`]), ChemDraw's Symbol font,
 //! and the system fonts those names are drawn with.
 //!
-//! A span names its font by family; `None` is the text's base font. Names are interned so
+//! A span names its font by family; `None` is the text's base font: for a drawing's text Arial,
+//! as in ChemDraw, or a font with its metrics ([`drawing_font`]). Names are interned so
 //! [`FontName`] is `Copy`.
 //!
 //! [`SystemFontProvider`] installs, for a [`FontFamily::Name`], the system font of that name
@@ -19,7 +20,6 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, OnceLock};
 
-#[cfg(not(target_arch = "wasm32"))]
 use egui::FontData;
 use egui::epaint::text::{FontInsert, FontProvider, InsertFontFamily};
 use egui::{FontFamily, FontPriority};
@@ -348,6 +348,7 @@ pub fn add_cjk_ui_font(fonts: &mut egui::FontDefinitions, language: Language) ->
     #[cfg(not(target_arch = "wasm32"))]
     for family in cjk_ui_font_families(language) {
         if let Some(data) = system_font_data(family) {
+            add_fallback_font(CJK_UI_FONT, data.clone());
             fonts.font_data.insert(CJK_UI_FONT.to_owned(), Arc::new(data));
             for list in [FontFamily::Proportional, FontFamily::Monospace] {
                 let list = fonts.families.entry(list).or_default();
@@ -362,7 +363,165 @@ pub fn add_cjk_ui_font(fonts: &mut egui::FontDefinitions, language: Language) ->
     None
 }
 
-/// The regular face of the system font `name`, loaded once and shared.
+/// The name a face of `family` is set by in a [`FontName`]: the family alone for the regular one,
+/// else with " Bold", " Italic" or " Bold Italic" after it, as the system names its faces.
+pub fn styled_name(family: &str, bold: bool, italic: bool) -> String {
+    format!("{family}{}{}", if bold { " Bold" } else { "" }, if italic { " Italic" } else { "" })
+}
+
+/// The font `name` without the style it names itself, and that style: bold Arial for "Arial
+/// Bold", as ChemDraw calls it, whether or not the system has the font. A family of the system
+/// that is called so ("Segoe UI Semibold") is no other's style.
+pub(crate) fn unstyled_name(name: FontName) -> (FontName, bool, bool) {
+    let full = name.as_str();
+    let (rest, italic) = full.strip_suffix(" Italic").map_or((full, false), |r| (r, true));
+    let (family, bold) = rest.strip_suffix(" Bold").map_or((rest, false), |r| (r, true));
+    if !(bold || italic) || family.is_empty() || is_installed(full) {
+        (name, false, false)
+    } else {
+        (FontName::new(family), bold, italic)
+    }
+}
+
+/// The family and style (bold, italic) `name` stands for: what [`styled_name`] made it of. A name
+/// that is a family of its own is that family, whatever it ends in.
+pub fn split_styled_name(name: &str) -> (&str, bool, bool) {
+    let (rest, italic) = name.strip_suffix(" Italic").map_or((name, false), |r| (r, true));
+    let (family, bold) = rest.strip_suffix(" Bold").map_or((rest, false), |r| (r, true));
+    if (bold || italic) && !is_installed(name) && is_installed(family) {
+        (family, bold, italic)
+    } else {
+        (name, false, false)
+    }
+}
+
+/// The system's face of `family` in the style asked for, if it has that very one.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn system_face(family: &str, bold: bool, italic: bool) -> Option<fontdb::ID> {
+    let db = system_database();
+    let query = fontdb::Query {
+        families: &[fontdb::Family::Name(family)],
+        weight: if bold { fontdb::Weight::BOLD } else { fontdb::Weight::NORMAL },
+        style: if italic { fontdb::Style::Italic } else { fontdb::Style::Normal },
+        ..Default::default()
+    };
+    let id = db.query(&query)?;
+    // `query` matches loosely; take the face only when it is the one asked for.
+    let face = db.face(id)?;
+    let named = face.families.iter().any(|(f, _)| f.eq_ignore_ascii_case(family));
+    let styled = !(bold || italic)
+        || (face.weight >= fontdb::Weight::SEMIBOLD) == bold && (face.style != fontdb::Style::Normal) == italic;
+    (named && styled).then_some(id)
+}
+
+/// The fonts a drawing's text is set in where it names none: ChemDraw's Arial, else one with the
+/// same metrics.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const DRAWING_FONTS: [&str; 4] = ["Arial", "Liberation Sans", "Arimo", "Helvetica"];
+
+/// The first of [`DRAWING_FONTS`] the system has; `None` where there is none (or no system fonts,
+/// on the web), and a drawing's text is then in egui's proportional font.
+///
+/// The unit tests draw as such a system does, so that what they pin is the same on every machine;
+/// [`tests::with_drawing_font`] sets the system's.
+pub fn drawing_font() -> Option<FontName> {
+    #[cfg(test)]
+    return tests::DRAWING_FONT.get();
+    #[cfg(not(test))]
+    system_drawing_font()
+}
+
+/// [`drawing_font`], looked up once.
+#[cfg_attr(test, allow(dead_code))]
+fn system_drawing_font() -> Option<FontName> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static FONT: OnceLock<Option<FontName>> = OnceLock::new();
+        *FONT.get_or_init(|| first_drawing_font(|f| system_face(f, false, false).is_some()))
+    }
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn first_drawing_font(installed: impl Fn(&str) -> bool) -> Option<FontName> {
+    DRAWING_FONTS.into_iter().find(|f| installed(f)).map(FontName::new)
+}
+
+/// The egui family of a drawing's text that names no font ([`drawing_font`]). The program's own
+/// texts (menus, panels) are not a drawing's: they stay in the host's fonts.
+pub fn drawing_family() -> FontFamily {
+    drawing_font().map_or(FontFamily::Proportional, |f| FontFamily::Name(f.as_str().into()))
+}
+
+/// A bold or italic face of a font ([`styled_face`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct StyledFace {
+    /// What the face is set by ([`styled_name`]). Only for drawing: a document keeps the font's
+    /// own name and its bold and italic.
+    pub name: FontName,
+    /// Whether the face is bold itself, so that it is not struck twice.
+    pub bold: bool,
+    /// Whether the face is italic itself, so that it is not slanted again.
+    pub italic: bool,
+    chars: HashSet<char>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StyledFace {
+    /// Whether the face has `c`. What it lacks comes from a fallback font, which is neither bold
+    /// nor italic.
+    pub fn has(&self, c: char) -> bool {
+        self.chars.contains(&c)
+    }
+}
+
+/// The face the system has of `font` in the style asked for; for bold italic without one, the
+/// bold one. `None` for a font without one. Looked up once for each font.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn styled_face(font: FontName, bold: bool, italic: bool) -> Option<Arc<StyledFace>> {
+    type Cache = Mutex<std::collections::HashMap<(FontName, bool, bool), Option<Arc<StyledFace>>>>;
+    static CACHE: OnceLock<Cache> = OnceLock::new();
+    let key = (font, bold, italic);
+    let cache = CACHE.get_or_init(Default::default);
+    if let Some(found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return found.clone();
+    }
+    // The name may say a style itself ("Arial Bold").
+    let (family, named_bold, named_italic) = split_styled_name(font.as_str());
+    let (bold, italic) = (bold || named_bold, italic || named_italic);
+    let wanted: &[bool] = if bold && italic { &[true, false] } else { &[italic] };
+    let found = wanted.iter().find_map(|&italic| {
+        let id = system_face(family, bold, italic)?;
+        let mut chars = HashSet::new();
+        system_database().with_face_data(id, |bytes, index| {
+            let face = ttf_parser::Face::parse(bytes, index).ok()?;
+            for table in face.tables().cmap?.subtables.into_iter().filter(|t| t.is_unicode()) {
+                table.codepoints(|c| chars.extend(char::from_u32(c).filter(|&c| face.glyph_index(c).is_some())));
+            }
+            Some(())
+        })??;
+        let name = FontName::new(&styled_name(family, bold, italic));
+        Some(Arc::new(StyledFace { name, bold, italic, chars }))
+    });
+    cache.lock().unwrap_or_else(|e| e.into_inner()).insert(key, found.clone());
+    found
+}
+
+/// Fonts that named families fall back on after egui's own ([`add_fallback_font`]).
+static FALLBACKS: Mutex<Vec<(String, FontData)>> = Mutex::new(Vec::new());
+
+/// Draw with `data` what a named font, or a drawing's standard font, and egui's own fonts lack
+/// (Japanese, say). `FontDefinitions` does this only for its own families, so a host that adds a
+/// font there for its texts adds it here too, before `ctx.set_fonts`. A font added under the same
+/// `name` replaces the one before. [`add_cjk_ui_font`] calls this.
+pub fn add_fallback_font(name: &str, data: FontData) {
+    let mut fonts = FALLBACKS.lock().unwrap_or_else(|e| e.into_inner());
+    fonts.retain(|(n, _)| n != name);
+    fonts.push((name.to_owned(), data));
+}
+
+/// The face the system font `name` stands for ([`split_styled_name`]), loaded once and shared.
 #[cfg(not(target_arch = "wasm32"))]
 fn system_font_data(name: &str) -> Option<FontData> {
     type Cache = Mutex<std::collections::HashMap<String, Option<FontData>>>;
@@ -373,14 +532,8 @@ fn system_font_data(name: &str) -> Option<FontData> {
         return found.clone();
     }
     let db = system_database();
-    let families = [fontdb::Family::Name(name)];
-    let query = fontdb::Query { families: &families, ..Default::default() };
-    let data = db.query(&query).and_then(|id| {
-        // `query` matches families loosely; take the face only when it is the one asked for.
-        let face = db.face(id)?;
-        if !face.families.iter().any(|(f, _)| f.eq_ignore_ascii_case(name)) {
-            return None;
-        }
+    let (family, bold, italic) = split_styled_name(name);
+    let data = system_face(family, bold, italic).and_then(|id| {
         db.with_face_data(id, |bytes, index| {
             let mut data = FontData::from_owned(bytes.to_vec());
             data.index = index;
@@ -419,6 +572,9 @@ impl FontProvider for SystemFontProvider {
                 out.push(FontInsert::new(font, (**data).clone(), to_family(FontPriority::Lowest)));
             }
         }
+        for (name, data) in FALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            out.push(FontInsert::new(name, data.clone(), to_family(FontPriority::Lowest)));
+        }
         out
     }
 }
@@ -446,8 +602,47 @@ pub fn standalone_fonts() -> egui::epaint::text::Fonts {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    thread_local! {
+        /// What [`drawing_font`] is on this thread.
+        pub(super) static DRAWING_FONT: std::cell::Cell<Option<FontName>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Run `f` with the drawings' standard font the system has, as the program does; `None`
+    /// where it has none.
+    pub(crate) fn with_drawing_font<R>(f: impl FnOnce(FontName) -> R) -> Option<R> {
+        let font = system_drawing_font()?;
+        DRAWING_FONT.set(Some(font));
+        let result = f(font);
+        DRAWING_FONT.set(None);
+        Some(result)
+    }
+
+    #[test]
+    fn drawings_are_in_arial_or_a_font_like_it() {
+        let pick = |installed: &[&str]| first_drawing_font(|f| installed.contains(&f)).map(|f| f.as_str());
+        assert_eq!(pick(&["Helvetica", "Arimo", "Liberation Sans", "Arial"]), Some("Arial"));
+        assert_eq!(pick(&["Arimo", "Liberation Sans"]), Some("Liberation Sans"));
+        assert_eq!(pick(&["Helvetica", "Arimo"]), Some("Arimo"));
+        assert_eq!(pick(&["Helvetica"]), Some("Helvetica"));
+        assert_eq!(pick(&["Ubuntu", "DejaVu Sans"]), None);
+        assert_eq!(drawing_family(), FontFamily::Proportional, "without one, egui's own font");
+        with_drawing_font(|f| assert_eq!(drawing_family(), FontFamily::Name(f.as_str().into())));
+    }
+
+    /// The program's own texts are not a drawing's.
+    #[test]
+    fn the_programs_own_font_stays() {
+        let size = |fonts: &mut egui::epaint::text::Fonts| {
+            let id = egui::FontId::proportional(14.0);
+            let job = egui::text::LayoutJob::simple("Menu".into(), id, egui::Color32::BLACK, f32::INFINITY);
+            fonts.with_pixels_per_point(1.0).layout_job(job).rect
+        };
+        let mut plain = egui::epaint::text::Fonts::new(Default::default(), egui::FontDefinitions::default());
+        with_drawing_font(|_| assert_eq!(size(&mut standalone_fonts()), size(&mut plain)));
+    }
 
     #[test]
     fn cjk_fonts_follow_the_language() {
