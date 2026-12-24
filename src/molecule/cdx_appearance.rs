@@ -25,6 +25,7 @@
 use super::cdx::{self, PROP_BOUNDING_BOX, SCALE, WrittenIds};
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
+use super::cdx_look;
 use super::{Molecule, Shadow};
 use std::collections::HashMap;
 
@@ -164,7 +165,9 @@ pub(crate) fn read_line_style(bond: &CdxObject) -> Option<(super::LineStyle, sup
 
 /// The curve of each of `mol`'s ring fills, put into `objects` just before the fragment its
 /// ring was written into (`ids`). Only fills of three or more atoms, all written as nodes.
-/// `shift` is the one the fragments were written with.
+/// `shift` is the one the fragments were written with. Where the bonds say how high they are
+/// stacked, the fills say they are at the bottom: ChemDraw draws an object that does not say
+/// over all that do, and embedded in Office the fills then hid their rings.
 pub(crate) fn insert_ring_fills(
     mol: &Molecule,
     shift: (f64, f64),
@@ -177,6 +180,7 @@ pub(crate) fn insert_ring_fills(
         return;
     }
     let pos: HashMap<u32, [f32; 2]> = mol.atoms.iter().map(|a| (a.id, a.pos)).collect();
+    let stacked = objects.iter().any(cdx_look::has_stacked_bond);
     for rf in &mol.ring_fills {
         if rf.atoms.len() < 3 || !rf.atoms.iter().all(|a| ids.node_of.contains_key(a)) {
             continue;
@@ -197,6 +201,9 @@ pub(crate) fn insert_ring_fills(
         curve.set(PROP_BOUNDING_BOX, cdx::rect(bbox.expect("three vertices or more")));
         curve.set(cdx_colors::PROP_FOREGROUND_COLOR, colors.index_of(Some(rf.color)).to_le_bytes().to_vec());
         cdx_colors::set_alpha(&mut curve, rf.color[3]);
+        if stacked {
+            cdx_look::set_z(&mut curve, 0);
+        }
         curve.set(PROP_CURVE_TYPE, CURVE_CLOSED_FILLED.to_le_bytes().to_vec());
         curve.set(PROP_FILL_TYPE, FILL_SOLID.to_le_bytes().to_vec());
         // Each vertex as (control in, vertex, control out), all three the same point.

@@ -168,6 +168,93 @@ struct ClipMol {
     /// Curly arrows, as for `texts`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     curly: Vec<ClipCurly>,
+    /// The copied part with all it says, which is what is pasted. The lists above say what
+    /// versions before this field read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    molecule: Option<Molecule>,
+}
+
+/// How much of what was pasted must be in view for the view to stay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reveal {
+    /// All of it: it is all there is.
+    All,
+    /// Its middle.
+    Middle,
+}
+
+/// How many of the copied atoms are looked for, to tell whether the original is still there.
+const PASTE_PROBE: usize = 64;
+
+/// `part` as clipboard text.
+fn clip_text(part: &Molecule) -> Option<String> {
+    let index: std::collections::HashMap<u32, usize> = part.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
+    let atoms = part.atoms.iter().map(|a| ClipAtom {
+        element: a.element.clone(),
+        pos: a.pos,
+        z: a.z,
+        charge: a.charge,
+        group_h: a.group_h,
+        color: a.color,
+        shadow: a.shadow,
+        label_style: a.label_style,
+    });
+    let bonds = part.bonds.iter().filter_map(|b| {
+        Some(ClipBond {
+            begin: *index.get(&b.begin)?,
+            end: *index.get(&b.end)?,
+            order: b.order.clone(),
+            stereo: b.stereo.clone(),
+            double_position: b.double_position,
+            color: b.color,
+            width: b.width,
+        })
+    });
+    let ring_fills = part.ring_fills.iter().filter_map(|rf| {
+        let atoms: Option<Vec<usize>> = rf.atoms.iter().map(|id| index.get(id).copied()).collect();
+        Some(ClipRingFill { atoms: atoms?, color: rf.color })
+    });
+    let texts = part.objects.iter().filter_map(|o| o.as_text()).map(|t| ClipText {
+        pos: t.pos,
+        text: t.text.clone(),
+        align: t.align,
+        color: t.color,
+    });
+    let curly = part.curly_arrows().filter_map(|c| {
+        let end = |e: &crate::molecule::CurlyEnd| -> Option<ClipCurlyEnd> {
+            use crate::molecule::CurlyEnd;
+            Some(match *e {
+                CurlyEnd::Atom(a) => ClipCurlyEnd::Atom(*index.get(&a)?),
+                CurlyEnd::Bond { bond, onto } => {
+                    let b = part.bond_by_id(bond)?;
+                    ClipCurlyEnd::Bond {
+                        begin: *index.get(&b.begin)?,
+                        end: *index.get(&b.end)?,
+                        onto: *index.get(&onto)?,
+                    }
+                }
+                CurlyEnd::Between(a, b) => ClipCurlyEnd::Between(*index.get(&a)?, *index.get(&b)?),
+                CurlyEnd::Point(p) => ClipCurlyEnd::Point(p),
+            })
+        };
+        Some(ClipCurly {
+            from: end(&c.from)?,
+            to: end(&c.to)?,
+            flip: c.flip,
+            kind: c.kind,
+            dots: c.dots,
+            path: c.path.clone(),
+        })
+    });
+    let clip = ClipMol {
+        atoms: atoms.collect(),
+        bonds: bonds.collect(),
+        ring_fills: ring_fills.collect(),
+        texts: texts.collect(),
+        curly: curly.collect(),
+        molecule: Some(part.clone()),
+    };
+    serde_json::to_string(&clip).ok().map(|json| format!("{CLIP_PREFIX}{json}"))
 }
 pub const SCALE_FACTOR: f32 = 50.0;
 pub const NODE_HIT_RADIUS_PX: f32 = 15.0;
@@ -380,6 +467,8 @@ pub struct ChemStructEditor {
 
     /// Set by [`request_fit`](Self::request_fit); the next `ui()` fits the view and clears it.
     fit_requested: bool,
+    /// Set by a paste: the next `ui()` fits the view when what was pasted is out of it.
+    reveal_pasted: Option<Reveal>,
 
     /// The bond under the pointer when the canvas was last right-clicked: what the host's
     /// context menu acts on. Kept until [`clear_context_bond`](Self::clear_context_bond).
@@ -457,6 +546,7 @@ impl Default for ChemStructEditor {
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
             fit_requested: false,
+            reveal_pasted: None,
             context_bond: None,
             selected_objects: HashSet::new(),
             hovered_object: None,
@@ -900,145 +990,50 @@ impl ChemStructEditor {
         Ok(ids.len())
     }
 
+    /// What a copy takes: the selection as a drawing of its own ([`Molecule::part`]; a selected
+    /// bond brings its two atoms), or the whole drawing when nothing is selected. `None` when
+    /// there is nothing to copy.
+    pub fn copied_part(&self) -> Option<Molecule> {
+        let nothing =
+            self.selected_atoms.is_empty() && self.selected_bonds.is_empty() && self.selected_objects.is_empty();
+        let part = if nothing {
+            self.molecule.clone()
+        } else {
+            let ends = self.molecule.bonds.iter().filter(|b| self.selected_bonds.contains(&b.id));
+            let atoms = self.selected_atoms.iter().copied().chain(ends.flat_map(|b| [b.begin, b.end])).collect();
+            self.molecule.part(&atoms, &self.selected_objects)
+        };
+        (!part.is_blank()).then_some(part)
+    }
+
     /// Serialize the current selection (or the whole molecule when nothing is selected)
-    /// into clipboard text: the selected atoms with the bonds and ring fills among them, and the
-    /// selected page texts. Returns None if there is nothing to copy.
+    /// into clipboard text ([`copied_part`](Self::copied_part)). Returns None if there is
+    /// nothing to copy.
     pub fn copy_to_string(&self) -> Option<String> {
-        let everything = self.selected_atoms.is_empty() && self.selected_objects.is_empty();
-        let ids: Vec<u32> = self
-            .molecule
-            .atoms
-            .iter()
-            .map(|a| a.id)
-            .filter(|id| everything || self.selected_atoms.contains(id))
-            .collect();
-        let texts: Vec<ClipText> = self
-            .molecule
-            .objects
-            .iter()
-            .filter(|o| everything || self.selected_objects.contains(&o.id()))
-            .filter_map(|o| match o {
-                crate::molecule::PageObject::Text(t) => {
-                    Some(ClipText { pos: t.pos, text: t.text.clone(), align: t.align, color: t.color })
-                }
-                _ => None,
-            })
-            .collect();
-        let index: std::collections::HashMap<u32, usize> = ids.iter().enumerate().map(|(i, &id)| (id, i)).collect();
-        // Curly arrows go when all the atoms they stand on go: chosen with them, or chosen
-        // themselves (or everything is copied).
-        let curly: Vec<ClipCurly> = self
-            .molecule
-            .curly_arrows()
-            .filter(|c| {
-                let atoms = c.atoms(&self.molecule);
-                atoms.iter().all(|a| index.contains_key(a))
-                    && (everything || self.selected_objects.contains(&c.id) || !atoms.is_empty())
-            })
-            .filter_map(|c| {
-                let end = |e: &crate::molecule::CurlyEnd| -> Option<ClipCurlyEnd> {
-                    use crate::molecule::CurlyEnd;
-                    Some(match *e {
-                        CurlyEnd::Atom(a) => ClipCurlyEnd::Atom(index[&a]),
-                        CurlyEnd::Bond { bond, onto } => {
-                            let b = self.molecule.bond_by_id(bond)?;
-                            ClipCurlyEnd::Bond { begin: index[&b.begin], end: index[&b.end], onto: *index.get(&onto)? }
-                        }
-                        CurlyEnd::Between(a, b) => ClipCurlyEnd::Between(index[&a], index[&b]),
-                        CurlyEnd::Point(p) => ClipCurlyEnd::Point(p),
-                    })
-                };
-                Some(ClipCurly {
-                    from: end(&c.from)?,
-                    to: end(&c.to)?,
-                    flip: c.flip,
-                    kind: c.kind,
-                    dots: c.dots,
-                    path: c.path.clone(),
-                })
-            })
-            .collect();
-        if ids.is_empty() && texts.is_empty() && curly.is_empty() {
-            return None;
-        }
-
-        // A copied part of a shadowed structure is shadowed too: it was drawn so.
-        let shadows: std::collections::HashMap<u32, crate::molecule::Shadow> = self
-            .molecule
-            .structure_shadows()
-            .into_iter()
-            .flat_map(|(atoms, shadow)| atoms.into_iter().map(move |a| (a, shadow)))
-            .collect();
-        let atoms = ids
-            .iter()
-            .map(|&id| {
-                let a = self.molecule.atom_by_id(id).unwrap();
-                let shadow = shadows.get(&id).copied();
-                ClipAtom {
-                    element: a.element.clone(),
-                    pos: a.pos,
-                    z: a.z,
-                    charge: a.charge,
-                    group_h: a.group_h,
-                    color: a.color,
-                    shadow,
-                    label_style: a.label_style,
-                }
-            })
-            .collect();
-        let bonds = self
-            .molecule
-            .bonds
-            .iter()
-            .filter_map(|b| {
-                Some(ClipBond {
-                    begin: *index.get(&b.begin)?,
-                    end: *index.get(&b.end)?,
-                    order: b.order.clone(),
-                    stereo: b.stereo.clone(),
-                    double_position: b.double_position,
-                    color: b.color,
-                    width: b.width,
-                })
-            })
-            .collect();
-
-        // Ring fills survive the copy only when every ring atom is in the copied set.
-        let ring_fills = self
-            .molecule
-            .ring_fills
-            .iter()
-            .filter_map(|rf| {
-                let atoms: Option<Vec<usize>> = rf.atoms.iter().map(|id| index.get(id).copied()).collect();
-                Some(ClipRingFill { atoms: atoms?, color: rf.color })
-            })
-            .collect();
-
-        serde_json::to_string(&ClipMol { atoms, bonds, ring_fills, texts, curly })
-            .ok()
-            .map(|json| format!("{CLIP_PREFIX}{json}"))
+        clip_text(&self.copied_part()?)
     }
 
     /// Copy the selection (or the whole molecule when nothing is selected) to the system
     /// clipboard, as Ctrl+C does: for a host's Edit menu. Returns false when there is nothing to
     /// copy.
     pub fn copy(&self, ctx: &egui::Context) -> bool {
-        let Some(text) = self.copy_to_string() else { return false };
-        self.copy_to_clipboard(ctx, text);
+        let Some(part) = self.copied_part() else { return false };
+        let Some(text) = clip_text(&part) else { return false };
+        self.copy_to_clipboard(ctx, &part, text);
         true
     }
 
     /// Publish a copy to the system clipboard. On Windows this also attaches a CDX blob under
     /// the "ChemDraw Interchange Format" so the structure can be pasted into ChemDraw.
     #[cfg(windows)]
-    fn copy_to_clipboard(&self, _ctx: &egui::Context, text: String) {
-        let emf = crate::molecule::image::molecule_to_emf_styled(&self.molecule, &self.config.style)
+    fn copy_to_clipboard(&self, _ctx: &egui::Context, part: &Molecule, text: String) {
+        let emf = crate::molecule::image::molecule_to_emf_styled(part, &self.config.style)
             .map(crate::clipboard::OwnedEmf::new);
-        let png = crate::molecule::image::molecule_to_png_styled(&self.molecule, &self.config.style);
-        let dib = crate::molecule::image::molecule_to_dib_styled(&self.molecule, &self.config.style);
-        let cdx = crate::molecule::cdx::molecule_to_cdx_bytes(&self.molecule);
-        let embed = crate::molecule::ole::molecule_to_ole_embed(&self.molecule);
-        let descriptor = embed.as_ref().map(|_| crate::molecule::ole::object_descriptor(&self.molecule));
+        let png = crate::molecule::image::molecule_to_png_styled(part, &self.config.style);
+        let dib = crate::molecule::image::molecule_to_dib_styled(part, &self.config.style);
+        let cdx = crate::molecule::cdx::molecule_to_cdx_bytes(part);
+        let embed = crate::molecule::ole::molecule_to_ole_embed(part);
+        let descriptor = embed.as_ref().map(|_| crate::molecule::ole::object_descriptor(part));
         if crate::clipboard::set_clipboard(
             &text,
             emf,
@@ -1056,7 +1051,7 @@ impl ChemStructEditor {
     }
 
     #[cfg(not(windows))]
-    fn copy_to_clipboard(&self, ctx: &egui::Context, text: String) {
+    fn copy_to_clipboard(&self, ctx: &egui::Context, _part: &Molecule, text: String) {
         ctx.copy_text(text);
     }
 
@@ -1071,6 +1066,9 @@ impl ChemStructEditor {
         let Ok(clip) = serde_json::from_str::<ClipMol>(json) else { return false };
         if clip.atoms.is_empty() && clip.texts.is_empty() && clip.curly.is_empty() {
             return false;
+        }
+        if let Some(copied) = &clip.molecule {
+            return self.paste_copied(copied);
         }
         // The pasted atoms join the molecule a running cleanup is rewriting; stop it first.
         self.cancel_cleanup();
@@ -1157,52 +1155,69 @@ impl ChemStructEditor {
         true
     }
 
-    /// Merge another molecule's atoms/bonds into this one, recentered on the cursor and
-    /// selected. Recentering is essential for CDX from ChemDraw, whose absolute page
-    /// coordinates would otherwise land the structure far off-screen.
-    ///
-    /// Only the Windows CDX paste ([`Self::try_paste_cdx`]) calls it.
-    #[cfg(any(windows, test))]
-    fn paste_molecule(&mut self, other: &Molecule) -> bool {
-        if other.atoms.is_empty() {
+    /// Paste `copied`, copied here or in another editor: a bond length right and down of the
+    /// original while that is still where it was, else at the cursor
+    /// ([`paste_drawing`](Self::paste_drawing)).
+    fn paste_copied(&mut self, copied: &Molecule) -> bool {
+        let here = |a: &crate::molecule::Atom| {
+            self.molecule.atom_by_id(a.id).is_some_and(|b| b.pos == a.pos && b.element == a.element)
+        };
+        let still = if copied.atoms.is_empty() {
+            copied.objects.iter().any(|o| self.molecule.object_by_id(o.id()) == Some(o))
+        } else {
+            copied.atoms.iter().take(PASTE_PROBE).any(here)
+        };
+        if still { self.paste_moved(copied, [DEFAULT_BOND_LENGTH; 2]) } else { self.paste_drawing(copied) }
+    }
+
+    /// Put `other` (a drawing copied elsewhere, a CDX from ChemDraw) into this one with all it
+    /// says of its atoms, bonds and page objects ([`Molecule::insert`]), centred on the cursor
+    /// and selected, as one undo step. Centring is essential for a CDX, whose page coordinates
+    /// would otherwise land the structure far off-screen. When it ends up out of view, the
+    /// next frame fits the view. False (and nothing changes) when `other` is blank.
+    pub fn paste_drawing(&mut self, other: &Molecule) -> bool {
+        let points: Vec<[f32; 2]> = if other.atoms.is_empty() {
+            other.objects.iter().flat_map(|o| o.key_points()).collect()
+        } else {
+            other.atoms.iter().map(|a| a.pos).collect()
+        };
+        if points.is_empty() {
+            return false;
+        }
+        let n = points.len() as f32;
+        let center = [0, 1].map(|k| points.iter().map(|p| p[k]).sum::<f32>() / n);
+        let to = self.last_mouse_mol;
+        self.paste_moved(other, [to[0] - center[0], to[1] - center[1]])
+    }
+
+    fn paste_moved(&mut self, other: &Molecule, delta: [f32; 2]) -> bool {
+        if other.is_blank() {
             return false;
         }
         // The pasted atoms join the molecule a running cleanup is rewriting; stop it first.
         self.cancel_cleanup();
         self.push_undo();
-        let n = other.atoms.len() as f32;
-        let cx = other.atoms.iter().map(|a| a.pos[0]).sum::<f32>() / n;
-        let cy = other.atoms.iter().map(|a| a.pos[1]).sum::<f32>() / n;
-        let target = self.last_mouse_mol; // drop the paste at the cursor
-        let mut map: std::collections::HashMap<u32, u32> = std::collections::HashMap::new();
-        for a in &other.atoms {
-            let pos = [a.pos[0] - cx + target[0], a.pos[1] - cy + target[1]];
-            let id = self.molecule.add_atom(a.element.clone(), pos, a.charge);
-            if let Some(atom) = self.molecule.atom_by_id_mut(id) {
-                atom.group_h = a.group_h;
-                atom.z = a.z;
-                atom.color = a.color;
-                atom.shadow = a.shadow;
-                atom.label_style = a.label_style;
-            }
-            map.insert(a.id, id);
-        }
-        for b in &other.bonds {
-            if let (Some(&begin), Some(&end)) = (map.get(&b.begin), map.get(&b.end)) {
-                let bid = self.molecule.add_bond(begin, end, b.order.clone());
-                if bid != 0
-                    && let Some(bond) = self.molecule.bond_by_id_mut(bid)
-                {
-                    bond.stereo = b.stereo.clone();
-                    bond.double_position = b.double_position;
-                    bond.color = b.color;
-                    bond.width = b.width;
-                }
-            }
-        }
-        self.selected_atoms = map.values().copied().collect();
+        self.reveal_pasted = Some(if self.molecule.is_blank() { Reveal::All } else { Reveal::Middle });
+        let new = self.molecule.insert(other, delta);
+        self.selected_atoms = new.atoms.into_values().collect();
         self.selected_bonds.clear();
+        self.selected_objects = new.objects.into_values().collect();
         true
+    }
+
+    /// Whether what was just pasted (it is selected) is out of `canvas`.
+    fn pasted_out_of_view(&self, reveal: Reveal, canvas: egui::Rect) -> bool {
+        let atoms = self.molecule.atoms.iter().filter(|a| self.selected_atoms.contains(&a.id)).map(|a| a.pos);
+        let objects = self.molecule.objects.iter().filter(|o| self.selected_objects.contains(&o.id()));
+        let mut bounds = egui::Rect::NOTHING;
+        for p in atoms.chain(objects.flat_map(|o| o.key_points())) {
+            bounds.extend_with(self.mol_to_screen(p, canvas.center()));
+        }
+        bounds.is_finite()
+            && match reveal {
+                Reveal::All => !canvas.contains_rect(bounds),
+                Reveal::Middle => !canvas.contains(bounds.center()),
+            }
     }
 
     /// Try to paste a structure from the clipboard's ChemDraw CDX format (Windows only).
@@ -1210,7 +1225,7 @@ impl ChemStructEditor {
     fn try_paste_cdx(&mut self) -> bool {
         let Some(bytes) = crate::clipboard::read_cdx() else { return false };
         match crate::molecule::cdx::cdx_bytes_to_molecule(&bytes) {
-            Some(mol) => self.paste_molecule(&mol),
+            Some(mol) => self.paste_drawing(&mol),
             None => false,
         }
     }
@@ -2583,7 +2598,8 @@ impl ChemStructEditor {
 
         // A fit asked for by `request_fit`: this frame's canvas, laid out with the same fonts the
         // draw pass below uses, and before hover/hit testing so the whole frame sees one view.
-        if std::mem::take(&mut self.fit_requested) {
+        let out_of_view = self.reveal_pasted.take().is_some_and(|r| self.pasted_out_of_view(r, rect));
+        if std::mem::take(&mut self.fit_requested) || out_of_view {
             self.fit_with_layout(rect, FitOptions::default(), |job| painter.layout_job(job));
         }
 
@@ -3005,6 +3021,30 @@ mod clipboard_tests {
         assert!(!e.paste_from_string(""));
     }
 
+    /// With something selected only that is copied; a bond alone brings its two atoms.
+    #[test]
+    fn a_copy_holds_the_selection_alone() {
+        let mut e = ChemStructEditor::default();
+        let ids: Vec<u32> = (0..4).map(|k| e.molecule.add_atom("C".into(), [k as f32 * 1.5, 0.0], 0)).collect();
+        for w in ids.windows(2) {
+            e.molecule.add_bond(w[0], w[1], BondOrder::Single);
+        }
+        let paste = |text: &str| {
+            let mut into = ChemStructEditor::default();
+            assert!(into.paste_from_string(text));
+            (into.molecule.atoms.len(), into.molecule.bonds.len())
+        };
+        assert_eq!(paste(&e.copy_to_string().unwrap()), (4, 3));
+        e.selected_bonds = [e.molecule.bonds[1].id].into();
+        assert_eq!(paste(&e.copy_to_string().unwrap()), (2, 1));
+        e.selected_atoms = [ids[0]].into();
+        e.selected_bonds.clear();
+        assert_eq!(paste(&e.copy_to_string().unwrap()), (1, 0));
+        // Text from a version that did not write the whole part is still read.
+        let old = r#"chembuilder-mol:{"atoms":[{"element":"N","pos":[0.0,0.0],"charge":0}],"bonds":[]}"#;
+        assert_eq!(paste(old), (1, 0));
+    }
+
     #[test]
     fn copy_paste_preserves_ring_fills() {
         let mut e = ChemStructEditor::default();
@@ -3236,7 +3276,7 @@ mod clipboard_tests {
         let mut other = Molecule::default();
         other.add_atom("C".to_string(), [100.0, 200.0], 0);
         other.add_atom("O".to_string(), [101.5, 200.0], 0);
-        assert!(e.paste_molecule(&other));
+        assert!(e.paste_drawing(&other));
         let n = e.molecule.atoms.len() as f32;
         let cx = e.molecule.atoms.iter().map(|a| a.pos[0]).sum::<f32>() / n;
         let cy = e.molecule.atoms.iter().map(|a| a.pos[1]).sum::<f32>() / n;

@@ -212,6 +212,12 @@ pub(crate) fn set_z(object: &mut CdxObject, z: u16) {
     object.set(PROP_Z_ORDER, z.to_le_bytes().to_vec());
 }
 
+/// Whether `object` is, or holds, a bond or node with a height of its own.
+pub(crate) fn has_stacked_bond(object: &CdxObject) -> bool {
+    (matches!(object.tag, cdx::OBJ_BOND | cdx::OBJ_NODE) && z_order(object).is_some())
+        || object.children.iter().any(has_stacked_bond)
+}
+
 /// A run's font and size as the editor has them: none for the document default.
 fn font_of(run: &RunLook) -> Option<FontName> {
     (!run.font.eq_ignore_ascii_case(cdx_fonts::DEFAULT_FONT)).then(|| FontName::new(&run.font))
@@ -278,10 +284,14 @@ impl Placed {
         })
     }
 
-    /// Whether the bracket is `now` as it was read.
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Whether the bracket is `now` as it was read, but for the rounding of a move (it is moved
+    /// with its atoms when it is pasted).
     pub fn still(&self, now: &Self) -> bool {
-        self.ends == now.ends && self.label == now.label && (self.shape.is_none() || self.shape == now.shape)
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3;
+        self.ends.len() == now.ends.len()
+            && self.ends.iter().zip(&now.ends).all(|(a, b)| near(a[0], b[0]) && near(a[1], b[1]))
+            && self.label == now.label
+            && (self.shape.is_none() || self.shape == now.shape)
     }
 }
 
@@ -326,6 +336,17 @@ impl Look {
         })
     }
 
+    /// The sides of bracket `b` of `mol` as the document drew them; `None` when the document
+    /// says nothing of it, or it was edited since.
+    pub fn bracket_of(&self, mol: &Molecule, b: &Bracket) -> Option<[&BracketLook; 2]> {
+        if !self.placed.get(&b.id)?.still(&Placed::of(mol, b)?) {
+            return None;
+        }
+        let mut sides = self.brackets.iter().filter(|s| s.object == Some(b.id));
+        let both = [sides.next()?, sides.next()?];
+        sides.next().is_none().then_some(both)
+    }
+
     /// Whether the document had atom `id` as it is now, and then the label it had (`None` for
     /// no label). Its style is another matter ([`LabelLook::in_style`]).
     pub fn label_of(&self, atom: &super::Atom, mol: &MolIndex) -> Option<Option<&LabelLook>> {
@@ -363,6 +384,77 @@ impl Look {
             b.crossing.retain(|id| bonds.contains(id));
         }
     }
+
+    /// Keep of the page only what belongs to `objects`: no boxes, and no brackets of others.
+    pub fn retain_objects(&mut self, objects: &HashSet<u32>) {
+        self.boxes.clear();
+        self.brackets.retain(|b| b.object.is_some_and(|o| objects.contains(&o)));
+        self.placed.retain(|id, _| objects.contains(id));
+        self.heads.retain(|id, _| objects.contains(id));
+    }
+
+    /// The document's settings alone, without what it says of any atom, bond or object.
+    pub fn settings(&self) -> Self {
+        Self {
+            atoms: BTreeMap::new(),
+            bonds: BTreeMap::new(),
+            boxes: Vec::new(),
+            brackets: Vec::new(),
+            placed: BTreeMap::new(),
+            heads: BTreeMap::new(),
+            ..*self
+        }
+    }
+
+    /// Take over what `other` says of the atoms, bonds and objects given new ids, moved by
+    /// `delta` and stacked over what is here. The settings stay.
+    pub fn merge(&mut self, other: &Self, ids: &NewIds, delta: [f64; 2]) {
+        let heights = self.atoms.values().map(|a| a.z).chain(self.bonds.values().map(|b| b.z));
+        let over = heights.flatten().max().map_or(0, |z| z.saturating_add(1));
+        let lifted = |z: Option<u16>| z.map(|z| z.saturating_add(over));
+        let moved = |p: [f64; 2]| [p[0] + delta[0], p[1] + delta[1]];
+        for (id, atom) in &other.atoms {
+            if let Some(&id) = ids.atoms.get(id) {
+                self.atoms.insert(id, NodeLook { z: lifted(atom.z), ..atom.clone() });
+            }
+        }
+        for (id, bond) in &other.bonds {
+            if let Some(&id) = ids.bonds.get(id) {
+                let crossing = bond.crossing.iter().filter_map(|c| ids.bonds.get(c).copied()).collect();
+                self.bonds.insert(id, BondLook { z: lifted(bond.z), crossing, auto_side: bond.auto_side });
+            }
+        }
+        self.boxes.extend(other.boxes.iter().map(|b| BoxLook { min: moved(b.min), max: moved(b.max), ..b.clone() }));
+        for b in &other.brackets {
+            let object = b.object.map(|o| ids.objects.get(&o).copied());
+            if object == Some(None) {
+                continue;
+            }
+            self.brackets.push(BracketLook {
+                object: object.flatten(),
+                ends: b.ends.map(moved),
+                label: b.label.clone().map(|(text, run, at)| (text, run, moved(at))),
+            });
+        }
+        for (id, placed) in &other.placed {
+            if let Some(&id) = ids.objects.get(id) {
+                let ends = placed.ends.iter().map(|e| e.map(|p| moved(p.map(f64::from)).map(|v| v as f32))).collect();
+                self.placed.insert(id, Placed { ends, ..placed.clone() });
+            }
+        }
+        for (id, head) in &other.heads {
+            if let Some(&id) = ids.objects.get(id) {
+                self.heads.insert(id, *head);
+            }
+        }
+    }
+}
+
+/// The ids things were given on being put into another drawing, by the ids they had.
+pub(crate) struct NewIds<'a> {
+    pub atoms: &'a HashMap<u32, u32>,
+    pub bonds: &'a HashMap<u32, u32>,
+    pub objects: &'a HashMap<u32, u32>,
 }
 
 /// The number of atom `id`'s bonds that are drawn (not those to hydrogens in its label).

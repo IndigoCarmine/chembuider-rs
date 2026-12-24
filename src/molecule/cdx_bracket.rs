@@ -22,6 +22,8 @@ use std::collections::HashMap;
 use super::bracket::{self, Bracket, BracketShape, BracketUsage, RepeatPattern};
 use super::cdx::{self, OBJ_GROUP, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PT, SCALE};
 use super::cdx_codec::CdxObject;
+use super::cdx_fonts::{self, FontTable, StyleRun};
+use super::cdx_look::{BracketLook, RunLook};
 use super::cdx_page::Owned;
 use super::{Molecule, PageObject};
 
@@ -33,6 +35,10 @@ const OBJ_FRAGMENT: u16 = 0x8003;
 const OBJ_OBJECT_TAG: u16 = 0x8011;
 
 const PROP_NAME: u16 = 0x0008;
+const PROP_IGNORE_WARNINGS: u16 = 0x000F;
+const PROP_VISIBLE: u16 = 0x0011;
+const PROP_POSITIONING_TYPE: u16 = 0x0D06;
+const PROP_POSITIONING_OFFSET: u16 = 0x0D08;
 const PROP_GRAPHIC_TYPE: u16 = 0x0A00;
 const PROP_BRACKET_TYPE: u16 = 0x0A06;
 const PROP_LIP_SIZE: u16 = 0x0A22;
@@ -54,6 +60,9 @@ const TAG_TYPE_STRING: i16 = 3;
 const LIP_SIZE: i16 = 60;
 /// The objecttag ChemDraw labels the closing bracket with.
 const LABEL_TAG: &str = "bracketusage";
+/// The one with a text the user has set instead.
+const SHOWN_LABEL_TAG: &str = "parameterizedBracketLabel";
+const POSITIONING_OFFSET: u8 = 2;
 /// The label's size: 7.5 pt, in twentieths of a point.
 const LABEL_SIZE: u16 = 150;
 const LABEL_FONT: u16 = cdx::LABEL_FONT;
@@ -219,6 +228,52 @@ fn label_tag(id: u32, label: &str, at: (f64, f64)) -> CdxObject {
     tag
 }
 
+/// The objecttag ChemDraw puts on a bracket whose text the user has set: `text` in `style`, its
+/// baseline starting at `at`, on the bracket whose first corner is `corner` (CDX units).
+fn shown_label_tag(
+    id: u32,
+    text: &str,
+    style: &RunLook,
+    at: (f64, f64),
+    corner: (f64, f64),
+    fonts: &mut FontTable,
+) -> CdxObject {
+    let mut tag = CdxObject::new(OBJ_OBJECT_TAG, id);
+    tag.set(PROP_TAG_TYPE, 0i16.to_le_bytes().to_vec());
+    tag.set(PROP_VISIBLE, vec![0]);
+    tag.set(PROP_POSITIONING_TYPE, vec![POSITIONING_OFFSET]);
+    tag.set(PROP_POSITIONING_OFFSET, cdx::point(at.0 - corner.0, at.1 - corner.1));
+    tag.set(PROP_NAME, SHOWN_LABEL_TAG.as_bytes().to_vec());
+    let width: f64 = text.chars().map(cdx::arial_width).sum::<f64>() * style.size / 10.0;
+    let mut t = CdxObject::new(OBJ_TEXT, 0);
+    t.set(PROP_2D_POSITION, cdx::point(at.0, at.1));
+    let (ascent, descent) = (LABEL_ASCENT_PT / 7.5 * style.size * PT, LABEL_DESCENT_PT / 7.5 * style.size * PT);
+    t.set(PROP_BOUNDING_BOX, cdx::rect([at.0, at.1 - ascent, at.0 + width, at.1 + descent]));
+    t.set(PROP_VISIBLE, vec![0]);
+    t.set(PROP_CAPTION_LINE_HEIGHT, 0u16.to_le_bytes().to_vec());
+    let size = cdx_fonts::twentieths(Some(style.size as f32));
+    // Colour 0 is the document's text colour.
+    let run = StyleRun { start: 0, font: fonts.id_for(&style.font), face: style.face, size, color: 0 };
+    t.set(PROP_TEXT, cdx_fonts::string_of(&[run], text, false));
+    tag.children.push(t);
+    tag
+}
+
+/// The usual objecttag with a bracket's label, where ChemDraw keeps it while another text is
+/// shown: at the page's origin.
+fn hidden_label_tag(id: u32, label: &str) -> CdxObject {
+    let mut tag = CdxObject::new(OBJ_OBJECT_TAG, id);
+    tag.set(PROP_TAG_TYPE, 0i16.to_le_bytes().to_vec());
+    tag.set(PROP_NAME, LABEL_TAG.as_bytes().to_vec());
+    let mut t = CdxObject::new(OBJ_TEXT, 0);
+    t.set(PROP_2D_POSITION, cdx::point(0.0, 0.0));
+    t.set(PROP_IGNORE_WARNINGS, Vec::new());
+    t.set(PROP_CAPTION_LINE_HEIGHT, 0u16.to_le_bytes().to_vec());
+    t.set(PROP_TEXT, label_string(label));
+    tag.children.push(t);
+    tag
+}
+
 fn new_id(next: &mut u32) -> u32 {
     *next += 1;
     *next
@@ -234,6 +289,7 @@ pub(crate) fn write_brackets(
     owned: &mut Owned,
     shift: (f64, f64),
     next: &mut u32,
+    fonts: &mut FontTable,
     fragments: &mut [CdxObject],
 ) -> Vec<CdxObject> {
     let mut groups = Vec::new();
@@ -279,10 +335,23 @@ pub(crate) fn write_brackets(
         }
         let home = b.atoms.iter().find_map(|a| ids.fragment_of.get(a).copied());
         let last = geometry.sides.len() - 1;
+        // As the document it was read from drew it, while it stands there.
+        let read = mol.look.as_ref().and_then(|l| l.bracket_of(mol, b));
+        let other_label = read.is_some_and(|sides| sides.iter().any(|s| s.label.is_some()));
         let mut drawn = Vec::new();
         for (k, side) in geometry.sides.iter().enumerate() {
             let (start, end) = (cdx_point(side.start, shift), cdx_point(side.end, shift));
             let mut g = CdxObject::new(OBJ_GRAPHIC, new_id(next));
+            let read = read.map(|sides| {
+                let away = |s: &BracketLook| {
+                    let middle = |k: usize| (s.ends[0][k] + s.ends[1][k]) / 2.0 * SCALE;
+                    (middle(0) + shift.0 - (start.0 + end.0) / 2.0).hypot(middle(1) + shift.1 - (start.1 + end.1) / 2.0)
+                };
+                if away(sides[0]) <= away(sides[1]) { sides[0] } else { sides[1] }
+            });
+            let on_page = |p: [f64; 2]| (p[0] * SCALE + shift.0, p[1] * SCALE + shift.1);
+            // It bows to the right of the way from the second corner to the first.
+            let (start, end) = read.map_or((start, end), |r| (on_page(r.ends[1]), on_page(r.ends[0])));
             g.set(PROP_BOUNDING_BOX, cdx::rect([start.0, start.1, end.0, end.1]));
             g.set(PROP_GRAPHIC_TYPE, GRAPHIC_BRACKET.to_le_bytes().to_vec());
             g.set(PROP_BRACKET_TYPE, b.shape.cdx_value().to_le_bytes().to_vec());
@@ -292,7 +361,14 @@ pub(crate) fn write_brackets(
                 if b.usage == BracketUsage::Sru && b.repeat_pattern != RepeatPattern::HeadToTail {
                     g.set(PROP_REPEAT_PATTERN, vec![b.repeat_pattern.cdx_value() as u8]);
                 }
-                if !b.label.trim().is_empty() {
+            }
+            if let Some((text, style, at)) = read.and_then(|r| r.label.as_ref()) {
+                let tag = shown_label_tag(new_id(next), text, style, on_page(*at), start, fonts);
+                g.children.push(tag);
+                g.children.push(hidden_label_tag(new_id(next), b.label.trim()));
+            } else if k == last {
+                let elsewhere = read.is_some_and(|_| other_label);
+                if !b.label.trim().is_empty() && !elsewhere {
                     let tag_id = new_id(next);
                     g.children.push(label_tag(tag_id, b.label.trim(), cdx_point(geometry.label_at, shift)));
                 }
@@ -406,6 +482,38 @@ mod tests {
             };
             assert_eq!(atoms(a, p), atoms(b, q));
         }
+    }
+
+    /// ChemDraw shows a text the user set beside a bracket (`n`) in place of the repeat count,
+    /// which stays in the file, out of sight.
+    #[test]
+    fn a_text_set_beside_a_bracket_is_written_back() {
+        let shown = r#"<objecttag TagType="Unknown" Visible="no" Name="parameterizedBracketLabel"><t p="312.10 405.07" BoundingBox="312.34 399.80 315.96 405.07"><s font="21" size="12" color="0" face="1">n</s></t></objecttag><objecttag TagType="String" Name="bracketusage" Value="2"><t p="0 0""#;
+        let xml = CHEMDRAW_MULTIPLE_GROUP
+            .replace("Square", "Round")
+            .replace(r#"<objecttag TagType="String" Name="bracketusage" Value="2"><t p="312.10 405.07""#, shown);
+        let mol = read_cdxml(&xml).unwrap().molecule;
+        let labels = |m: &Molecule| -> Vec<(String, f64, u16, [i64; 2])> {
+            let look = m.look.as_ref().expect("ChemDraw's");
+            let labels = look.brackets.iter().filter_map(|b| b.label.as_ref());
+            labels.map(|(t, r, at)| (t.clone(), r.size, r.face, at.map(|v| (v * 1e3).round() as i64))).collect()
+        };
+        let before = labels(&mol);
+        assert_eq!((before.len(), before[0].0.as_str(), before[0].1), (1, "n", 12.0));
+        let original = cdx_codec::write(&crate::molecule::cdx::cdxml_document(&xml).unwrap());
+        let back = read_cdx(&merge_into_cdx(&original, &mol)).unwrap().molecule;
+        assert_eq!(labels(&back), before);
+        assert_eq!(brackets(&back)[0].label, "2", "the count is kept too");
+
+        // Edited, it is the editor's own and shows its label.
+        let mut edited = mol.clone();
+        for o in &mut edited.objects {
+            if let PageObject::Bracket(b) = o {
+                b.label = "5".into();
+            }
+        }
+        let back = read_cdx(&merge_into_cdx(&original, &edited)).unwrap().molecule;
+        assert_eq!(labels(&back)[0].0, "5");
     }
 
     #[test]

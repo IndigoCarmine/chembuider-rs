@@ -5,7 +5,7 @@ use super::clip::subtract;
 use super::glyphs::Face;
 use super::{Marks, P, PER_UNIT, labels};
 use crate::config::StyleConfig;
-use crate::molecule::cdx_look::{BoxLook, BracketLook, HeadLook, Look, Placed};
+use crate::molecule::cdx_look::{BoxLook, BracketLook, HeadLook, Look};
 use crate::molecule::{ArrowKind, Molecule, PageArrow, PageObject};
 
 /// The control points of a rounded corner, from the box's corner, in radii (calibrated; a true
@@ -28,15 +28,8 @@ pub(crate) fn marks(mol: &Molecule, object: &PageObject, style: &StyleConfig) ->
     let pen = pen(look, style);
     match object {
         PageObject::Bracket(b) => {
-            if !look.placed.get(&b.id)?.still(&Placed::of(mol, b)?) {
-                return None;
-            }
-            let sides: Vec<&BracketLook> = look.brackets.iter().filter(|s| s.object == Some(b.id)).collect();
-            if sides.len() != 2 {
-                return None;
-            }
             let mut out = Marks::default();
-            for side in sides {
+            for side in look.bracket_of(mol, b)? {
                 out.fills.push(arc(side, pen));
                 if let Some((text, style, at)) = &side.label {
                     let face = Face::of(&style.font, style.face & 1 != 0, style.face & 2 != 0)?;
