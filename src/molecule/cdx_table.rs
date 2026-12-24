@@ -236,9 +236,15 @@ pub(crate) fn grid_extent(grid: &CdxObject) -> Option<[f64; 4]> {
 /// ChemDraw writes a component's CDXML `Width` as an integer in CDX units (`Width="5534515"`
 /// for 84.45 pt), where every other coordinate is in points. The codec knows `Width` only as a
 /// coordinate, so it is converted after writing and before reading; a width in points would
-/// read in ChemDraw as nearly nothing, stacking every column on the first.
-const COMPONENT_ELEMENT: &str = "sgcomponent";
-const WIDTH_ATTRIBUTE: &str = "Width";
+/// read in ChemDraw as nearly nothing, stacking every column on the first. The sizes of a TLC
+/// plate's spots are written so too.
+fn in_cdx_units(element: &str, attribute: &str) -> bool {
+    match element {
+        "sgcomponent" => attribute == "Width",
+        "tlcspot" => matches!(attribute, "Width" | "Height" | "Tail"),
+        _ => false,
+    }
+}
 
 /// `xml` written by the codec with each component's width in CDX units, as ChemDraw writes it.
 pub(crate) fn widths_to_cdxml(xml: String) -> String {
@@ -267,7 +273,7 @@ pub(crate) fn widths_from_cdxml(xml: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// `xml` with the `Width` of every `sgcomponent` start tag replaced by what `f` makes of its
+/// `xml` with every length [`in_cdx_units`] replaced by what `f` makes of its
 /// decoded value ([`attribute_value`]), kept where `f` gives nothing; `None` when nothing
 /// changed. Skips comments, CDATA, processing instructions and declarations.
 fn rewrite_component_widths(xml: &str, f: impl Fn(&str) -> Option<String>) -> Option<String> {
@@ -283,9 +289,9 @@ fn rewrite_component_widths(xml: &str, f: impl Fn(&str) -> Option<String>) -> Op
         }
         let name_end =
             markup[1..].find(|c: char| c.is_ascii_whitespace() || c == '/' || c == '>').map_or(markup.len(), |n| 1 + n);
-        let is_component = &markup[1..name_end] == COMPONENT_ELEMENT;
+        let element = &markup[1..name_end];
         let end = start_tag_attributes(markup, name_end, |name, value| {
-            if !is_component || name != WIDTH_ATTRIBUTE {
+            if !in_cdx_units(element, name) {
                 return;
             }
             if let Some(v) = attribute_value(&markup[value.clone()]).and_then(|v| f(&v)) {
@@ -876,8 +882,8 @@ mod tests {
         let [r, _] = state.blocks();
         assert_eq!(r.columns[0][1].plain(), "216.30", "{what}");
         assert_eq!(r.columns[0][2].plain(), "Yes", "{what}");
-        // The grid is no longer an unshown object: only the reaction scheme is.
-        assert_eq!(import.other_objects, 1, "{what}");
+        // The grid is shown, and the reaction scheme has no appearance.
+        assert_eq!(import.other_objects, 0, "{what}");
     }
 
     #[test]
@@ -915,7 +921,7 @@ mod tests {
         let t = tables(&import.molecule);
         assert_eq!(t.len(), 1);
         assert!(t[0].reactants[0].limiting);
-        assert_eq!(import.other_objects, 1);
+        assert_eq!(import.other_objects, 0);
     }
 
     #[test]
@@ -1108,6 +1114,14 @@ mod tests {
         assert_eq!(widths_from_cdxml(&out), xml.replace("84.45", &format!("{}", (84.45 * PT).round() / PT)));
         // A width in points (with a fraction) is read as it is.
         assert_eq!(widths_from_cdxml(xml), xml);
+    }
+
+    #[test]
+    fn a_tlc_spots_sizes_are_converted_as_a_components_width_is() {
+        let points = r#"<tlclane Width="2"/><tlcspot Rf="0.5" Width="6.5" Height="5" Tail="6"/>"#;
+        let units = r#"<tlclane Width="2"/><tlcspot Rf="0.5" Width="425984" Height="327680" Tail="393216"/>"#;
+        assert_eq!(widths_to_cdxml(points.to_string()), units);
+        assert_eq!(widths_from_cdxml(units), points);
     }
 
     #[test]

@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use super::bracket::{self, Bracket};
 use super::cdx::{self, OBJ_GROUP, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT};
 use super::cdx_codec::CdxObject;
+use super::cdx_colors::ColorTable;
 use super::cdx_fonts::{self, FontTable, StyleRun};
+use super::cdx_shape;
 use super::depict::{displayed_h_count, folded_h};
 use super::lookup::{AtomLookup, MolIndex};
 use super::{
@@ -47,7 +49,6 @@ const PROP_BACKGROUND_COLOR: u16 = 0x0302;
 const PROP_AREA_BONDS: u16 = 0x0B82;
 const OBJ_GRAPHIC: u16 = 0x8007;
 const PROP_GRAPHIC_TYPE: u16 = 0x0A00;
-const GRAPHIC_RECTANGLE: i16 = 3;
 const GRAPHIC_BRACKET: i16 = 6;
 const PROP_BRACKET_TYPE: u16 = 0x0A06;
 const BRACKET_ROUND: i32 = 5;
@@ -55,6 +56,8 @@ const OBJ_ARROW: u16 = 0x8021;
 const PROP_HEAD_SIZE: u16 = 0x0A20;
 const PROP_ARROWHEAD_CENTER_SIZE: u16 = 0x0A30;
 const PROP_ARROWHEAD_WIDTH: u16 = 0x0A31;
+const PROP_ARROW_SHAFT_SPACING: u16 = 0x0A33;
+const PROP_ARROW_EQUILIBRIUM_RATIO: u16 = 0x0A34;
 const PROP_RECTANGLE_TYPE: u16 = 0x0A03;
 const PROP_SHADOW_SIZE: u16 = 0x0A32;
 const PROP_CORNER_RADIUS: u16 = 0x0A3C;
@@ -283,11 +286,17 @@ impl Placed {
 }
 
 /// An arrowhead's length, its length on the axis and half its width, in points.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct HeadLook {
     pub length: f64,
     pub center: f64,
     pub half: f64,
+    /// Between the two shafts of an equilibrium arrow.
+    #[serde(default)]
+    pub spacing: f64,
+    /// How many times longer its forward shaft is, when it says so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ratio: Option<f64>,
 }
 
 impl Look {
@@ -464,14 +473,13 @@ impl Reader {
         }
     }
 
-    /// The rounded boxes in `obj` (a page, and the groups in it).
-    pub fn boxes(&mut self, obj: &CdxObject) {
+    /// The rounded boxes in `obj` (a page, and the groups in it) that are drawn in this look; any
+    /// other rectangle is a shape ([`cdx_shape`]).
+    pub fn boxes(&mut self, obj: &CdxObject, colors: &ColorTable) {
         let Some(look) = &mut self.look else { return };
+        let colors = &colors.inside(obj);
         for c in &obj.children {
-            if c.tag == OBJ_GRAPHIC
-                && c.prop_i16(PROP_GRAPHIC_TYPE) == Some(GRAPHIC_RECTANGLE)
-                // kCDXRectangleType_RoundEdge, with or without a shadow, unfilled.
-                && c.prop_int(PROP_RECTANGLE_TYPE).is_some_and(|t| t & 1 != 0 && t & !3 == 0)
+            if cdx_shape::in_look_box(c, colors)
                 && let Some([x0, y0, x1, y1]) = c.prop(PROP_BOUNDING_BOX).and(cdx::bounding_box(c))
             {
                 let (sx, sy) = ((x0.min(x1), x0.max(x1)), (y0.min(y1), y0.max(y1)));
@@ -490,14 +498,15 @@ impl Reader {
             }
         }
         for c in obj.children.iter().filter(|c| c.tag == OBJ_GROUP) {
-            self.boxes(c);
+            self.boxes(c, colors);
         }
     }
 
     /// The round brackets and arrowheads in `obj` (a page, and the fragments and groups in it),
     /// those of the editor's objects by `object_of` (CDX id → object id).
-    pub fn marks(&mut self, obj: &CdxObject, object_of: &HashMap<u32, u32>, fonts: &FontTable) {
+    pub fn marks(&mut self, obj: &CdxObject, object_of: &HashMap<u32, u32>, colors: &ColorTable, fonts: &FontTable) {
         let Some(look) = &mut self.look else { return };
+        let colors = &colors.inside(obj);
         for c in &obj.children {
             match c.tag {
                 OBJ_GRAPHIC
@@ -514,22 +523,38 @@ impl Reader {
                         Some((text, run_look(runs.first()?, fonts), at.map(|v| v * 65536.0 / cdx::SCALE)))
                     });
                     let object = object_of.get(&c.id).copied();
+                    // One around nothing that is not plain is a shape.
+                    if object.is_none() && !cdx_shape::in_look_bracket(c, colors) {
+                        continue;
+                    }
                     look.brackets.push(BracketLook { object, ends: [[x1, y1], [x0, y0]], label });
                 }
-                OBJ_ARROW => {
+                // An arrow, or the line of an older document that is one.
+                OBJ_ARROW | OBJ_GRAPHIC if c.tag == OBJ_ARROW || c.prop_i16(PROP_GRAPHIC_TYPE) == Some(1) => {
+                    let Some(&id) = object_of.get(&c.id) else { continue };
                     let widths = |tag| c.prop_int(tag).filter(|v| *v > 0).map(|v| f64::from(v) / 100.0 * look.line);
-                    if let Some(&id) = object_of.get(&c.id)
-                        && let (Some(length), Some(center), Some(half)) =
-                            (widths(PROP_HEAD_SIZE), widths(PROP_ARROWHEAD_CENTER_SIZE), widths(PROP_ARROWHEAD_WIDTH))
-                    {
-                        look.heads.insert(id, HeadLook { length, center, half });
+                    // What it does not say is as ChemDraw has it by itself.
+                    let length = widths(PROP_HEAD_SIZE).unwrap_or(10.0 * look.line);
+                    let shafts = if c.tag == OBJ_ARROW { 0.0 } else { 3.0 * look.line };
+                    let head = HeadLook {
+                        length,
+                        center: widths(PROP_ARROWHEAD_CENTER_SIZE).unwrap_or(0.875 * length),
+                        half: widths(PROP_ARROWHEAD_WIDTH).unwrap_or(0.25 * length),
+                        spacing: widths(PROP_ARROW_SHAFT_SPACING).unwrap_or(shafts),
+                        ratio: c.prop_i16(PROP_ARROW_EQUILIBRIUM_RATIO).map(|v| (f64::from(v as u16) / 100.0).max(1.0)),
+                    };
+                    // An arrow says more than the line it took the place of.
+                    if c.tag == OBJ_ARROW {
+                        look.heads.insert(id, head);
+                    } else {
+                        look.heads.entry(id).or_insert(head);
                     }
                 }
                 _ => {}
             }
         }
         for c in obj.children.iter().filter(|c| matches!(c.tag, OBJ_GROUP | cdx::OBJ_FRAGMENT)) {
-            self.marks(c, object_of, fonts);
+            self.marks(c, object_of, colors, fonts);
         }
     }
 

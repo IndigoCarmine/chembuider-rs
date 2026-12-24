@@ -11,8 +11,8 @@
 //!
 //! [`paint`] draws a whole list. A caller that draws something of its own between the layers
 //! (the canvas rings each atom just before its label) calls the passes itself, in this order:
-//! [`paint_shadows`], [`paint_layer`] for the ring fills and the bonds, [`paint_cuts`], then the
-//! labels and the page objects ([`paint_item`]).
+//! [`paint_shadows`], [`paint_layer`] for the shapes behind, the ring fills and the bonds, [`paint_cuts`], then the
+//! labels, the shapes over them and the page objects ([`paint_item`]).
 //!
 //! What the caller marks (a hovered or selected bond) it colours through `tint`, by the item's
 //! [`Tag`]: `Some` colour replaces the item's own for its lines and polygons. Text keeps its
@@ -24,18 +24,20 @@ use super::display::{Cap, DisplayList, Item, Layer, Prim, Shadow, Tag};
 use super::texture::{Grain, Texture};
 use ::egui::{
     Color32, ColorImage, Context, Id, Mesh, Painter, Pos2, Rect, Shape, Stroke, TextureFilter, TextureHandle,
-    TextureId, TextureOptions, TextureWrapMode,
+    TextureId, TextureOptions, TextureWrapMode, Vec2,
 };
 
 /// Paint all of `list`: the shadows, then its items layer by layer, the label cuts (as white
 /// rects) between the bonds and the labels.
 pub fn paint(painter: &Painter, list: &DisplayList, tint: impl Fn(Tag) -> Option<Color32>) {
     paint_shadows(painter, list);
+    paint_layer(painter, list, Layer::Shape, &tint);
     paint_layer(painter, list, Layer::RingFill, &tint);
     paint_layer(painter, list, Layer::LowLabel, &tint);
     paint_layer(painter, list, Layer::Bond, &tint);
     paint_cuts(painter, list);
     paint_layer(painter, list, Layer::Label, &tint);
+    paint_layer(painter, list, Layer::ShapeOver, &tint);
     paint_layer(painter, list, Layer::Object, &tint);
 }
 
@@ -187,16 +189,69 @@ pub fn color32([r, g, b, a]: [u8; 4]) -> Color32 {
 /// round, a U) is meshed instead ([`fill_mesh`]). A mesh has no anti-aliased edge, so an opaque
 /// one gets a hairline of its colour round it, which has (on a translucent one it would show).
 pub fn polygon(points: &[Pos2], color: Color32) -> Shape {
+    let Some(edge) = blunted(points) else { return fill_mesh(points, color).into() };
     if is_convex(points) {
-        Shape::convex_polygon(points.to_vec(), color, Stroke::NONE)
+        Shape::convex_polygon(edge, color, Stroke::NONE)
     } else {
         let mesh = fill_mesh(points, color).into();
-        if color.is_opaque() {
-            Shape::Vec(vec![mesh, Shape::closed_line(points.to_vec(), Stroke::new(0.5, color))])
-        } else {
-            mesh
-        }
+        if color.is_opaque() { Shape::Vec(vec![mesh, Shape::closed_line(edge, Stroke::new(0.5, color))]) } else { mesh }
     }
+}
+
+/// Whether egui's edge smoothing would move a corner of the closed path `points` far out: it goes
+/// along the mitre, which has no limit, so a needle's tip (an orbital's lobe, a dash a hair wide)
+/// shoots across the page. Far is over sixteen times the edge's own width, an angle under 7
+/// degrees; arrowheads and wedges keep their points.
+fn has_needle(points: &[Pos2]) -> bool {
+    let n = points.len();
+    let Some(&last) = points.last() else { return false };
+    // As egui goes round: a repeated point keeps the way in.
+    let mut u = (points[0] - last).normalized();
+    (0..n).any(|i| {
+        let mut v = (points[(i + 1) % n] - points[i]).normalized();
+        if u == Vec2::ZERO {
+            u = v;
+        } else if v == Vec2::ZERO {
+            v = u;
+        }
+        is_needle(std::mem::replace(&mut u, v), v)
+    })
+}
+
+/// Whether the corner between the unit ways in and out `u` and `v` is that sharp.
+fn is_needle(u: Vec2, v: Vec2) -> bool {
+    // The mitre's length is one over that of the mean of the two edges' normals.
+    ((u + v) * 0.5).length_sq() < 1.0 / 256.0
+}
+
+/// `points` for a path with a smoothed edge: every needle-sharp corner ([`has_needle`]) cut
+/// square, a tenth of a point wide. `None` for one so thin that cutting does not help.
+fn blunted(points: &[Pos2]) -> Option<Vec<Pos2>> {
+    const HALF: f32 = 0.05;
+    if !has_needle(points) {
+        return Some(points.to_vec());
+    }
+    let near = |a: &mut Pos2, b: &mut Pos2| a.distance(*b) < HALF;
+    let mut corners = points.to_vec();
+    corners.dedup_by(near);
+    while corners.len() > 1 && corners[0].distance(corners[corners.len() - 1]) < HALF {
+        corners.pop();
+    }
+    let n = corners.len();
+    let mut out = Vec::with_capacity(n + 2);
+    for i in 0..n {
+        let tip = corners[i];
+        let (u, v) = ((tip - corners[(i + n - 1) % n]).normalized(), (corners[(i + 1) % n] - tip).normalized());
+        if !is_needle(u, v) {
+            out.push(tip);
+            continue;
+        }
+        let aside = (u - v).normalized().rot90() * HALF;
+        // The side the way in is on comes first.
+        let aside = if (v - u * u.dot(v)).dot(aside) < 0.0 { aside } else { -aside };
+        out.extend([tip + aside, tip - aside]);
+    }
+    (n >= 3 && !has_needle(&out)).then_some(out)
 }
 
 /// Whether the closed polygon `points` is convex: it turns the same way at every corner, once
@@ -394,6 +449,55 @@ mod tests {
         assert!(!is_convex(&star));
         let Shape::Mesh(mesh) = polygon(&u_shape(), color) else { panic!("a concave ring is meshed") };
         assert!(mesh.vertices.iter().all(|v| v.color == color));
+    }
+
+    /// egui's edge smoothing moves a sharp corner far out: whatever is filled stays by its shape.
+    #[test]
+    fn needle_corners_do_not_shoot_out() {
+        let needle = |half: f32| vec![pos2(50.0, 50.0), pos2(80.0, 50.0 - half), pos2(80.0, 50.0 + half)];
+        let dart =
+            |half: f32| vec![pos2(50.0, 50.0), pos2(80.0, 50.0 - half), pos2(75.0, 50.0), pos2(80.0, 50.0 + half)];
+        let there_and_back = vec![pos2(50.0, 50.0), pos2(80.0, 50.0), pos2(50.0, 50.0), pos2(50.0, 50.0)];
+        let mut shapes = vec![there_and_back];
+        // Slivers of every kind, as cutting a dashed line up leaves: a few points about a line.
+        let mut seed = 1_u32;
+        let mut random = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 8) as f32 / (1 << 24) as f32
+        };
+        for k in 0..3000 {
+            let (long, thin) = ([0.02, 0.3, 4.0][k % 3], [1e-4, 0.01, 0.06, 0.4][k / 3 % 4]);
+            let count = 3 + k / 12 % 5;
+            shapes.push((0..count).map(|_| pos2(500.0 + long * random(), 300.0 + thin * random())).collect());
+        }
+        for half in [3.0, 0.3, 0.03, 0.001] {
+            for mut shape in [needle(half), dart(half)] {
+                shapes.push(shape.clone());
+                shape.reverse();
+                shapes.push(shape);
+            }
+        }
+        let ctx = Context::default();
+        let mut out = ctx.run_ui(::egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        for points in shapes {
+            let shape = ::egui::epaint::ClippedShape {
+                clip_rect: Rect::EVERYTHING,
+                shape: polygon(&points, Color32::RED),
+                transform_after_tessellation: Default::default(),
+            };
+            for clipped in ctx.tessellate(vec![shape], 1.0) {
+                let ::egui::epaint::Primitive::Mesh(mesh) = clipped.primitive else { continue };
+                // Sixteen times the point egui draws a hairline out to on each side.
+                let reach = Rect::from_points(&points).expand(16.1);
+                for v in &mesh.vertices {
+                    assert!(reach.contains(v.pos), "{points:?} reaches {:?}", v.pos);
+                }
+            }
+        }
+        // A square's corners stay as they are.
+        let square = [pos2(0.0, 0.0), pos2(9.0, 0.0), pos2(9.0, 9.0), pos2(0.0, 9.0)];
+        assert_eq!(blunted(&square).as_deref(), Some(&square[..]));
     }
 
     /// The mesh of a concave polygon covers its inside, the notch left open: a fan from the

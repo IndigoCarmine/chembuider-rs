@@ -18,8 +18,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bonds;
-#[cfg(not(target_arch = "wasm32"))]
-mod clip;
+pub(crate) mod clip;
 #[cfg(not(target_arch = "wasm32"))]
 mod glyphs;
 #[cfg(not(target_arch = "wasm32"))]
@@ -145,8 +144,8 @@ pub(crate) fn label_shift(
 /// A page object as ChemDraw draws it.
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
-    /// An arrow's shaft: from, to, and its width.
-    pub shaft: Option<(P, P, f64)>,
+    /// Straight lines: from, to, and their width.
+    pub lines: Vec<(P, P, f64)>,
     pub fills: Vec<Vec<P>>,
     pub runs: Vec<LabelRun>,
 }

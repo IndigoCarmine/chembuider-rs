@@ -17,7 +17,9 @@ use super::cdx_colors::ColorTable;
 use super::depict;
 use super::lookup::{AtomLookup, MolIndex};
 use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
-use super::{cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page, cdx_table};
+use super::{
+    cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page, cdx_shape, cdx_table,
+};
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
 use std::collections::{HashMap, HashSet};
@@ -119,9 +121,11 @@ const LABEL_BASELINE: f64 = 3.9 * PT;
 #[derive(Debug, Clone)]
 pub struct CdxImport {
     pub molecule: Molecule,
-    /// Objects on the page other than structures and the arrows and texts read into
-    /// [`Molecule::objects`] (shapes, brackets, curved arrows, reaction schemes, …): kept by
-    /// [`merge_into_cdx`] but not shown in the editor.
+    /// The objects ChemDraw shows on the page and the editor does not (a table, an embedded
+    /// picture, a spectrum, …): kept by [`merge_into_cdx`]. Not counted are the shapes that are
+    /// shown but not edited (rectangles, ovals, symbols, …), and what has no appearance of its
+    /// own (a reaction scheme, an annotation, a bracketed group's record, a hidden object),
+    /// which are kept as well.
     pub other_objects: usize,
 }
 
@@ -1101,16 +1105,12 @@ pub(crate) fn count_structures(obj: &CdxObject, atoms: &mut usize, bonds: &mut u
     }
 }
 
-/// Read `obj`'s structures into `mol`, counting in `others` the objects that are neither a
-/// structure nor one of `taken` (the arrows and texts read as page objects).
+/// Read `obj`'s structures into `mol`.
 /// `first_atom` records the first atom each fragment was read into, `atoms_of` the atoms each
 /// node and fragment became.
-#[allow(clippy::too_many_arguments)]
 fn read_container(
     obj: &CdxObject,
     mol: &mut Molecule,
-    others: &mut usize,
-    taken: &HashSet<u32>,
     first_atom: &mut HashMap<u32, u32>,
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
@@ -1128,9 +1128,8 @@ fn read_container(
                     first_atom.insert(child.id, a.id);
                 }
             }
-            OBJ_GROUP => read_container(child, mol, others, taken, first_atom, atoms_of, colors, fonts, look),
-            _ if taken.contains(&child.id) => {}
-            _ => *others += 1,
+            OBJ_GROUP => read_container(child, mol, first_atom, atoms_of, colors, fonts, look),
+            _ => {}
         }
     }
 }
@@ -1150,7 +1149,34 @@ pub fn read_cdxml(xml: &str) -> Option<CdxImport> {
 
 /// A CDXML document as the object tree a CDX file holds.
 pub fn cdxml_document(xml: &str) -> Option<CdxObject> {
-    cdx_file_rs::cdxml::parse_cdxml(&cdx_table::widths_from_cdxml(xml)).ok().map(CdxObject::from)
+    let mut doc = cdx_file_rs::cdxml::parse_cdxml(&cdx_table::widths_from_cdxml(xml)).ok().map(CdxObject::from)?;
+    imply_flags(&mut doc);
+    Some(doc)
+}
+
+/// The flags ChemDraw 26 reads as set by being there, without a byte of value (CDXBooleanImplied),
+/// and stops reading the document at when they have one: `Transparent`, `ImplicitHydrogens`,
+/// `RxnChange`, `AbnormalValence`, `NeedsClean`, `Closed`, `Dipole`, and of a TLC plate
+/// `ShowOrigin`, `ShowSolventFront`, `ShowBorders`, `ShowSideTicks` and `ShowRf`.
+const IMPLIED_FLAGS: [u16; 12] =
+    [0x0012, 0x0424, 0x0427, 0x0429, 0x0448, 0x0A39, 0x0A3A, 0x0AA2, 0x0AA3, 0x0AA4, 0x0AA5, 0x0AB2];
+
+/// Whether `obj` has the flag `tag`: one there without a value is set.
+pub(crate) fn is_set(obj: &CdxObject, tag: u16) -> bool {
+    obj.prop(tag).is_some_and(|v| v.first().is_none_or(|&b| b != 0))
+}
+
+/// Writes the [`IMPLIED_FLAGS`] as ChemDraw does: the codec gives each a byte of value.
+fn imply_flags(obj: &mut CdxObject) {
+    obj.props.retain_mut(|(tag, value)| {
+        let set = value.first().is_none_or(|&v| v != 0);
+        if IMPLIED_FLAGS.contains(tag) {
+            value.clear();
+            return set;
+        }
+        true
+    });
+    obj.children.iter_mut().for_each(imply_flags);
 }
 
 /// A CDX object tree written as CDXML.
@@ -1299,7 +1325,8 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
     let colors = ColorTable::of(doc);
     let mut look = cdx_look::Reader::new(doc);
     let mut molecule = Molecule::default();
-    let mut other_objects = 0;
+    // What is read as something to edit, or as a fill of its ring.
+    let mut taken = HashSet::new();
     let mut first_atom = HashMap::new();
     let mut atoms_of = HashMap::new();
     // The object each ChemDraw id became (an arrow's `arrow` and its graphic both name it).
@@ -1308,22 +1335,11 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
     let mut fills = Vec::new();
     for page in pages() {
         let converted = cdx_page::convert_page(page, &fonts, &colors);
-        let mut taken: HashSet<u32> = converted.iter().flat_map(|c| c.ids.iter().copied()).collect();
         let before = fills.len();
         cdx_appearance::read_ring_fills(page, &colors, &mut fills);
         taken.extend(fills[before..].iter().map(|(id, _)| *id));
-        read_container(
-            page,
-            &mut molecule,
-            &mut other_objects,
-            &taken,
-            &mut first_atom,
-            &mut atoms_of,
-            &colors,
-            &fonts,
-            &mut look,
-        );
-        look.boxes(page);
+        read_container(page, &mut molecule, &mut first_atom, &mut atoms_of, &colors, &fonts, &mut look);
+        look.boxes(page, &colors);
         let mut bonds = HashMap::new();
         cdx_curly::bond_nodes(page, &mut bonds);
         for mut c in converted {
@@ -1334,17 +1350,18 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             // A bracket's ids are its nodes': it encloses the atoms they became, when there are any.
             if let PageObject::Bracket(b) = &mut c.object {
                 cdx_bracket::link(b, &atoms_of);
+                // Of one around nothing, the graphics are shapes like any other.
                 if b.atoms.is_empty() {
-                    other_objects += 1;
                     continue;
                 }
             }
+            taken.extend(c.ids.iter().copied());
             let id = molecule.push_object(c.object);
             object_of.extend(c.ids.iter().map(|&cdx_id| (cdx_id, id)));
         }
     }
     for page in pages() {
-        look.marks(page, &object_of, &fonts);
+        look.marks(page, &object_of, &colors, &fonts);
     }
     cdx_appearance::link_ring_fills(&mut molecule, fills.into_iter().map(|(_, f)| f).collect());
     let steps: Vec<&CdxObject> = pages().flat_map(cdx_page::reaction_steps).collect();
@@ -1354,6 +1371,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
         }
     }
     look.finish(&mut molecule);
+    let other_objects = cdx_shape::read(doc, &taken, &colors, &mut molecule);
     Some(CdxImport { molecule, other_objects })
 }
 
@@ -1377,6 +1395,32 @@ mod tests {
         let mut e: Vec<String> = mol.atoms.iter().map(|a| a.element.clone()).collect();
         e.sort();
         e
+    }
+
+    /// ChemDraw 26 stops reading a CDX at one of these flags that has a value.
+    #[test]
+    fn flags_that_are_there_or_not_have_no_value_in_cdx() {
+        let xml = |value: &str| {
+            format!(
+                r#"<CDXML><page id="1"><arrow id="5" ArrowheadHead="Full" Dipole="{value}" Head3D="200 100 0" Tail3D="100 100 0"/><curve id="6" Closed="{value}" CurvePoints="0 0 0 0 9 9 9 9 9 0 9 0"/><tlcplate id="7" ShowOrigin="{value}" ShowSolventFront="{value}" ShowBorders="{value}" ShowSideTicks="{value}" Transparent="{value}"/></page></CDXML>"#
+            )
+        };
+        fn flags(obj: &CdxObject) -> Vec<Vec<u8>> {
+            let own = obj.props.iter().filter(|(t, _)| IMPLIED_FLAGS.contains(t)).map(|(_, v)| v.clone());
+            own.chain(obj.children.iter().flat_map(flags)).collect()
+        }
+        let set = cdxml_document(&xml("yes")).unwrap();
+        assert_eq!(flags(&set), vec![Vec::<u8>::new(); 7]);
+        assert!(flags(&cdxml_document(&xml("no")).unwrap()).is_empty(), "one that is off is left out");
+        // Through the bytes and back to CDXML they are still said to be on.
+        let again = cdx_codec::parse(&cdx_codec::write(&set)).unwrap();
+        assert_eq!(flags(&again).len(), 7);
+        let back = cdxml_of_document(&again);
+        for flag in
+            ["Dipole", "Closed", "ShowOrigin", "ShowSolventFront", "ShowBorders", "ShowSideTicks", "Transparent"]
+        {
+            assert!(back.contains(&format!("{flag}=\"yes\"")), "{flag}: {back}");
+        }
     }
 
     #[test]

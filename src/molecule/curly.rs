@@ -127,13 +127,25 @@ pub struct CurlyArrow {
     /// [`PageArrow::source`](super::PageArrow::source).
     #[serde(default)]
     pub source: Option<u32>,
+    #[serde(default, skip_serializing_if = "super::ArrowLine::is_plain")]
+    pub line: super::ArrowLine,
 }
 
 impl CurlyArrow {
     /// A new arrow from `from` to `to`, drawn automatically. A lone pair shows its dots.
     pub fn new(from: CurlyEnd, to: CurlyEnd, kind: CurlyKind) -> Self {
         let dots = matches!(from, CurlyEnd::Atom(_));
-        CurlyArrow { id: 0, from, to, path: Vec::new(), flip: false, kind, dots, source: None }
+        CurlyArrow {
+            id: 0,
+            from,
+            to,
+            path: Vec::new(),
+            flip: false,
+            kind,
+            dots,
+            source: None,
+            line: Default::default(),
+        }
     }
 
     /// The atoms the arrow depends on, its source's first.

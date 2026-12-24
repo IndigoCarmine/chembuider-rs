@@ -30,7 +30,7 @@ fn render_pixmap(
     style: &StyleConfig,
     background: Option<resvg::tiny_skia::Color>,
 ) -> Option<resvg::tiny_skia::Pixmap> {
-    if mol.is_blank() {
+    if mol.draws_nothing() {
         return None;
     }
     let svg = molecule_to_svg_styled(mol, style)?;
@@ -58,7 +58,7 @@ pub const PT_PER_PX: f32 = 14.4 / (1.5 * SCALE_FACTOR);
 /// side), drawn in ChemDraw's style, and the size it is drawn at, in points at ChemDraw's
 /// scale. `None` with no atoms.
 pub fn preview_png(mol: &Molecule, max_side: u32) -> Option<(Vec<u8>, [f32; 2])> {
-    if mol.is_blank() {
+    if mol.draws_nothing() {
         return None;
     }
     let svg = molecule_to_svg_styled(mol, &StyleConfig::chemdraw())?;
@@ -148,7 +148,7 @@ pub fn molecule_to_emf(mol: &Molecule) -> Option<isize> {
 /// metafile: EMF+ players (Office) draw true alpha, GDI players blend translucent colours over
 /// white.
 pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isize> {
-    if mol.is_blank() {
+    if mol.draws_nothing() {
         return None;
     }
     let (scene, bounds) = layout_scene(mol, style)?;
@@ -1145,6 +1145,47 @@ mod tests {
                     "{look:?} in {player}: {n} inked pixels, GDI {base}"
                 );
             }
+        }
+    }
+
+    /// The shapes of a ChemDraw page are in the PNG and in the metafile, whoever plays it, with
+    /// the area they have on the page: a red filled rectangle, a green filled circle, a shaded box.
+    #[test]
+    fn page_shapes_are_in_the_png_and_in_every_players_metafile() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8" ?><CDXML BoldWidth="4" LineWidth="1"><colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="1" g="0" b="0"/><color r="0" g="1" b="0"/></colortable><page id="1">
+<graphic id="2" BoundingBox="0 0 50 40" GraphicType="Rectangle" RectangleType="Filled" color="4"/>
+<graphic id="3" BoundingBox="100 20 80 20" GraphicType="Oval" OvalType="Circle Filled" color="5"/>
+<graphic id="4" BoundingBox="120 0 160 40" GraphicType="Rectangle" RectangleType="Shaded"/>
+</page></CDXML>"#;
+        let mol = crate::molecule::cdx::read_cdxml(xml).unwrap().molecule;
+        // Square points of the page as pixels: a unit is 9.6 pt.
+        let px = |pt2: f32| pt2 * (crate::widget::SCALE_FACTOR / 9.6).powi(2);
+        let check = |what: &str, areas: [usize; 3]| {
+            let want = [px(2000.0), px(400.0 * std::f32::consts::PI)];
+            for (got, want) in areas.iter().zip(want) {
+                assert!((*got as f32 / want - 1.0).abs() < 0.05, "{what}: {areas:?}, not {want}");
+            }
+            assert!(areas[2] as f32 > 0.3 * px(1600.0), "{what}: greys of the shading {areas:?}");
+        };
+        let areas = |px: &mut dyn Iterator<Item = [u8; 3]>| {
+            px.fold([0; 3], |[red, green, grey], [r, g, b]| match () {
+                () if r > 200 && g < 60 && b < 60 => [red + 1, green, grey],
+                () if g > 200 && r < 60 && b < 60 => [red, green + 1, grey],
+                () if r == g && g == b && (20..235).contains(&r) => [red, green, grey + 1],
+                () => [red, green, grey],
+            })
+        };
+        let png = render_pixmap(&mol, &StyleConfig::default(), Some(resvg::tiny_skia::Color::WHITE)).unwrap();
+        check("PNG", areas(&mut png.pixels().iter().map(|p| [p.red(), p.green(), p.blue()])));
+
+        let (_, [w, h], gdi) = play_emf(molecule_to_emf(&mol).unwrap());
+        let (w, h) = (w as i32, h as i32);
+        for (player, pixels) in [
+            ("GDI", gdi),
+            ("the Windows metafile", play_as_windows_metafile(molecule_to_emf(&mol).unwrap(), w, h)),
+            ("GDI+", play_with_gdiplus(molecule_to_emf(&mol).unwrap(), w, h)),
+        ] {
+            check(player, areas(&mut pixels.as_chunks::<4>().0.iter().map(|&[b, g, r, _]| [r, g, b])));
         }
     }
 

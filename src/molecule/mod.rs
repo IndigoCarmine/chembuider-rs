@@ -10,6 +10,7 @@ pub(crate) mod cdx_fonts;
 pub(crate) mod cdx_kept;
 pub(crate) mod cdx_look;
 pub(crate) mod cdx_page;
+pub(crate) mod cdx_shape;
 pub(crate) mod cdx_table;
 #[cfg(test)]
 mod chemdraw_look_tests;
@@ -42,7 +43,7 @@ use std::collections::BTreeSet;
 
 pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
-pub use page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
+pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub enum BondStereo {
@@ -390,6 +391,10 @@ pub struct Molecule {
     /// How the ChemDraw document it was read from draws it ([`cdx_look`]); `None` for a molecule
     /// that came from no such document.
     pub(crate) look: Option<cdx_look::Shared>,
+    /// What else its ChemDraw document shows on the page ([`cdx_shape`]): drawn, not edited, and
+    /// not saved with the molecule, since the document keeps the objects themselves
+    /// ([`take_shapes_of`](Self::take_shapes_of)).
+    pub(crate) shapes: Option<cdx_shape::Shapes>,
 }
 
 /// What a saved [`Molecule`] holds: everything but the id allocator, which is re-derived on
@@ -429,6 +434,7 @@ impl From<MoleculeData> for Molecule {
             objects: d.objects,
             next_id: max_id.map_or(1, |m| m + 1),
             press_leftovers: BTreeSet::new(),
+            shapes: None,
         }
     }
 }
@@ -476,6 +482,7 @@ impl Default for Molecule {
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
             look: None,
+            shapes: None,
         }
     }
 }
@@ -552,7 +559,14 @@ impl Molecule {
     /// Add a reaction arrow from `tail` to `head`; returns its id.
     pub fn add_arrow(&mut self, tail: [f32; 2], head: [f32; 2], kind: ArrowKind) -> u32 {
         let id = self.alloc_id();
-        self.objects.push(PageObject::Arrow(PageArrow { id, tail, head, kind, source: None }));
+        self.objects.push(PageObject::Arrow(PageArrow {
+            id,
+            tail,
+            head,
+            kind,
+            source: None,
+            line: Default::default(),
+        }));
         id
     }
 
@@ -594,9 +608,21 @@ impl Molecule {
         self.objects.len() != before
     }
 
-    /// True when nothing at all is drawn: no atoms and no page objects.
+    /// True when there is nothing to edit: no atoms and no page objects.
     pub fn is_blank(&self) -> bool {
         self.atoms.is_empty() && self.objects.is_empty()
+    }
+
+    /// True when a picture of it would be empty: it [`is_blank`](Self::is_blank) and its
+    /// document has no shapes (rectangles, ovals, symbols, …) that are shown with it.
+    pub fn draws_nothing(&self) -> bool {
+        self.is_blank() && self.shapes.is_none()
+    }
+
+    /// Show the page shapes of the document `read` was read from with this molecule: for one
+    /// kept in another form beside the document, which does not hold them.
+    pub fn take_shapes_of(&mut self, read: &Molecule) {
+        self.shapes = read.shapes.clone();
     }
 
     pub fn remove_atom(&mut self, id: u32) {

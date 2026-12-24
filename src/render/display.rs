@@ -12,7 +12,7 @@
 //! geometry and lays out nothing.
 
 use crate::widget::rich_text::RichGalley;
-use crate::widget::scene::MoleculeScene;
+use crate::widget::scene::{MoleculeScene, SceneShape};
 use egui::{Pos2, Rect, Vec2};
 use std::collections::HashMap;
 
@@ -37,6 +37,8 @@ impl Default for RenderOpts {
 /// ([`DisplayList::shadows`]) is drawn under the first layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Layer {
+    /// A shape on the page that is not edited (a rectangle, an oval, …), behind the structures.
+    Shape,
     /// A ring's coloured interior.
     RingFill,
     /// The label of an atom the bonds are drawn over
@@ -46,6 +48,8 @@ pub enum Layer {
     Bond,
     /// An atom's label.
     Label,
+    /// A shape as [`Shape`](Self::Shape), over the structures.
+    ShapeOver,
     /// A page object (arrow, text, bracket, curly arrow, table), over the structures: each
     /// object's lines, then its filled shapes, then its text.
     Object,
@@ -63,7 +67,7 @@ impl Layer {
 /// or selected bond, atom or object).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tag {
-    /// Nothing that can be picked (a ring fill).
+    /// Nothing that can be picked (a ring fill, a shape).
     None,
     /// The bond of this id.
     Bond(u32),
@@ -122,8 +126,8 @@ pub struct Shadow {
 /// first, then [`items`](Self::items) in order (sorted by their [`Layer`]); the items of a layer
 /// that [`is_cut`](Layer::is_cut) have every rect of [`cuts`](Self::cuts) taken out of them.
 pub struct DisplayList<'a> {
-    /// The ring fills (in the molecule's order), the bonds (each its lines, then its wedges and
-    /// round ends), the labels (by atom id) and the page objects (in the molecule's order).
+    /// The shapes behind, the ring fills (in the molecule's order), the bonds (each its lines, then its wedges and
+    /// round ends), the labels (by atom id), the shapes over them and the page objects (in the molecule's order).
     pub items: Vec<Item<'a>>,
     /// What the labels cut away under them: what the letters cover (not the line box) grown by
     /// the label background's padding. One per label item, in their order; none for a label
@@ -139,6 +143,15 @@ impl<'a> DisplayList<'a> {
     /// colour of its own and every page object's lines and shapes are [`BLACK`].
     pub fn from_scene(scene: &'a MoleculeScene, opts: &RenderOpts) -> Self {
         let mut items = Vec::new();
+        let shape_item = |z: Layer, shape: &'a SceneShape| Item {
+            z,
+            tag: Tag::None,
+            prim: match shape {
+                SceneShape::Polygon(poly) => Prim::Polygon { points: &poly.points, rgba: poly.rgba },
+                SceneShape::Text(text) => Prim::Glyphs { galley: &text.galley, origin: text.rect.min },
+            },
+        };
+        items.extend(scene.shapes_behind.iter().map(|s| shape_item(Layer::Shape, s)));
 
         let ring_fills: Vec<usize> = scene
             .ring_fills
@@ -206,6 +219,7 @@ impl<'a> DisplayList<'a> {
             }
         }
 
+        items.extend(scene.shapes_over.iter().map(|s| shape_item(Layer::ShapeOver, s)));
         for obj in &scene.objects {
             let tag = Tag::Object(obj.object_id);
             push_strokes_and_fills(&mut items, Layer::Object, tag, BLACK, &obj.strokes, &obj.fills);

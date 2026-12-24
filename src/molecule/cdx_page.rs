@@ -24,7 +24,7 @@ use super::cdx_colors::{self, ColorTable};
 use super::cdx_curly;
 use super::cdx_fonts::{self, FontTable};
 use super::cdx_table::{self, OBJ_STOICHIOMETRY_GRID};
-use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
+use super::page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
 use crate::widget::rich_text::RichText;
 use crate::widget::scene::{
     ARROW_HEAD_CENTER, ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, ARROW_SHAFT_SPACING, TEXT_LINE_HEIGHT,
@@ -123,7 +123,7 @@ fn mol_point(p: (f64, f64)) -> [f32; 2] {
 fn arrow_object_kind(a: &CdxObject) -> Option<ArrowKind> {
     if a.prop_int(PROP_ANGULAR_SIZE).is_some_and(|v| v != 0)
         || a.prop_int(PROP_NO_GO).is_some_and(|v| v > 1)
-        || a.prop_int(PROP_DIPOLE).is_some_and(|v| v != 0)
+        || cdx::is_set(a, PROP_DIPOLE)
         || a.prop_i16(PROP_ARROWHEAD_TYPE).is_some_and(|t| t != 0 && t != ARROWHEAD_SOLID)
     {
         return None;
@@ -154,6 +154,19 @@ fn graphic_kind(g: &CdxObject) -> Option<ArrowKind> {
 fn graphic_ends(g: &CdxObject) -> Option<((f64, f64), (f64, f64))> {
     let b = cdx::bounding_box(g)?;
     Some(((b[0], b[1]), (b[2], b[3])))
+}
+
+/// How an `arrow`'s or `curve`'s shaft is drawn; a curve's type can say it too.
+pub(crate) fn line_of(obj: &CdxObject) -> ArrowLine {
+    let curve = if obj.tag == cdx_curly::OBJ_CURVE { obj.prop_int(cdx_curly::PROP_CURVE_TYPE).unwrap_or(0) } else { 0 };
+    ArrowLine::of_bits(obj.prop_int(PROP_LINE_TYPE).unwrap_or(0) | curve >> 1)
+}
+
+/// Have `obj`'s shaft drawn as `line`, its property kept when it says so already.
+pub(crate) fn set_line(obj: &mut CdxObject, line: ArrowLine) {
+    if line_of(obj) != line {
+        obj.set(PROP_LINE_TYPE, (line.bits() as i16).to_le_bytes().to_vec());
+    }
 }
 
 fn superseded_by(g: &CdxObject) -> Option<u32> {
@@ -240,8 +253,9 @@ pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTa
                 };
                 let mut ids = vec![obj.id];
                 ids.extend(graphic_of.get(&obj.id));
+                let line = line_of(obj);
                 let arrow =
-                    PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
+                    PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id), line };
                 out.push(Converted { object: PageObject::Arrow(arrow), ids, links: None });
             }
             OBJ_GRAPHIC => {
@@ -262,8 +276,14 @@ pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTa
                 }
                 let Some(kind) = graphic_kind(obj) else { continue };
                 let Some((head, tail)) = graphic_ends(obj) else { continue };
-                let arrow =
-                    PageArrow { id: 0, tail: mol_point(tail), head: mol_point(head), kind, source: Some(obj.id) };
+                let arrow = PageArrow {
+                    id: 0,
+                    tail: mol_point(tail),
+                    head: mol_point(head),
+                    kind,
+                    source: Some(obj.id),
+                    line: ArrowLine::default(),
+                };
                 out.push(Converted { object: PageObject::Arrow(arrow), ids: vec![obj.id], links: None });
             }
             OBJ_TEXT => {
@@ -443,6 +463,8 @@ fn new_arrow(arrow: &PageArrow, shift: (f64, f64), next: &mut u32) -> Vec<CdxObj
         a.set(PROP_ARROW_SHAFT_SPACING, hundredths(ARROW_SHAFT_SPACING).to_le_bytes().to_vec());
     }
     set_arrow_geometry(&mut a, tail, head, arrow.kind);
+    set_line(&mut g, arrow.line);
+    set_line(&mut a, arrow.line);
     vec![g, a]
 }
 
@@ -605,6 +627,9 @@ pub(crate) fn write_objects(
                         set_arrow_geometry(o, tail, head, a.kind);
                     }
                 }
+                if a.line != read.line {
+                    cdx_objects.iter_mut().for_each(|o| set_line(o, a.line));
+                }
                 out.extend(cdx_objects);
             }
             (PageObject::Text(t), Some((PageObject::Text(read), mut cdx_objects))) if cdx_objects.len() == 1 => {
@@ -725,8 +750,8 @@ mod tests {
         assert!(t.iter().all(|t| t.align == TextAlign::Center), "{what}");
         assert_eq!(t.iter().map(|t| t.source).collect::<Vec<_>>(), [Some(83), Some(85)], "{what}");
         assert!((pt(t[0].pos[0]) - 71.98).abs() < 0.02 && (pt(t[0].pos[1]) - 98.32).abs() < 0.02, "{what}: {:?}", t[0]);
-        // The reaction scheme and the two chemical properties stay unshown.
-        assert_eq!(import.other_objects, 3, "{what}");
+        // The reaction scheme and the two chemical properties have no appearance of their own.
+        assert_eq!(import.other_objects, 0, "{what}");
         assert!(!m.atoms.is_empty());
     }
 
@@ -788,7 +813,7 @@ mod tests {
         let t = texts(&again.molecule);
         assert!((pt(t[0].pos[1]) - (98.32 + 14.4)).abs() < 0.02, "{:?}", t[0]);
         assert!((pt(t[1].pos[1]) - 98.32).abs() < 0.02, "the other label stays: {:?}", t[1]);
-        assert_eq!(again.other_objects, 3);
+        assert_eq!(again.other_objects, 0);
         // The graphic moved with the arrow object, so old readers see the same arrow; the
         // moved text keeps ChemDraw's own string.
         let doc = cdx_codec::parse(&saved).unwrap();
@@ -818,7 +843,7 @@ mod tests {
         assert_eq!(texts(&again.molecule).iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["(I)", "(II)"]);
         // Still the chemical property's display: the same id.
         assert_eq!(texts(&again.molecule)[1].source, Some(85));
-        assert_eq!(again.other_objects, 3);
+        assert_eq!(again.other_objects, 0);
     }
 
     #[test]
@@ -836,7 +861,7 @@ mod tests {
         let new_ids: Vec<u32> =
             again.molecule.objects.iter().filter_map(|o| o.source()).filter(|&s| s > max_before).collect();
         assert_eq!(new_ids.len(), 2, "new objects get ids the document never used");
-        assert_eq!(again.other_objects, 3);
+        assert_eq!(again.other_objects, 0);
     }
 
     /// A new drawing with both arrow kinds, a two-line text and a centred one.
@@ -925,10 +950,88 @@ mod tests {
         assert_eq!(arrows(&read_cdx(&bytes).unwrap().molecule).len(), 1);
     }
 
-    /// Hollow and resonance arrows are other objects, written back unchanged; a curved arrow is
+    /// Every arrow and curly arrow of `m`, dashed and bold as given.
+    fn with_line(mut m: Molecule, line: ArrowLine) -> Molecule {
+        for o in &mut m.objects {
+            match o {
+                PageObject::Arrow(a) => a.line = line,
+                PageObject::Curly(c) => c.line = line,
+                _ => {}
+            }
+        }
+        m
+    }
+
+    fn lines(m: &Molecule) -> Vec<ArrowLine> {
+        let line = |o: &PageObject| match o {
+            PageObject::Arrow(a) => Some(a.line),
+            PageObject::Curly(c) => Some(c.line),
+            _ => None,
+        };
+        m.objects.iter().filter_map(line).collect()
+    }
+
+    const LINES: [ArrowLine; 4] = [
+        ArrowLine { dashed: false, bold: false },
+        ArrowLine { dashed: true, bold: false },
+        ArrowLine { dashed: false, bold: true },
+        ArrowLine { dashed: true, bold: true },
+    ];
+
+    #[test]
+    fn dashed_and_bold_arrows_survive_cdx_cdxml_and_json() {
+        for line in LINES {
+            let m = with_line(drawn(), line);
+            for read in [read_cdx(&molecule_to_cdx_document(&m)).unwrap(), read_cdxml(&molecule_to_cdxml(&m)).unwrap()]
+            {
+                assert_eq!(read.other_objects, 0);
+                assert_eq!(lines(&read.molecule), [line; 2]);
+            }
+            let json = serde_json::to_string(&m.objects).unwrap();
+            assert_eq!(json.contains("\"line\""), !line.is_plain(), "a plain arrow is written as before");
+            assert_eq!(serde_json::from_str::<Vec<PageObject>>(&json).unwrap(), m.objects);
+        }
+    }
+
+    #[test]
+    fn an_arrow_of_chemdraw_keeps_its_line_until_it_is_changed() {
+        for line in LINES {
+            let xml = format!(
+                r#"<CDXML><page id="1"><arrow id="5" FillType="None" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" LineType="{}" Head3D="200 100 0" Tail3D="100 100 0"/></page></CDXML>"#,
+                ["Solid", "Dashed", "Bold", "Dashed Bold"][line.bits() as usize]
+            );
+            let bytes = cdx_codec::write(&crate::molecule::cdx::cdxml_document(&xml).unwrap());
+            let read = read_cdx(&bytes).unwrap();
+            assert_eq!((lines(&read.molecule), read.other_objects), (vec![line], 0), "{xml}");
+            let arrow = |b: &[u8]| find(&cdx_codec::parse(b).unwrap(), 5, OBJ_ARROW).unwrap();
+            assert_eq!(arrow(&merge_into_cdx(&bytes, &read.molecule)), arrow(&bytes), "saved as it was");
+            for other in LINES {
+                let changed = merge_into_cdx(&bytes, &with_line(read.molecule.clone(), other));
+                assert_eq!(lines(&read_cdx(&changed).unwrap().molecule), [other]);
+            }
+        }
+    }
+
+    /// ChemDraw writes `Dipole` without a value; such an arrow was read as a plain one.
+    #[test]
+    fn a_dipole_is_no_reaction_arrow_with_or_without_a_value() {
+        let xml = r#"<CDXML><page id="1"><arrow id="5" FillType="None" ArrowheadHead="Full" ArrowheadType="Solid" HeadSize="1000" Dipole="yes" Head3D="200 100 0" Tail3D="100 100 0"/></page></CDXML>"#;
+        let mut doc = crate::molecule::cdx::cdxml_document(xml).unwrap();
+        for value in [vec![], vec![1]] {
+            let arrow = &mut doc.children.iter_mut().find(|c| c.tag == OBJ_PAGE).unwrap().children[0];
+            arrow.set(PROP_DIPOLE, value);
+            let read = read_cdx(&cdx_codec::write(&doc)).unwrap();
+            assert!(arrows(&read.molecule).is_empty());
+            assert_eq!(read.other_objects, 0);
+            // The line, the head and the bar across.
+            assert!(read.molecule.shapes.as_ref().unwrap().drawn().len() >= 3);
+        }
+    }
+
+    /// Hollow and resonance arrows are drawn but not edited, and written back unchanged; a curved arrow is
     /// read as a curly arrow.
     #[test]
-    fn arrows_the_editor_cannot_draw_are_left_alone() {
+    fn arrows_the_editor_cannot_edit_are_drawn_and_left_alone() {
         let mut doc = cdx_codec::parse(&molecule_to_cdx_document(&drawn())).unwrap();
         let page = doc.children.iter_mut().find(|c| c.tag == OBJ_PAGE).unwrap();
         let mut curved = CdxObject::new(OBJ_ARROW, 900);
@@ -950,7 +1053,9 @@ mod tests {
         let curly: Vec<_> = import.molecule.curly_arrows().collect();
         assert_eq!(curly.len(), 1);
         assert_eq!((curly[0].is_shaped(), curly[0].source), (true, Some(900)), "drawn as ChemDraw drew it");
-        assert_eq!(import.other_objects, 2);
+        assert_eq!(import.other_objects, 0);
+        // The hollow one's outline; the resonance one's line and two heads.
+        assert!(import.molecule.shapes.as_ref().unwrap().drawn().len() >= 4);
         let saved = cdx_codec::parse(&merge_into_cdx(&bytes, &import.molecule)).unwrap();
         for o in [hollow, resonance] {
             assert_eq!(find(&saved, o.id, o.tag), Some(o));
