@@ -266,7 +266,7 @@ mod tests {
 
         let style = StyleConfig::default();
         for (mol, pinned) in [
-            (three_shadows, (4068, 14024763634705361395)),
+            (three_shadows, (4068, 14175825526172528847)),
             (brackets_and_curly_arrows, (14589, 15733537356064708163)),
             (reaction_with_a_table, (40548, 16101827260310111436)),
             (stereo_bonds, (7029, 16526087944656742564)),

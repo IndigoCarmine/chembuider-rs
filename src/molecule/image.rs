@@ -532,7 +532,9 @@ mod tests {
         let at = |needle: &str| svg.find(needle).unwrap_or_else(|| panic!("{needle} in {svg}"));
         let shadows = [at(r#"url(#shadow0)">"#), at(r#"url(#shadow1)">"#), at(r#"url(#shadow2)">"#)];
         assert!(svg.contains("rgb(1,2,3)") && svg.contains("rgb(4,5,6)") && svg.contains("rgb(7,8,9)"));
-        let structures = svg.rfind(r#"<g mask="url(#labels)">"#).unwrap();
+        // The ring fills come just before the bonds' masked group (the labels do not cut them).
+        let masked = svg.rfind(r#"<g mask="url(#labels)">"#).unwrap();
+        let structures = svg[..masked].rfind("<polygon").unwrap();
         assert!(shadows.iter().all(|&s| s < structures), "{svg}");
         let foreground = &svg[structures..];
         let fill = foreground.find("<polygon").unwrap();
@@ -853,16 +855,17 @@ mod tests {
         }
     }
 
-    /// A label's rect is cut out of the shapes under it (ring fills, crossing bond lines).
+    /// A label's rect is cut out of the bond lines crossing it, not out of the ring's fill,
+    /// which shows behind the label.
     #[test]
-    fn emf_cuts_fills_and_crossing_bonds_at_the_labels() {
+    fn emf_cuts_crossing_bonds_but_not_fills_at_the_labels() {
         let mol = filled_ring_with_a_label();
         let (scene, _) = layout_scene(&mol, &StyleConfig::default()).unwrap();
         assert_eq!(scene.labels.len(), 1);
         let (records, _) = emf_records(molecule_to_emf(&mol).unwrap());
-        // The fill and the bond across the ring, each an outline and a hole.
+        // The bond across the ring, an outline and a hole; the fill is whole.
         let holed: Vec<Vec<i32>> = records.iter().filter(|r| r.0 == EMR_POLYPOLYGON16).map(|r| ints(&r.1)).collect();
-        assert_eq!(holed.len(), 2, "{} records", records.len());
+        assert_eq!(holed.len(), 1, "{} records", records.len());
         // After the bounds (4 ints): the number of polygons.
         assert!(holed.iter().all(|r| r[4] == 2), "{holed:?}");
     }

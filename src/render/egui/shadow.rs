@@ -6,7 +6,7 @@
 //! | step | how |
 //! |---|---|
 //! | polygons, lines | tiny-skia, anti-aliased: the polygons by the non-zero rule, the lines with butt ends |
-//! | label cuts | cleared out of the ring fills and bonds, as the SVG's mask cuts them |
+//! | label cuts | cleared out of the bonds, as the SVG's mask cuts them (not out of the ring fills) |
 //! | glyphs | the coverage egui paints them with: each glyph's quad from the galley's mesh, sampled from the font atlas ([`Glyphs`]) |
 //! | blur | a Gaussian, by its kernel (three standard deviations each side), along the rows and then the columns |
 //! | colour | the texture is white in the blurred alpha; the shadow's colour tints it when painted |
@@ -15,7 +15,7 @@
 //! than two pixels a standard deviation) or the texture would be too big (it is scaled up when
 //! painted). Textures are cached by [`Plan::key`], which ignores panning (see [`texture`]).
 
-use super::super::display::{DisplayList, Prim, Shadow};
+use super::super::display::{DisplayList, Item, Prim, Shadow};
 use ::egui::{Color32, ColorImage, Context, Id, Painter, Pos2, Rect, TextureHandle, TextureId, TextureOptions, Vec2};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -192,11 +192,12 @@ pub(crate) fn rasterize(list: &DisplayList, shadow: &Shadow, plan: &Plan, glyphs
     alpha.iter().map(|a| (a.clamp(0.0, 1.0) * 255.0).round() as u8).collect()
 }
 
-/// The alpha (0–1) of the ring fills and bonds casting `shadow`, drawn with tiny-skia and cut
-/// under the labels. A line is the rectangle its butt-ended stroke covers. Everything opaque
-/// is filled as one path, every part turning the same way (so the non-zero rule fills where
-/// they overlap): opaque, they cover the same either way, and one fill costs much less than
-/// many. Each translucent thing is filled on its own, over what is there.
+/// The alpha (0–1) of the ring fills and bonds casting `shadow`, drawn with tiny-skia: the bonds
+/// cut under the labels, then the ring fills, which are not. A line is the rectangle its
+/// butt-ended stroke covers. Everything opaque is filled as one path, every part turning the
+/// same way (so the non-zero rule fills where they overlap): opaque, they cover the same either
+/// way, and one fill costs much less than many. Each translucent thing is filled on its own,
+/// over what is there.
 fn cast_alpha(list: &DisplayList, shadow: &Shadow, plan: &Plan) -> Vec<f32> {
     let [w, h] = plan.size;
     let Some(mut pixmap) = tiny_skia::Pixmap::new(w as u32, h as u32) else {
@@ -218,49 +219,53 @@ fn cast_alpha(list: &DisplayList, shadow: &Shadow, plan: &Plan) -> Vec<f32> {
             );
         }
     };
-    let mut opaque = tiny_skia::PathBuilder::new();
-    let mut corners: Vec<Pos2> = Vec::new();
-    for item in list.casting(shadow).filter(|i| i.z.is_cut()) {
-        corners.clear();
-        let alpha = match item.prim {
-            Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
-                corners.extend(points.iter().map(|p| plan.mask_point(*p)));
-                rgba[3]
+    // Draw `items` (opaque ones as one path, see above).
+    let draw = |pixmap: &mut tiny_skia::Pixmap, items: &mut dyn Iterator<Item = &Item>| {
+        let mut opaque = tiny_skia::PathBuilder::new();
+        let mut corners: Vec<Pos2> = Vec::new();
+        for item in items {
+            corners.clear();
+            let alpha = match item.prim {
+                Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
+                    corners.extend(points.iter().map(|p| plan.mask_point(*p)));
+                    rgba[3]
+                }
+                Prim::Line { a, b, width, rgba, .. } => {
+                    let (a, b) = (plan.mask_point(a), plan.mask_point(b));
+                    let side = (b - a).normalized().rot90() * (0.5 * width * plan.scale);
+                    corners.extend([a + side, b + side, b - side, a - side]);
+                    rgba[3]
+                }
+                Prim::Glyphs { .. } => continue,
+            };
+            if alpha == 0 || corners.len() < 3 || !corners.iter().all(|p| p.is_finite()) {
+                continue;
             }
-            Prim::Line { a, b, width, rgba, .. } => {
-                let (a, b) = (plan.mask_point(a), plan.mask_point(b));
-                let side = (b - a).normalized().rot90() * (0.5 * width * plan.scale);
-                corners.extend([a + side, b + side, b - side, a - side]);
-                rgba[3]
+            // Counter-clockwise on the screen (y down: a positive shoelace sum).
+            let turn: f32 = (0..corners.len())
+                .map(|i| {
+                    let (p, q) = (corners[i], corners[(i + 1) % corners.len()]);
+                    p.x * q.y - q.x * p.y
+                })
+                .sum();
+            if turn == 0.0 {
+                continue;
             }
-            Prim::Glyphs { .. } => continue,
-        };
-        if alpha == 0 || corners.len() < 3 || !corners.iter().all(|p| p.is_finite()) {
-            continue;
+            if turn < 0.0 {
+                corners.reverse();
+            }
+            let mut single = tiny_skia::PathBuilder::new();
+            let pb = if alpha == 255 { &mut opaque } else { &mut single };
+            pb.move_to(corners[0].x, corners[0].y);
+            corners[1..].iter().for_each(|p| pb.line_to(p.x, p.y));
+            pb.close();
+            if alpha < 255 {
+                fill(pixmap, single, alpha);
+            }
         }
-        // Counter-clockwise on the screen (y down: a positive shoelace sum).
-        let turn: f32 = (0..corners.len())
-            .map(|i| {
-                let (p, q) = (corners[i], corners[(i + 1) % corners.len()]);
-                p.x * q.y - q.x * p.y
-            })
-            .sum();
-        if turn == 0.0 {
-            continue;
-        }
-        if turn < 0.0 {
-            corners.reverse();
-        }
-        let mut single = tiny_skia::PathBuilder::new();
-        let pb = if alpha == 255 { &mut opaque } else { &mut single };
-        pb.move_to(corners[0].x, corners[0].y);
-        corners[1..].iter().for_each(|p| pb.line_to(p.x, p.y));
-        pb.close();
-        if alpha < 255 {
-            fill(&mut pixmap, single, alpha);
-        }
-    }
-    fill(&mut pixmap, opaque, 255);
+        fill(pixmap, opaque, 255);
+    };
+    draw(&mut pixmap, &mut list.casting(shadow).filter(|i| i.z.is_cut()));
     let clear = paint_of(255, tiny_skia::BlendMode::Clear);
     for cut in list.cuts.iter().filter(|c| c.intersects(plan.rect)) {
         let (a, b) = (plan.mask_point(cut.min), plan.mask_point(cut.max));
@@ -268,6 +273,7 @@ fn cast_alpha(list: &DisplayList, shadow: &Shadow, plan: &Plan) -> Vec<f32> {
             pixmap.fill_rect(r, &clear, tiny_skia::Transform::identity(), None);
         }
     }
+    draw(&mut pixmap, &mut list.casting(shadow).filter(|i| i.z.is_structure() && !i.z.is_cut()));
     pixmap.data().as_chunks::<4>().0.iter().map(|p| p[3] as f32 / 255.0).collect()
 }
 
@@ -670,6 +676,35 @@ mod tests {
         assert_eq!(at(&plan, &alpha, pos2(10.0, 12.5)), 0);
         assert_eq!(at(&plan, &alpha, pos2(-0.5, 10.0)), 0, "a butt end");
         assert_eq!(at(&plan, &alpha, pos2(35.0, 10.0)), 0, "cut under the label");
+    }
+
+    /// A ring fill casts its shadow under a label as well: the cuts take only the bonds out of
+    /// it, as a label shows over the ring's fill.
+    #[test]
+    fn the_cuts_leave_the_ring_fill_in_the_shadow() {
+        let fill = [pos2(0.0, 0.0), pos2(40.0, 0.0), pos2(40.0, 20.0), pos2(0.0, 20.0)];
+        let list = DisplayList {
+            items: vec![
+                Item { z: Layer::RingFill, tag: Tag::None, prim: Prim::Polygon { points: &fill, rgba: BLACK } },
+                Item {
+                    z: Layer::Bond,
+                    tag: Tag::Bond(1),
+                    prim: Prim::Line {
+                        a: pos2(0.0, 30.0),
+                        b: pos2(40.0, 30.0),
+                        width: 4.0,
+                        cap: Cap::Butt,
+                        rgba: BLACK,
+                    },
+                },
+            ],
+            cuts: vec![Rect::from_min_max(pos2(25.0, 5.0), pos2(35.0, 35.0))],
+            shadows: vec![sharp(vec![0, 1])],
+        };
+        let (plan, alpha) = mask(&list, &list.shadows[0]);
+        assert_eq!(at(&plan, &alpha, pos2(30.0, 10.0)), 255, "the fill under the label");
+        assert_eq!(at(&plan, &alpha, pos2(10.0, 30.0)), 255, "the bond away from it");
+        assert_eq!(at(&plan, &alpha, pos2(30.0, 30.0)), 0, "the bond cut under the label");
     }
 
     /// The blur is a Gaussian: a point spreads with its standard deviation (half the shadow's
