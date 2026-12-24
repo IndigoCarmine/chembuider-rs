@@ -16,7 +16,7 @@ use super::{BondOrder, BondStereo, Molecule, charged_valence};
 use std::collections::{HashMap, HashSet};
 
 /// Sentinel for "no atom" in the blossom search, whose arrays are indexed constantly.
-const NONE: usize = usize::MAX;
+pub(crate) const NONE: usize = usize::MAX;
 
 /// A Kekulé pattern as a matching: the atoms it may change, the bonds between them, and who is
 /// paired with whom.
@@ -245,7 +245,7 @@ fn is_new(new_bonds: &[(u32, u32)], u: u32, v: u32) -> bool {
 /// Grow the matching by one pair along an augmenting path from `root`, if it is unmatched and
 /// there is one (Edmonds' blossom algorithm, breadth-first, so the path is a shortest one and as
 /// few double bonds as possible move).
-fn augment(adjacent: &[Vec<usize>], mate: &mut [usize], root: usize) {
+pub(crate) fn augment(adjacent: &[Vec<usize>], mate: &mut [usize], root: usize) {
     if mate[root] != NONE {
         return;
     }
