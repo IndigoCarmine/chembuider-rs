@@ -532,7 +532,9 @@ mod tests {
         let at = |needle: &str| svg.find(needle).unwrap_or_else(|| panic!("{needle} in {svg}"));
         let shadows = [at(r#"url(#shadow0)">"#), at(r#"url(#shadow1)">"#), at(r#"url(#shadow2)">"#)];
         assert!(svg.contains("rgb(1,2,3)") && svg.contains("rgb(4,5,6)") && svg.contains("rgb(7,8,9)"));
-        let structures = svg.rfind(r#"<g mask="url(#labels)">"#).unwrap();
+        // The ring fills come just before the bonds' masked group (the labels do not cut them).
+        let masked = svg.rfind(r#"<g mask="url(#labels)">"#).unwrap();
+        let structures = svg[..masked].rfind("<polygon").unwrap();
         assert!(shadows.iter().all(|&s| s < structures), "{svg}");
         let foreground = &svg[structures..];
         let fill = foreground.find("<polygon").unwrap();
