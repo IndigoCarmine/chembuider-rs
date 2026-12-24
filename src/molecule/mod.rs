@@ -29,6 +29,7 @@ pub mod mol2;
 #[cfg(windows)]
 pub mod ole;
 pub mod page;
+pub mod part;
 pub mod reaction_cleanup;
 pub mod reaction_table;
 pub mod smiles;

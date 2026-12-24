@@ -795,9 +795,9 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     page.children = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
     let mut owned = cdx_page::Owned::new();
     let objects = cdx_page::write_objects(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut colors);
-    fonts.store(&mut doc);
     page.children.extend(objects);
-    let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut page.children);
+    let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut page.children);
+    fonts.store(&mut doc);
     page.children.extend(brackets);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut page.children);
@@ -859,8 +859,8 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     let mut ids = WrittenIds::default();
     let mut new = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
     new.extend(cdx_page::write_objects(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut colors));
+    let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut new);
     fonts.store(&mut doc);
-    let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut new);
     new.extend(brackets);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut new);

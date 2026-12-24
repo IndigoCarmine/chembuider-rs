@@ -39,7 +39,7 @@
 //!
 //! Positions inside a kept object tag move with the atom or bond.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -324,6 +324,34 @@ impl Kept {
 
     fn insert_bond(&mut self, bond: u32, kept: KeptBond) {
         self.data().bonds.insert(bond, kept);
+    }
+
+    /// Keep what `other` keeps too, for the atoms and bonds `atoms` and `bonds` give new ids.
+    pub(crate) fn merge(&mut self, other: &Kept, atoms: &HashMap<u32, u32>, bonds: &HashMap<u32, u32>) {
+        let Some(from) = &other.0 else { return };
+        let renamed = |b: &BondAsRead| -> Option<BondAsRead> {
+            Some(BondAsRead {
+                id: *bonds.get(&b.id)?,
+                begin: *atoms.get(&b.begin)?,
+                end: *atoms.get(&b.end)?,
+                ..b.clone()
+            })
+        };
+        for (id, node) in &from.atoms {
+            let Some(&id) = atoms.get(id) else { continue };
+            // A node without all the bonds it was read with has lost what they were kept for.
+            let read: Option<Vec<BondAsRead>> = node.bonds.iter().map(renamed).collect();
+            let bonds = read.unwrap_or_else(|| {
+                let gone = BondAsRead { id: 0, begin: 0, end: 0, order: BondOrder::Single, stereo: BondStereo::None };
+                vec![gone]
+            });
+            self.insert_node(id, KeptNode { bonds, ..node.clone() });
+        }
+        for (id, bond) in &from.bonds {
+            if let (Some(&id), Some(read)) = (bonds.get(id), renamed(&bond.read)) {
+                self.insert_bond(id, KeptBond { read, ..bond.clone() });
+            }
+        }
     }
 
     /// Only what is kept of `atoms` and `bonds`: what a molecule saves, so that what was kept
