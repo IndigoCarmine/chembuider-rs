@@ -132,7 +132,7 @@ fn svg_family(name: &str) -> String {
 
 /// `list` as an SVG picture of `bounds` (the scene's, in its pixels) with a margin of
 /// [`MARGIN_PX`] all round and a transparent background, its text in `font`: the shadows, the
-/// page's shapes, then the ring fills and bonds through the labels' mask, the labels, and the page objects.
+/// page's shapes, the ring fills, then the bonds through the labels' mask, the labels, and the page objects.
 pub fn to_svg(list: &DisplayList, bounds: egui::Rect, font: SvgFont) -> String {
     let mut s = svg_open(bounds);
     let masked = push_label_mask_svg(&mut s, list, bounds);
@@ -163,7 +163,7 @@ pub(crate) fn svg_open(bounds: egui::Rect) -> String {
     )
 }
 
-/// The mask of the list's cuts, which cuts a hole through the ring fills and bonds under each
+/// The mask of the list's cuts, which cuts a hole through the bonds under each
 /// label (rather than covering them with white), so the background stays transparent around the
 /// labels. Whether there is one (there is none without cuts).
 pub(crate) fn push_label_mask_svg(s: &mut String, list: &DisplayList, bounds: egui::Rect) -> bool {
@@ -238,15 +238,19 @@ fn push_glyphs_in(s: &mut String, base: egui::Pos2, galley: &RichGalley, font: S
     }
 }
 
-/// `items` of the structures: those the labels cut (ring fills and bonds), through the labels'
-/// mask when `masked`, then the rest (the labels) over them, their text in `font`.
+/// `items` of the structures: the ring fills, those the labels cut (the bonds) through the
+/// labels' mask when `masked`, then the rest (the labels) over them, their text in `font`.
 fn push_structure_svg<'i, 'a: 'i>(
     s: &mut String,
     items: impl Iterator<Item = &'i Item<'a>>,
     masked: bool,
     font: SvgFont,
 ) {
-    let (cut, over): (Vec<&Item>, Vec<&Item>) = items.partition(|i| i.z.is_cut());
+    let (under, over): (Vec<&Item>, Vec<&Item>) = items.partition(|i| i.z.is_structure());
+    let (cut, fills): (Vec<&Item>, Vec<&Item>) = under.into_iter().partition(|i| i.z.is_cut());
+    for item in fills {
+        push_item_svg(s, item, font);
+    }
     if masked {
         s.push_str(r#"<g mask="url(#labels)">"#);
     }
@@ -383,8 +387,9 @@ mod tests {
             r#"<g mask="url(#labels)">"#,
             line,
             "</g></g>",
-            r#"<g mask="url(#labels)">"#,
+            // The ring fill is not cut under the label; the bond is.
             r#"<polygon points="0.00,0.00 10.00,0.00 5.00,8.00" fill="rgb(255,0,0)" fill-opacity="1.000"/>"#,
+            r#"<g mask="url(#labels)">"#,
             line,
             "</g>",
             r#"<polygon points="20.00,0.00 24.00,2.00 20.00,4.00" fill="black"/>"#,

@@ -406,9 +406,10 @@ line (523.510,440.750) (500.000,400.000) stroke=3.125/#000000ff
 rect (516.177,442.833)-(559.510,489.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 clip (516.177,442.833)-(559.510,489.167)
 image rect=(494.938,394.938)-(592.438,511.188) uv=(0.000,0.000)-(1.000,1.000) tint=#0000005a vertices=4 indices=6
+path closed=true fill=#00640080 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (537.500,465.000)] kind=Middle
 clip (100.000,100.000)-(900.000,700.000)
 text "O" at=(517.344,435.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-texture 78x93 alpha sum=317452 max=189
+texture 78x93 alpha sum=336235 max=189
 "#;
 
 const VALENCE_RING_ORDER: &str = r#"
@@ -463,6 +464,11 @@ line (462.500,348.542) (411.594,348.542) stroke=3.125/#000000ff
 rect (366.177,312.833)-(409.510,359.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 rect (441.177,442.833)-(484.510,489.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 rect (556.370,376.042)-(673.234,431.500) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
+clip (556.370,376.042)-(673.234,431.500)
+path closed=true fill=#00640080 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (462.500,465.000)] kind=Middle
+clip (441.177,442.833)-(484.510,489.167)
+path closed=true fill=#00640080 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (462.500,465.000)] kind=Middle
+clip (100.000,100.000)-(900.000,700.000)
 circle c=(500.000,400.000) r=14.000 fill=#00000000 stroke=2.000/#5082ffff
 circle c=(575.000,400.000) r=18.000 fill=#00000000 stroke=2.000/#ff8c00ff
 circle c=(575.000,400.000) r=14.000 fill=#00000000 stroke=2.000/#5082ffff
@@ -524,10 +530,14 @@ rect (516.177,442.833)-(559.510,489.167) fill=#ffffffff stroke=0.000/#00000000 c
 rect (556.370,378.833)-(629.703,423.167) fill=#ffffffff stroke=0.000/#00000000 corner=0/0/0/0 kind=Outside blur=0.000 round_px=None angle=0.000 brush=none
 clip (516.177,442.833)-(559.510,489.167)
 image rect=(496.938,371.000)-(641.938,509.000) uv=(0.000,0.000)-(1.000,1.000) tint=#1c232ab4 vertices=4 indices=6
+clip (516.177,442.833)-(559.510,489.167)
+path closed=true fill=#004b7da0 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (537.500,465.000)] kind=Middle
 clip (556.370,378.833)-(629.703,423.167)
 image rect=(496.938,371.000)-(641.938,509.000) uv=(0.000,0.000)-(1.000,1.000) tint=#1c232ab4 vertices=4 indices=6
+clip (556.370,378.833)-(629.703,423.167)
+path closed=true fill=#004b7da0 stroke=0.000/#00000000 pts=[(500.000,400.000) (575.000,400.000) (537.500,465.000)] kind=Middle
 clip (100.000,100.000)-(900.000,700.000)
 text "NH" at=(556.536,370.000) sections=["NH":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
 text "O" at=(517.344,435.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-texture 145x138 alpha sum=640230 max=229
+texture 145x138 alpha sum=709793 max=229
 "#;

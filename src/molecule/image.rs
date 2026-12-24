@@ -853,16 +853,17 @@ mod tests {
         }
     }
 
-    /// A label's rect is cut out of the shapes under it (ring fills, crossing bond lines).
+    /// A label's rect is cut out of the bond lines crossing it, not out of the ring's fill,
+    /// which shows behind the label.
     #[test]
-    fn emf_cuts_fills_and_crossing_bonds_at_the_labels() {
+    fn emf_cuts_crossing_bonds_but_not_fills_at_the_labels() {
         let mol = filled_ring_with_a_label();
         let (scene, _) = layout_scene(&mol, &StyleConfig::default()).unwrap();
         assert_eq!(scene.labels.len(), 1);
         let (records, _) = emf_records(molecule_to_emf(&mol).unwrap());
-        // The fill and the bond across the ring, each an outline and a hole.
+        // The bond across the ring, an outline and a hole; the fill is whole.
         let holed: Vec<Vec<i32>> = records.iter().filter(|r| r.0 == EMR_POLYPOLYGON16).map(|r| ints(&r.1)).collect();
-        assert_eq!(holed.len(), 2, "{} records", records.len());
+        assert_eq!(holed.len(), 1, "{} records", records.len());
         // After the bounds (4 ints): the number of polygons.
         assert!(holed.iter().all(|r| r[4] == 2), "{holed:?}");
     }

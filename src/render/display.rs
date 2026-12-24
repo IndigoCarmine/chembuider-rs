@@ -57,9 +57,16 @@ pub enum Layer {
 
 impl Layer {
     /// Whether the label cuts ([`DisplayList::cuts`]) take this layer's items away, in the
-    /// items themselves and in the shadows they cast.
+    /// items themselves and in the shadows they cast: the bonds and the labels drawn under them.
+    /// A ring's fill is not cut: it shows behind the labels on it, as in ChemDraw.
     pub fn is_cut(self) -> bool {
-        matches!(self, Layer::RingFill | Layer::LowLabel | Layer::Bond)
+        matches!(self, Layer::LowLabel | Layer::Bond)
+    }
+
+    /// Whether this layer is part of the structures under the labels: the ring fills and what
+    /// [`is_cut`](Self::is_cut).
+    pub fn is_structure(self) -> bool {
+        self == Layer::RingFill || self.is_cut()
     }
 }
 
@@ -341,7 +348,9 @@ mod tests {
             })
             .collect();
         assert!(kinds.contains(&0) && kinds.contains(&1) && kinds.is_sorted(), "{kinds:?}");
-        assert!(Layer::RingFill.is_cut() && Layer::Bond.is_cut());
+        assert!(!Layer::RingFill.is_cut() && Layer::Bond.is_cut() && Layer::LowLabel.is_cut());
+        assert!(Layer::RingFill.is_structure() && Layer::Bond.is_structure());
+        assert!(!Layer::Label.is_structure() && !Layer::Shape.is_structure());
         assert!(!Layer::Label.is_cut() && !Layer::Object.is_cut());
     }
 

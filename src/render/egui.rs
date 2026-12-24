@@ -3,7 +3,7 @@
 //!
 //! | | how |
 //! |---|---|
-//! | cuts | white rects, with the shadows painted again inside each ([`paint_cuts`]) |
+//! | cuts | white rects, with the shadows, the shapes behind and the ring fills painted again inside each ([`paint_cuts`]) |
 //! | shadows | a texture of the blurred alpha, as the export blurs it ([`paint_shadows`], `shadow`) |
 //! | polygons | a path when convex, otherwise a mesh of the inside ([`polygon`]) |
 //! | textured polygons | a mesh with the texture, repeating, each vertex at the page's place on it ([`textured`]) |
@@ -115,13 +115,40 @@ fn texture_id(ctx: &Context, texture: Texture) -> TextureId {
 }
 
 /// What the labels cut away ([`DisplayList::cuts`]), as egui has no masks: a white rect over
-/// each, then the shadows again inside each (clipped to it), so that a label shows over its
-/// shadow as in the exported picture, where a label cuts a hole in the bonds, not in the
-/// shadow. Paint it after the bonds and before the labels.
+/// each, then the shadows, the shapes behind and the ring fills again inside each (clipped to
+/// it), so that a label shows over them as in the exported picture, where a label cuts a hole
+/// in the bonds only. Paint it after the bonds and before the labels.
 pub fn paint_cuts(painter: &Painter, list: &DisplayList) {
     for cut in &list.cuts {
         painter.rect_filled(*cut, 0.0, Color32::WHITE);
     }
+    paint_cut_shadows(painter, list);
+    // What lies under the labels and is not cut: the shapes behind and the ring fills.
+    let under: Vec<(&Item, Rect)> = list
+        .items
+        .iter()
+        .filter(|i| i.z == Layer::Shape || (i.z.is_structure() && !i.z.is_cut()))
+        .map(|i| (i, item_bounds(i)))
+        .collect();
+    for cut in &list.cuts {
+        let clipped = painter.with_clip_rect(*cut);
+        for (item, _) in under.iter().filter(|(_, b)| b.intersects(*cut)) {
+            paint_item(&clipped, item, |_| None);
+        }
+    }
+}
+
+/// The rect `item` covers (a galley's from its corner, its laid-out size).
+fn item_bounds(item: &Item) -> Rect {
+    match item.prim {
+        Prim::Polygon { points, .. } | Prim::Textured { points, .. } => Rect::from_points(points),
+        Prim::Line { a, b, width, .. } => Rect::from_two_pos(a, b).expand(0.5 * width),
+        Prim::Glyphs { galley, origin } => Rect::from_min_size(origin, galley.size()),
+    }
+}
+
+/// The shadows again inside each label cut (clipped to it), over its white rect.
+fn paint_cut_shadows(painter: &Painter, list: &DisplayList) {
     if list.shadows.is_empty() || list.cuts.is_empty() {
         return;
     }
