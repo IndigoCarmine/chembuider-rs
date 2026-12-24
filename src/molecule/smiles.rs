@@ -613,8 +613,15 @@ fn push_ring_number(out: &mut String, n: u8) {
     }
 }
 
+/// Reading a SMILES string back into a [`Molecule`].
+pub mod read;
+
+pub use read::{Chirality, DirectedBond, Direction, Parsed, SmilesError, parse, parse_laid_out};
+
 // --- Tests ---
 
+/// A second, deliberately independent reader, kept so the tests check [`to_smiles`] against the
+/// specification rather than against [`read`], which shares this module's valence rules.
 #[cfg(test)]
 pub(crate) mod parser;
 
