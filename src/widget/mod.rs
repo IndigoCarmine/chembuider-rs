@@ -2585,6 +2585,10 @@ impl ChemStructEditor {
         if !text_input && ui.input(|i| chord_pressed(i, egui::Key::R, |m| m.ctrl && !m.shift && !m.alt)) {
             self.open_rotate_input();
         }
+        // Ctrl+A (Cmd+A on macOS): select everything drawn.
+        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::A, |m| m.command && !m.shift && !m.alt)) {
+            interact::select_all(self, center);
+        }
         // Ctrl+Shift+F: flip the selection over the one bond that leaves it. The key is spent
         // here, so that it is not also read by the tools.
         let flip_chord = |e: &egui::Event| {

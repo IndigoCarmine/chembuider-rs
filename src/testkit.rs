@@ -77,6 +77,8 @@ pub(crate) fn run_frame_with_modifiers(
 /// same key `repeat: true`, and the canvas drops repeats.
 pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
     let mut ctrl = false;
+    // macOS's Cmd, as egui reports it there: `mac_cmd` and `command`, without `ctrl`.
+    let mut cmd = false;
     let mut alt = false;
     let mut shift = false;
     let mut rest = spec;
@@ -85,6 +87,9 @@ pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
         let lower = rest.to_ascii_lowercase();
         if let Some(r) = lower.strip_prefix("ctrl+") {
             ctrl = true;
+            rest = &rest[rest.len() - r.len()..];
+        } else if let Some(r) = lower.strip_prefix("cmd+") {
+            cmd = true;
             rest = &rest[rest.len() - r.len()..];
         } else if let Some(r) = lower.strip_prefix("alt+") {
             alt = true;
@@ -129,7 +134,7 @@ pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
                 'a'..='z' => letter_key(c),
                 'A'..='Z' => {
                     // "A" means shift+a, but "Ctrl+A" means plain ctrl+a.
-                    if !ctrl && !alt {
+                    if !ctrl && !cmd && !alt {
                         shift = true;
                     }
                     letter_key(c.to_ascii_lowercase())
@@ -145,7 +150,7 @@ pub(crate) fn chord(spec: &str) -> (Vec<egui::Event>, egui::Modifiers) {
         }
     };
 
-    let modifiers = egui::Modifiers { alt, ctrl, shift, mac_cmd: false, command: ctrl };
+    let modifiers = egui::Modifiers { alt, ctrl, shift, mac_cmd: cmd, command: ctrl || cmd };
     let events = vec![
         egui::Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers },
         egui::Event::Key { key, physical_key: Some(key), pressed: false, repeat: false, modifiers },
