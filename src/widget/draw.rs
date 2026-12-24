@@ -64,16 +64,18 @@ pub fn structure_scene(
 
 // ─── The structures, from the display list ───────────────────────────────────
 
-/// Paint the structures of `list` back to front: drop shadows, ring fills and bonds (hovered or
+/// Paint the structures of `list` back to front: drop shadows, the page's shapes, ring fills and bonds (hovered or
 /// selected bonds tinted), the label cuts, then each atom's rings and label.
 pub fn draw_structures(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
     let tint = |tag| bond_tint(editor, tag);
     render::paint_shadows(painter, list);
+    render::paint_layer(painter, list, Layer::Shape, tint);
     render::paint_layer(painter, list, Layer::RingFill, tint);
     render::paint_layer(painter, list, Layer::LowLabel, tint);
     render::paint_layer(painter, list, Layer::Bond, tint);
     render::paint_cuts(painter, list);
     draw_atom_labels(editor, painter, center, list);
+    render::paint_layer(painter, list, Layer::ShapeOver, tint);
 }
 
 /// A hovered bond is tinted green, and so is the bond a context menu is open on; a bond
@@ -259,7 +261,14 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
     }
     // The arrow being drawn with the Arrow tool.
     if let Some(&super::interact::ObjectDrag::NewArrow { tail, head, kind }) = editor.object_drag() {
-        let preview = PageObject::Arrow(crate::molecule::PageArrow { id: 0, tail, head, kind, source: None });
+        let preview = PageObject::Arrow(crate::molecule::PageArrow {
+            id: 0,
+            tail,
+            head,
+            kind,
+            source: None,
+            line: Default::default(),
+        });
         let obj = scene::build_object(&preview, &editor.molecule, style, xf, |job| painter.layout_job(job));
         paint(&obj, egui::Color32::from_rgba_unmultiplied(80, 140, 255, 180));
     }

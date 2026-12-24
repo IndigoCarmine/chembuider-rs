@@ -513,3 +513,97 @@ fn a_saved_document_is_drawn_as_before() {
         }
     }
 }
+
+/// What is inked of the arrow in points from its tail (100, 100), as the look's SVG or, without
+/// the look, the editor's own has it: the pieces across the line x, as (top, bottom).
+fn arrow_cut(arrow: &str, x: f64, look: bool) -> Vec<(f64, f64)> {
+    let xml = format!(
+        r#"<CDXML LineWidth="1" BoldWidth="4" HashSpacing="2.5" CreationProgram="ChemDraw 26.0.0.6599"><page id="1"><arrow id="5" FillType="None" ArrowheadType="Solid" {arrow} Head3D="200 100 0" Tail3D="100 100 0"/></page></CDXML>"#
+    );
+    let mol = crate::molecule::cdx::read_cdxml(&xml).unwrap().molecule;
+    assert_eq!(mol.objects.len(), 1, "the editor's own arrow");
+    let style = StyleConfig { chemdraw_look: look, ..StyleConfig::default() };
+    let svg = crate::molecule::svg::molecule_to_svg_with(&mol, &style, &Default::default()).unwrap();
+    let px = 50.0 / 9.6;
+    let mut out = Vec::new();
+    for tag in svg.split('<') {
+        let get = |name: &str| tag.split(&format!(" {name}=\"")).nth(1).and_then(|s| s.split('"').next());
+        let number = |name: &str| get(name).unwrap().parse::<f64>().unwrap() / px;
+        let points: Vec<P> = if tag.starts_with("polygon ") {
+            let n: Vec<f64> =
+                get("points").unwrap().split([' ', ',']).map(|v| v.parse::<f64>().unwrap() / px).collect();
+            n.chunks(2).map(|p| [p[0], p[1]]).collect()
+        } else if tag.starts_with("line ") {
+            let (a, b, half) =
+                ([number("x1"), number("y1")], [number("x2"), number("y2")], number("stroke-width") / 2.0);
+            let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+            let n = [(b[1] - a[1]) / l * half, (a[0] - b[0]) / l * half];
+            vec![
+                [a[0] + n[0], a[1] + n[1]],
+                [b[0] + n[0], b[1] + n[1]],
+                [b[0] - n[0], b[1] - n[1]],
+                [a[0] - n[0], a[1] - n[1]],
+            ]
+        } else {
+            continue;
+        };
+        let cross = (0..points.len()).filter_map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % points.len()]);
+            ((a[0] > x) != (b[0] > x)).then(|| a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0]))
+        });
+        let r = cross.fold((f64::MAX, f64::MIN), |r, y| (r.0.min(y), r.1.max(y)));
+        if r.0 < r.1 {
+            out.push(r);
+        }
+    }
+    out
+}
+
+/// An arrow the editor has as its own is dashed and bold as ChemDraw draws it: as long on as
+/// off, and bold as its document says.
+#[test]
+fn a_reaction_arrow_is_dashed_and_bold() {
+    let full = r#"ArrowheadHead="Full" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250""#;
+    for look in [true, false] {
+        let on = |line: &str| {
+            let arrow = format!("{full} {line}");
+            (0..320).filter(|k| !arrow_cut(&arrow, 102.013 + f64::from(*k) * 0.25, look).is_empty()).count()
+        };
+        assert_eq!(on(""), 320, "look {look}");
+        let dashed = on(r#"LineType="Dashed""#);
+        assert!((130..=200).contains(&dashed), "look {look}: about half, not {dashed} of 320");
+        let wide = |line: &str| {
+            let cut = arrow_cut(&format!("{full} {line}"), 150.013, look);
+            cut.iter().map(|(a, b)| b - a).fold(0.0, f64::max)
+        };
+        let bold = wide(r#"LineType="Bold""#);
+        // In the document's widths, and without the look in the editor's own.
+        let want = if look { (1.0, 4.0) } else { (0.6, 2.0) };
+        assert!((wide("") - want.0).abs() < 0.01 && (bold - want.1).abs() < 0.01, "look {look}: {bold}");
+        let mean = |arrow: &str| arrow_cut(&format!("{full} {arrow}"), 150.013, look).len();
+        assert_eq!((mean(""), mean(r#"LineType="Bold""#)), (1, 1));
+    }
+}
+
+#[test]
+fn both_lines_of_an_equilibrium_arrow_are_dashed_and_bold() {
+    let half = r#"ArrowheadHead="HalfLeft" ArrowheadTail="HalfLeft" ArrowShaftSpacing="300" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250""#;
+    for look in [true, false] {
+        assert_eq!(arrow_cut(half, 150.013, look).len(), 2, "look {look}");
+        let gaps = (0..160).filter(|k| {
+            arrow_cut(&format!(r#"{half} LineType="Dashed""#), 120.013 + f64::from(*k) * 0.25, look).len() < 2
+        });
+        assert!(gaps.count() > 50, "look {look}");
+    }
+}
+
+/// An arrow that says nothing of its head has ChemDraw's: 10 line widths long.
+#[test]
+fn a_head_without_a_size_is_chemdraws_own() {
+    let said = r#"ArrowheadHead="Full" HeadSize="1000" ArrowheadCenterSize="875" ArrowheadWidth="250""#;
+    for x in [190.5, 191.013, 193.0, 197.0] {
+        let (a, b) = (arrow_cut(said, x, true), arrow_cut(r#"ArrowheadHead="Full""#, x, true));
+        assert_eq!(a, b, "at {x}");
+        assert!(a.iter().any(|(top, bottom)| bottom - top > 0.4), "{a:?}");
+    }
+}

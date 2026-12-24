@@ -565,7 +565,11 @@ mod tests {
     fn saving_a_file_keeps_what_the_editor_does_not_show() {
         // A ChemDraw drawing with a caption beside the structure.
         let mut doc = cdx_codec::parse(include_bytes!("../../tests/fixtures/chemdraw26_benzene.cdx")).unwrap();
-        doc.children[0].children.push(CdxObject::new(OBJ_TEXT, 500));
+        // It names no place on the page, so it cannot be drawn. (With no characters it would have
+        // no appearance to miss.)
+        let mut caption = CdxObject::new(OBJ_TEXT, 500);
+        caption.set(cdx::PROP_TEXT, cdx::cdx_string(&[(0, 0)], "compound 1"));
+        doc.children[0].children.push(caption);
         assert!(doc.prop(PROP_CREATION_PROGRAM).is_some(), "ChemDraw names itself");
         let original = cdx_codec::write(&doc);
         let path = std::env::temp_dir().join(format!("chembuilder-office-file-{}.cdx", std::process::id()));

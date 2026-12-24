@@ -131,15 +131,20 @@ fn svg_family(name: &str) -> String {
 }
 
 /// `list` as an SVG picture of `bounds` (the scene's, in its pixels) with a margin of
-/// [`MARGIN_PX`] all round and a transparent background, its text in `font`: the shadows, then
-/// the ring fills and bonds through the labels' mask, the labels, and the page objects.
+/// [`MARGIN_PX`] all round and a transparent background, its text in `font`: the shadows, the
+/// page's shapes, then the ring fills and bonds through the labels' mask, the labels, and the page objects.
 pub fn to_svg(list: &DisplayList, bounds: egui::Rect, font: SvgFont) -> String {
     let mut s = svg_open(bounds);
     let masked = push_label_mask_svg(&mut s, list, bounds);
     push_shadows_svg(&mut s, list, bounds, masked, font);
-    let structures = list.items.iter().filter(|i| i.z != Layer::Object);
+    let shape = |i: &&Item| i.z == Layer::Shape;
+    let last = |i: &&Item| matches!(i.z, Layer::ShapeOver | Layer::Object);
+    for item in list.items.iter().filter(shape) {
+        push_item_svg(&mut s, item, font);
+    }
+    let structures = list.items.iter().filter(|i| !shape(i) && !last(i));
     push_structure_svg(&mut s, structures, masked, font);
-    for item in list.items.iter().filter(|i| i.z == Layer::Object) {
+    for item in list.items.iter().filter(last) {
         push_item_svg(&mut s, item, font);
     }
     s.push_str("</g></svg>");

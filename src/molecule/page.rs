@@ -23,6 +23,32 @@ pub enum ArrowKind {
     Equilibrium,
 }
 
+/// How an arrow's shaft is drawn (ChemDraw's `LineType`): plainly by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub struct ArrowLine {
+    #[serde(default)]
+    pub dashed: bool,
+    #[serde(default)]
+    pub bold: bool,
+}
+
+impl ArrowLine {
+    /// Whether it is plain.
+    pub fn is_plain(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// By ChemDraw's kCDXLineType bits.
+    pub(crate) fn of_bits(bits: i32) -> Self {
+        Self { dashed: bits & 1 != 0, bold: bits & 2 != 0 }
+    }
+
+    /// Its kCDXLineType bits.
+    pub(crate) fn bits(self) -> i32 {
+        i32::from(self.dashed) | i32::from(self.bold) << 1
+    }
+}
+
 /// Which point of a text's first line [`PageText::pos`] is: ChemDraw's text justification.
 /// An unknown saved alignment (from a newer version) reads as `Left`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -50,6 +76,8 @@ pub struct PageArrow {
     /// an arrow drawn here.
     #[serde(default)]
     pub source: Option<u32>,
+    #[serde(default, skip_serializing_if = "ArrowLine::is_plain")]
+    pub line: ArrowLine,
 }
 
 /// A block of text: one line per `\n`, each line in the rich-text markup the atom labels use
@@ -391,6 +419,7 @@ mod tests {
             head: [2.0, 0.0],
             kind: ArrowKind::Reaction,
             source: None,
+            line: Default::default(),
         });
         a.translate([1.0, 1.0]);
         assert_eq!(a.key_points(), vec![[1.0, 1.0], [3.0, 1.0]]);

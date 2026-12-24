@@ -16,13 +16,14 @@ use egui::{Color32, Pos2, Rect, Vec2};
 use crate::config::StyleConfig;
 use crate::molecule::lookup::{AtomLookup, MolIndex};
 use crate::molecule::{
-    ArrowKind, BondOrder, BondStereo, Bracket, CurlyArrow, CurlyKind, DoublePosition, Molecule, PageObject, PageText,
-    ReactionTable, TextAlign,
+    ArrowKind, ArrowLine, BondOrder, BondStereo, Bracket, CurlyArrow, CurlyKind, DoublePosition, Molecule, PageObject,
+    PageText, ReactionTable, TextAlign,
 };
 use crate::reaction::edit::CellRef;
 use crate::widget::rich_text::{RichText, SpanStyle};
 
 use super::rich_text::{RichGalley, RichTextStyle};
+use crate::molecule::cdx_shape::{Shapes, Shown, When};
 use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 
 /// Arrowhead proportions, in line widths: what ChemDraw 25 writes for a new reaction arrow
@@ -48,6 +49,8 @@ pub const CURLY_HEAD_HALF_WIDTH: f32 = 3.6;
 pub const LONE_PAIR_DOT_RADIUS: f32 = 1.6;
 /// See [`LONE_PAIR_DOT_RADIUS`].
 pub const LONE_PAIR_DOT_SPACING: f32 = 5.5;
+/// ChemDraw's points to a molecule unit: its 14.4 pt bond is 1.5.
+const PT_PER_UNIT: f32 = 9.6;
 /// Baseline-to-baseline distance of a page text's lines, in font sizes.
 pub const TEXT_LINE_HEIGHT: f32 = 1.2;
 
@@ -211,10 +214,22 @@ pub struct ScenePolygon {
     pub rgba: [u8; 4],
 }
 
+/// A piece of a shape on the page that is shown but not edited
+/// ([`cdx_shape`](crate::molecule::cdx_shape)).
+pub enum SceneShape {
+    Polygon(ScenePolygon),
+    Text(SceneText),
+}
+
 /// Everything needed to draw a molecule, computed once and rendered by any backend. Draw order
-/// is back-to-front: [`ring_fills`](Self::ring_fills), then [`bonds`](Self::bonds), then the white
+/// is back-to-front: [`shapes_behind`](Self::shapes_behind), [`ring_fills`](Self::ring_fills), then [`bonds`](Self::bonds), then the white
 /// label masks (each label's [`mask`](SceneLabel::mask) expanded by [`label_bg_pad`](Self::label_bg_pad)), then labels.
 pub struct MoleculeScene {
+    /// The shapes on the page (rectangles, ovals, …) that lie behind the structures, and behind
+    /// everything else here.
+    pub shapes_behind: Vec<SceneShape>,
+    /// Those that lie over the structures, under the page objects.
+    pub shapes_over: Vec<SceneShape>,
     pub ring_fills: Vec<ScenePolygon>,
     pub bonds: Vec<SceneBond>,
     pub labels: HashMap<u32, SceneLabel>,
@@ -296,7 +311,17 @@ impl MoleculeScene {
         }
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
-        MoleculeScene { ring_fills, bonds, labels, label_bg_pad, objects: Vec::new(), shadows }
+        let [shapes_behind, shapes_over] = build_shapes(mol, xf, look.is_some(), &mut layout);
+        MoleculeScene {
+            shapes_behind,
+            shapes_over,
+            ring_fills,
+            bonds,
+            labels,
+            label_bg_pad,
+            objects: Vec::new(),
+            shadows,
+        }
     }
 
     /// The pixel rect covering everything drawn, shadows included, plus every atom position of
@@ -309,6 +334,12 @@ impl MoleculeScene {
         }
         for poly in &self.ring_fills {
             poly.points.iter().for_each(|p| r.extend_with(*p));
+        }
+        for shape in self.shapes_behind.iter().chain(&self.shapes_over) {
+            match shape {
+                SceneShape::Polygon(poly) => poly.points.iter().for_each(|p| r.extend_with(*p)),
+                SceneShape::Text(text) => r = r.union(text.rect),
+            }
         }
         for b in &self.bonds {
             for s in &b.strokes {
@@ -478,7 +509,7 @@ fn look_object(
     let marks = super::chemdraw_look::marks(mol, object, style)?;
     let mut rect = Rect::NOTHING;
     let strokes: Vec<SceneStroke> = marks
-        .shaft
+        .lines
         .iter()
         .map(|&(a, b, w)| {
             let p = look_points(&[a, b], xf);
@@ -557,6 +588,7 @@ pub fn build_object(
 ) -> SceneObject {
     let mut layout = layout;
     let mut style = std::borrow::Cow::Borrowed(style);
+    let mut shaft = Shaft::default();
     if let Some(look) = mol.look.as_ref().filter(|_| look_applies(mol, &style, xf)) {
         if let Some(drawn) = look_object(object, mol, &style, xf, &mut layout) {
             return drawn;
@@ -564,12 +596,14 @@ pub fn build_object(
         // The rest in the editor's shapes, with the document's lines.
         style.to_mut().bond_width *= (look.line * 20.0 / super::chemdraw_look::PER_UNIT) as f32 * super::SCALE_FACTOR
             / StyleConfig::default().bond_width;
+        shaft = Shaft { bold: (look.bold / look.line) as f32, dash: (look.hash / look.line) as f32 };
     }
     let style = &*style;
     match object {
         PageObject::Arrow(a) => {
             let width = style.bond_width * xf.visual_scale;
             let (strokes, fills) = arrow_primitives(xf.apply(a.tail), xf.apply(a.head), a.kind, width);
+            let strokes = lined(strokes, a.line, width, shaft);
             let mut rect = Rect::NOTHING;
             for st in &strokes {
                 rect.extend_with(st.a);
@@ -591,7 +625,7 @@ pub fn build_object(
         }
         PageObject::Table(t) => build_table(t, mol, style, xf, layout).object,
         PageObject::Bracket(b) => build_bracket(b, mol, style, xf, layout),
-        PageObject::Curly(c) => build_curly(c, mol, style, xf),
+        PageObject::Curly(c) => curly_with(c, mol, style, xf, shaft),
     }
 }
 
@@ -600,6 +634,10 @@ pub fn build_object(
 /// pair it starts from. Lines are as wide as bonds and the head is sized in line widths, as for
 /// a reaction arrow. An arrow that cannot be placed (an atom it names is gone) draws nothing.
 pub fn build_curly(c: &CurlyArrow, mol: &Molecule, style: &StyleConfig, xf: RenderTransform) -> SceneObject {
+    curly_with(c, mol, style, xf, Shaft::default())
+}
+
+fn curly_with(c: &CurlyArrow, mol: &Molecule, style: &StyleConfig, xf: RenderTransform, shaft: Shaft) -> SceneObject {
     let width = style.bond_width * xf.visual_scale;
     let Some(path) = crate::molecule::curly::geometry(mol, c) else {
         return SceneObject {
@@ -619,9 +657,11 @@ pub fn build_curly(c: &CurlyArrow, mol: &Molecule, style: &StyleConfig, xf: Rend
             fills.push(dot(centre, LONE_PAIR_DOT_RADIUS * width));
         }
     }
+    let strokes = lined(strokes, c.line, width, shaft);
+    let widest = strokes.iter().map(|s| s.width).fold(width, f32::max);
     let mut rect = Rect::NOTHING;
     points.iter().chain(fills.iter().flatten()).for_each(|p| rect.extend_with(*p));
-    SceneObject { object_id: c.id, strokes, fills, texts: Vec::new(), rect: rect.expand(width * 0.5) }
+    SceneObject { object_id: c.id, strokes, fills, texts: Vec::new(), rect: rect.expand(widest * 0.5) }
 }
 
 /// A filled round dot: a 12-sided polygon, round enough at the size of a lone pair's dot.
@@ -971,6 +1011,101 @@ pub fn arrow_primitives(tail: Pos2, head: Pos2, kind: ArrowKind, width: f32) -> 
         }
     }
     (strokes, fills)
+}
+
+/// How wide a bold shaft is, and how long its dashes and gaps, in line widths.
+#[derive(Debug, Clone, Copy)]
+struct Shaft {
+    bold: f32,
+    dash: f32,
+}
+
+impl Default for Shaft {
+    /// ChemDraw's own document settings: lines 0.6 pt, bold ones 2, dashes and gaps 2.5.
+    fn default() -> Self {
+        Self { bold: 2.0 / 0.6, dash: 2.5 / 0.6 }
+    }
+}
+
+/// An arrow's shaft of `strokes`, `width` wide and each going on from the one before where it
+/// ends, drawn as `line` says. Dashes begin at the head, or at the tail of one that turns left.
+fn lined(strokes: Vec<SceneStroke>, line: ArrowLine, width: f32, shaft: Shaft) -> Vec<SceneStroke> {
+    if line.is_plain() {
+        return strokes;
+    }
+    let mut out = Vec::with_capacity(strokes.len());
+    // Where in the pattern of a dash and a gap the shaft is, from its head on.
+    let mut done = 0.0;
+    let mut last: Option<Pos2> = None;
+    let total: f32 = strokes.iter().map(|s| s.a.distance(s.b)).sum();
+    // Far more dashes than can be seen are drawn longer.
+    let dash = (shaft.dash * width).max(total / 10_000.0);
+    let turns_left = strokes.windows(2).map(|w| (w[0].b - w[0].a, w[1].b - w[1].a)).find_map(|(u, v)| {
+        let turn = u.x * v.y - u.y * v.x;
+        (u.dot(v) > 0.0 && turn.abs() > 1e-6 * u.length() * v.length()).then_some(turn < 0.0)
+    });
+    let ordered: Vec<SceneStroke> = if turns_left == Some(true) {
+        strokes.into_iter().map(|s| SceneStroke { a: s.b, b: s.a, ..s }).collect()
+    } else {
+        strokes.into_iter().rev().collect()
+    };
+    for s in ordered {
+        let s = SceneStroke { width: if line.bold { s.width * shaft.bold } else { s.width }, ..s };
+        let long = s.a.distance(s.b);
+        if !line.dashed || long <= 0.0 {
+            out.push(s);
+            continue;
+        }
+        if last != Some(s.b) {
+            done = 0.0;
+        }
+        let at = |t: f32| s.b + (s.a - s.b) * (t.clamp(0.0, long) / long);
+        let mut k = (done / (2.0 * dash)).floor();
+        while k * 2.0 * dash < done + long {
+            let (from, to) = (k * 2.0 * dash - done, (k * 2.0 + 1.0) * dash - done);
+            if to > 1e-3 * dash {
+                out.push(SceneStroke { a: at(from), b: at(to), ..s });
+            }
+            k += 1.0;
+        }
+        done += long;
+        last = Some(s.a);
+    }
+    out
+}
+
+// ─── Page shapes ──────────────────────────────────────────────────────────────
+
+/// The shapes of `mol`'s document, those behind the structures and those over them. `look`:
+/// whether the rest is drawn in ChemDraw's look, which has some of its own.
+fn build_shapes(
+    mol: &Molecule,
+    xf: RenderTransform,
+    look: bool,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> [Vec<SceneShape>; 2] {
+    let mut out = [Vec::new(), Vec::new()];
+    for d in mol.shapes.iter().flat_map(Shapes::drawn) {
+        if matches!((d.when, look), (When::NotInLook, true) | (When::InLook, false)) {
+            continue;
+        }
+        let shape = match &d.what {
+            Shown::Polygon { points, rgba } => SceneShape::Polygon(ScenePolygon {
+                points: points.iter().map(|p| xf.apply(*p)).collect(),
+                color: color32(*rgba),
+                rgba: *rgba,
+            }),
+            Shown::Text { at, text, size, rgba } => {
+                let size = size / PT_PER_UNIT * xf.coord_scale;
+                let style = RichTextStyle::drawing(size, color32(*rgba));
+                let galley = RichText::plain(text).layout_with(&style, &mut *layout);
+                let rect = Rect::from_center_size(xf.apply(*at), galley.size());
+                SceneShape::Text(SceneText { galley, rect })
+            }
+        };
+        out[usize::from(d.over)].push(shape);
+    }
+    out
 }
 
 // ─── Ring fills ───────────────────────────────────────────────────────────────

@@ -45,7 +45,7 @@ pub(crate) fn marks(mol: &Molecule, object: &PageObject, style: &StyleConfig) ->
             }
             Some(out)
         }
-        PageObject::Arrow(a) if a.kind == ArrowKind::Reaction => arrow(a, look.heads.get(&a.id)?, pen),
+        PageObject::Arrow(a) => arrow(a, look.heads.get(&a.id)?, look, pen),
         _ => None,
     }
 }
@@ -70,18 +70,23 @@ fn arc(b: &BracketLook, width: f64) -> Vec<P> {
     outside.chain((0..=PIECES).rev().map(|k| on(k, r - width / 2.0))).collect()
 }
 
-/// A reaction arrow: its shaft, and its head with a curved back. The half and whole units are
-/// ChemDraw's roundings (calibrated).
-fn arrow(a: &PageArrow, head: &HeadLook, pen: f64) -> Option<Marks> {
+/// An arrow: its shaft or its two, and its heads with a curved back. The half and whole units are
+/// ChemDraw's roundings, as it exports them.
+fn arrow(a: &PageArrow, head: &HeadLook, look: &Look, pen: f64) -> Option<Marks> {
     const PIECES: usize = 12;
     let [tip, tail] = [a.head, a.tail].map(|p| p.map(|v| f64::from(v) * PER_UNIT));
     let length = (tail[0] - tip[0]).hypot(tail[1] - tip[1]);
     let [long, notch, half] = [head.length, head.center, head.half].map(|v| v * 20.0);
-    if length <= long {
+    if length < 1e-6 || a.kind == ArrowKind::Equilibrium && head.spacing <= 0.0 {
         return None;
     }
+    // A head takes no more than two thirds of the arrow.
+    let fit = (length * 2.0 / 3.0 / long).min(1.0);
+    let [long, notch, half] = [long, notch, half].map(|v| v * fit);
+    let width = if a.line.bold { pen * look.bold / look.line } else { pen };
+    let hash = look.hash * 20.0;
     let u = [(tail[0] - tip[0]) / length, (tail[1] - tip[1]) / length];
-    let at = |along: f64, aside: f64| [tip[0] + u[0] * along - u[1] * aside, tip[1] + u[1] * along + u[0] * aside];
+    // `right` is on the left of the way to the tip.
     let (left, right) = (-half - 1.0, half + 2.0);
     let curve = |from: P, by: [P; 2], to: P, k: usize| {
         let t = k as f64 / PIECES as f64;
@@ -89,14 +94,52 @@ fn arrow(a: &PageArrow, head: &HeadLook, pen: f64) -> Option<Marks> {
         [0, 1]
             .map(|i| s * s * s * from[i] + 3.0 * s * s * t * by[0][i] + 3.0 * s * t * t * by[1][i] + t * t * t * to[i])
     };
-    // How far aside the back leaves the axis, in the head's half widths (calibrated).
-    const BACK: f64 = 0.4377;
-    let (b1, b2, middle) = (at(long, left), at(long, right), at(notch, 0.0));
-    let mut shape = vec![at(0.0, 0.0)];
-    shape.extend((0..PIECES).map(|k| curve(b1, [b1, at(notch, BACK * left)], middle, k)));
-    shape.extend((0..=PIECES).map(|k| curve(middle, [at(notch, BACK * right), b2], b2, k)));
-    let shaft = Some((at(length, 0.0), at(notch - 1.0, 0.0), pen));
-    Some(Marks { shaft, fills: vec![shape], ..Marks::default() })
+    // How far aside the back leaves the axis, in the head's half widths.
+    let back = (notch / (2.0 * long) * 1e4).round() / 1e4;
+    let mut marks = Marks::default();
+    // One shaft of `length` from the tip `tip` the way `u`, with the head there or its left half.
+    let mut one = |tip: P, u: P, length: f64, whole: bool| {
+        let at = |along: f64, aside: f64| [tip[0] + u[0] * along - u[1] * aside, tip[1] + u[1] * along + u[0] * aside];
+        let (b1, b2) = (at(long, left), at(long, right));
+        // Half a head reaches over the shaft.
+        let over = if whole { 0.0 } else { -width / 2.0 };
+        let middle = at(notch, over);
+        let mut shape = vec![at(0.0, over)];
+        if whole {
+            shape.extend((0..PIECES).map(|k| curve(b1, [b1, at(notch, back * left)], middle, k)));
+        }
+        shape.extend((0..=PIECES).map(|k| curve(middle, [at(notch, over + back * right), b2], b2, k)));
+        marks.fills.push(shape);
+        let from = notch - 1.0;
+        if a.line.dashed && hash > 0.0 {
+            // The first begins at the head; the last is what is left.
+            let hash = hash.max((length - from) / 10_000.0);
+            let count = ((length - from) / hash / 2.0 - 1e-6).ceil() as usize;
+            marks.lines.extend(
+                (0..count)
+                    .map(|k| from + 2.0 * k as f64 * hash)
+                    .map(|start| (at((start + hash).min(length), 0.0), at(start, 0.0), width)),
+            );
+        } else {
+            marks.lines.push((at(length, 0.0), at(from, 0.0), width));
+        }
+    };
+    if a.kind == ArrowKind::Reaction {
+        one(tip, u, length, true);
+        return Some(marks);
+    }
+    let s = head.spacing * 10.0;
+    let at = |along: f64, aside: f64| [tip[0] + u[0] * along - u[1] * aside, tip[1] + u[1] * along + u[0] * aside];
+    // Without a ratio the tips reach out past the shafts' other ends; with one the shaft back,
+    // beside its head, is so many times shorter.
+    let (reach, back) = match head.ratio {
+        Some(ratio) => (0.0, (length - notch) / ratio + notch),
+        None => (s, length + s),
+    };
+    one(at(-reach, s), u, length + reach, false);
+    let end = if head.ratio.is_some() { (length + back) / 2.0 } else { length + s };
+    one(at(end, -s), [-u[0], -u[1]], back, false);
+    Some(marks)
 }
 
 pub(super) fn backdrop(look: &Look, style: &StyleConfig) -> Vec<(Vec<P>, [u8; 4])> {

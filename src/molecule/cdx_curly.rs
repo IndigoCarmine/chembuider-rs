@@ -36,6 +36,7 @@ use super::Molecule;
 use super::cdx::{self, OBJ_BOND, PROP_BOUNDING_BOX, PT, SCALE, WrittenIds};
 use super::cdx_appearance;
 use super::cdx_codec::CdxObject;
+use super::cdx_page;
 use super::curly::{self, CurlyArrow, CurlyEnd, CurlyKind};
 use crate::widget::scene::{CURLY_HEAD_CENTER, CURLY_HEAD_HALF_WIDTH, CURLY_HEAD_LENGTH};
 
@@ -53,7 +54,7 @@ const PROP_BOND_BEGIN: u16 = 0x0604;
 const PROP_BOND_END: u16 = 0x0605;
 const PROP_GRAPHIC_TYPE: u16 = 0x0A00;
 const PROP_ARROW_TYPE: u16 = 0x0A02;
-const PROP_CURVE_TYPE: u16 = 0x0A08;
+pub(crate) const PROP_CURVE_TYPE: u16 = 0x0A08;
 const PROP_HEAD_SIZE: u16 = 0x0A20;
 const PROP_ANGULAR_SIZE: u16 = 0x0A21;
 const PROP_CURVE_POINTS: u16 = 0x0A23;
@@ -85,6 +86,8 @@ const CURVE_ARROWS_AT_START: i16 = 0x0010 | 0x0040;
 /// kCDXCurveType: an arrowhead at the end, whole or half (an older curve's head).
 const CURVE_ARROW_AT_END: i16 = 0x0008;
 const CURVE_HALF_ARROW_AT_END: i16 = 0x0020;
+/// kCDXCurveType: drawn as two lines side by side.
+const CURVE_DOUBLED: i16 = 0x0200;
 
 /// The name of the object tag that holds a curly arrow's meaning.
 pub(crate) const CURLY_TAG: &str = "ChemBuilder/CurlyArrow";
@@ -132,7 +135,7 @@ pub(crate) fn is_curly_arrow(a: &CdxObject) -> bool {
     a.tag == OBJ_ARROW
         && a.prop_int(PROP_ANGULAR_SIZE).is_some_and(|v| v != 0)
         && !a.prop_int(PROP_NO_GO).is_some_and(|v| v > 1)
-        && !a.prop_int(PROP_DIPOLE).is_some_and(|v| v != 0)
+        && !cdx::is_set(a, PROP_DIPOLE)
         && !a.prop_i16(PROP_ARROWHEAD_TYPE).is_some_and(|t| t != 0 && t != ARROWHEAD_SOLID)
         && a.prop_int(PROP_ARROW_SHAFT_SPACING).unwrap_or(0) == 0
         && matches!(a.prop_i16(PROP_ARROWHEAD_HEAD), Some(HEAD_FULL | HEAD_HALF_LEFT | HEAD_HALF_RIGHT))
@@ -150,7 +153,7 @@ pub(crate) fn is_curly_graphic(g: &CdxObject) -> bool {
 }
 
 /// Whether a ChemDraw `curve` is a curved arrow this editor draws as a curly arrow: open, with a
-/// head at its end (whole or half) and none at its start, and points enough for one piece.
+/// head at its end (whole or half) and none at its start, a single line, and points enough for one piece.
 pub(crate) fn is_curly_curve(c: &CdxObject) -> bool {
     if c.tag != OBJ_CURVE || cdx_appearance::is_ring_fill(c) {
         return false;
@@ -158,8 +161,8 @@ pub(crate) fn is_curly_curve(c: &CdxObject) -> bool {
     let curve_type = c.prop_i16(PROP_CURVE_TYPE).unwrap_or(0);
     let head = matches!(c.prop_i16(PROP_ARROWHEAD_HEAD), Some(HEAD_FULL | HEAD_HALF_LEFT | HEAD_HALF_RIGHT))
         || curve_type & (CURVE_ARROW_AT_END | CURVE_HALF_ARROW_AT_END) != 0;
-    head && curve_type & (CURVE_CLOSED | CURVE_ARROWS_AT_START) == 0
-        && !c.prop(PROP_CLOSED).is_some_and(|v| v.first().is_some_and(|&b| b != 0))
+    head && curve_type & (CURVE_CLOSED | CURVE_ARROWS_AT_START | CURVE_DOUBLED) == 0
+        && !cdx::is_set(c, PROP_CLOSED)
         && matches!(c.prop_i16(PROP_ARROWHEAD_TAIL), None | Some(0 | HEAD_NONE))
         && !c.prop_i16(PROP_ARROWHEAD_TYPE).is_some_and(|t| t != 0 && t != ARROWHEAD_SOLID)
         && curve_knots(c).is_some_and(|k| k.len() >= 2)
@@ -204,7 +207,8 @@ pub(crate) fn read_curve(c: &CdxObject) -> Option<(CurlyArrow, Links)> {
         None if curve_type & CURVE_HALF_ARROW_AT_END != 0 => CurlyKind::Single,
         None => CurlyKind::Pair,
     };
-    let arrow = free_arrow(&pieces, kind, c.id)?;
+    let mut arrow = free_arrow(&pieces, kind, c.id)?;
+    arrow.line = cdx_page::line_of(c);
     Some((arrow, Links { tag: tag_of(c), source: None, target: None }))
 }
 
@@ -232,7 +236,8 @@ pub(crate) fn read_arrow(a: &CdxObject) -> Option<(CurlyArrow, Links)> {
     if curly::len(curly::sub(head, tail)) < 1e-4 {
         return None;
     }
-    let arrow = free_arrow(&curly::arc_pieces(tail, head, angle), kind, a.id)?;
+    let mut arrow = free_arrow(&curly::arc_pieces(tail, head, angle), kind, a.id)?;
+    arrow.line = cdx_page::line_of(a);
     let id = |tag: u16| a.prop_u32(tag).or_else(|| a.prop_int(tag).map(|v| v as u32)).filter(|&v| v != 0);
     Some((arrow, Links { tag: tag_of(a), source: id(PROP_ARROW_SOURCE), target: id(PROP_ARROW_TARGET) }))
 }
@@ -243,6 +248,8 @@ pub(crate) fn read_graphic(g: &CdxObject) -> Option<CurlyArrow> {
     let b = cdx::bounding_box(g)?;
     let (head, center) = ((b[0], b[1]), (b[2], b[3]));
     let angle = g.prop_int(PROP_ANGULAR_SIZE).map_or(90.0, |v| v as f32 / 10.0);
+    // ChemDraw turns one that says nothing of its head's size the other way.
+    let angle = if g.prop(PROP_HEAD_SIZE).is_some() { angle } else { -angle };
     let (dx, dy) = (head.0 - center.0, head.1 - center.1);
     let r = (dx * dx + dy * dy).sqrt();
     if r < 1.0 {
@@ -540,6 +547,7 @@ fn bbox(path: &curly::CurlyPath, shift: (f64, f64)) -> Vec<u8> {
 /// The arrowheads and the tag, on an `arrow` or a `curve`.
 fn set_head_and_tag(o: &mut CdxObject, arrow: &CurlyArrow, path: &curly::CurlyPath, ids: &WrittenIds, next: &mut u32) {
     o.set(PROP_FILL_TYPE, i16_bytes(FILL_NONE));
+    cdx_page::set_line(o, arrow.line);
     o.set(PROP_ARROWHEAD_HEAD, i16_bytes(head_value(arrow, path)));
     o.props.retain(|(t, _)| *t != PROP_ARROWHEAD_TAIL && *t != PROP_ARROW_SHAFT_SPACING);
     o.set(PROP_ARROWHEAD_TYPE, i16_bytes(ARROWHEAD_SOLID));

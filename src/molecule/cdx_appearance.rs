@@ -553,7 +553,8 @@ mod tests {
             retag(&mut doc, &|text| with_version(text, version));
             for read in read_both(&doc) {
                 assert_eq!(appearance(&read.molecule), appearance(&plain), "{version}");
-                assert_eq!(read.other_objects, 1, "{version}: the curve is a shape");
+                assert_eq!(read.other_objects, 0, "{version}: the curve is drawn as a shape");
+                assert_eq!(read.molecule.shapes.as_ref().unwrap().drawn().len(), 1, "{version}");
                 let again = cdx_codec::parse(&molecule_to_cdx_document(&read.molecule)).unwrap();
                 assert!(own_tag_texts(&again).is_empty(), "{version}");
             }

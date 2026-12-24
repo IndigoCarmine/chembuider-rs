@@ -794,8 +794,8 @@ fn a_drawing_without_fills_and_shadows_writes_the_same_cdx_and_cdxml_as_before()
     assert!(!xml.contains("<curve") && !xml.contains("<objecttag"), "{xml}");
 }
 
-/// A curve drawn in ChemDraw is a shape the editor keeps, not a fill: saved over, it stays as
-/// it was, and the editor's fill is written beside it once.
+/// A curve drawn in ChemDraw is a shape the editor shows and keeps, not a fill: saved over, it
+/// stays as it was, and the editor's fill is written beside it once.
 #[test]
 fn chemdraws_own_curves_stay_shapes_and_fills_are_not_written_twice() {
     let mut m = Molecule::default();
@@ -807,14 +807,21 @@ fn chemdraws_own_curves_stay_shapes_and_fills_are_not_written_twice() {
     );
     let original = cdx_codec::write(&cdxml_document(&xml).unwrap());
     let import = read_cdx(&original).unwrap();
-    assert_eq!(import.other_objects, 1, "ChemDraw's curve");
+    assert_eq!(import.other_objects, 0, "ChemDraw's curve is drawn");
+    let svg = |m: &Molecule| {
+        chembuider_rs::molecule::svg::molecule_to_svg_with(m, &Default::default(), &Default::default()).unwrap()
+    };
+    let mut without = import.molecule.clone();
+    without.take_shapes_of(&Molecule::default());
+    assert_eq!(svg(&import.molecule).matches("<polygon").count(), svg(&without).matches("<polygon").count() + 1);
     assert_eq!(import.molecule.ring_fills.len(), 1);
     let mut again = original;
     for _ in 0..2 {
         again = merge_into_cdx(&again, &import.molecule);
     }
     let read = read_cdx(&again).unwrap();
-    assert_eq!(read.other_objects, 1);
+    assert_eq!(read.other_objects, 0);
+    assert_eq!(svg(&read.molecule).matches("<polygon").count(), svg(&without).matches("<polygon").count() + 1);
     assert_same_fills(&import.molecule, &read.molecule, "saved twice");
     let doc = cdx_codec::parse(&again).unwrap();
     let curves = doc.children[0].children.iter().filter(|c| c.tag == 0x8008).count();
