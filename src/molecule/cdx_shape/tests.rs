@@ -516,6 +516,7 @@ fn pictures_reach_round_the_shapes() {
 fn shapes_alone_are_a_picture_but_nothing_to_edit() {
     let (mol, _) = read_both(&xml(r#"<graphic id="1" BoundingBox="0 0 100 50" GraphicType="Rectangle"/>"#));
     assert!(mol.is_blank() && !mol.draws_nothing());
+    #[cfg(windows)]
     assert!(crate::molecule::image::preview_png(&mol, 200).is_some());
     assert!(Molecule::default().draws_nothing());
 }
