@@ -2644,14 +2644,21 @@ impl ChemStructEditor {
             self.context_bond = self.hovered_bond;
         }
 
-        // Zoom via scroll wheel. `smooth_scroll_delta` spreads one notch over several frames, so
-        // the factor must scale with the delta: a fixed factor per nonzero frame would compound
-        // into a multi-fold jump.
+        // Fingers on a trackpad move the page (and so does the momentum after them); a wheel
+        // zooms. `smooth_scroll_delta` spreads one notch over several frames, so the factor must
+        // scale with the delta: a fixed factor per nonzero frame would compound into a
+        // multi-fold jump.
         if let Some(mouse_pos) = mouse_pos {
-            let scroll = ui.input(|i| i.smooth_scroll_delta.y);
-            if scroll != 0.0 {
-                self.zoom_about((scroll * 0.002).exp(), mouse_pos, center);
+            let (scroll, source) = ui.input(|i| (i.smooth_scroll_delta, i.scroll_source()));
+            if matches!(source, Some(egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum)) {
+                self.pan += scroll;
+            } else if scroll.y != 0.0 {
+                self.zoom_about((scroll.y * 0.002).exp(), mouse_pos, center);
+            } else {
+                // Shift+wheel, or a wheel that tilts.
+                self.pan.x += scroll.x;
             }
+            // A pinch, or a scroll with Ctrl (Cmd on macOS).
             let zoom_delta = ui.input(|i| i.zoom_delta());
             if (zoom_delta - 1.0).abs() > f32::EPSILON {
                 self.zoom_about(zoom_delta, mouse_pos, center);
@@ -3486,6 +3493,67 @@ mod view_tests {
             "the scroll must actually have zoomed (zoom stayed {})",
             editor.zoom
         );
+    }
+
+    /// One scroll gesture from `source` with the pointer on the canvas, played out. Returns how
+    /// far it panned and by what factor it zoomed.
+    fn scrolled(
+        source: egui::MouseWheelSource,
+        unit: egui::MouseWheelUnit,
+        steps: &[egui::Vec2],
+        modifiers: egui::Modifiers,
+    ) -> (egui::Vec2, f32) {
+        let ctx = egui::Context::default();
+        let mut editor = ChemStructEditor { zoom: 1.3, pan: egui::vec2(25.0, -15.0), ..Default::default() };
+        let screen_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        for _ in 0..2 {
+            let over = egui::Event::PointerMoved(egui::pos2(500.0, 120.0));
+            run_frame(&ctx, screen_rect, &mut editor, vec![over]);
+        }
+        let (zoom, pan) = (editor.zoom, editor.pan);
+        let event = |phase, delta| egui::Event::MouseWheel { unit, delta, phase, source, modifiers };
+        // As the backend reports them: a wheel has no start and end.
+        let phases = source != egui::MouseWheelSource::Wheel;
+        if phases {
+            run_frame(&ctx, screen_rect, &mut editor, vec![event(egui::TouchPhase::Start, egui::Vec2::ZERO)]);
+        }
+        for &delta in steps {
+            run_frame(&ctx, screen_rect, &mut editor, vec![event(egui::TouchPhase::Move, delta)]);
+        }
+        if phases {
+            run_frame(&ctx, screen_rect, &mut editor, vec![event(egui::TouchPhase::End, egui::Vec2::ZERO)]);
+        }
+        for _ in 0..60 {
+            run_frame(&ctx, screen_rect, &mut editor, vec![]);
+        }
+        (editor.pan - pan, editor.zoom / zoom)
+    }
+
+    #[test]
+    fn two_fingers_on_a_trackpad_pan_by_what_they_move() {
+        use egui::{Modifiers, MouseWheelSource, MouseWheelUnit, vec2};
+        for source in [MouseWheelSource::Trackpad, MouseWheelSource::Momentum] {
+            for step in [vec2(12.0, 0.0), vec2(0.0, -7.0), vec2(-30.0, 20.0)] {
+                let (pan, zoom) = scrolled(source, MouseWheelUnit::Point, &[step; 3], Modifiers::NONE);
+                assert!((pan - step * 3.0).length() < 1e-3, "{source:?} {step:?}: panned {pan:?}");
+                assert_eq!(zoom, 1.0, "{source:?} {step:?}");
+            }
+        }
+        // With Ctrl (Cmd on macOS) they zoom instead.
+        let ctrl = Modifiers::COMMAND | Modifiers::CTRL;
+        let (_, zoom) = scrolled(MouseWheelSource::Trackpad, MouseWheelUnit::Point, &[vec2(0.0, 20.0); 3], ctrl);
+        assert!(zoom > 1.01, "zoomed by {zoom}");
+    }
+
+    #[test]
+    fn a_mouse_wheel_zooms_and_with_shift_pans_sideways() {
+        use egui::{Modifiers, MouseWheelSource, MouseWheelUnit, vec2};
+        let notch = [vec2(0.0, 1.0)];
+        let (_, zoom) = scrolled(MouseWheelSource::Wheel, MouseWheelUnit::Line, &notch, Modifiers::NONE);
+        assert!(zoom > 1.01, "zoomed by {zoom}");
+        let (pan, zoom) = scrolled(MouseWheelSource::Wheel, MouseWheelUnit::Line, &notch, Modifiers::SHIFT);
+        assert!(pan.x > 1.0 && pan.y == 0.0, "panned {pan:?}");
+        assert_eq!(zoom, 1.0);
     }
 
     #[test]
