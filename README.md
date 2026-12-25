@@ -87,8 +87,9 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it |
 
-In every tool, the mouse wheel (or a pinch) zooms about the cursor and a middle- or
-right-button drag pans the view. The tools' drags above use the left button, so a middle- or
+In every tool, the mouse wheel (or a pinch) zooms about the cursor, and a middle- or
+right-button drag pans the view. So does a two-finger swipe on a trackpad on macOS; elsewhere
+egui cannot tell it from a wheel, and it zooms. Shift+wheel pans sideways. The tools' drags above use the left button, so a middle- or
 right-button drag only pans: it neither lassoes, selects nor moves atoms. A right-button drag
 pans once the pointer has moved a few pixels; a right click that moves less is still a click,
 which opens the host's context menu (a drag never does).
