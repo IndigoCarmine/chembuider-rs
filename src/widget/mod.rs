@@ -2497,7 +2497,8 @@ impl ChemStructEditor {
         }
     }
 
-    /// This frame's undo (Ctrl+Z) or redo (Ctrl+Y, Ctrl+Shift+Z) chord, as (undo, redo).
+    /// This frame's undo (Ctrl+Z) or redo (Ctrl+Y, Ctrl+Shift+Z) chord, as (undo, redo). On macOS
+    /// Cmd does as Ctrl.
     ///
     /// Undo and redo act ahead of the tools' keys, so they only keep their place among the
     /// frame's keys when they come first. One with keys ahead of it waits for the next frame,
@@ -2507,13 +2508,13 @@ impl ChemStructEditor {
     fn take_undo_chord(&mut self, ui: &egui::Ui) -> (bool, bool) {
         let undo = |e: &egui::Event| {
             matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-            if modifiers.ctrl && !modifiers.shift)
+            if ctrl_held(modifiers) && !modifiers.shift)
         };
         let redo = |e: &egui::Event| {
             matches!(e, egui::Event::Key { key: egui::Key::Y, pressed: true, modifiers, .. }
-            if modifiers.ctrl)
+            if ctrl_held(modifiers))
                 || matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-                if modifiers.ctrl && modifiers.shift)
+                if ctrl_held(modifiers) && modifiers.shift)
         };
         let carried_before = self.carried_keys.len();
         let chord = ui.ctx().input_mut(|i| {
@@ -2577,12 +2578,12 @@ impl ChemStructEditor {
             || self.table_edit.is_some()
             || self.rotate_edit.is_some()
             || host_typing;
-        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::Num0, |m| m.ctrl)) {
+        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::Num0, |m| ctrl_held(&m))) {
             self.request_fit();
         }
         // Ctrl+R: the angle box, to turn the selection by a typed angle. It opens (below) in
         // this same frame, which keeps the `r` from the tools' own keys.
-        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::R, |m| m.ctrl && !m.shift && !m.alt)) {
+        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::R, |m| ctrl_held(&m) && !m.shift && !m.alt)) {
             self.open_rotate_input();
         }
         // Ctrl+A (Cmd+A on macOS): select everything drawn.
@@ -2593,7 +2594,7 @@ impl ChemStructEditor {
         // here, so that it is not also read by the tools.
         let flip_chord = |e: &egui::Event| {
             matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. }
-            if modifiers.ctrl && modifiers.shift && !modifiers.alt)
+            if ctrl_held(modifiers) && modifiers.shift && !modifiers.alt)
         };
         let flipped = !text_input && ui.input(|i| i.events.iter().any(flip_chord)) && {
             ui.ctx().input_mut(|i| i.events.retain(|e| !flip_chord(e)));
@@ -2672,12 +2673,12 @@ impl ChemStructEditor {
             (egui::Key::Num3, Tool::Eraser),
             (egui::Key::Num4, Tool::Rotate3D),
         ] {
-            if ui.input(|i| chord_pressed(i, key, |m| m.ctrl)) {
+            if ui.input(|i| chord_pressed(i, key, |m| ctrl_held(&m))) {
                 self.set_tool(tool);
             }
         }
 
-        // Ctrl+Z: undo. Ctrl+Y or Ctrl+Shift+Z: redo.
+        // Ctrl+Z (Cmd+Z on macOS): undo. Ctrl+Y or Ctrl+Shift+Z: redo.
         let (undo_pressed, redo_pressed) = self.take_undo_chord(ui);
         // The text, cell and angle boxes keep Ctrl+Z / Ctrl+Y for their own typing.
         let own_undo = self.text_edit.is_some() || self.table_edit.is_some() || self.rotate_edit.is_some();
@@ -2728,8 +2729,8 @@ impl ChemStructEditor {
         // Ctrl+Shift+K: clean up the reaction scheme around its arrows.
         let (cleanup_toggle, reaction_cleanup) = ui.input(|i| {
             (
-                chord_pressed(i, egui::Key::K, |m| m.ctrl && !m.shift),
-                chord_pressed(i, egui::Key::K, |m| m.ctrl && m.shift),
+                chord_pressed(i, egui::Key::K, |m| ctrl_held(&m) && !m.shift),
+                chord_pressed(i, egui::Key::K, |m| ctrl_held(&m) && m.shift),
             )
         });
         if cleanup_toggle {
@@ -2969,6 +2970,11 @@ pub(crate) fn parse_angle(text: &str) -> Option<f32> {
         })
         .collect();
     ascii.parse::<f32>().ok().filter(|degrees| degrees.is_finite())
+}
+
+/// Whether the key the editor's Ctrl shortcuts go by is held: Ctrl, and on macOS Cmd as well.
+fn ctrl_held(m: &egui::Modifiers) -> bool {
+    m.ctrl || m.command
 }
 
 /// Whether `key` went down this frame while the modifiers `with` accepts were held.

@@ -96,7 +96,8 @@ which opens the host's context menu (a drag never does).
 
 ### Keyboard
 
-While hovering the canvas, single keys place elements, fragments, and templates. A few examples:
+While hovering the canvas, single keys place elements, fragments, and templates. On macOS, `⌘` does what
+`Ctrl` does (`Ctrl` works too). A few examples:
 
 | Key | Result |
 | --- | --- |
