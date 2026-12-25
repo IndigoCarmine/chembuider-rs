@@ -292,6 +292,15 @@ pub(crate) fn band_select(editor: &mut ChemStructEditor, rect: egui::Rect, cente
     }
 }
 
+/// Ctrl+A (Cmd+A on macOS): replace the selection with everything drawn, as a lasso round it all
+/// would.
+pub(crate) fn select_all(editor: &mut ChemStructEditor, center: egui::Pos2) {
+    editor.selected_atoms.clear();
+    editor.selected_bonds.clear();
+    editor.selected_objects.clear();
+    select_inside(editor, |_| true, center);
+}
+
 /// Add to the selection every atom whose screen position is `inside`, and every page object
 /// that lies inside whole: both ends of an arrow, a text's anchor, all the atoms of a bracket
 /// (selected now or before), the atoms and free ends of a curly arrow.
@@ -1870,20 +1879,29 @@ pub(crate) struct PressedKey {
 
 /// Every key pressed this frame that [`key_to_str`] names, auto-repeats included, each with
 /// the modifiers held *at that press* (not the frame's final modifier state).
+///
+/// A character typed with macOS's Cmd is left out: it is a menu shortcut, the editor's or the
+/// host's, never the letter that draws (Cmd+A must not fuse the benzene ring of `a`).
 pub(crate) fn pressed_keys(ui: &egui::Ui) -> Vec<PressedKey> {
     ui.input(|i| {
         i.events
             .iter()
             .enumerate()
             .filter_map(|(index, event)| match event {
-                egui::Event::Key { key, pressed: true, modifiers, repeat, .. } => Some(PressedKey {
-                    key: key_to_str(*key, modifiers.shift)?,
-                    shift: modifiers.shift,
-                    ctrl: modifiers.ctrl,
-                    alt: modifiers.alt,
-                    repeat: *repeat,
-                    index,
-                }),
+                egui::Event::Key { key, pressed: true, modifiers, repeat, .. } => {
+                    let key = key_to_str(*key, modifiers.shift)?;
+                    if modifiers.mac_cmd && key.chars().count() == 1 {
+                        return None;
+                    }
+                    Some(PressedKey {
+                        key,
+                        shift: modifiers.shift,
+                        ctrl: modifiers.ctrl,
+                        alt: modifiers.alt,
+                        repeat: *repeat,
+                        index,
+                    })
+                }
                 _ => None,
             })
             .collect()

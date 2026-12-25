@@ -89,7 +89,7 @@ impl Molecule {
         }
         let mean = |zs: &mut dyn Iterator<Item = f32>| {
             let (sum, n) = zs.fold((0.0_f64, 0usize), |(s, n), z| (s + z as f64, n + 1));
-            (n > 0).then(|| (sum / n as f64) as f32)
+            (n > 0).then_some((sum / n as f64) as f32)
         };
         for structure in self.structures() {
             let Some(structure_mean) = mean(&mut structure.iter().filter_map(|id| own.get(id).copied())) else {

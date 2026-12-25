@@ -8,7 +8,7 @@
 
 use crate::molecule::canonical::is_isomorphic;
 use crate::molecule::{BondOrder, Molecule};
-use crate::testkit::{load_fixture, type_keys};
+use crate::testkit::{load_fixture, type_keys, type_keys_into};
 use crate::widget::draw;
 
 /// Count bonds of a given order — the cheap check for "did the bond key land?".
@@ -400,6 +400,54 @@ fn selection_is_reachable_by_keyboard() {
     // Ctrl+1 switches to the Select tool, where `g` adds the hotspot to the selection.
     let editor = type_keys("c 1 Ctrl+1 g");
     assert!(!editor.selected_atoms.is_empty(), "`g` must add the hotspot atom to the selection with no pointer",);
+}
+
+/// Ctrl+A, and Cmd+A on macOS, select everything and draw nothing.
+#[test]
+fn select_all_selects_every_atom_and_draws_nothing() {
+    for chord in ["Ctrl+A", "Cmd+A"] {
+        let drawn = type_keys("c 1 1 o");
+        let e = type_keys(&format!("c 1 1 o {chord}"));
+        assert_eq!(e.molecule.atoms.len(), drawn.molecule.atoms.len(), "{chord} must not draw");
+        assert_eq!(e.molecule.bonds.len(), drawn.molecule.bonds.len(), "{chord} must not draw");
+        assert_eq!(e.selected_atoms.len(), e.molecule.atoms.len(), "{chord} must select every atom");
+    }
+}
+
+/// Select all takes the page objects too, and replaces a bond picked before.
+#[test]
+fn select_all_takes_the_arrows_too() {
+    let mut e = type_keys("c 1");
+    let arrow = e.molecule.add_arrow([80.0, 0.0], [160.0, 0.0], crate::molecule::ArrowKind::Reaction);
+    let bond = e.molecule.bonds[0].id;
+    e.selected_bonds.insert(bond);
+    type_keys_into(&mut e, "Cmd+A");
+    assert!(e.selected_objects.contains(&arrow));
+    assert!(e.selected_bonds.is_empty());
+}
+
+/// Cmd+A in the label box is the box's own.
+#[test]
+fn select_all_in_the_label_box_leaves_the_canvas_selection() {
+    let e = type_keys("c 1 ` Cmd+A");
+    assert!(e.selected_atoms.is_empty());
+}
+
+/// A character typed with macOS's Cmd is a shortcut, not the key that draws; Cmd+Backspace
+/// still deletes.
+#[test]
+fn cmd_with_a_character_never_draws() {
+    let before = type_keys("c 1");
+    for key in "abcdefghijklmnopqrstuvwxyz0123456789".chars() {
+        let e = type_keys(&format!("c 1 Cmd+{key}"));
+        assert_eq!(
+            serde_json::to_string(&e.molecule).unwrap(),
+            serde_json::to_string(&before.molecule).unwrap(),
+            "Cmd+{key} must leave the drawing alone",
+        );
+    }
+    let e = type_keys("c 1 Cmd+Backspace");
+    assert!(e.molecule.atoms.len() < before.molecule.atoms.len(), "Cmd+Backspace deletes as Backspace does");
 }
 
 // --- Hydrogens ---

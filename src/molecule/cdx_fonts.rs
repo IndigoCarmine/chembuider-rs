@@ -154,7 +154,7 @@ pub(crate) fn rich_of(runs: &[StyleRun], text: &str, table: &FontTable) -> RichT
         let end = runs.get(i + 1).map_or(chars.len(), |r| (r.start as usize).min(chars.len())).max(start);
         let part: String = chars[start..end].iter().collect();
         let font = table.name(run.font).filter(|n| !n.eq_ignore_ascii_case(DEFAULT_FONT)).map(FontName::new);
-        let size = (run.size != DEFAULT_SIZE && run.size > 0).then(|| run.size as f32 / 20.0);
+        let size = (run.size != DEFAULT_SIZE && run.size > 0).then_some(run.size as f32 / 20.0);
         for span in cdx::rich_of(&[(0, run.face)], &part).spans {
             rich = rich.span(span.text, SpanStyle { font, size, ..span.style });
         }
