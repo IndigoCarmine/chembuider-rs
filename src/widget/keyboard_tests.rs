@@ -434,9 +434,6 @@ fn cmd_does_what_ctrl_does() {
     assert_ne!(at("c 1 1 o Cmd+A Cmd+ArrowRight"), at("c 1 1 o Cmd+A"));
     assert!(type_keys("c 1 1 o Cmd+A Cmd+R").rotate_edit.is_some());
     assert_eq!(type_keys("c 1 Cmd+3").tool, Tool::Eraser);
-    for held in ["Ctrl", "Cmd"] {
-        assert!(type_keys(&format!("c 1 1 {held}+K")).is_cleaning(), "{held}+K");
-    }
 }
 
 /// Ctrl+A, and Cmd+A on macOS, select everything and draw nothing.

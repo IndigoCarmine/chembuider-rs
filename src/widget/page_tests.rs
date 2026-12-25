@@ -590,19 +590,21 @@ impl crate::molecule::cleanup::CleanupRun for Endless {
 }
 
 /// Ctrl+Shift+K runs the reaction cleanup (at once, not in the background); Ctrl+K alone still
-/// starts the plain cleanup.
+/// starts the plain cleanup. So does Cmd on macOS.
 #[test]
 fn ctrl_shift_k_cleans_up_the_reaction() {
-    let mut d = Driver::new(Tool::Select);
-    d.editor.set_cleanup_engine(Endless);
-    sloppy_scheme(&mut d.editor);
-    let mut direct = ChemStructEditor { molecule: d.editor.molecule.clone(), ..Default::default() };
-    assert!(direct.cleanup_reaction());
+    for held in [egui::Modifiers::CTRL, egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND] {
+        let mut d = Driver::new(Tool::Select);
+        d.editor.set_cleanup_engine(Endless);
+        sloppy_scheme(&mut d.editor);
+        let mut direct = ChemStructEditor { molecule: d.editor.molecule.clone(), ..Default::default() };
+        assert!(direct.cleanup_reaction());
 
-    d.key(egui::Key::K, egui::Modifiers::CTRL | egui::Modifiers::SHIFT);
-    assert!(!d.editor.is_cleaning(), "not the plain cleanup");
-    assert_eq!(d.editor.molecule, direct.molecule);
+        d.key(egui::Key::K, held | egui::Modifiers::SHIFT);
+        assert!(!d.editor.is_cleaning(), "not the plain cleanup");
+        assert_eq!(d.editor.molecule, direct.molecule);
 
-    d.key(egui::Key::K, egui::Modifiers::CTRL);
-    assert!(d.editor.is_cleaning(), "Ctrl+K is the plain cleanup");
+        d.key(egui::Key::K, held);
+        assert!(d.editor.is_cleaning(), "Ctrl+K is the plain cleanup");
+    }
 }
