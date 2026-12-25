@@ -1893,10 +1893,13 @@ pub(crate) fn pressed_keys(ui: &egui::Ui) -> Vec<PressedKey> {
                     if modifiers.mac_cmd && key.chars().count() == 1 {
                         return None;
                     }
+                    // Cmd with an arrow moves the selection, as Ctrl does (which macOS keeps for
+                    // itself); Cmd+Backspace stays a plain Backspace.
+                    let cmd_arrow = modifiers.mac_cmd && arrow_direction(&key).is_some();
                     Some(PressedKey {
                         key,
                         shift: modifiers.shift,
-                        ctrl: modifiers.ctrl,
+                        ctrl: modifiers.ctrl || cmd_arrow,
                         alt: modifiers.alt,
                         repeat: *repeat,
                         index,

@@ -402,6 +402,43 @@ fn selection_is_reachable_by_keyboard() {
     assert!(!editor.selected_atoms.is_empty(), "`g` must add the hotspot atom to the selection with no pointer",);
 }
 
+/// Cmd undoes and redoes on macOS as Ctrl does, in a frame of its own or with other keys.
+#[test]
+fn cmd_undoes_and_redoes() {
+    let atoms = |keys: &str| type_keys(keys).molecule.atoms.len();
+    let (before, after) = (atoms("c 1"), atoms("c 1 a"));
+    assert_ne!(before, after);
+    for held in ["Ctrl", "Cmd"] {
+        assert_eq!(atoms(&format!("c 1 a {held}+Z")), before, "{held}+Z");
+        for redo in ["Y", "Shift+Z"] {
+            assert_eq!(atoms(&format!("c 1 a {held}+Z {held}+{redo}")), after, "{held}+{redo}");
+        }
+    }
+}
+
+/// Every other Ctrl shortcut takes Cmd on macOS, to the same effect.
+#[test]
+fn cmd_does_what_ctrl_does() {
+    use crate::Tool;
+    for keys in ["+1", "+2", "+3", "+4", "+A +ArrowRight", "+A +ArrowUp", "+A +R", "+A +Shift+F", "+0"] {
+        let done = |held: &str| {
+            let chords: Vec<String> = keys.split(' ').map(|k| format!("{held}{k}")).collect();
+            let e = type_keys(&format!("c 1 1 o {}", chords.join(" ")));
+            let drawing = serde_json::to_string(&e.molecule).unwrap();
+            (drawing, e.tool, e.rotate_edit.is_some(), e.zoom, e.pan)
+        };
+        assert_eq!(done("Cmd"), done("Ctrl"), "{keys}");
+    }
+    // They do something, so that the two are not alike by both being ignored.
+    let at = |keys: &str| type_keys(keys).molecule.atoms[0].pos;
+    assert_ne!(at("c 1 1 o Cmd+A Cmd+ArrowRight"), at("c 1 1 o Cmd+A"));
+    assert!(type_keys("c 1 1 o Cmd+A Cmd+R").rotate_edit.is_some());
+    assert_eq!(type_keys("c 1 Cmd+3").tool, Tool::Eraser);
+    for held in ["Ctrl", "Cmd"] {
+        assert!(type_keys(&format!("c 1 1 {held}+K")).is_cleaning(), "{held}+K");
+    }
+}
+
 /// Ctrl+A, and Cmd+A on macOS, select everything and draw nothing.
 #[test]
 fn select_all_selects_every_atom_and_draws_nothing() {
@@ -438,7 +475,8 @@ fn select_all_in_the_label_box_leaves_the_canvas_selection() {
 #[test]
 fn cmd_with_a_character_never_draws() {
     let before = type_keys("c 1");
-    for key in "abcdefghijklmnopqrstuvwxyz0123456789".chars() {
+    // Without `k` and `z`, which clean up and undo.
+    for key in "abcdefghijlmnopqrstuvwxy0123456789".chars() {
         let e = type_keys(&format!("c 1 Cmd+{key}"));
         assert_eq!(
             serde_json::to_string(&e.molecule).unwrap(),
