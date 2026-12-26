@@ -1689,6 +1689,12 @@ impl ChemStructEditor {
             .map(|c| c.id)
             .collect();
         self.selected_objects.extend(gone);
+        // A deleted hotspot steps to a former neighbour that stays, as when it is deleted by
+        // itself (`interact::erase`).
+        if let Some(id) = self.hotspot_atom.filter(|id| self.selected_atoms.contains(id)) {
+            let neighbours = self.molecule.neighbor_atom_ids(id);
+            self.hotspot_atom = neighbours.into_iter().find(|id| !self.selected_atoms.contains(id));
+        }
         for id in std::mem::take(&mut self.selected_bonds) {
             self.molecule.remove_bond(id);
         }
@@ -1698,6 +1704,7 @@ impl ChemStructEditor {
         for id in std::mem::take(&mut self.selected_objects) {
             self.molecule.remove_object(id);
         }
+        self.hotspot_bond = self.hotspot_bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         true
     }
 
@@ -2623,6 +2630,8 @@ impl ChemStructEditor {
             self.selected_bonds.retain(|id| mol.bond_by_id(*id).is_some());
         }
 
+        // The same goes for the atom the keyboard is on (the host can edit `molecule` too).
+        self.hotspot_atom = self.hotspot_atom.filter(|&id| self.molecule.atom_by_id(id).is_some());
         // A keyboard bond target is only meaningful while that bond exists; undo, redo, deletion
         // and label expansion can all remove it, so it is checked here once.
         if let Some(bid) = self.hotspot_bond

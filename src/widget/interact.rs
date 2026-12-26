@@ -927,7 +927,20 @@ impl Hover {
         }
     }
 
-    pub(crate) fn restore(self, editor: &mut ChemStructEditor) {
+    /// Whether the drawing still has all that this is on.
+    fn is_there(&self, mol: &crate::molecule::Molecule) -> bool {
+        self.atom.is_none_or(|id| mol.atom_by_id(id).is_some())
+            && self.bond.is_none_or(|id| mol.bond_by_id(id).is_some())
+            && self.object.is_none_or(|id| mol.object_by_id(id).is_some())
+    }
+
+    /// Put this hover back, for the pointer `at`. If what it is on has gone (a key deleted it),
+    /// the hover is on what is there now, as it will be in the next frame.
+    pub(crate) fn restore(self, editor: &mut ChemStructEditor, at: Option<egui::Pos2>, center: egui::Pos2) {
+        if !self.is_there(&editor.molecule) {
+            editor.hover_at(at, center);
+            return;
+        }
         editor.hovered_atom = self.atom;
         editor.hovered_bond = self.bond;
         editor.hovered_object = self.object;
@@ -962,7 +975,7 @@ pub(crate) fn hover_at_key(
     // With no pointer event ahead of the key, the pointer was where the last frame left it.
     let at = moved.unwrap_or(editor.pointer_screen).filter(|p| response.rect.contains(*p));
     if at == end_pointer {
-        end_hover.restore(editor);
+        end_hover.restore(editor, at, center);
     } else {
         editor.hover_at(at, center);
     }
