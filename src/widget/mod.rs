@@ -2657,6 +2657,8 @@ impl ChemStructEditor {
                 match action {
                     ViewAction::Pan(by) => self.pan += by,
                     ViewAction::Zoom(factor) => self.zoom_about(factor, mouse_pos, center),
+                    // A page does not turn.
+                    ViewAction::Orbit(_) => {}
                 }
             }
         }

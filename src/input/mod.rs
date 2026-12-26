@@ -41,6 +41,8 @@ pub enum ViewAction {
     Pan(egui::Vec2),
     /// Show it larger by this factor (below 1 smaller), about the pointer where the view can.
     Zoom(f32),
+    /// Turn what is shown as a drag of this many points would. Asked of a [`View::Space`] alone.
+    Orbit(egui::Vec2),
 }
 
 /// The two kinds of view, where one gesture does not do the same in both.
@@ -129,7 +131,10 @@ pub trait InputMap {
         let (source, delta, pinch) = ctx.input(|i| (i.scroll_source(), i.smooth_scroll_delta, i.zoom_delta()));
         let mut actions = match device::of(source) {
             device::Device::Mouse => mouse::scroll(delta, view),
-            device::Device::Trackpad => trackpad::swipe(delta),
+            device::Device::Trackpad => match view {
+                View::Page => trackpad::swipe(delta),
+                View::Space => ctx.input(|i| trackpad::swipe_in_space(delta, &i.raw.events, i.modifiers)),
+            },
         };
         // egui gives a pinch and a scroll with Ctrl (Cmd on macOS) as one factor.
         actions.extend(zoom(pinch));
