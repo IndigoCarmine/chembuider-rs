@@ -18,11 +18,15 @@
 //!
 //! See `examples/editor.rs` for a complete host application (toolbar, status bar, MOL2 export).
 //!
+//! The mouse, the trackpad and the shortcuts reach the editor through an interface that a host
+//! can use for its own views and replace: see [`input`].
+//!
 //! The widgets' labels and menus come in eleven languages; pick one with
 //! [`i18n::set_language`] (see [`i18n`]).
 
 pub mod config;
 pub mod i18n;
+pub mod input;
 pub mod label_chain;
 pub mod molecule;
 pub mod naming;
@@ -36,6 +40,10 @@ mod clipboard;
 
 #[cfg(all(windows, feature = "office"))]
 pub mod office;
+
+/// How the controls feel, as recorded traces.
+#[cfg(any(test, feature = "feel"))]
+pub mod feel;
 
 /// Shared harness for driving the widget through synthetic egui frames in tests.
 #[cfg(test)]

@@ -1,0 +1,244 @@
+## swipe, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 26.0000 -17.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 32.0000 -31.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 47.0000 -61.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 43.0000 -58.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe with momentum, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 26.0000 -17.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 32.0000 -31.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 47.0000 -61.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 62.0000 -91.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 68.0000 -105.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 69.0000 -107.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe as parts of a notch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 25.0000 -15.0000 zoom 1.2983 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2857 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.2335 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 25.0000 -15.0000 zoom 1.2204 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan 25.0000 -15.0000 zoom 1.2116 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 25.0000 -15.0000 zoom 1.2056 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 25.0000 -15.0000 zoom 1.2015 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 25.0000 -15.0000 zoom 1.1987 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan 25.0000 -15.0000 zoom 1.1969 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan 25.0000 -15.0000 zoom 1.1956 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan 25.0000 -15.0000 zoom 1.1947 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+15: pan 25.0000 -15.0000 zoom 1.1929 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe of an unknown source, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2948 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2591 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.1857 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 25.0000 -15.0000 zoom 1.1929 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## pinch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 25.0000 -15.0000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 25.0000 -15.0000 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe with momentum, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 25.0000 -15.0000 zoom 1.0697 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 25.0000 -15.0000 zoom 1.0277 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 25.0000 -15.0000 zoom 1.0226 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe as parts of a notch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 25.0000 -15.0000 zoom 1.2979 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2801 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2381 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.2084 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 25.0000 -15.0000 zoom 1.1886 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan 25.0000 -15.0000 zoom 1.1752 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 25.0000 -15.0000 zoom 1.1662 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 25.0000 -15.0000 zoom 1.1602 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 25.0000 -15.0000 zoom 1.1560 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan 25.0000 -15.0000 zoom 1.1569 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan 25.0000 -15.0000 zoom 1.1538 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan 25.0000 -15.0000 zoom 1.1517 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+15: pan 25.0000 -15.0000 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe of an unknown source, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 25.0000 -15.0000 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 25.0000 -15.0000 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl pinch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 25.0000 -15.0000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe with momentum, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan -14.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan -22.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan -23.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe as parts of a notch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 24.6813 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 21.9145 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 15.2489 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 10.3889 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 7.0779 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan 4.8221 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 3.2853 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 2.2382 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 1.5249 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan 1.0389 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan 0.7078 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan -0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe of an unknown source, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift pinch, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 25.0000 -15.0000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 25.0000 -15.0000 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 25.0000 -15.0000 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe and pinch in one frame, on an atom
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 30.5000 -7.3000 zoom 1.4300 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 26.0000 -17.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 32.0000 -31.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 47.0000 -61.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 43.0000 -58.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe with momentum, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 26.0000 -17.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 32.0000 -31.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 47.0000 -61.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 62.0000 -91.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 68.0000 -105.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 69.0000 -107.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe as parts of a notch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 24.6497 -14.8280 zoom 1.2983 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 21.9733 -13.5142 zoom 1.2857 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 15.0477 -10.1143 zoom 1.2530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 10.9292 -8.0925 zoom 1.2335 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 8.1599 -6.7330 zoom 1.2204 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan 6.2901 -5.8151 zoom 1.2116 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 5.0240 -5.1935 zoom 1.2056 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 4.1649 -4.7719 zoom 1.2015 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 3.5813 -4.4854 zoom 1.1987 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan 3.1845 -4.2905 zoom 1.1969 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan 2.9145 -4.1580 zoom 1.1956 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan 2.7307 -4.0677 zoom 1.1947 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+15: pan 2.3383 -3.8751 zoom 1.1929 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe of an unknown source, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 23.9022 -14.4611 zoom 1.2948 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.3393 -10.7484 zoom 1.2591 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 0.8289 -3.1342 zoom 1.1857 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 2.3384 -3.8752 zoom 1.1929 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## pinch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 30.5000 -17.7000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 58.5500 -31.4700 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 49.2935 -26.9260 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 23.6284 -14.3267 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 12.8993 -9.0596 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan -6.0969 0.2657 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan -7.3134 0.8629 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe with momentum, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 23.6284 -14.3267 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 12.8993 -9.0596 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan -6.0969 0.2657 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan -23.7205 8.9173 zoom 1.0697 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan -32.5930 13.2729 zoom 1.0277 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan -33.6773 13.8053 zoom 1.0226 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe as parts of a notch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 24.5621 -14.7850 zoom 1.2979 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 20.7900 -12.9333 zoom 1.2801 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 11.9138 -8.5759 zoom 1.2381 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 5.6261 -5.4892 zoom 1.2084 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 1.4290 -3.4288 zoom 1.1886 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan -1.3910 -2.0444 zoom 1.1752 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan -3.2940 -1.1102 zoom 1.1662 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan -4.5822 -0.4778 zoom 1.1602 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan -5.4560 -0.0489 zoom 1.1560 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan -5.2737 -0.1384 zoom 1.1569 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan -5.9256 0.1816 zoom 1.1538 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan -6.3688 0.3992 zoom 1.1517 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+15: pan -7.3134 0.8629 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl swipe of an unknown source, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 23.6284 -14.3267 zoom 1.2935 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 12.8993 -9.0596 zoom 1.2428 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan -6.0969 0.2657 zoom 1.1530 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan -7.3134 0.8629 zoom 1.1472 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## ctrl pinch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 30.5000 -17.7000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 58.5500 -31.4700 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 49.2935 -26.9260 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe with momentum, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan -14.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan -22.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan -23.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe as parts of a notch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 24.6813 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 21.9145 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 15.2489 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 10.3889 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 7.0779 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+8: pan 4.8221 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+9: pan 3.2853 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+10: pan 2.2382 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+11: pan 1.5249 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+12: pan 1.0389 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+13: pan 0.7078 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+14: pan -0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift swipe of an unknown source, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 24.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 16.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+6: pan 1.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+7: pan 0.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## shift pinch, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 30.5000 -17.7000 zoom 1.3260 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+4: pan 58.5500 -31.4700 zoom 1.4586 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+5: pan 49.2935 -26.9260 zoom 1.4148 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+## swipe and pinch in one frame, on empty canvas
+0: pan 25.0000 -15.0000 zoom 1.3000 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0
+3: pan 58.0000 -20.8000 zoom 1.4300 tool Select C 0.0000 0.0000 C* 1.5000 0.0000 bonds 1 undo 0

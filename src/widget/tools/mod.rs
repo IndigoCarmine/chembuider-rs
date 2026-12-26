@@ -38,6 +38,7 @@ mod text;
 
 use super::interact::{self, ObjectDrag, PrimaryDrag, RotateDrag};
 use super::{ChemStructEditor, KeyboardTarget, Tool};
+use crate::input::{self, Held, InputMap};
 use crate::molecule::Molecule;
 
 /// What is under a point of the canvas, in the order the pointer takes them: an atom beats a
@@ -70,22 +71,13 @@ pub(crate) struct Cx<'a> {
     pub response: &'a egui::Response,
     pub ui: &'a egui::Ui,
     pub center: egui::Pos2,
+    pub map: &'a dyn InputMap,
 }
 
 impl Cx<'_> {
-    /// Whether Alt was held (at the end of the frame).
-    pub fn alt(&self) -> bool {
-        self.ui.input(|i| i.modifiers.alt)
-    }
-
-    /// Whether Shift was held (at the end of the frame).
-    pub fn shift(&self) -> bool {
-        self.ui.input(|i| i.modifiers.shift)
-    }
-
-    /// Whether Ctrl was held (⌘ on macOS; at the end of the frame).
-    pub fn command(&self) -> bool {
-        self.ui.input(|i| i.modifiers.command)
+    /// What the modifiers held at the end of the frame make of a click or a drag.
+    pub fn held(&self) -> Held {
+        input::held(self.map, self.ui)
     }
 }
 
@@ -318,10 +310,11 @@ pub(crate) fn dispatch(
     response: &egui::Response,
     center: egui::Pos2,
     ui: &egui::Ui,
+    map: &dyn InputMap,
     pointer: bool,
     keys: bool,
 ) -> bool {
-    let cx = Cx { response, ui, center };
+    let cx = Cx { response, ui, center, map };
     let tool = editor.tool.behavior();
     let mut changed = false;
 
@@ -428,13 +421,13 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         let before = editor.molecule.clone();
         let target = editor.keyboard_target();
         let by_handle = on_handle(origin);
-        let gesture = if by_handle || (cx.alt() && !editor.selected_atoms.is_empty()) {
+        let gesture = if by_handle || (cx.held().turn && !editor.selected_atoms.is_empty()) {
             Some(Gesture::Rotate(interact::start_rotation(editor, cx.center, origin, at, handle, by_handle)))
-        } else if cx.command() {
+        } else if cx.held().select {
             // Ctrl+drag selects by a rectangle in every tool, from wherever it starts, as in the
             // app's 3D view.
             Some(Gesture::Band { from: origin, to: at })
-        } else if cx.shift() && shift_moves_selection(editor, cx, tool, origin) {
+        } else if cx.held().shift && shift_moves_selection(editor, cx, tool, origin) {
             // Shift+drag moves the selection, from wherever it starts, as Alt+drag turns it.
             Some(Gesture::MoveSelection)
         } else {
@@ -499,7 +492,7 @@ fn is_curly_at(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) ->
 
 fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
     let delta = editor.view(cx.center).screen_delta_to_mol(cx.response.drag_delta());
-    let shift = cx.shift();
+    let shift = cx.held().shift;
     let Some(gesture) = editor.gesture().cloned() else { return };
     match gesture {
         Gesture::DrawBond { .. } => {
@@ -555,7 +548,7 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         Gesture::Object(ObjectDrag::NewArrow { tail, head, kind }) => interact::finish_arrow(editor, tail, head, kind),
         Gesture::Object(ObjectDrag::NewCurly(drag)) => interact::finish_curly(editor, &drag),
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {
-            interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.shift())
+            interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.held().shift)
         }
         Gesture::MoveAtom { .. }
         | Gesture::MoveSelection
@@ -591,7 +584,7 @@ fn key_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, ab
     let mut changed = false;
     let end_hover = interact::Hover::of(editor);
     let end_pointer = cx.response.hover_pos().filter(|p| cx.response.rect.contains(*p));
-    for key in &interact::pressed_keys(cx.ui) {
+    for key in &interact::pressed_keys(cx.ui, cx.map) {
         // The Escape that aborted a drag is spent on that.
         if aborted && key.key == "Escape" {
             continue;
