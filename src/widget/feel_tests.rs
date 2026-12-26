@@ -148,3 +148,15 @@ fn the_keys_do_as_recorded() {
     }
     check(env!("CARGO_MANIFEST_DIR"), "src/widget/feel/keys.txt", &traces);
 }
+
+/// macOS may give a pinch that is not a number: the canvas stays, and takes the next one.
+#[test]
+fn a_pinch_that_is_not_a_number_does_not_lose_the_view() {
+    let [(_, at), _] = places();
+    let pinch = |s: Script, by| s.events(vec![egui::Event::Zoom(by)]).wait(1);
+    let (_, bad) = play(String::new(), editor(Tool::Select), pinch(Script::at(at), f32::NAN));
+    assert_eq!(bad.first(), bad.last());
+    let after = pinch(pinch(Script::at(at), f32::NAN), 1.5);
+    let (_, after) = play(String::new(), editor(Tool::Select), after);
+    assert!(after.last().unwrap().contains("zoom 1.9500"), "{after:?}");
+}

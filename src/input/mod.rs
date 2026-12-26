@@ -132,7 +132,7 @@ pub trait InputMap {
             device::Device::Trackpad => trackpad::swipe(delta),
         };
         // egui gives a pinch and a scroll with Ctrl (Cmd on macOS) as one factor.
-        actions.extend(zoom(pinch));
+        actions.extend(zoom(pinch, view));
         actions
     }
 
@@ -158,7 +158,7 @@ pub trait InputMap {
                 }
                 _ => None,
             });
-            (notches.sum(), zoom(trackpad::pinch(&i.raw.events)).into_iter().collect())
+            (notches.sum(), zoom(trackpad::pinch(&i.raw.events), View::Space).into_iter().collect())
         })
     }
 
@@ -173,7 +173,8 @@ pub trait InputMap {
         keys::held(modifiers)
     }
 
-    /// The editor's command that `key` gives with `modifiers`.
+    /// The editor's command that `key` gives with `modifiers`. Called while egui's input is
+    /// being read: it must not ask the [`egui::Context`] for anything.
     fn command(&self, key: egui::Key, modifiers: egui::Modifiers) -> Option<Command> {
         keys::command(key, modifiers)
     }
@@ -192,8 +193,15 @@ pub struct Recommended;
 impl InputMap for Recommended {}
 
 /// A zoom by `factor`, unless that is none.
-fn zoom(factor: f32) -> Option<ViewAction> {
-    (factor != 1.0).then_some(ViewAction::Zoom(factor))
+///
+/// A page also takes none from a factor that is not a number, which macOS may give for a pinch
+/// (winit's `PinchGesture`): its zoom and place would be lost to it.
+fn zoom(factor: f32, view: View) -> Option<ViewAction> {
+    let zooms = match view {
+        View::Page => (factor - 1.0).abs() > f32::EPSILON,
+        View::Space => factor != 1.0,
+    };
+    zooms.then_some(ViewAction::Zoom(factor))
 }
 
 /// What is held at the end of the frame.
