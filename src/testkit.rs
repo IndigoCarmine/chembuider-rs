@@ -70,7 +70,7 @@ pub(crate) fn run_frame_with_modifiers(
 /// Parse a chord spec into an egui key event plus its modifier set.
 ///
 /// Grammar: zero or more of `Ctrl+` / `Alt+` / `Shift+` (case-insensitive), then one key
-/// token as `interact::key_to_str` spells it. An uppercase letter or a shifted digit-row symbol
+/// token as `input::keys::key_to_str` spells it. An uppercase letter or a shifted digit-row symbol
 /// implies Shift, except after `Ctrl+` or `Alt+` (so `Ctrl+Z` is undo, `Ctrl+Shift+Z` redo).
 ///
 /// Returns a press followed by a release: without the release egui marks the next press of the
@@ -581,7 +581,7 @@ mod tests {
                 panic!("chord({spec:?}) did not produce a key event");
             };
             assert_eq!(
-                crate::widget::interact::key_to_str(key, modifiers.shift).as_deref(),
+                crate::input::keys::key_to_str(key, modifiers.shift).as_deref(),
                 Some(expected),
                 "chord({spec:?}) must round-trip through key_to_str",
             );

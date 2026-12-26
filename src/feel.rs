@@ -36,11 +36,11 @@ pub fn check(root: &str, file: &str, traces: &[Trace]) {
     assert_eq!(names(traces), names(&recorded), "the scripts in {file}");
     let mut wrong = String::new();
     for ((name, now), (_, before)) in traces.iter().zip(&recorded) {
-        for frame in 0..now.len() {
+        for (frame, is) in now.iter().enumerate() {
             // A trace ends with the last change, and stays there.
             let was = before.get(frame).or(before.last()).map_or("", String::as_str);
-            if !same(&now[frame], was) {
-                let _ = writeln!(wrong, "{name}, frame {frame}:\n  was {was}\n  is  {}", now[frame]);
+            if !same(is, was) {
+                let _ = writeln!(wrong, "{name}, frame {frame}:\n  was {was}\n  is  {is}");
                 break;
             }
         }

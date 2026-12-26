@@ -1,5 +1,6 @@
 use super::{ChemStructEditor, DEFAULT_BOND_LENGTH};
 use crate::config::{AtomAction, BondAction, ResolvedAtomAction, SelectionAction};
+use crate::input::{DrawingKey, InputMap};
 use crate::molecule::page::snap_direction;
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject};
 
@@ -1866,7 +1867,7 @@ fn rotate_atoms(editor: &mut ChemStructEditor, ids: &[u32], angle: f32) {
 
 /// A key pressed this frame, in the order the presses came.
 pub(crate) struct PressedKey {
-    /// As [`key_to_str`] names it.
+    /// See [`DrawingKey::key`].
     pub(crate) key: String,
     pub(crate) shift: bool,
     pub(crate) ctrl: bool,
@@ -1877,37 +1878,18 @@ pub(crate) struct PressedKey {
     pub(crate) index: usize,
 }
 
-/// Every key pressed this frame that [`key_to_str`] names, auto-repeats included, each with
-/// the modifiers held *at that press* (not the frame's final modifier state).
-///
-/// A character typed with macOS's Cmd is left out: it is a menu shortcut, the editor's or the
-/// host's, never the letter that draws (Cmd+A must not fuse the benzene ring of `a`).
-pub(crate) fn pressed_keys(ui: &egui::Ui) -> Vec<PressedKey> {
+/// Every drawing key pressed this frame ([`InputMap::drawing_key`]), auto-repeats included, each
+/// with the modifiers held *at that press* (not the frame's final modifier state).
+pub(crate) fn pressed_keys(ui: &egui::Ui, map: &dyn InputMap) -> Vec<PressedKey> {
     ui.input(|i| {
-        i.events
-            .iter()
-            .enumerate()
-            .filter_map(|(index, event)| match event {
-                egui::Event::Key { key, pressed: true, modifiers, repeat, .. } => {
-                    let key = key_to_str(*key, modifiers.shift)?;
-                    if modifiers.mac_cmd && key.chars().count() == 1 {
-                        return None;
-                    }
-                    // Cmd with an arrow moves the selection, as Ctrl does (which macOS keeps for
-                    // itself); Cmd+Backspace stays a plain Backspace.
-                    let cmd_arrow = modifiers.mac_cmd && arrow_direction(&key).is_some();
-                    Some(PressedKey {
-                        key,
-                        shift: modifiers.shift,
-                        ctrl: modifiers.ctrl || cmd_arrow,
-                        alt: modifiers.alt,
-                        repeat: *repeat,
-                        index,
-                    })
-                }
-                _ => None,
-            })
-            .collect()
+        let pressed = i.events.iter().enumerate().filter_map(|(index, event)| match event {
+            egui::Event::Key { key, pressed: true, modifiers, repeat, .. } => {
+                let DrawingKey { key, shift, ctrl, alt } = map.drawing_key(*key, *modifiers)?;
+                Some(PressedKey { key, shift, ctrl, alt, repeat: *repeat, index })
+            }
+            _ => None,
+        });
+        pressed.collect()
     })
 }
 
@@ -1931,292 +1913,6 @@ fn keystrokes_after(ui: &egui::Ui, index: usize) -> Vec<egui::Event> {
             .cloned()
             .collect()
     })
-}
-
-pub(crate) fn key_to_str(key: egui::Key, shift: bool) -> Option<String> {
-    use egui::Key::*;
-    let s: &str = match key {
-        A => {
-            if shift {
-                "A"
-            } else {
-                "a"
-            }
-        }
-        B => {
-            if shift {
-                "B"
-            } else {
-                "b"
-            }
-        }
-        C => {
-            if shift {
-                "C"
-            } else {
-                "c"
-            }
-        }
-        D => {
-            if shift {
-                "D"
-            } else {
-                "d"
-            }
-        }
-        E => {
-            if shift {
-                "E"
-            } else {
-                "e"
-            }
-        }
-        F => {
-            if shift {
-                "F"
-            } else {
-                "f"
-            }
-        }
-        G => {
-            if shift {
-                "G"
-            } else {
-                "g"
-            }
-        }
-        H => {
-            if shift {
-                "H"
-            } else {
-                "h"
-            }
-        }
-        I => {
-            if shift {
-                "I"
-            } else {
-                "i"
-            }
-        }
-        J => {
-            if shift {
-                "J"
-            } else {
-                "j"
-            }
-        }
-        K => {
-            if shift {
-                "K"
-            } else {
-                "k"
-            }
-        }
-        L => {
-            if shift {
-                "L"
-            } else {
-                "l"
-            }
-        }
-        M => {
-            if shift {
-                "M"
-            } else {
-                "m"
-            }
-        }
-        N => {
-            if shift {
-                "N"
-            } else {
-                "n"
-            }
-        }
-        O => {
-            if shift {
-                "O"
-            } else {
-                "o"
-            }
-        }
-        P => {
-            if shift {
-                "P"
-            } else {
-                "p"
-            }
-        }
-        Q => {
-            if shift {
-                "Q"
-            } else {
-                "q"
-            }
-        }
-        R => {
-            if shift {
-                "R"
-            } else {
-                "r"
-            }
-        }
-        S => {
-            if shift {
-                "S"
-            } else {
-                "s"
-            }
-        }
-        T => {
-            if shift {
-                "T"
-            } else {
-                "t"
-            }
-        }
-        U => {
-            if shift {
-                "U"
-            } else {
-                "u"
-            }
-        }
-        V => {
-            if shift {
-                "V"
-            } else {
-                "v"
-            }
-        }
-        W => {
-            if shift {
-                "W"
-            } else {
-                "w"
-            }
-        }
-        X => {
-            if shift {
-                "X"
-            } else {
-                "x"
-            }
-        }
-        Y => {
-            if shift {
-                "Y"
-            } else {
-                "y"
-            }
-        }
-        Z => {
-            if shift {
-                "Z"
-            } else {
-                "z"
-            }
-        }
-        Num0 => {
-            if shift {
-                ")"
-            } else {
-                "0"
-            }
-        }
-        Num1 => {
-            if shift {
-                "!"
-            } else {
-                "1"
-            }
-        }
-        Num2 => {
-            if shift {
-                "@"
-            } else {
-                "2"
-            }
-        }
-        Num3 => {
-            if shift {
-                "#"
-            } else {
-                "3"
-            }
-        }
-        Num4 => {
-            if shift {
-                "$"
-            } else {
-                "4"
-            }
-        }
-        Num5 => {
-            if shift {
-                "%"
-            } else {
-                "5"
-            }
-        }
-        Num6 => {
-            if shift {
-                "^"
-            } else {
-                "6"
-            }
-        }
-        Num7 => {
-            if shift {
-                "&"
-            } else {
-                "7"
-            }
-        }
-        Num8 => {
-            if shift {
-                "*"
-            } else {
-                "8"
-            }
-        }
-        Num9 => {
-            if shift {
-                "("
-            } else {
-                "9"
-            }
-        }
-        Plus => "+",
-        Minus => {
-            if shift {
-                "_"
-            } else {
-                "-"
-            }
-        }
-        Equals => {
-            if shift {
-                "+"
-            } else {
-                "="
-            }
-        }
-        Backtick => "`",
-        ArrowRight => "ArrowRight",
-        ArrowLeft => "ArrowLeft",
-        ArrowUp => "ArrowUp",
-        ArrowDown => "ArrowDown",
-        Enter => "Enter",
-        Space => "Space",
-        Tab => "Tab",
-        Delete => "Delete",
-        Backspace => "Backspace",
-        Escape => "Escape",
-        _ => return None,
-    };
-    Some(s.to_string())
 }
 
 // --- ExpandLabel ---

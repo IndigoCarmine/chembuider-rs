@@ -35,6 +35,7 @@ mod ring_fusion_tests;
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
+use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
 use crate::molecule::reaction_cleanup::{Bounds, Extents};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
@@ -2507,17 +2508,9 @@ impl ChemStructEditor {
     /// and so does a second one, each with every keystroke after it ([`carried_keys`]).
     ///
     /// [`carried_keys`]: Self::carried_keys
-    fn take_undo_chord(&mut self, ui: &egui::Ui) -> (bool, bool) {
-        let undo = |e: &egui::Event| {
-            matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-            if ctrl_held(modifiers) && !modifiers.shift)
-        };
-        let redo = |e: &egui::Event| {
-            matches!(e, egui::Event::Key { key: egui::Key::Y, pressed: true, modifiers, .. }
-            if ctrl_held(modifiers))
-                || matches!(e, egui::Event::Key { key: egui::Key::Z, pressed: true, modifiers, .. }
-                if ctrl_held(modifiers) && modifiers.shift)
-        };
+    fn take_undo_chord(&mut self, ui: &egui::Ui, map: &dyn InputMap) -> (bool, bool) {
+        let undo = |e: &egui::Event| input::command_of(map, e) == Some(Command::Undo);
+        let redo = |e: &egui::Event| input::command_of(map, e) == Some(Command::Redo);
         let carried_before = self.carried_keys.len();
         let chord = ui.ctx().input_mut(|i| {
             let first_key = i.events.iter().position(|e| matches!(e, egui::Event::Key { pressed: true, .. }));
@@ -2557,6 +2550,12 @@ impl ChemStructEditor {
 
     /// [`ui`](Self::ui), also returning the canvas response.
     pub fn show(&mut self, ui: &mut egui::Ui) -> EditorResponse {
+        self.show_with(ui, &Recommended)
+    }
+
+    /// [`show`](Self::show), with the mouse, the trackpad and the keys read through `map`.
+    pub fn show_with(&mut self, ui: &mut egui::Ui, map: &dyn InputMap) -> EditorResponse {
+        let given = |ui: &egui::Ui, command: Command| ui.input(|i| input::given(map, i, &command));
         // Named fonts in texts are drawn with the system's fonts.
         fonts::install(ui.ctx());
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
@@ -2580,24 +2579,21 @@ impl ChemStructEditor {
             || self.table_edit.is_some()
             || self.rotate_edit.is_some()
             || host_typing;
-        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::Num0, |m| ctrl_held(&m))) {
+        if !text_input && given(ui, Command::Fit) {
             self.request_fit();
         }
         // Ctrl+R: the angle box, to turn the selection by a typed angle. It opens (below) in
         // this same frame, which keeps the `r` from the tools' own keys.
-        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::R, |m| ctrl_held(&m) && !m.shift && !m.alt)) {
+        if !text_input && given(ui, Command::AskAngle) {
             self.open_rotate_input();
         }
         // Ctrl+A (Cmd+A on macOS): select everything drawn.
-        if !text_input && ui.input(|i| chord_pressed(i, egui::Key::A, |m| m.command && !m.shift && !m.alt)) {
+        if !text_input && given(ui, Command::SelectAll) {
             interact::select_all(self, center);
         }
         // Ctrl+Shift+F: flip the selection over the one bond that leaves it. The key is spent
         // here, so that it is not also read by the tools.
-        let flip_chord = |e: &egui::Event| {
-            matches!(e, egui::Event::Key { key: egui::Key::F, pressed: true, modifiers, .. }
-            if ctrl_held(modifiers) && modifiers.shift && !modifiers.alt)
-        };
+        let flip_chord = |e: &egui::Event| input::command_of(map, e) == Some(Command::Flip);
         let flipped = !text_input && ui.input(|i| i.events.iter().any(flip_chord)) && {
             ui.ctx().input_mut(|i| i.events.retain(|e| !flip_chord(e)));
             self.flip_selection()
@@ -2646,42 +2642,26 @@ impl ChemStructEditor {
             self.context_bond = self.hovered_bond;
         }
 
-        // Fingers on a trackpad move the page (and so does the momentum after them); a wheel
-        // zooms. `smooth_scroll_delta` spreads one notch over several frames, so the factor must
-        // scale with the delta: a fixed factor per nonzero frame would compound into a
-        // multi-fold jump.
+        // Scrolls and pinches, with the pointer on the canvas.
         if let Some(mouse_pos) = mouse_pos {
-            let (scroll, source) = ui.input(|i| (i.smooth_scroll_delta, i.scroll_source()));
-            if matches!(source, Some(egui::MouseWheelSource::Trackpad | egui::MouseWheelSource::Momentum)) {
-                self.pan += scroll;
-            } else if scroll.y != 0.0 {
-                self.zoom_about((scroll.y * 0.002).exp(), mouse_pos, center);
-            } else {
-                // Shift+wheel, or a wheel that tilts.
-                self.pan.x += scroll.x;
-            }
-            // A pinch, or a scroll with Ctrl (Cmd on macOS).
-            let zoom_delta = ui.input(|i| i.zoom_delta());
-            if (zoom_delta - 1.0).abs() > f32::EPSILON {
-                self.zoom_about(zoom_delta, mouse_pos, center);
+            for action in map.scroll(ui.ctx(), View::Page) {
+                match action {
+                    ViewAction::Pan(by) => self.pan += by,
+                    ViewAction::Zoom(factor) => self.zoom_about(factor, mouse_pos, center),
+                }
             }
         }
 
         // Ctrl+1/2/3/4: switch tool. Handled here, above the tool dispatch, which takes no
         // Ctrl-modified key but the selection shortcuts.
-        for (key, tool) in [
-            (egui::Key::Num1, Tool::Select),
-            (egui::Key::Num2, Tool::Bond),
-            (egui::Key::Num3, Tool::Eraser),
-            (egui::Key::Num4, Tool::Rotate3D),
-        ] {
-            if ui.input(|i| chord_pressed(i, key, |m| ctrl_held(&m))) {
+        for tool in [Tool::Select, Tool::Bond, Tool::Eraser, Tool::Rotate3D] {
+            if given(ui, Command::Tool(tool.clone())) {
                 self.set_tool(tool);
             }
         }
 
         // Ctrl+Z (Cmd+Z on macOS): undo. Ctrl+Y or Ctrl+Shift+Z: redo.
-        let (undo_pressed, redo_pressed) = self.take_undo_chord(ui);
+        let (undo_pressed, redo_pressed) = self.take_undo_chord(ui, map);
         // The text, cell and angle boxes keep Ctrl+Z / Ctrl+Y for their own typing.
         let own_undo = self.text_edit.is_some() || self.table_edit.is_some() || self.rotate_edit.is_some();
         let did_undo = undo_pressed && !own_undo && self.undo();
@@ -2729,12 +2709,8 @@ impl ChemStructEditor {
 
         // Ctrl+K: toggle background clean-up (start, or stop if already running).
         // Ctrl+Shift+K: clean up the reaction scheme around its arrows.
-        let (cleanup_toggle, reaction_cleanup) = ui.input(|i| {
-            (
-                chord_pressed(i, egui::Key::K, |m| ctrl_held(&m) && !m.shift),
-                chord_pressed(i, egui::Key::K, |m| ctrl_held(&m) && m.shift),
-            )
-        });
+        let cleanup_toggle = given(ui, Command::CleanUp);
+        let reaction_cleanup = given(ui, Command::CleanUpReaction);
         if cleanup_toggle {
             self.toggle_cleanup();
         }
@@ -2907,18 +2883,14 @@ impl ChemStructEditor {
         if cleaning && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }
-        let tool_modified = tools::dispatch(self, &response, center, ui, pointer_input, key_input);
+        let tool_modified = tools::dispatch(self, &response, center, ui, map, pointer_input, key_input);
         // Next frame's keys start out from here (see `interact::hover_at_key`).
         self.pointer_screen = mouse_pos;
 
-        // Middle-button drag pans the camera, whatever the tool, after the tool handler so the
-        // tool sees this frame's pre-pan view. A right-button drag pans too, once egui has
-        // decided it is a drag: a shaky right click is still a click, which opens the host's
-        // context menu. The tools only take primary-button drags (`PrimaryDrag`).
-        if pointer_input
-            && (ui.input(|i| i.pointer.middle_down()) || response.dragged_by(egui::PointerButton::Secondary))
-        {
-            self.pan += ui.input(|i| i.pointer.delta());
+        // A drag with another button than the tools' (`PrimaryDrag`) pans, whatever the tool,
+        // after the tool handler so the tool sees this frame's pre-pan view.
+        if pointer_input && let Some(by) = map.drag_pan(&response, View::Page) {
+            self.pan += by;
         }
         let modified = cleanup_toggle
             | label_confirmed
@@ -2972,23 +2944,6 @@ pub(crate) fn parse_angle(text: &str) -> Option<f32> {
         })
         .collect();
     ascii.parse::<f32>().ok().filter(|degrees| degrees.is_finite())
-}
-
-/// Whether the key the editor's Ctrl shortcuts go by is held: Ctrl, and on macOS Cmd as well.
-fn ctrl_held(m: &egui::Modifiers) -> bool {
-    m.ctrl || m.command
-}
-
-/// Whether `key` went down this frame while the modifiers `with` accepts were held.
-///
-/// Judged by the modifiers each key event carries, not by `InputState::modifiers`, which is the
-/// state at the *end* of the frame: a quick Ctrl+Z whose Ctrl comes up in the same frame would
-/// read as a plain `z`.
-pub(crate) fn chord_pressed(i: &egui::InputState, key: egui::Key, with: impl Fn(egui::Modifiers) -> bool) -> bool {
-    i.events.iter().any(|e| {
-        matches!(e, egui::Event::Key { key: k, pressed: true, modifiers, .. }
-            if *k == key && with(*modifiers))
-    })
 }
 
 pub fn point_to_segment_dist(p: egui::Pos2, a: egui::Pos2, b: egui::Pos2) -> f32 {
