@@ -434,3 +434,49 @@ fn clicking_away_commits_the_label_and_draws_nothing() {
     script.push(key("x"));
     assert_pointer_split_invariant(&no_setup, &script, &atoms_are(7));
 }
+
+/// A key after one that deleted the atom, bond or text under the pointer finds that gone, also
+/// in the same frame: it acts on what is there now, and does not crash.
+#[test]
+fn a_key_after_a_deletion_does_not_act_on_what_was_deleted() {
+    let ethane = |ctx: &egui::Context, e: &mut ChemStructEditor| {
+        let a = e.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+        let b = e.molecule.add_atom("C".to_string(), [1.5, 0.0], 0);
+        e.molecule.add_bond(a, b, crate::molecule::BondOrder::Single);
+        e.molecule.add_text([0.0, 3.0], "rt".to_string());
+        for _ in 0..2 {
+            frame(ctx, e, vec![egui::Event::PointerMoved(CANVAS.center())]);
+        }
+    };
+    let screen = |p| ChemStructEditor::default().mol_to_screen(p, CANVAS.center());
+    let places = [[0.0, 0.0], [0.75, 0.0], [0.1, 2.95]].map(screen);
+    for at in places {
+        for next in ["1", "a", "o", "n", "2", "Delete", "g", "Enter"] {
+            let actions = [move_to(at), key("Delete"), key(next), key("1")];
+            assert_pointer_split_invariant(&ethane, &actions, &|_| Ok(()));
+        }
+    }
+}
+
+/// Deleting the selection with the keyboard's atom in it moves the keyboard to a neighbour that
+/// stays, or to none: the next key does not crash, in the same frame or a later one.
+#[test]
+fn a_key_after_deleting_the_selection_goes_on_from_what_is_left() {
+    for (selected, atoms) in [(&[2][..], 3), (&[1, 2], 1), (&[0, 1, 2], 0)] {
+        let propane = |_: &egui::Context, e: &mut ChemStructEditor| {
+            let ids = [0.0, 1.3, 2.6].map(|x| e.molecule.add_atom("C".to_string(), [x, 0.0], 0));
+            for pair in ids.windows(2) {
+                e.molecule.add_bond(pair[0], pair[1], crate::molecule::BondOrder::Single);
+            }
+            e.hotspot_atom = Some(ids[2]);
+            e.selected_atoms.extend(selected.iter().map(|&k: &usize| ids[k]));
+        };
+        for delete in ["Delete", "Backspace"] {
+            let left = |e: &ChemStructEditor| {
+                let n = e.molecule.atoms.len();
+                (n == atoms).then_some(()).ok_or(format!("{n} atoms"))
+            };
+            assert_split_invariant(&propane, &[key(delete), key("1")], &left);
+        }
+    }
+}

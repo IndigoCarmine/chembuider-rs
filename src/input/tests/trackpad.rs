@@ -59,11 +59,16 @@ fn a_swipe_of_an_unknown_source_zooms_as_a_wheel() {
 }
 
 /// A pinch that is not a number (macOS may give one), or that is none but for rounding, leaves
-/// a page as it is.
+/// every view as it is.
 #[test]
-fn a_pinch_that_is_none_leaves_a_page() {
+fn a_pinch_that_is_none_does_nothing() {
     for factor in [f32::NAN, 1.0, 1.0 + f32::EPSILON, 1.0 - f32::EPSILON] {
-        let actions = frames(vec![Event::Zoom(factor)], |ctx| Recommended.scroll(ctx, View::Page));
-        assert!(actions.iter().all(Vec::is_empty), "{factor}: {actions:?}");
+        let pinch = || vec![Event::Zoom(factor)];
+        for view in [View::Page, View::Space] {
+            let actions = frames(pinch(), |ctx| Recommended.scroll(ctx, view));
+            assert!(actions.iter().all(Vec::is_empty), "{factor} {view:?}: {actions:?}");
+        }
+        let turns = frames(pinch(), |ctx| Recommended.turn(ctx));
+        assert!(turns.iter().all(|turn| *turn == (0.0, Vec::new())), "{factor}: {turns:?}");
     }
 }

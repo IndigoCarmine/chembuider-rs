@@ -597,7 +597,7 @@ fn key_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior, ab
         }
     }
     // The frame ends with the pointer where it ended up, for drawing and its own gestures.
-    end_hover.restore(editor);
+    end_hover.restore(editor, end_pointer, cx.center);
     changed
 }
 
