@@ -37,6 +37,10 @@ mod clipboard;
 #[cfg(all(windows, feature = "office"))]
 pub mod office;
 
+/// How the controls feel, as recorded traces.
+#[cfg(any(test, feature = "feel"))]
+pub mod feel;
+
 /// Shared harness for driving the widget through synthetic egui frames in tests.
 #[cfg(test)]
 pub(crate) mod testkit;

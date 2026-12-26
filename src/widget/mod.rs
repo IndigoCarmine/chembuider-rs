@@ -6,6 +6,8 @@ pub(crate) mod chemdraw_look;
 #[cfg(test)]
 mod curly_tests;
 pub mod draw;
+#[cfg(test)]
+mod feel_tests;
 pub mod fonts;
 #[cfg(test)]
 mod frame_timing_tests;
