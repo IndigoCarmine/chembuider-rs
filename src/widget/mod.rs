@@ -2445,14 +2445,23 @@ impl ChemStructEditor {
             return false;
         };
         let size = (rect.height() * 0.6).max(10.0);
+        // Over the value: at the left of ChemDraw's cells, at the right of the editor's own.
+        let width = rect.width().max(80.0);
+        let (at, align, family) = if scene::table_is_chemdraws(&self.molecule, &self.config.style) {
+            (rect.min, egui::Align::Min, fonts::drawing_family())
+        } else {
+            let family = fonts::table_font().map_or_else(fonts::drawing_family, |f| f.family(&fonts::drawing_family()));
+            (egui::pos2(rect.right() - width, rect.top()), egui::Align::Max, family)
+        };
         let Some(edit) = self.table_edit.as_mut() else { return false };
         let area = egui::Area::new(egui::Id::unique("chembuilder_table_cell_edit"))
-            .fixed_pos(rect.min)
+            .fixed_pos(at)
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
                 let response = egui::TextEdit::singleline(&mut edit.text)
-                    .desired_width(rect.width().max(80.0))
-                    .font(egui::FontId::new(size, fonts::drawing_family()))
+                    .desired_width(width)
+                    .align(egui::Align2([align, egui::Align::Min]))
+                    .font(egui::FontId::new(size, family))
                     .show(ui)
                     .response;
                 if let Some(error) = &edit.error {

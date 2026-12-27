@@ -448,6 +448,32 @@ fn first_drawing_font(installed: impl Fn(&str) -> bool) -> Option<FontName> {
     DRAWING_FONTS.into_iter().find(|f| installed(f)).map(FontName::new)
 }
 
+/// The fonts a reaction table of the editor's own is set in, the first the system has: a plain
+/// sans-serif whose digits are all as wide, so that numbers line up.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TABLE_FONTS: [&str; 3] = ["Segoe UI", "Helvetica Neue", "Noto Sans"];
+
+/// The first of [`TABLE_FONTS`] the system has, else the [`drawing_font`]. The unit tests have it
+/// where they have the drawing font.
+pub fn table_font() -> Option<FontName> {
+    let standard = drawing_font();
+    #[cfg(test)]
+    standard?;
+    system_table_font().or(standard)
+}
+
+/// [`table_font`]'s own, looked up once.
+fn system_table_font() -> Option<FontName> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static FONT: OnceLock<Option<FontName>> = OnceLock::new();
+        *FONT
+            .get_or_init(|| TABLE_FONTS.into_iter().find(|f| system_face(f, false, false).is_some()).map(FontName::new))
+    }
+    #[cfg(target_arch = "wasm32")]
+    None
+}
+
 /// The egui family of a drawing's text that names no font ([`drawing_font`]). The program's own
 /// texts (menus, panels) are not a drawing's: they stay in the host's fonts.
 pub fn drawing_family() -> FontFamily {
