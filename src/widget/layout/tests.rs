@@ -164,10 +164,10 @@ fn a_row_is_made_in_one_step_and_selected() {
 
     for kind in LayoutKind::ALL {
         b.editor.edit_layout(id, |f| f.kind = kind);
-        for spacing in Spacing::ALL {
+        for (x, y) in Spacing::ALL.into_iter().flat_map(|x| Spacing::ALL.map(|y| (x, y))) {
             for grid_mode in GridMode::ALL {
                 let before = b.editor.molecule.clone();
-                let changed = b.editor.edit_layout(id, |f| (f.spacing, f.grid_mode) = (spacing, grid_mode));
+                let changed = b.editor.edit_layout(id, |f| (f.spacing_x, f.spacing_y, f.grid_mode) = (x, y, grid_mode));
                 let laid = b.editor.molecule.clone();
                 assert_eq!(changed, laid != before);
                 assert!(!b.editor.edit_layout(id, |_| ()));
@@ -818,7 +818,7 @@ fn a_changed_picture_is_drawn_again() {
 fn pictures_of_cells_that_are_gone_are_forgotten() {
     let mut b = Bench::row(&[3, 4, 3]);
     let id = b.layout().id;
-    b.editor.edit_layout(id, |f| f.spacing = Spacing::Visual);
+    b.editor.edit_layout(id, |f| f.spacing_x = Spacing::Visual);
     assert_eq!(b.editor.ink.cells.len(), 3);
     for k in 0..4 {
         b.editor.edit_layout(id, |f| f.gap = 3.0 + k as f32);

@@ -8,8 +8,11 @@
 //! | | what is laid out |
 //! |---|---|
 //! | alignment ([`LayoutFrame::align_x`], [`align_y`](LayoutFrame::align_y)) | the structures, their captions left hanging under them |
-//! | spacing by [`Spacing::Gap`] | the room between the cells' boxes, captions included, is the frame's gap |
-//! | spacing by a point ([`Spacing::Centroid`], …) | the points are equally far apart, as close as leaves the frame's gap between the two boxes nearest each other: nothing overlaps |
+//! | spacing along an axis by [`Spacing::Gap`] | the room between the cells' boxes, captions included, is the frame's gap |
+//! | spacing along an axis by a point ([`Spacing::Centroid`], …) | the points are equally far apart, as close as leaves the frame's gap between the two boxes nearest each other: nothing overlaps |
+//!
+//! What is evenly spaced is chosen for each axis ([`LayoutFrame::spacing_x`],
+//! [`spacing_y`](LayoutFrame::spacing_y)): a grid has both, a row or a column the one it runs along.
 //!
 //! The placement is the pure [`arrange`], from the cells' boxes ([`CellBox`]) and the frame's top
 //! left corner, which stays: laying out what is laid out moves nothing. Text has no size without
@@ -99,7 +102,7 @@ impl Align {
     }
 }
 
-/// What is equally far apart in a frame.
+/// What is equally far apart in a frame, along one axis.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Spacing {
     /// The structures' centroids: the mean of their atoms' positions.
@@ -154,7 +157,10 @@ pub struct LayoutFrame {
     /// Where the structures of a row are lined up; in a grid spaced by its columns, where the
     /// shorter columns go. Nothing in a column.
     pub align_y: Align,
-    pub spacing: Spacing,
+    /// What is evenly spaced across the page. Nothing in a column.
+    pub spacing_x: Spacing,
+    /// What is evenly spaced down the page. Nothing in a row.
+    pub spacing_y: Spacing,
     /// The smallest room between two cells' boxes, in molecule units.
     pub gap: f32,
     /// The top left corner of all the cells' boxes: laying out keeps it.
@@ -172,7 +178,8 @@ impl Default for LayoutFrame {
             columns: 1,
             align_x: Align::default(),
             align_y: Align::default(),
-            spacing: Spacing::default(),
+            spacing_x: Spacing::default(),
+            spacing_y: Spacing::default(),
             gap: Self::DEFAULT_GAP,
             pos: [0.0; 2],
             cells: Vec::new(),
@@ -190,14 +197,29 @@ impl LayoutFrame {
     const FARTHEST: f32 = 1e6;
 
     /// Whether [`align_x`](Self::align_x) (`axis` 0) or [`align_y`](Self::align_y) (1) says
-    /// anything in this frame: not along a row or a column, nor in a grid whose points are put on
-    /// a lattice.
+    /// anything in this frame: not along a row or a column, nor along an axis of a grid spaced both
+    /// ways whose points are what is lined up on it.
     pub fn uses_align(&self, axis: usize) -> bool {
         match self.kind {
             LayoutKind::Row => axis == 1,
             LayoutKind::Column => axis == 0,
-            LayoutKind::Grid => self.grid_mode != GridMode::Both || self.spacing == Spacing::Gap,
+            LayoutKind::Grid => self.grid_mode != GridMode::Both || self.spacing(axis) == Spacing::Gap,
         }
+    }
+
+    /// Whether [`spacing_x`](Self::spacing_x) (`axis` 0) or [`spacing_y`](Self::spacing_y) (1) says
+    /// anything in this frame: along a row or a column, and both in a grid.
+    pub fn uses_spacing(&self, axis: usize) -> bool {
+        match self.kind {
+            LayoutKind::Row => axis == 0,
+            LayoutKind::Column => axis == 1,
+            LayoutKind::Grid => true,
+        }
+    }
+
+    /// What is evenly spaced along `axis` (0: across the page).
+    pub fn spacing(&self, axis: usize) -> Spacing {
+        if axis == 0 { self.spacing_x } else { self.spacing_y }
     }
 
     /// The cells as they stand side by side along one axis, and that axis (0: across the page):
@@ -241,7 +263,8 @@ pub struct CellBox {
     pub outer: Bounds,
     /// What is lined up: all of it but the captions.
     pub body: Bounds,
-    /// The point that is spaced evenly, for a [`Spacing`] other than the gap.
+    /// The point that is spaced evenly, for a [`Spacing`] other than the gap; across the page and
+    /// down it each by the frame's choice for that axis.
     pub anchor: [f32; 2],
 }
 
@@ -278,12 +301,12 @@ fn space(extents: &[Extent], by_gap: bool, gap: f32) -> Vec<f32> {
 ///   put side by side like cells; a line shorter than the longest goes where the alignment along
 ///   it says;
 /// * a grid spaced both ways has one place for each column and each row. By the gap, the cells
-///   are lined up in it; else their points are on it.
+///   are lined up in it; else their points are on it. Each axis goes by its own spacing.
 ///
 /// All of it is put with its top left corner on the frame's.
 pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
     let mut moves = vec![[0.0f32; 2]; cells.len()];
-    let by_gap = frame.spacing == Spacing::Gap;
+    let by_gap = [0, 1].map(|axis| frame.spacing(axis) == Spacing::Gap);
     let align = [frame.align_x.at(), frame.align_y.at()];
     // How far cell `k`'s box and point are from what lines it up on `axis`.
     let aligned = |k: usize, axis: usize| {
@@ -314,14 +337,14 @@ pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
                 tracks[t].push(k);
             }
             for &k in tracks.iter().flatten() {
-                moves[k][axis] = if by_gap { -aligned(k, axis) } else { -extent(k, axis, 0.0).at };
+                moves[k][axis] = if by_gap[axis] { -aligned(k, axis) } else { -extent(k, axis, 0.0).at };
             }
             // The points of a track are all on 0 now.
             let extents: Vec<Extent> = tracks
                 .iter()
                 .map(|t| Extent { at: 0.0, ..union(&mut t.iter().map(|&k| extent(k, axis, moves[k][axis]))) })
                 .collect();
-            for (track, d) in tracks.iter().zip(space(&extents, by_gap, frame.gap)) {
+            for (track, d) in tracks.iter().zip(space(&extents, by_gap[axis], frame.gap)) {
                 track.iter().for_each(|&k| moves[k][axis] += d);
             }
         }
@@ -332,14 +355,14 @@ pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
         let mut extents = Vec::with_capacity(lines.len());
         for line in &lines {
             let row: Vec<Extent> = line.iter().map(|&k| extent(k, along, 0.0)).collect();
-            for (&k, d) in line.iter().zip(space(&row, by_gap, frame.gap)) {
+            for (&k, d) in line.iter().zip(space(&row, by_gap[along], frame.gap)) {
                 moves[k][along] = d;
                 moves[k][across] = -aligned(k, across);
             }
             lengths.push(union(&mut line.iter().map(|&k| extent(k, along, moves[k][along]))));
             let all = union(&mut line.iter().map(|&k| extent(k, across, moves[k][across])));
             // A line's own point: the middle of its box, or the mean of its cells' points.
-            let at = if frame.spacing == Spacing::BoxCenter {
+            let at = if frame.spacing(across) == Spacing::BoxCenter {
                 (all.lo + all.hi) * 0.5
             } else {
                 line.iter().map(|&k| extent(k, across, moves[k][across]).at).sum::<f32>() / line.len().max(1) as f32
@@ -347,7 +370,7 @@ pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
             extents.push(Extent { at, ..all });
         }
         let longest = lengths.iter().map(|e| e.hi - e.lo).fold(0.0, f32::max);
-        for ((line, length), d) in lines.iter().zip(&lengths).zip(space(&extents, by_gap, frame.gap)) {
+        for ((line, length), d) in lines.iter().zip(&lengths).zip(space(&extents, by_gap[across], frame.gap)) {
             let shift = align[along] * (longest - (length.hi - length.lo)) - length.lo;
             for &k in line {
                 moves[k][along] += shift;
@@ -466,7 +489,8 @@ pub(super) fn read_layouts<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Lay
             columns: read(v, "columns").unwrap_or(usual.columns),
             align_x: read(v, "align_x").unwrap_or(usual.align_x),
             align_y: read(v, "align_y").unwrap_or(usual.align_y),
-            spacing: read(v, "spacing").unwrap_or(usual.spacing),
+            spacing_x: read(v, "spacing_x").unwrap_or(usual.spacing_x),
+            spacing_y: read(v, "spacing_y").unwrap_or(usual.spacing_y),
             gap: read(v, "gap").unwrap_or(usual.gap),
             pos: read(v, "pos").unwrap_or([f32::NAN; 2]),
             cells: list(v, "cells")
@@ -835,14 +859,19 @@ impl Molecule {
             let mut boxes: Vec<CellBox> = self.layouts[f].cells.iter().map(|c| self.cell_box(c, extents)).collect();
             self.layouts[f].keep_in_range(|_| boxes.iter().map(|b| b.outer).reduce(Bounds::union));
             let frame = self.layouts[f].clone();
-            match frame.spacing {
-                Spacing::Visual => {
-                    for (b, at) in boxes.iter_mut().zip(ink(self, &frame.cells)) {
-                        b.anchor = at.unwrap_or(b.anchor);
+            let used = |axis: &usize| frame.uses_spacing(*axis);
+            let visual = [0, 1].iter().filter(|&a| used(a)).any(|&axis| frame.spacing(axis) == Spacing::Visual);
+            let pictures = if visual { ink(self, &frame.cells) } else { Vec::new() };
+            for axis in [0, 1].into_iter().filter(used) {
+                match frame.spacing(axis) {
+                    Spacing::Visual => {
+                        for (b, at) in boxes.iter_mut().zip(&pictures) {
+                            b.anchor[axis] = at.map_or(b.anchor[axis], |at| at[axis]);
+                        }
                     }
+                    Spacing::BoxCenter => boxes.iter_mut().for_each(|b| b.anchor[axis] = b.outer.center()[axis]),
+                    Spacing::Gap | Spacing::Centroid => {}
                 }
-                Spacing::BoxCenter => boxes.iter_mut().for_each(|b| b.anchor = b.outer.center()),
-                Spacing::Gap | Spacing::Centroid => {}
             }
             let moves = arrange(&frame, &boxes);
             for ((b, cell), d) in boxes.iter_mut().zip(&frame.cells).zip(moves) {
@@ -927,6 +956,33 @@ mod tests {
             .collect()
     }
 
+    /// [`cells`] with the points `frame` spaces along each axis.
+    fn cells_for(frame: &LayoutFrame, n: usize) -> Vec<CellBox> {
+        let mut cells = cells(n);
+        for c in &mut cells {
+            for axis in [0, 1].into_iter().filter(|&axis| frame.spacing(axis) == Spacing::BoxCenter) {
+                c.anchor[axis] = c.outer.center()[axis];
+            }
+        }
+        cells
+    }
+
+    /// Things in order along an axis are evenly spaced: each with where it begins and ends and its
+    /// point. By the gap, that is the room between them; else their points are equally far apart,
+    /// with the gap between the nearest two.
+    #[track_caller]
+    fn assert_spaced(frame: &LayoutFrame, axis: usize, things: &[(f32, f32, f32)]) {
+        let gaps: Vec<f32> = things.windows(2).map(|w| w[1].0 - w[0].1).collect();
+        let steps: Vec<f32> = things.windows(2).map(|w| w[1].2 - w[0].2).collect();
+        if frame.spacing(axis) == Spacing::Gap {
+            assert!(gaps.iter().all(|&g| near(g, frame.gap)), "{axis}, {frame:?}: {gaps:?}");
+        } else {
+            let least = gaps.iter().copied().fold(f32::INFINITY, f32::min);
+            assert!(steps.iter().all(|&s| near(s, steps[0])), "{axis}, {frame:?}: {steps:?}");
+            assert!(gaps.is_empty() || near(least, frame.gap), "{axis}, {frame:?}: {gaps:?}");
+        }
+    }
+
     fn moved(cells: &[CellBox], moves: &[[f32; 2]]) -> Vec<CellBox> {
         cells
             .iter()
@@ -943,16 +999,19 @@ mod tests {
         (a - b).abs() < 1e-3
     }
 
-    /// Every kind, alignment and spacing.
+    /// Every kind, alignment and spacing along either axis.
     fn all_frames() -> Vec<LayoutFrame> {
         let mut frames = Vec::new();
         for kind in LayoutKind::ALL {
             for grid_mode in GridMode::ALL {
                 for align_x in Align::ALL {
                     for align_y in Align::ALL {
-                        for spacing in Spacing::ALL {
-                            let base = LayoutFrame { kind, grid_mode, align_x, align_y, spacing, ..Default::default() };
-                            frames.push(LayoutFrame { columns: 3, gap: 0.8, pos: [2.0, -3.0], ..base });
+                        for (spacing_x, spacing_y) in
+                            Spacing::ALL.into_iter().flat_map(|x| Spacing::ALL.map(|y| (x, y)))
+                        {
+                            let base = LayoutFrame { kind, grid_mode, align_x, align_y, ..Default::default() };
+                            let base = LayoutFrame { spacing_x, spacing_y, columns: 3, ..base };
+                            frames.push(LayoutFrame { gap: 0.8, pos: [2.0, -3.0], ..base });
                         }
                     }
                 }
@@ -967,12 +1026,7 @@ mod tests {
     fn nothing_overlaps_and_laying_out_again_moves_nothing() {
         for n in [1, 2, 3, 5, 7] {
             for frame in all_frames() {
-                let mut cells = cells(n);
-                for c in &mut cells {
-                    if frame.spacing == Spacing::BoxCenter {
-                        c.anchor = c.outer.center();
-                    }
-                }
+                let cells = cells_for(&frame, n);
                 let laid = moved(&cells, &arrange(&frame, &cells));
                 let all = laid.iter().map(|c| c.outer).reduce(Bounds::union).unwrap();
                 assert!(near(all.min[0], 2.0) && near(all.min[1], -3.0), "{frame:?}");
@@ -989,28 +1043,30 @@ mod tests {
         }
     }
 
-    /// Along each line: equal room between the boxes, or equal steps between the points with the
-    /// gap between the nearest two; across it, the structures are lined up.
+    /// Along each line the cells are evenly spaced by the spacing of that axis, and the lines by
+    /// that of the other; across it, the structures are lined up.
     #[test]
     fn lines_are_evenly_spaced_and_lined_up() {
         for frame in all_frames().into_iter().filter(|f| f.kind != LayoutKind::Grid || f.grid_mode != GridMode::Both) {
-            let cells = cells(7);
+            let cells = cells_for(&frame, 7);
             let laid = moved(&cells, &arrange(&frame, &cells));
             let (lines, along) = frame.lines(0..7);
             let across = 1 - along;
             let align = if across == 0 { frame.align_x } else { frame.align_y };
+            let things: Vec<_> = lines
+                .iter()
+                .map(|line| {
+                    let all = line.iter().map(|&k| laid[k].outer).reduce(Bounds::union).unwrap();
+                    let mean = line.iter().map(|&k| laid[k].anchor[across]).sum::<f32>() / line.len() as f32;
+                    let middle = frame.spacing(across) == Spacing::BoxCenter;
+                    let at = if middle { all.center()[across] } else { mean };
+                    (all.min[across], all.max[across], at)
+                })
+                .collect();
+            assert_spaced(&frame, across, &things);
             for line in lines {
-                let gaps: Vec<f32> =
-                    line.windows(2).map(|w| laid[w[1]].outer.min[along] - laid[w[0]].outer.max[along]).collect();
-                let steps: Vec<f32> =
-                    line.windows(2).map(|w| laid[w[1]].anchor[along] - laid[w[0]].anchor[along]).collect();
-                let least = gaps.iter().copied().fold(f32::INFINITY, f32::min);
-                if frame.spacing == Spacing::Gap {
-                    assert!(gaps.iter().all(|&g| near(g, 0.8)), "{frame:?}: {gaps:?}");
-                } else {
-                    assert!(steps.iter().all(|&s| near(s, steps[0])), "{frame:?}: {steps:?}");
-                    assert!(gaps.is_empty() || near(least, 0.8), "{frame:?}: {gaps:?}");
-                }
+                let one = |&k: &usize| (laid[k].outer.min[along], laid[k].outer.max[along], laid[k].anchor[along]);
+                assert_spaced(&frame, along, &line.iter().map(one).collect::<Vec<_>>());
                 let at = |k: usize| {
                     let b = laid[k].body;
                     b.min[across] + align.at() * (b.max[across] - b.min[across])
@@ -1042,25 +1098,29 @@ mod tests {
     #[test]
     fn a_full_grid_is_straight_both_ways() {
         for frame in all_frames().into_iter().filter(|f| f.kind == LayoutKind::Grid && f.grid_mode == GridMode::Both) {
-            let cells = cells(8);
+            let cells = cells_for(&frame, 8);
             let laid = moved(&cells, &arrange(&frame, &cells));
             for (k, c) in laid.iter().enumerate() {
                 for (axis, first) in [(0, k % 3), (1, k / 3 * 3)] {
                     let align = [frame.align_x, frame.align_y][axis].at();
-                    let at = |c: &CellBox| match frame.spacing {
+                    let at = |c: &CellBox| match frame.spacing(axis) {
                         Spacing::Gap => c.body.min[axis] + align * (c.body.max[axis] - c.body.min[axis]),
                         _ => c.anchor[axis],
                     };
                     assert!(near(at(c), at(&laid[first])), "{frame:?}");
                 }
             }
-            if frame.spacing != Spacing::Gap {
-                let x = |k: usize| laid[k].anchor[0];
-                assert!(near(x(1) - x(0), x(2) - x(1)), "{frame:?}");
-            } else {
-                let column = |t: usize| laid.iter().skip(t).step_by(3).map(|c| c.outer).reduce(Bounds::union).unwrap();
-                assert!(near(column(1).min[0] - column(0).max[0], 0.8), "{frame:?}");
-                assert!(near(column(2).min[0] - column(1).max[0], 0.8), "{frame:?}");
+            let track = |axis: usize, cells: &mut dyn Iterator<Item = &CellBox>| {
+                let cells: Vec<&CellBox> = cells.collect();
+                let all = cells.iter().map(|c| c.outer).reduce(Bounds::union).unwrap();
+                (all.min[axis], all.max[axis], cells[0].anchor[axis])
+            };
+            let columns: Vec<_> = (0..3).map(|t| track(0, &mut laid.iter().skip(t).step_by(3))).collect();
+            assert_spaced(&frame, 0, &columns);
+            let rows: Vec<_> = laid.chunks(3).map(|row| track(1, &mut row.iter())).collect();
+            assert_spaced(&frame, 1, &rows);
+            for axis in [0, 1] {
+                assert_eq!(frame.uses_align(axis), frame.spacing(axis) == Spacing::Gap, "{frame:?}");
             }
         }
     }
@@ -1220,7 +1280,7 @@ mod tests {
         for bad in [json!(null), json!("wide"), json!({})] {
             assert_eq!(read("gap", bad.clone())[0].gap, LayoutFrame::DEFAULT_GAP);
             assert_eq!(read("kind", bad.clone())[0].kind, LayoutKind::Row);
-            assert_eq!(read("spacing", bad.clone())[0].spacing, Spacing::Gap);
+            assert_eq!(read("spacing_x", bad.clone())[0].spacing_x, Spacing::Gap);
             assert_eq!(read("align_x", bad)[0].align_x, Align::Center);
         }
         assert_eq!(read("gap", json!(1e39))[0].gap, LayoutFrame::DEFAULT_GAP);
@@ -1247,6 +1307,44 @@ mod tests {
         json["layouts"].as_array_mut().unwrap().insert(0, json!("?"));
         let back: Molecule = serde_json::from_value(json).unwrap();
         assert_eq!(back.layouts, mol.layouts);
+    }
+
+    /// What spaces a row or a column is that of its axis, and the frame keeps the other for when it
+    /// is made another kind. The pictures are drawn only for an axis in use.
+    #[test]
+    fn pictures_are_drawn_only_for_an_axis_in_use() {
+        use Spacing::{Centroid, Gap, Visual};
+        for kind in LayoutKind::ALL {
+            for (spacing_x, spacing_y) in [(Visual, Gap), (Gap, Visual), (Visual, Visual), (Centroid, Gap)] {
+                let (mut mol, ..) = framed();
+                let frame = &mut mol.layouts[0];
+                (frame.kind, frame.spacing_x, frame.spacing_y) = (kind, spacing_x, spacing_y);
+                let mut drawn = 0;
+                mol.arrange_layouts(&no_extents(), |_, cells| {
+                    drawn += 1;
+                    vec![None; cells.len()]
+                });
+                let used = match kind {
+                    LayoutKind::Row => spacing_x == Visual,
+                    LayoutKind::Column => spacing_y == Visual,
+                    LayoutKind::Grid => spacing_x == Visual || spacing_y == Visual,
+                };
+                assert_eq!(drawn, usize::from(used), "{kind:?} {spacing_x:?} {spacing_y:?}");
+                assert_eq!((mol.layouts[0].spacing_x, mol.layouts[0].spacing_y), (spacing_x, spacing_y));
+            }
+        }
+    }
+
+    /// A frame from before the axes had a spacing each, with one for both, is read without it.
+    #[test]
+    fn a_frame_with_one_spacing_for_both_axes_is_read() {
+        let (mol, ..) = framed();
+        let mut json = serde_json::to_value(&mol).unwrap();
+        let frame = json["layouts"][0].as_object_mut().unwrap();
+        frame.remove("spacing_x");
+        frame.remove("spacing_y");
+        frame.insert("spacing".into(), "Visual".into());
+        assert_eq!(serde_json::from_value::<Molecule>(json).unwrap(), mol);
     }
 
     /// What goes with its atoms has no cell of its own, whatever a file says.
