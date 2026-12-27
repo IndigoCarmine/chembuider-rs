@@ -120,7 +120,7 @@ impl FragmentDef {
 
 /// All values are in screen pixels. Every field has a `#[serde(default)]`, so a user
 /// config may set only the parameters they care about (or omit the whole `style` block).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StyleConfig {
     /// Atom label font size: the document's, which a label with a size of its own
     /// ([`LabelStyle::size`](crate::molecule::LabelStyle::size)) scales.

@@ -24,7 +24,7 @@ use crate::molecule::reaction_cleanup::{Bounds, Extents, riding_on};
 use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject};
 use crate::render::egui::ink::ink_centroid;
 use crate::render::{DisplayList, RenderOpts};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// How far a frame's border is drawn outside what it lays out: in molecule units, and at least so
 /// many pixels.
@@ -89,17 +89,93 @@ impl<'a> Ruler<'a> {
         extents
     }
 
-    /// The centroid of the picture of `cell`'s structure (without its captions), or of what is in
-    /// it when that is none. `None` when nothing of it shows on white.
-    fn ink(&mut self, mol: &Molecule, cell: &LayoutCell) -> Option<[f32; 2]> {
-        let atoms: HashSet<u32> = cell.atoms.iter().copied().collect();
-        let objects = if atoms.is_empty() { cell.objects.iter().copied().collect() } else { HashSet::new() };
-        let part = mol.part(&atoms, &objects);
+    /// The centroid of the picture `alone` (of a cell, see [`Molecule::cells_alone`]). `None` when
+    /// nothing of it shows on white.
+    fn ink(&mut self, alone: &Molecule) -> Option<[f32; 2]> {
         let mut view = self.fonts.with_pixels_per_point(1.0);
-        let built = scene::MoleculeScene::build(&part, self.style, Self::XF, |job| view.layout_job(job));
+        let built = scene::MoleculeScene::build(alone, self.style, Self::XF, |job| view.layout_job(job));
         let list = DisplayList::from_scene(&built, &RenderOpts { shadows: false });
-        let at = ink_centroid(&list, built.bounds(&part, Self::XF)?, || view.image())?;
+        let at = ink_centroid(&list, built.bounds(alone, Self::XF)?, || view.image())?;
         Some([at.x / SCALE_FACTOR, at.y / SCALE_FACTOR])
+    }
+}
+
+/// The centroids of the cells' pictures, kept from one layout to the next: a picture is drawn again
+/// only when it looks different.
+///
+/// What a picture is drawn from is kept whole and compared whole, so whatever the drawing or the
+/// style comes to hold counts too. Where the cell is on the page does not. There is one picture a
+/// cell, of the cells there are.
+#[derive(Debug, Clone, Default)]
+pub(super) struct InkCache {
+    style: Option<StyleConfig>,
+    /// By the first atom (or object) of the cell: what was drawn, and its centroid from there.
+    cells: HashMap<u32, (Molecule, Option<[f32; 2]>)>,
+}
+
+impl InkCache {
+    /// The centroid of each of `cells`' pictures on the page.
+    fn centroids(&mut self, ruler: &mut Ruler, mol: &Molecule, cells: &[LayoutCell]) -> Vec<Option<[f32; 2]>> {
+        if self.style.as_ref() != Some(ruler.style) {
+            self.cells.clear();
+            self.style = Some(ruler.style.clone());
+        }
+        let alone = mol.cells_alone(cells).into_iter();
+        let centroid = |(mut alone, from): (Molecule, [f32; 2])| {
+            let first = alone.atoms.first().map(|a| a.id).or_else(|| alone.objects.first().map(PageObject::id))?;
+            let kept = self.cells.get(&first).filter(|(kept, _)| {
+                take_near_positions(&mut alone, kept);
+                alone == *kept
+            });
+            let at = match kept {
+                Some(&(_, at)) => at,
+                None => {
+                    let at = ruler.ink(&alone);
+                    self.cells.insert(first, (alone, at));
+                    at
+                }
+            };
+            at.map(|at| [at[0] + from[0], at[1] + from[1]])
+        };
+        alone.map(centroid).collect()
+    }
+
+    /// Forget the cells that are in no frame of `mol` any more.
+    fn keep_those_of(&mut self, mol: &Molecule) {
+        if !self.cells.is_empty() {
+            let cells = mol.layouts.iter().flat_map(|f| &f.cells);
+            let ids: HashSet<u32> = cells.flat_map(|c| c.atoms.iter().chain(&c.objects)).copied().collect();
+            self.cells.retain(|id, _| ids.contains(id));
+        }
+    }
+}
+
+/// Give what is in `mol` as good as where it is in `kept` the position there: what moving on the
+/// page and back to the origin rounds off changes no picture.
+fn take_near_positions(mol: &mut Molecule, kept: &Molecule) {
+    const ROUNDING: f32 = 3e-4;
+    let take = |p: &mut [f32; 2], q: [f32; 2]| {
+        if (p[0] - q[0]).abs() <= ROUNDING && (p[1] - q[1]).abs() <= ROUNDING {
+            *p = q;
+        }
+    };
+    for (a, k) in mol.atoms.iter_mut().zip(&kept.atoms) {
+        take(&mut a.pos, k.pos);
+    }
+    for pair in mol.objects.iter_mut().zip(&kept.objects) {
+        match pair {
+            (PageObject::Text(o), PageObject::Text(k)) => take(&mut o.pos, k.pos),
+            (PageObject::Table(o), PageObject::Table(k)) => take(&mut o.pos, k.pos),
+            (PageObject::Arrow(o), PageObject::Arrow(k)) => {
+                take(&mut o.tail, k.tail);
+                take(&mut o.head, k.head);
+            }
+            (PageObject::Curly(o), PageObject::Curly(k)) => {
+                let kept = PageObject::Curly(k.clone()).key_points();
+                o.free_points_mut().into_iter().zip(kept).for_each(|(p, q)| take(p, q));
+            }
+            _ => {}
+        }
     }
 }
 
@@ -142,6 +218,7 @@ impl ChemStructEditor {
     pub fn update_layouts(&mut self) -> bool {
         if self.molecule.layouts.is_empty() {
             self.settled = None;
+            self.ink = InkCache::default();
             return false;
         }
         let busy = self.gesture.is_some()
@@ -212,7 +289,9 @@ impl ChemStructEditor {
         let mol = &mut self.molecule;
         let extents = ruler.measure_laid_out(mol, fresh);
         mol.refresh_layouts(fresh, &extents);
-        let boxes = mol.arrange_layouts(&extents, |mol, cell| ruler.ink(mol, cell));
+        let ink = &mut self.ink;
+        let boxes = mol.arrange_layouts(&extents, |mol, cells| ink.centroids(&mut ruler, mol, cells));
+        ink.keep_those_of(mol);
         self.settle();
         self.keep_boxes(boxes);
     }

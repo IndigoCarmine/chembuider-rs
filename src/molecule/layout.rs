@@ -823,24 +823,26 @@ impl Molecule {
     }
 
     /// Lay out every frame ([`arrange`]) from the boxes in `extents`; `ink` gives the centroid of
-    /// a cell's picture, for the frames spaced by it. A frame laid out already stays exactly as it
+    /// each cell's picture, for the frames spaced by it. A frame laid out already stays exactly as it
     /// is. Returns the cells' boxes where they now are, frame by frame.
     pub(crate) fn arrange_layouts(
         &mut self,
         extents: &Extents,
-        mut ink: impl FnMut(&Molecule, &LayoutCell) -> Option<[f32; 2]>,
+        mut ink: impl FnMut(&Molecule, &[LayoutCell]) -> Vec<Option<[f32; 2]>>,
     ) -> Vec<Vec<CellBox>> {
         let mut all = Vec::with_capacity(self.layouts.len());
         for f in 0..self.layouts.len() {
             let mut boxes: Vec<CellBox> = self.layouts[f].cells.iter().map(|c| self.cell_box(c, extents)).collect();
             self.layouts[f].keep_in_range(|_| boxes.iter().map(|b| b.outer).reduce(Bounds::union));
             let frame = self.layouts[f].clone();
-            for (b, cell) in boxes.iter_mut().zip(&frame.cells) {
-                match frame.spacing {
-                    Spacing::Visual => b.anchor = ink(self, cell).unwrap_or(b.anchor),
-                    Spacing::BoxCenter => b.anchor = b.outer.center(),
-                    Spacing::Gap | Spacing::Centroid => {}
+            match frame.spacing {
+                Spacing::Visual => {
+                    for (b, at) in boxes.iter_mut().zip(ink(self, &frame.cells)) {
+                        b.anchor = at.unwrap_or(b.anchor);
+                    }
                 }
+                Spacing::BoxCenter => boxes.iter_mut().for_each(|b| b.anchor = b.outer.center()),
+                Spacing::Gap | Spacing::Centroid => {}
             }
             let moves = arrange(&frame, &boxes);
             for ((b, cell), d) in boxes.iter_mut().zip(&frame.cells).zip(moves) {

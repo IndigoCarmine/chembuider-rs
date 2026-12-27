@@ -477,7 +477,10 @@ fn a_heavier_side_draws_the_visual_centroid() {
     let ids = chain(&mut mol, 3, 0.0, 0.0);
     let cell = crate::molecule::LayoutCell { atoms: ids.clone(), objects: vec![] };
     let editor = ChemStructEditor::default();
-    let ink = |mol: &Molecule| super::Ruler::new(&editor.config.style).ink(mol, &cell).unwrap();
+    let ink = |mol: &Molecule| {
+        let mut ruler = super::Ruler::new(&editor.config.style);
+        super::InkCache::default().centroids(&mut ruler, mol, std::slice::from_ref(&cell))[0].unwrap()
+    };
     let even = ink(&mol);
     assert!((even[0] - 1.3).abs() < 0.02, "the middle: {even:?}");
     let mut far = mol.clone();
@@ -752,4 +755,80 @@ fn a_selected_frame_stays_selected_over_undo() {
     b.select(0);
     assert!(b.editor.undo());
     assert_eq!(selected(&b), None, "the structure was selected, not the frame");
+}
+
+/// A picture is drawn again when anything about it is different, and not for being elsewhere: with
+/// a cache in use, every centroid is what it is without one.
+#[test]
+fn a_changed_picture_is_drawn_again() {
+    use crate::config::StyleConfig;
+    use crate::molecule::{BondStereo, LayoutCell, RingFill};
+    let mut mol = Molecule::default();
+    let ids = chain(&mut mol, 5, 0.0, 0.0);
+    mol.add_bond(ids[4], ids[2], BondOrder::Single);
+    mol.atom_by_id_mut(ids[4]).unwrap().element = "N".into();
+    let cells = [LayoutCell { atoms: ids.clone(), objects: vec![] }];
+    let mut style = StyleConfig::default();
+    let mut cache = super::InkCache::default();
+    let mut last = None;
+    let mut look = |mol: &Molecule, style: &StyleConfig, redrawn: bool, what: &str| {
+        let kept = cache.cells.values().next().map(|(m, _)| m.clone());
+        let at = cache.centroids(&mut super::Ruler::new(style), mol, &cells)[0].unwrap();
+        let fresh = super::InkCache::default().centroids(&mut super::Ruler::new(style), mol, &cells)[0].unwrap();
+        assert!((at[0] - fresh[0]).abs() < 1e-3 && (at[1] - fresh[1]).abs() < 1e-3, "{what}: {at:?}, not {fresh:?}");
+        assert_eq!(cache.cells.len(), 1);
+        if redrawn {
+            assert!(last.is_none_or(|was| was != at), "{what} moves it");
+        } else {
+            assert!(kept == cache.cells.values().next().map(|(m, _)| m.clone()), "{what}: not drawn again");
+        }
+        last = Some(at);
+    };
+    look(&mol, &style, true, "first");
+    look(&mol, &style, false, "the same");
+    for d in [[3.7, -9.1], [212.3, 77.7], [-250.0, 0.3]] {
+        mol.atoms.iter_mut().for_each(|a| a.pos = [a.pos[0] + d[0], a.pos[1] + d[1]]);
+        look(&mol, &style, false, "moved");
+    }
+    let bond = mol.bonds[0].id;
+    mol.bond_by_id_mut(bond).unwrap().color = Some([250, 220, 0, 255]);
+    look(&mol, &style, true, "a bond's colour");
+    mol.bond_by_id_mut(bond).unwrap().width = Some(0.4);
+    look(&mol, &style, true, "a bond's width");
+    mol.bond_by_id_mut(bond).unwrap().stereo = BondStereo::WedgeUp;
+    look(&mol, &style, true, "a wedge");
+    mol.atom_by_id_mut(ids[4]).unwrap().color = Some([255, 200, 200, 255]);
+    look(&mol, &style, true, "a label's colour");
+    mol.atom_by_id_mut(ids[4]).unwrap().label_style.bold = true;
+    look(&mol, &style, true, "a label's face");
+    mol.ring_fills.push(RingFill { atoms: ids[2..5].to_vec(), color: [0, 0, 255, 255] });
+    look(&mol, &style, true, "a ring fill");
+    mol.ring_fills[0].color = [200, 200, 255, 255];
+    look(&mol, &style, true, "its colour");
+    mol.atom_by_id_mut(ids[0]).unwrap().pos[0] -= 0.01;
+    look(&mol, &style, true, "an atom moved a little");
+    style.bond_width *= 2.0;
+    look(&mol, &style, true, "the style's bond width");
+    style.label_size *= 1.5;
+    look(&mol, &style, true, "the style's label size");
+}
+
+/// There is a picture a cell and no more, and none when the frame is gone.
+#[test]
+fn pictures_of_cells_that_are_gone_are_forgotten() {
+    let mut b = Bench::row(&[3, 4, 3]);
+    let id = b.layout().id;
+    b.editor.edit_layout(id, |f| f.spacing = Spacing::Visual);
+    assert_eq!(b.editor.ink.cells.len(), 3);
+    for k in 0..4 {
+        b.editor.edit_layout(id, |f| f.gap = 3.0 + k as f32);
+        assert_eq!(b.editor.ink.cells.len(), 3);
+    }
+    b.select(1);
+    assert!(b.editor.delete_selection());
+    b.frame(vec![]);
+    assert_eq!(b.editor.ink.cells.len(), 2);
+    b.editor.remove_layout(id);
+    b.frame(vec![]);
+    assert!(b.editor.ink.cells.is_empty());
 }

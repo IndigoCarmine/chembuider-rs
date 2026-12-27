@@ -430,6 +430,8 @@ pub struct ChemStructEditor {
     settled: Option<layout::Settled>,
     /// What the last undo step took from the history, while its frames may still undo it.
     given_up: Option<layout::GivenUp>,
+    /// The visual centroids of what is in its layout frames.
+    ink: layout::InkCache,
 
     /// The layout frame made or clicked last ([`selected_layout`](Self::selected_layout)).
     layout_selection: Option<u32>,
@@ -556,6 +558,7 @@ impl Default for ChemStructEditor {
             edits: 0,
             settled: None,
             given_up: None,
+            ink: Default::default(),
             layout_selection: None,
             layout_clicked: None,
             hovered_layout: None,
