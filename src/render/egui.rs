@@ -18,6 +18,7 @@
 //! [`Tag`]: `Some` colour replaces the item's own for its lines and polygons. Text keeps its
 //! spans' colours.
 
+pub(crate) mod ink;
 pub(crate) mod shadow;
 
 use super::display::{Cap, DisplayList, Item, Layer, Prim, Shadow, Tag};

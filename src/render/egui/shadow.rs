@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex};
 const SIGMA_FULL_RES: f32 = 2.0;
 
 /// The most pixels a mask may have along a side, and in all.
-const MAX_SIDE: usize = 2048;
-const MAX_PIXELS: usize = 1 << 20;
+pub(super) const MAX_SIDE: usize = 2048;
+pub(super) const MAX_PIXELS: usize = 1 << 20;
 
 /// The most pixels a mask drawn while the shape changes pass after pass (an atom dragged) may
 /// have: a quarter of [`MAX_PIXELS`], so that drawing it stays within a few milliseconds.
@@ -74,6 +74,12 @@ impl Plan {
         // Two pixels more than the blur reaches, for the anti-aliased edges and the glyphs'
         // overhang past their line boxes.
         let rect = cast.expand(3.0 * sigma_pt + 2.0 / ppp);
+        Some(Self::over(rect, sigma_pt, ppp, max_side, max_pixels))
+    }
+
+    /// The plan of a mask over `rect` at `ppp` pixels a point or coarser, blurred by a standard
+    /// deviation of `sigma_pt` points, within [`new`](Self::new)'s limits.
+    pub fn over(rect: Rect, sigma_pt: f32, ppp: f32, max_side: usize, max_pixels: usize) -> Self {
         let max_side = max_side.clamp(16, MAX_SIDE) as f32;
         let mut k = (sigma_pt * ppp / SIGMA_FULL_RES).max(1.0);
         let side = rect.width().max(rect.height()) * ppp / k;
@@ -97,7 +103,7 @@ impl Plan {
             k *= 1.01;
         }
         let scale = ppp / k;
-        Some(Self { rect, scale, size: size_at(k), sigma: sigma_pt * scale })
+        Self { rect, scale, size: size_at(k), sigma: sigma_pt * scale }
     }
 
     /// Where the texture goes, in points, before the shadow's offset: the mask's whole pixels.
@@ -108,6 +114,17 @@ impl Plan {
     /// A mask point (in mask pixels) of the point `p` (in points).
     fn mask_point(&self, p: Pos2) -> Pos2 {
         ((p - self.rect.min) * self.scale).to_pos2()
+    }
+
+    /// Take the label cuts of `list` out of `pixmap`.
+    pub fn clear_cuts(&self, pixmap: &mut tiny_skia::Pixmap, list: &DisplayList) {
+        let clear = tiny_skia::Paint { blend_mode: tiny_skia::BlendMode::Clear, ..Default::default() };
+        for cut in list.cuts.iter().filter(|c| c.intersects(self.rect)) {
+            let (a, b) = (self.mask_point(cut.min), self.mask_point(cut.max));
+            if let Some(r) = tiny_skia::Rect::from_ltrb(a.x, a.y, b.x, b.y) {
+                pixmap.fill_rect(r, &clear, tiny_skia::Transform::identity(), None);
+            }
+        }
     }
 
     /// A hash of everything the mask of `shadow` is drawn from: the items casting it and the
@@ -181,9 +198,14 @@ pub(crate) fn rasterize(list: &DisplayList, shadow: &Shadow, plan: &Plan, glyphs
                     continue;
                 }
                 let at = origin + part.offset;
-                add_glyphs(&mut alpha, plan, glyphs, &part.galley, at, a);
+                // As one more layer: `a + g - a·g`.
+                let mut add = |k: usize, g: f32| {
+                    let a: &mut f32 = &mut alpha[k];
+                    *a += g - *a * g;
+                };
+                add_glyphs(plan, glyphs, &part.galley, at, a, &mut add);
                 if let Some(dx) = part.bold_offset {
-                    add_glyphs(&mut alpha, plan, glyphs, &part.galley, at + Vec2::new(dx, 0.0), a);
+                    add_glyphs(plan, glyphs, &part.galley, at + Vec2::new(dx, 0.0), a, &mut add);
                 }
             }
         }
@@ -192,97 +214,96 @@ pub(crate) fn rasterize(list: &DisplayList, shadow: &Shadow, plan: &Plan, glyphs
     alpha.iter().map(|a| (a.clamp(0.0, 1.0) * 255.0).round() as u8).collect()
 }
 
+/// Fill `path` in `pixmap`, anti-aliased, by the non-zero rule.
+pub(super) fn fill_path(pixmap: &mut tiny_skia::Pixmap, path: tiny_skia::PathBuilder, color: Color32) {
+    if let Some(path) = path.finish() {
+        let mut paint = tiny_skia::Paint { anti_alias: true, ..Default::default() };
+        let [r, g, b, a] = color.to_srgba_unmultiplied();
+        paint.set_color_rgba8(r, g, b, a);
+        let rule = tiny_skia::FillRule::Winding;
+        pixmap.fill_path(&path, &paint, rule, tiny_skia::Transform::identity(), None);
+    }
+}
+
+/// What `item` fills, in mask pixels, turning counter-clockwise, and its colour: a line is the
+/// rectangle its butt-ended stroke covers. `None` for a text and what fills nothing.
+pub(super) fn outline(item: &Item, plan: &Plan) -> Option<(tiny_skia::PathBuilder, [u8; 4])> {
+    let (corners, rgba): (Vec<Pos2>, [u8; 4]) = match item.prim {
+        Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
+            (points.iter().map(|p| plan.mask_point(*p)).collect(), rgba)
+        }
+        Prim::Line { a, b, width, rgba, .. } => {
+            let (a, b) = (plan.mask_point(a), plan.mask_point(b));
+            let side = (b - a).normalized().rot90() * (0.5 * width * plan.scale);
+            (vec![a + side, b + side, b - side, a - side], rgba)
+        }
+        Prim::Glyphs { .. } => return None,
+    };
+    if rgba[3] == 0 || corners.len() < 3 || !corners.iter().all(|p| p.is_finite()) {
+        return None;
+    }
+    // Counter-clockwise on the screen (y down: a positive shoelace sum).
+    let turn: f32 = (0..corners.len())
+        .map(|i| {
+            let (p, q) = (corners[i], corners[(i + 1) % corners.len()]);
+            p.x * q.y - q.x * p.y
+        })
+        .sum();
+    if turn == 0.0 {
+        return None;
+    }
+    let mut path = tiny_skia::PathBuilder::new();
+    let mut to = |k: usize, p: &Pos2| if k == 0 { path.move_to(p.x, p.y) } else { path.line_to(p.x, p.y) };
+    if turn < 0.0 {
+        corners.iter().rev().enumerate().for_each(|(k, p)| to(k, p));
+    } else {
+        corners.iter().enumerate().for_each(|(k, p)| to(k, p));
+    }
+    path.close();
+    Some((path, rgba))
+}
+
 /// The alpha (0–1) of the ring fills and bonds casting `shadow`, drawn with tiny-skia: the bonds
-/// cut under the labels, then the ring fills, which are not. A line is the rectangle its
-/// butt-ended stroke covers. Everything opaque is filled as one path, every part turning the
-/// same way (so the non-zero rule fills where they overlap): opaque, they cover the same either
-/// way, and one fill costs much less than many. Each translucent thing is filled on its own,
-/// over what is there.
+/// cut under the labels, then the ring fills, which are not. Everything opaque is filled as one
+/// path, every part turning the same way (so the non-zero rule fills where they overlap): opaque,
+/// they cover the same either way, and one fill costs much less than many. Each translucent thing
+/// is filled on its own, over what is there.
 fn cast_alpha(list: &DisplayList, shadow: &Shadow, plan: &Plan) -> Vec<f32> {
     let [w, h] = plan.size;
     let Some(mut pixmap) = tiny_skia::Pixmap::new(w as u32, h as u32) else {
         return vec![0.0; w * h];
     };
-    let paint_of = |a: u8, blend_mode| {
-        let mut paint = tiny_skia::Paint { anti_alias: true, blend_mode, ..Default::default() };
-        paint.set_color_rgba8(0, 0, 0, a);
-        paint
-    };
-    let fill = |pixmap: &mut tiny_skia::Pixmap, pb: tiny_skia::PathBuilder, a: u8| {
-        if let Some(path) = pb.finish() {
-            pixmap.fill_path(
-                &path,
-                &paint_of(a, tiny_skia::BlendMode::SourceOver),
-                tiny_skia::FillRule::Winding,
-                tiny_skia::Transform::identity(),
-                None,
-            );
-        }
-    };
     // Draw `items` (opaque ones as one path, see above).
     let draw = |pixmap: &mut tiny_skia::Pixmap, items: &mut dyn Iterator<Item = &Item>| {
         let mut opaque = tiny_skia::PathBuilder::new();
-        let mut corners: Vec<Pos2> = Vec::new();
-        for item in items {
-            corners.clear();
-            let alpha = match item.prim {
-                Prim::Polygon { points, rgba } | Prim::Textured { points, rgba, .. } => {
-                    corners.extend(points.iter().map(|p| plan.mask_point(*p)));
-                    rgba[3]
-                }
-                Prim::Line { a, b, width, rgba, .. } => {
-                    let (a, b) = (plan.mask_point(a), plan.mask_point(b));
-                    let side = (b - a).normalized().rot90() * (0.5 * width * plan.scale);
-                    corners.extend([a + side, b + side, b - side, a - side]);
-                    rgba[3]
-                }
-                Prim::Glyphs { .. } => continue,
-            };
-            if alpha == 0 || corners.len() < 3 || !corners.iter().all(|p| p.is_finite()) {
-                continue;
-            }
-            // Counter-clockwise on the screen (y down: a positive shoelace sum).
-            let turn: f32 = (0..corners.len())
-                .map(|i| {
-                    let (p, q) = (corners[i], corners[(i + 1) % corners.len()]);
-                    p.x * q.y - q.x * p.y
-                })
-                .sum();
-            if turn == 0.0 {
-                continue;
-            }
-            if turn < 0.0 {
-                corners.reverse();
-            }
-            let mut single = tiny_skia::PathBuilder::new();
-            let pb = if alpha == 255 { &mut opaque } else { &mut single };
-            pb.move_to(corners[0].x, corners[0].y);
-            corners[1..].iter().for_each(|p| pb.line_to(p.x, p.y));
-            pb.close();
+        for (path, [.., alpha]) in items.filter_map(|item| outline(item, plan)) {
             if alpha < 255 {
-                fill(pixmap, single, alpha);
+                fill_path(pixmap, path, Color32::from_black_alpha(alpha));
+            } else if let Some(path) = path.finish() {
+                opaque.push_path(&path);
             }
         }
-        fill(pixmap, opaque, 255);
+        fill_path(pixmap, opaque, Color32::BLACK);
     };
     draw(&mut pixmap, &mut list.casting(shadow).filter(|i| i.z.is_cut()));
-    let clear = paint_of(255, tiny_skia::BlendMode::Clear);
-    for cut in list.cuts.iter().filter(|c| c.intersects(plan.rect)) {
-        let (a, b) = (plan.mask_point(cut.min), plan.mask_point(cut.max));
-        if let Some(r) = tiny_skia::Rect::from_ltrb(a.x, a.y, b.x, b.y) {
-            pixmap.fill_rect(r, &clear, tiny_skia::Transform::identity(), None);
-        }
-    }
+    plan.clear_cuts(&mut pixmap, list);
     draw(&mut pixmap, &mut list.casting(shadow).filter(|i| i.z.is_structure() && !i.z.is_cut()));
     pixmap.data().as_chunks::<4>().0.iter().map(|p| p[3] as f32 / 255.0).collect()
 }
 
-/// Add the glyphs of `galley`, its top-left corner at `at` (points), with opacity `opacity`, to
-/// the mask `alpha` (as one more layer: `a + g - a·g`). Each glyph is the quad egui paints it
+/// Draw the glyphs of `galley`, its top-left corner at `at` (points), with opacity `opacity`:
+/// `add` is given each mask pixel they cover (by its place, row by row) and how much. Each glyph is the quad egui paints it
 /// with (sheared when italic), filled with its bitmap from the font atlas: sampled bilinearly
 /// where a mask pixel is no bigger than a texel, otherwise averaged over a few samples a pixel
 /// each way (a box filter; the blur takes what finer detail it misses).
-fn add_glyphs(alpha: &mut [f32], plan: &Plan, glyphs: &Glyphs, galley: &::egui::Galley, at: Pos2, opacity: f32) {
+pub(super) fn add_glyphs(
+    plan: &Plan,
+    glyphs: &Glyphs,
+    galley: &::egui::Galley,
+    at: Pos2,
+    opacity: f32,
+    add: &mut impl FnMut(usize, f32),
+) {
     let [w, h] = plan.size;
     // Atlas texels per mask pixel, each way.
     let texels = glyphs.pixels_per_point / plan.scale;
@@ -338,8 +359,7 @@ fn add_glyphs(alpha: &mut [f32], plan: &Plan, glyphs: &Glyphs, galley: &::egui::
                     }
                     let g = sum * inv * opacity;
                     if g > 0.0 {
-                        let a = &mut alpha[y * w + x];
-                        *a += g - *a * g;
+                        add(y * w + x, g);
                     }
                 }
             }
@@ -478,9 +498,20 @@ impl Glyphs {
     /// Have the bitmap of every glyph casting `shadow`, laid out at `pixels_per_point`, copying
     /// the atlas from `ctx` if one is missing.
     pub fn fetch(&mut self, ctx: &Context, list: &DisplayList, shadow: &Shadow, pixels_per_point: f32) {
+        self.take(list.casting(shadow), pixels_per_point, || ctx.fonts(|f| f.image()));
+    }
+
+    /// Have the bitmap of every glyph of `items`, laid out at `pixels_per_point`, from the font
+    /// atlas `atlas` gives, asked for if one is missing.
+    pub fn take<'a>(
+        &mut self,
+        items: impl Iterator<Item = &'a Item<'a>>,
+        pixels_per_point: f32,
+        atlas: impl FnOnce() -> ColorImage,
+    ) {
         self.pixels_per_point = pixels_per_point;
         let mut missing = Vec::new();
-        for item in list.casting(shadow) {
+        for item in items {
             let Prim::Glyphs { galley, .. } = item.prim else {
                 continue;
             };
@@ -501,7 +532,7 @@ impl Glyphs {
         if self.map.len() + missing.len() > MAX_GLYPHS {
             self.map.clear();
         }
-        let atlas = ctx.fonts(|f| f.image());
+        let atlas = atlas();
         for key in missing {
             let [x0, y0, x1, y1] = key.uv.map(usize::from);
             if x1 > atlas.size[0] || y1 > atlas.size[1] || x1 <= x0 || y1 <= y0 {
