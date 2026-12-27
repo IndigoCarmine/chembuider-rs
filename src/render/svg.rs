@@ -6,7 +6,7 @@
 //! is ([`crate::molecule::svg::molecule_to_svg_with`]).
 
 use super::display::{Cap, DisplayList, Item, Layer, Prim};
-use crate::widget::fonts::{DRAWING_FONTS, FontName, drawing_font, split_styled_name};
+use crate::widget::fonts::{DRAWING_FONTS, FontName, TABLE_FONTS, drawing_font, split_styled_name};
 use crate::widget::rich_text::RichGalley;
 use std::sync::{Arc, OnceLock};
 
@@ -102,6 +102,16 @@ fn glyph_family(named: Option<FontName>, font: SvgFont) -> String {
         (Some(f), Some(standard)) if f.eq_ignore_ascii_case(standard) => {
             let alike = DRAWING_FONTS.into_iter().filter(|a| *a != standard);
             let mut list: Vec<String> = std::iter::once(standard).chain(alike).map(svg_family).collect();
+            list.push(family);
+            if font == SvgFont::EguiBundled {
+                list.push(String::from("sans-serif"));
+            }
+            list.join(", ")
+        }
+        // A table's font, on a system without it: the others like it.
+        (Some(f), _) if TABLE_FONTS.contains(&f) => {
+            let alike = TABLE_FONTS.into_iter().filter(|a| *a != f);
+            let mut list: Vec<String> = std::iter::once(f).chain(alike).map(svg_family).collect();
             list.push(family);
             if font == SvgFont::EguiBundled {
                 list.push(String::from("sans-serif"));
