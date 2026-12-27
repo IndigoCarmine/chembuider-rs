@@ -1058,6 +1058,38 @@ fn taken_out_of_a_grid_and_moved_within_it() {
     }
 }
 
+/// In a last row with blanks after its cells, what is dragged goes into the slot that is shown.
+#[test]
+fn moved_onto_a_blank_after_the_last_cell_of_a_grid() {
+    let cases = [('F', 'c', "E.F"), ('F', 'R', "E..F"), ('E', 'c', ".FE"), ('E', 'R', ".F.E")];
+    for (what, column, want) in cases {
+        let mut b = Bench::grid(GridMode::Both);
+        // The columns of the third and fourth, by the row above.
+        let to = |b: &Bench| {
+            let above = if column == 'c' { 'b' } else { 'Q' };
+            Pos2::new(b.spot(above).center().x, b.spot('E').center().y)
+        };
+        b.editor.selected_atoms = [10, 11].iter().flat_map(|&k| b.s[k].clone()).collect();
+        b.key("Delete");
+        b.frame(vec![]);
+        assert_eq!(b.rows(), "ABaP/CDbQ/EF");
+        let before = b.editor.molecule.clone();
+        let of = "ABaPCDbQEFcRX".find(what).unwrap();
+        b.select(of);
+        let (from, to) = (b.at(b.s[of][0]), to(&b));
+        b.pull(from, to);
+        let Some(DropMark::Slot(slot)) = b.editor.layout_drop_mark() else { panic!("{what} to {column}") };
+        b.button(to, false);
+        b.frame(vec![]);
+        assert_eq!(b.rows(), format!("ABaP/CDbQ/{want}"), "{what} to {column}");
+        let x = b.spot(what).center().x;
+        let shown = [slot.min, slot.max].map(|p| b.editor.mol_to_screen(p, mid()).x);
+        assert!((shown[0] - 1.0..=shown[1] + 1.0).contains(&x), "{x} in {shown:?}");
+        b.assert_settled();
+        b.assert_one_step(&before);
+    }
+}
+
 /// A structure cut in two: the new piece is after it in its line, and no other line moves.
 #[test]
 fn a_structure_of_a_grid_cut_in_two() {

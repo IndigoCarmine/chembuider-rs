@@ -70,7 +70,9 @@ fn put(line: &mut Vec<Slot>, at: usize, cell: LayoutCell) -> usize {
 }
 
 impl Slots {
-    /// The slots of `frame`, a grid.
+    /// The slots of `frame`, a grid. One spaced both ways has all its lines at full length: the
+    /// blanks after its last cell are not stored, but can be put on. (Where the lines close up they
+    /// are nowhere to be seen.)
     pub(super) fn of(frame: &LayoutFrame) -> Self {
         let mut slots = Self { lines: Vec::new(), mode: frame.grid_mode };
         for (k, cell) in frame.cells.iter().enumerate() {
@@ -79,6 +81,10 @@ impl Slots {
                 slots.lines.resize_with(line + 1, Vec::new);
             }
             slots.lines[line].push(Slot { cell: cell.clone(), left: false });
+        }
+        if slots.mode == GridMode::Both {
+            let longest = slots.lines.iter().map(Vec::len).max().unwrap_or(0);
+            slots.lines.iter_mut().for_each(|line| line.resize_with(longest, Slot::default));
         }
         slots
     }
@@ -498,6 +504,37 @@ mod tests {
         // The last of its line goes, and the line with it; so does a place no other line has.
         assert_eq!(dropped(&grid(GridMode::Both, "ABC/D"), "D", 38.0, 3.0).0, "ABCD");
         assert_eq!(dropped(&grid(GridMode::Both, "ABC/D"), "C", 13.0, 13.0).0, "AB/DC");
+    }
+
+    /// The blanks after the last cell are slots like any other, though they are not stored: a cell
+    /// of the last line put on one, or beside the last, leaves its own slot blank. Only past a cell
+    /// in the last place of all is there none, and the slot it left closes up.
+    #[test]
+    fn moved_onto_a_blank_after_the_last_cell() {
+        let both = grid(GridMode::Both, "ABaP/CDbQ/EF");
+        let cases = [
+            ("F", 23.0, "E.F"),
+            ("F", 33.0, "E..F"),
+            ("E", 23.0, ".FE"),
+            ("E", 33.0, ".F.E"),
+            ("EF", 23.0, "..EF"),
+            ("F", 38.0, "E..F"),
+            ("E", 38.0, ".F.E"),
+        ];
+        for (what, along, want) in cases {
+            let (now, mark) = dropped(&both, what, along, 23.0);
+            assert_eq!(now, format!("ABaP/CDbQ/{want}"), "{what} to {along}");
+            assert_eq!(mark, DropMark::Slot(spot(&both, 2, along as usize / 10)), "{what} to {along}");
+        }
+        assert_eq!(dropped(&grid(GridMode::Both, REACTIONS), "E", 38.0, 23.0).0, "ABaP/CDbQ/FcRE", "a full line");
+        // A line that closes up has no blank to put it on: after its last cell is next to it.
+        for mode in [GridMode::Rows, GridMode::Columns] {
+            let frame = grid(mode, "ABaP/CDbQ/EF");
+            for along in [23.0, 33.0, 38.0] {
+                assert_eq!(dropped(&frame, "F", along, 23.0).0, "ABaP/CDbQ/EF", "{mode:?}");
+                assert_eq!(dropped(&frame, "E", along, 23.0).0, "ABaP/CDbQ/FE", "{mode:?}");
+            }
+        }
     }
 
     #[test]
