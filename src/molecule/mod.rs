@@ -23,6 +23,7 @@ pub mod elements;
 pub mod fragment;
 #[cfg(windows)]
 pub mod image;
+pub mod layout;
 pub mod line_style;
 pub(crate) mod lookup;
 pub mod mol2;
@@ -44,6 +45,7 @@ use std::collections::BTreeSet;
 
 pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
+pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
 pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -379,6 +381,9 @@ pub struct Molecule {
     /// Reaction arrows and text on the page beside the structures ([`page`]). Their ids come
     /// from the same allocator as atoms and bonds, so one id never names two things.
     pub objects: Vec<PageObject>,
+    /// The frames that lay structures out in rows, columns and grids ([`layout`]); their ids come
+    /// from the same allocator too. Shown by the editor alone, and in no picture.
+    pub layouts: Vec<LayoutFrame>,
     next_id: u32,
     /// The atoms a ring press drew and could not give a partner (phenalene's odd carbon), which
     /// the next ring may pair up ([`rekekulize`](Self::rekekulize)). Kept here so undo and redo
@@ -410,6 +415,8 @@ struct MoleculeData {
     ring_fills: Vec<RingFill>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objects: Vec<PageObject>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "layout::read_layouts")]
+    layouts: Vec<LayoutFrame>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -424,8 +431,10 @@ impl From<MoleculeData> for Molecule {
             .map(|a| a.id)
             .chain(d.bonds.iter().map(|b| b.id))
             .chain(d.objects.iter().map(PageObject::id))
+            .chain(d.layouts.iter().map(|f| f.id))
             .max();
-        Self {
+        let mut mol = Self {
+            layouts: d.layouts,
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
@@ -436,15 +445,19 @@ impl From<MoleculeData> for Molecule {
             next_id: max_id.map_or(1, |m| m + 1),
             press_leftovers: BTreeSet::new(),
             shapes: None,
-        }
+        };
+        mol.check_layouts();
+        mol
     }
 }
 
 impl From<Molecule> for MoleculeData {
-    fn from(m: Molecule) -> Self {
+    fn from(mut m: Molecule) -> Self {
+        m.check_layouts();
         let chemdraw = kept_of(m.chemdraw, &m.atoms, &m.bonds);
         let look = look_of(m.look.map(|l| std::sync::Arc::unwrap_or_clone(l.0)), &m.atoms, &m.bonds);
         Self {
+            layouts: m.layouts,
             name: m.name,
             atoms: m.atoms,
             bonds: m.bonds,
@@ -479,6 +492,7 @@ impl Default for Molecule {
             bonds: Vec::new(),
             ring_fills: Vec::new(),
             objects: Vec::new(),
+            layouts: Vec::new(),
             next_id: 1,
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
