@@ -657,3 +657,99 @@ fn the_free_end_of_a_curly_arrow_keeps_its_place() {
     b.frame(vec![]);
     assert!(b.editor.molecule == before);
 }
+
+/// A curly arrow free on the page has a cell of its own until an end of it is put on an atom.
+#[test]
+fn a_curly_arrow_put_on_an_atom_leaves_its_cell() {
+    use crate::molecule::{CurlyArrow, CurlyEnd};
+    let mut b = Bench::loose(&[3, 3]);
+    let points = [[6.0, -1.0], [7.0, -2.0]].map(CurlyEnd::Point);
+    let curly = CurlyArrow::new(points[0], points[1], Default::default());
+    let id = b.editor.molecule.push_object(PageObject::Curly(curly));
+    select_all(&mut b.editor, mid());
+    b.editor.selected_objects.insert(id);
+    b.editor.add_layout(LayoutKind::Row).unwrap();
+    b.frame(vec![]);
+    assert_eq!(b.layout().cells.len(), 3);
+
+    b.editor.push_undo();
+    let atom = b.s[1][2];
+    if let Some(PageObject::Curly(c)) = b.editor.molecule.object_by_id_mut(id) {
+        c.from = CurlyEnd::Atom(atom);
+    }
+    b.frame(vec![]);
+    assert_eq!(b.layout().cells.len(), 2);
+    let laid = b.editor.molecule.clone();
+    for _ in 0..3 {
+        // An edit that moves nothing.
+        b.editor.push_undo();
+        b.editor.molecule.name.push('.');
+        b.frame(vec![]);
+        for (a, was) in b.editor.molecule.atoms.iter().zip(&laid.atoms) {
+            assert_near(a.pos, was.pos);
+        }
+    }
+}
+
+/// What a drag or a key does that the frames undo leaves the whole history as it was: the redo,
+/// and the oldest of the steps when there are as many as are kept.
+#[test]
+fn a_change_undone_by_the_frame_leaves_the_history() {
+    let mut b = Bench::row(&[3, 3, 3]);
+    for k in 0..60 {
+        b.editor.push_undo();
+        b.editor.molecule.name = format!("{k}");
+        b.frame(vec![]);
+    }
+    assert_eq!(b.editor.undo_stack.len(), 50, "as many as are kept");
+    let all = (b.editor.undo_stack.clone(), b.editor.redo_stack.clone());
+    for undone in [0, 2] {
+        (0..undone).for_each(|_| assert!(b.editor.undo()));
+        b.frame(vec![]);
+        let (undo, redo) = (b.editor.undo_stack.clone(), b.editor.redo_stack.clone());
+        assert_eq!(redo.len(), undone);
+        b.select(1);
+        let from = b.at(b.s[1][1]);
+        b.drag(from, from + egui::vec2(9.0, 6.0));
+        assert!(b.editor.undo_stack == undo && b.editor.redo_stack == redo, "dragged");
+        b.select(1);
+        for _ in 0..3 {
+            b.key("Shift+ArrowLeft");
+            b.frame(vec![]);
+            assert!(b.editor.undo_stack == undo && b.editor.redo_stack == redo, "pushed");
+        }
+    }
+    assert!(b.editor.redo() && b.editor.redo());
+    assert_eq!(b.editor.undo_stack.len(), all.0.len());
+
+    // A change that stays is a step like any other: it clears the redo.
+    assert!(b.editor.undo());
+    b.frame(vec![]);
+    b.editor.push_undo();
+    b.editor.molecule.name = "new".into();
+    b.frame(vec![]);
+    assert!(b.editor.redo_stack.is_empty());
+}
+
+/// Undo and redo leave the frame selected as long as it is there.
+#[test]
+fn a_selected_frame_stays_selected_over_undo() {
+    let mut b = Bench::row(&[3, 3]);
+    let id = b.layout().id;
+    let selected = |b: &Bench| b.editor.selected_layout().map(|f| f.id);
+    b.editor.edit_layout(id, |f| f.gap = 4.0);
+    assert!(b.editor.undo());
+    assert_eq!(selected(&b), Some(id));
+    b.frame(vec![]);
+    assert!(b.editor.redo());
+    assert_eq!(selected(&b), Some(id));
+    assert!(b.editor.undo() && b.editor.undo());
+    assert_eq!(selected(&b), None, "not made yet");
+    assert!(b.editor.redo());
+    assert_eq!(selected(&b), None);
+
+    b.editor.edit_layout(id, |f| f.gap = 4.0);
+    b.select(0);
+    assert!(b.editor.undo());
+    assert_eq!(selected(&b), None, "the structure was selected, not the frame");
+}

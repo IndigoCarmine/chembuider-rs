@@ -428,6 +428,8 @@ pub struct ChemStructEditor {
 
     /// The drawing whose layout frames are laid out ([`layout`]); `None` for one without frames.
     settled: Option<layout::Settled>,
+    /// What the last undo step took from the history, while its frames may still undo it.
+    given_up: Option<layout::GivenUp>,
 
     /// The layout frame made or clicked last ([`selected_layout`](Self::selected_layout)).
     layout_selection: Option<u32>,
@@ -553,6 +555,7 @@ impl Default for ChemStructEditor {
             undo_targets: VecDeque::new(),
             edits: 0,
             settled: None,
+            given_up: None,
             layout_selection: None,
             layout_clicked: None,
             hovered_layout: None,
@@ -626,14 +629,20 @@ impl ChemStructEditor {
         self.edits += 1;
         let same = self.undo_stack.back() == Some(&self.molecule);
         if !same {
+            let mut oldest = (None, None);
             if self.undo_stack.len() >= 50 {
-                self.undo_stack.pop_front();
+                oldest.0 = self.undo_stack.pop_front();
             }
             self.undo_stack.push_back(self.molecule.clone());
-            self.redo_stack.clear();
-            self.redo_targets.clear();
             self.undo_targets.push_back(target);
+            if self.undo_targets.len() > self.undo_stack.len() {
+                oldest.1 = self.undo_targets.pop_front();
+            }
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
+            let redo = (std::mem::take(&mut self.redo_stack), std::mem::take(&mut self.redo_targets));
+            // Only the frames can undo the step again.
+            let steps = self.undo_stack.len();
+            self.given_up = (!self.molecule.layouts.is_empty()).then_some(layout::GivenUp { steps, oldest, redo });
         }
     }
 
@@ -1443,6 +1452,8 @@ impl ChemStructEditor {
     /// before Cleanup started.
     pub fn undo(&mut self) -> bool {
         let cancelled_cleanup = self.cancel_cleanup();
+        let frame = self.selected_layout().map(|f| f.id);
+        self.given_up = None;
         if let Some(prev) = self.undo_stack.pop_back() {
             let target = self.undo_targets.pop_back().unwrap_or_default();
             if cancelled_cleanup {
@@ -1456,6 +1467,8 @@ impl ChemStructEditor {
                 keep_newest(&mut self.redo_targets, self.redo_stack.len());
             }
             self.clear_transient_state();
+            // Settings being tried out: the frame they are of stays selected.
+            self.layout_selection = frame.filter(|&id| self.molecule.layout_by_id(id).is_some());
             self.aim_at(target);
             self.settle();
             true
@@ -1470,6 +1483,8 @@ impl ChemStructEditor {
     /// the layout it reached as a Ctrl+K stop would, so it cannot overwrite the redone state.
     pub fn redo(&mut self) -> bool {
         self.cancel_cleanup();
+        let frame = self.selected_layout().map(|f| f.id);
+        self.given_up = None;
         if let Some(next) = self.redo_stack.pop_back() {
             let target = self.redo_targets.pop_back().unwrap_or_default();
             if self.undo_stack.len() >= 50 {
@@ -1479,6 +1494,8 @@ impl ChemStructEditor {
             self.undo_targets.push_back(self.keyboard_target());
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
             self.clear_transient_state();
+            // Settings being tried out: the frame they are of stays selected.
+            self.layout_selection = frame.filter(|&id| self.molecule.layout_by_id(id).is_some());
             self.aim_at(target);
             self.settle();
             true

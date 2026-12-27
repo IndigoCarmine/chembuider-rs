@@ -17,14 +17,14 @@
 //! **Other moves** (the arrow keys, a turn, a cleanup) take nothing out of a frame: a structure
 //! goes back to its place, what hangs on it with it ([`Molecule::captions_follow`]).
 
-use super::{ChemStructEditor, SCALE_FACTOR, fonts, interact, scene, tools};
+use super::{ChemStructEditor, KeyboardTarget, SCALE_FACTOR, fonts, interact, scene, tools};
 use crate::config::StyleConfig;
 use crate::molecule::layout::{CellBox, drop_place, is_caption};
 use crate::molecule::reaction_cleanup::{Bounds, Extents, riding_on};
 use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject};
 use crate::render::egui::ink::ink_centroid;
 use crate::render::{DisplayList, RenderOpts};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 /// How far a frame's border is drawn outside what it lays out: in molecule units, and at least so
 /// many pixels.
@@ -121,6 +121,18 @@ pub(super) struct Settled {
     boxes: Option<Vec<FrameBoxes>>,
 }
 
+/// What the last undo step took from the history when it was made, for when the frames undo the
+/// change and the step goes again.
+#[derive(Debug, Clone)]
+pub(super) struct GivenUp {
+    /// How many steps there were with it.
+    pub(super) steps: usize,
+    /// The step that was one too many, and where the keyboard was aiming at it.
+    pub(super) oldest: (Option<Molecule>, Option<KeyboardTarget>),
+    /// The redo history, likewise.
+    pub(super) redo: (VecDeque<Molecule>, VecDeque<KeyboardTarget>),
+}
+
 impl ChemStructEditor {
     /// Lay the frames out again if what is in them was edited since they were
     /// ([module docs](self)), as part of the edit's undo step. Returns whether anything moved.
@@ -169,13 +181,28 @@ impl ChemStructEditor {
         }
         // An edit the frames undo (a structure dragged back to its place) is no step.
         if self.undo_stack.back() == Some(&self.molecule) {
-            self.undo_stack.pop_back();
-            self.undo_targets.pop_back();
+            self.drop_step();
         }
         if let Some(settled) = &mut self.settled {
             settled.molecule = self.molecule.clone();
         }
         self.molecule != edit
+    }
+
+    /// Take the last undo step back, which turned out to change nothing, with all it did to the
+    /// history.
+    fn drop_step(&mut self) {
+        let given_up = self.given_up.take().filter(|g| g.steps == self.undo_stack.len());
+        self.undo_stack.pop_back();
+        self.undo_targets.pop_back();
+        let Some(GivenUp { oldest, redo, .. }) = given_up.filter(|_| self.redo_stack.is_empty()) else { return };
+        if let Some(oldest) = oldest.0 {
+            self.undo_stack.push_front(oldest);
+        }
+        if let Some(target) = oldest.1 {
+            self.undo_targets.push_front(target);
+        }
+        (self.redo_stack, self.redo_targets) = redo;
     }
 
     /// Bring every frame's cells up to date (see [`Molecule::refresh_layouts`] for `fresh`) and
