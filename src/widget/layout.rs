@@ -13,6 +13,9 @@
 //! with it, and where it is let go decides: over a frame it goes in at the place shown (a line
 //! between its neighbours to be), elsewhere it is in none. A text let go under a structure is its
 //! caption. What is in a frame and moves with all the rest of it moves the frame.
+//!
+//! **Other moves** (the arrow keys, a turn, a cleanup) take nothing out of a frame: a structure
+//! goes back to its place, what hangs on it with it ([`Molecule::captions_follow`]).
 
 use super::{ChemStructEditor, SCALE_FACTOR, fonts, interact, scene, tools};
 use crate::config::StyleConfig;
@@ -64,6 +67,26 @@ impl<'a> Ruler<'a> {
                 .map(|o| (o.object_id, to_mol(o.rect)))
                 .collect(),
         }
+    }
+
+    /// [`measure`](Self::measure) for the frames of `mol`, and the texts `fresh`. The automatic
+    /// curve of a curly arrow goes round the atoms near it, those of the next cell too: one on a
+    /// single structure is measured with that alone, or laying out would change what it goes by.
+    fn measure_laid_out(&mut self, mol: &Molecule, fresh: &HashSet<u32>) -> Extents {
+        let (atoms, objects) = mol.laid_out_things(fresh);
+        let part = mol.part(&atoms, &objects);
+        let mut extents = self.measure(&part);
+        let curly: Vec<Vec<u32>> = part.curly_arrows().map(|c| c.atoms(&part)).filter(|on| !on.is_empty()).collect();
+        if !curly.is_empty() {
+            for structure in part.structures() {
+                let structure: HashSet<u32> = structure.into_iter().collect();
+                if curly.iter().any(|on| on.iter().all(|a| structure.contains(a))) {
+                    let alone = self.measure(&part.part(&structure, &HashSet::new()));
+                    extents.objects.extend(alone.objects);
+                }
+            }
+        }
+        extents
     }
 
     /// The centroid of the picture of `cell`'s structure (without its captions), or of what is in
@@ -136,10 +159,11 @@ impl ChemStructEditor {
         let edit = self.molecule.clone();
         if let Some(settled) = self.settled.take() {
             let before = settled.molecule;
-            self.molecule.carry_layouts(&before);
             let at = |m: &Molecule, id: u32| m.object_by_id(id).and_then(|o| o.as_text()).map(|t| t.pos);
             let texts = self.molecule.objects.iter().filter(|o| o.as_text().is_some()).map(PageObject::id);
             let fresh = texts.filter(|&id| at(&before, id) != at(&self.molecule, id)).collect();
+            self.molecule.captions_follow(&before);
+            self.molecule.carry_layouts(&before);
             self.lay_out(&fresh);
             self.molecule.snap_layouts_to(&before);
         }
@@ -159,8 +183,7 @@ impl ChemStructEditor {
     fn lay_out(&mut self, fresh: &HashSet<u32>) {
         let mut ruler = Ruler::new(&self.config.style);
         let mol = &mut self.molecule;
-        let (atoms, objects) = mol.laid_out_things(fresh);
-        let extents = ruler.measure(&mol.part(&atoms, &objects));
+        let extents = ruler.measure_laid_out(mol, fresh);
         mol.refresh_layouts(fresh, &extents);
         let boxes = mol.arrange_layouts(&extents, |mol, cell| ruler.ink(mol, cell));
         self.settle();
@@ -189,8 +212,7 @@ impl ChemStructEditor {
             return;
         }
         let mol = &self.molecule;
-        let (atoms, objects) = mol.laid_out_things(&HashSet::new());
-        let extents = Ruler::new(&self.config.style).measure(&mol.part(&atoms, &objects));
+        let extents = Ruler::new(&self.config.style).measure_laid_out(mol, &HashSet::new());
         let boxes = mol.layouts.iter().map(|f| f.cells.iter().map(|c| mol.cell_box(c, &extents)).collect()).collect();
         self.keep_boxes(boxes);
     }

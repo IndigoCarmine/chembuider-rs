@@ -22,6 +22,7 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::Molecule;
+use super::curly::CurlyEnd;
 use super::depict::is_folded_h;
 use super::page::PageObject;
 use super::reaction_cleanup::{Bounds, CAPTION_REACH, Extents, riding_on};
@@ -701,6 +702,51 @@ impl Molecule {
         self.layouts = layouts;
     }
 
+    /// Have what hangs on the structures of the frames follow those moved since `before` by
+    /// themselves (pushed by the arrow keys, turned, cleaned up): their captions, the free ends of
+    /// their curly arrows, and the texts on an arrow. What was moved too, or by itself, stays where
+    /// it was put.
+    ///
+    /// It goes as far as the middle of the foot of its structure, over the atoms there are in both
+    /// drawings. So a structure moved as a whole takes it along by as much; one turned or drawn
+    /// otherwise has it under its foot as before, wherever its atoms went on the way and however
+    /// often; and atoms drawn or deleted, which move no other, leave it alone.
+    pub(crate) fn captions_follow(&mut self, before: &Molecule) {
+        let was: HashMap<u32, [f32; 2]> = before.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let foot = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+            Bounds::around(points).map(|b| [(b.min[0] + b.max[0]) * 0.5, b.max[1]])
+        };
+        let middle = |o: Option<&PageObject>| {
+            o.and_then(PageObject::as_arrow).map(|a| [0, 1].map(|k| (a.tail[k] + a.head[k]) * 0.5))
+        };
+        let mut moves: HashMap<u32, [f32; 2]> = HashMap::new();
+        for cell in before.layouts.iter().flat_map(|f| &f.cells) {
+            let both: Vec<_> = self.drawn_atoms(&cell.atoms).filter_map(|a| Some((*was.get(&a.id)?, a.pos))).collect();
+            let ends = if cell.atoms.is_empty() {
+                let of = |&o: &u32| Some((middle(before.object_by_id(o))?, middle(self.object_by_id(o))?));
+                cell.objects.iter().find_map(of)
+            } else {
+                foot(&mut both.iter().map(|p| p.0)).zip(foot(&mut both.iter().map(|p| p.1)))
+            };
+            let Some((from, to)) = ends else { continue };
+            let d = [to[0] - from[0], to[1] - from[1]];
+            if d == [0.0; 2] {
+                continue;
+            }
+            let is_text = |o: &&u32| before.object_by_id(**o).is_some_and(|o| o.as_text().is_some());
+            moves.extend(cell.objects.iter().filter(is_text).map(|&o| (o, d)));
+            let atoms: HashSet<u32> = cell.atoms.iter().copied().collect();
+            let curly = before.objects.iter().filter(|o| o.as_curly().is_some() && before.is_on(o, &atoms));
+            moves.extend(curly.map(|o| (o.id(), d)));
+        }
+        for o in &mut self.objects {
+            let Some(&d) = moves.get(&o.id()) else { continue };
+            if before.object_by_id(o.id()).is_some_and(|b| b.key_points() == o.key_points()) {
+                o.translate(d);
+            }
+        }
+    }
+
     /// Let the frames whose whole contents have been moved together since `before` (all of it
     /// selected and dragged, say) move with them, rather than put them back.
     pub(crate) fn carry_layouts(&mut self, before: &Molecule) {
@@ -786,8 +832,10 @@ impl Molecule {
                 atom.pos = p;
             }
         }
-        let objects: HashSet<u32> =
+        let mut objects: HashSet<u32> =
             self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
+        let atoms: HashSet<u32> = self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.atoms.clone()).collect();
+        objects.extend(self.objects.iter().filter(|o| self.is_on(o, &atoms)).map(PageObject::id));
         for o in self.objects.iter_mut().filter(|o| objects.contains(&o.id())) {
             let old = before.object_by_id(o.id());
             match (o, old) {
@@ -795,6 +843,15 @@ impl Molecule {
                 (PageObject::Table(o), Some(PageObject::Table(b))) if near(o.pos, b.pos) => o.pos = b.pos,
                 (PageObject::Arrow(o), Some(PageObject::Arrow(b))) if near(o.tail, b.tail) && near(o.head, b.head) => {
                     (o.tail, o.head) = (b.tail, b.head);
+                }
+                (PageObject::Curly(o), Some(PageObject::Curly(b))) => {
+                    for (end, was) in [(&mut o.from, b.from), (&mut o.to, b.to)] {
+                        if let (CurlyEnd::Point(p), CurlyEnd::Point(q)) = (&*end, was)
+                            && near(*p, q)
+                        {
+                            *end = was;
+                        }
+                    }
                 }
                 _ => {}
             }

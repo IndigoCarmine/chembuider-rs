@@ -517,3 +517,143 @@ fn a_column_is_lined_up() {
     let ys: Vec<f32> = b.s.iter().map(|s| b.pos(s[0])[1]).collect();
     assert!(ys[0] < ys[1] && ys[1] < ys[2]);
 }
+
+impl Bench {
+    /// A row of these chains, each with a caption under it; the captions.
+    fn captioned(lengths: &[usize]) -> (Self, Vec<u32>) {
+        let mut b = Self::loose(lengths);
+        let captions = (0..lengths.len())
+            .map(|k| {
+                let p = b.pos(b.s[k][1]);
+                text(&mut b.editor.molecule, &format!("{k}a"), [p[0], p[1] + 1.1])
+            })
+            .collect();
+        select_all(&mut b.editor, mid());
+        b.editor.add_layout(LayoutKind::Row).unwrap();
+        b.frame(vec![]);
+        assert!(b.layout().cells.iter().all(|c| c.objects.len() == 1), "each has its caption");
+        (b, captions)
+    }
+
+    fn text_pos(&self, id: u32) -> [f32; 2] {
+        self.editor.molecule.object_by_id(id).unwrap().as_text().unwrap().pos
+    }
+
+    /// Where caption `t` is from the middle of the foot of structure `s`.
+    fn hangs(&self, t: u32, s: usize) -> [f32; 2] {
+        let ps: Vec<[f32; 2]> = self.s[s].iter().map(|&a| self.pos(a)).collect();
+        let span = |k: usize| {
+            ps.iter().map(|p| p[k]).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| (lo.min(v), hi.max(v)))
+        };
+        let ((left, right), (_, foot)) = (span(0), span(1));
+        let t = self.text_pos(t);
+        [t[0] - (left + right) * 0.5, t[1] - foot]
+    }
+}
+
+#[track_caller]
+fn assert_near(a: [f32; 2], b: [f32; 2]) {
+    assert!((a[0] - b[0]).abs() < 2e-3 && (a[1] - b[1]).abs() < 2e-3, "{a:?} {b:?}");
+}
+
+/// Pushed by the arrow keys, a structure goes back to its place with its caption still under it,
+/// however often: nothing has changed, and there is nothing to undo.
+#[test]
+fn pushed_by_the_arrow_keys_a_structure_keeps_its_caption() {
+    for key in ["Shift+ArrowRight", "Shift+ArrowLeft", "Shift+ArrowUp", "Shift+ArrowDown"] {
+        let (mut b, _) = Bench::captioned(&[3, 2, 4]);
+        let (before, steps) = (b.editor.molecule.clone(), b.editor.undo_stack.len());
+        b.select(1);
+        for _ in 0..5 {
+            b.key(key);
+            b.frame(vec![]);
+            assert!(b.editor.molecule == before, "{key}");
+        }
+        assert_eq!(b.editor.undo_stack.len(), steps, "{key}");
+    }
+}
+
+/// All the structures of a frame pushed, though not their captions: the frame goes along whole.
+#[test]
+fn pushed_with_all_its_structures_the_frame_moves() {
+    let (mut b, captions) = Bench::captioned(&[3, 2]);
+    let before = b.editor.molecule.clone();
+    let hung = [b.hangs(captions[0], 0), b.hangs(captions[1], 1)];
+    b.editor.selected_layout();
+    b.editor.selected_atoms = b.s.concat().into_iter().collect();
+    b.editor.selected_objects.clear();
+    b.key("Shift+ArrowDown");
+    b.frame(vec![]);
+    let d = b.pos(b.s[0][0])[1] - before.atom_by_id(b.s[0][0]).unwrap().pos[1];
+    assert!(d > 1.0, "{d}");
+    assert!((b.layout().pos[1] - before.layouts[0].pos[1] - d).abs() < 1e-3);
+    for k in [0, 1] {
+        assert_near(b.hangs(captions[k], k), hung[k]);
+    }
+    b.assert_one_step(&before);
+}
+
+/// Turned, a structure has its caption under its foot as before, and turned all the way round it
+/// is as it was.
+#[test]
+fn turned_a_structure_keeps_its_caption_under_it() {
+    let (mut b, captions) = Bench::captioned(&[3, 5, 2]);
+    let start = b.editor.molecule.clone();
+    let hung = b.hangs(captions[1], 1);
+    for _ in 0..3 {
+        for quarter in 1..=4 {
+            let before = b.editor.molecule.clone();
+            b.select(1);
+            assert!(b.editor.rotate_selection_by(90.0));
+            b.frame(vec![]);
+            assert_near(b.hangs(captions[1], 1), hung);
+            if quarter == 1 {
+                b.assert_one_step(&before);
+            }
+        }
+    }
+    for (a, was) in b.editor.molecule.atoms.iter().zip(&start.atoms) {
+        assert_near(a.pos, was.pos);
+    }
+    for t in captions {
+        assert_near(b.text_pos(t), start.object_by_id(t).unwrap().as_text().unwrap().pos);
+    }
+}
+
+/// Atoms drawn onto a structure and deleted again leave its caption where it was under the rest.
+#[test]
+fn a_caption_does_not_drift_as_atoms_come_and_go() {
+    let (mut b, captions) = Bench::captioned(&[3, 3]);
+    let last = b.s[1][2];
+    let off = |b: &Bench| [0, 1].map(|k| b.text_pos(captions[1])[k] - b.pos(b.s[1][1])[k]);
+    let was = off(&b);
+    for _ in 0..4 {
+        b.editor.push_undo();
+        let p = b.pos(last);
+        let new = b.editor.molecule.add_atom("C".into(), [p[0] + 0.8, p[1] + 1.3], 0);
+        b.editor.molecule.add_bond(last, new, BondOrder::Single);
+        b.frame(vec![]);
+        assert_near(off(&b), was);
+        b.editor.push_undo();
+        b.editor.molecule.remove_atom(new);
+        b.frame(vec![]);
+        assert_near(off(&b), was);
+    }
+}
+
+/// The free end of a curly arrow from a structure is moved back with it, as the caption is.
+#[test]
+fn the_free_end_of_a_curly_arrow_keeps_its_place() {
+    use crate::molecule::{CurlyArrow, CurlyEnd};
+    let mut b = Bench::row(&[3, 3]);
+    let p = b.pos(b.s[1][0]);
+    let (from, to) = (CurlyEnd::Atom(b.s[1][0]), CurlyEnd::Point([p[0], p[1] - 1.5]));
+    b.editor.push_undo();
+    b.editor.molecule.push_object(PageObject::Curly(CurlyArrow::new(from, to, Default::default())));
+    b.frame(vec![]);
+    let before = b.editor.molecule.clone();
+    b.select(1);
+    b.key("Shift+ArrowRight");
+    b.frame(vec![]);
+    assert!(b.editor.molecule == before);
+}
