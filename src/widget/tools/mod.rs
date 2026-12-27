@@ -13,7 +13,8 @@
 //! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
 //! | keys | drawing shortcuts, Delete, arrows; Escape aborts a drag, else clears the selection | — |
 //!
-//! Not overridable by tools: the rotation handle and flip button, Alt+drag rotation, Ctrl+drag
+//! Not overridable by tools: a layout frame's border, where nothing drawn is under the pointer (a
+//! click selects the frame, a drag moves it); the rotation handle and flip button, Alt+drag rotation, Ctrl+drag
 //! (⌘+drag) rectangle selection, middle/right-button pan and wheel zoom. A right-button drag pans
 //! only past egui's drag threshold, so a right click stays a click (the host's context menu).
 //! A drag's modifiers are read at its start, in this order: rotation handle or Alt (with atoms
@@ -37,6 +38,7 @@ pub(crate) mod rotate3d;
 mod text;
 
 use super::interact::{self, ObjectDrag, PrimaryDrag, RotateDrag};
+use super::layout::CellDrag;
 use super::{ChemStructEditor, KeyboardTarget, Tool};
 use crate::input::{self, Held, InputMap};
 use crate::molecule::Molecule;
@@ -175,6 +177,8 @@ pub(crate) enum Gesture {
     Rotate(RotateDrag),
     /// Turning a structure in space (the 3D rotation tool).
     Rotate3D(rotate3d::Rotate3DDrag),
+    /// Moving layout frame `id` by its border, with all it lays out.
+    MoveLayout { id: u32 },
 }
 
 impl Gesture {
@@ -186,6 +190,7 @@ impl Gesture {
                 | Gesture::MoveSelection
                 | Gesture::Rotate(_)
                 | Gesture::Rotate3D(_)
+                | Gesture::MoveLayout { .. }
                 | Gesture::Object(
                     ObjectDrag::Move { .. }
                         | ObjectDrag::ArrowEnd { .. }
@@ -204,6 +209,8 @@ pub(crate) struct ActiveGesture {
     tool: Tool,
     before: Molecule,
     target: KeyboardTarget,
+    /// What the drag does in the layout frames, for one that moves things in or into them.
+    cells: Option<CellDrag>,
 }
 
 impl ChemStructEditor {
@@ -251,6 +258,10 @@ impl ChemStructEditor {
             Some(Gesture::Object(drag)) => Some(drag),
             _ => None,
         }
+    }
+
+    pub(crate) fn cell_drag(&self) -> Option<&CellDrag> {
+        self.gesture.as_ref()?.cells.as_ref()
     }
 
     /// Give up the gesture in progress, putting back what it moved: what Escape does to a drag,
@@ -353,10 +364,15 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
     let on_flip = |p: egui::Pos2| flip_at.is_some_and(|f| f.distance(p) <= interact::ROTATE_HANDLE_HIT);
     let rotating = editor.rotate_drag().is_some();
     let hover = cx.ui.input(|i| i.pointer.hover_pos());
+    editor.hovered_layout = hover
+        .filter(|p| editor.gesture.is_none() && response.rect.contains(*p))
+        .and_then(|p| editor.layout_border_at(p, cx.center));
     if rotating || hover.is_some_and(on_handle) {
         cx.ui.ctx().set_cursor_icon(if rotating { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     } else if hover.is_some_and(on_flip) {
         cx.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    } else if editor.hovered_layout.is_some() || matches!(editor.gesture(), Some(Gesture::MoveLayout { .. })) {
+        cx.ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
     } else if editor.tool == Tool::Rotate3D && hover.is_some_and(|p| response.rect.contains(p)) {
         let turning = matches!(editor.gesture(), Some(Gesture::Rotate3D(_)));
         cx.ui.ctx().set_cursor_icon(if turning { egui::CursorIcon::Grabbing } else { egui::CursorIcon::AllScroll });
@@ -391,12 +407,16 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
                 let (_, shaped) = as_one_step(editor, |editor| interact::curly_double_click(editor, at, cx.center));
                 changed |= shaped;
             }
+        } else if let Some(id) = editor.layout_border_at(at, cx.center) {
+            editor.select_layout(id);
+            editor.layout_clicked = Some(id);
         } else if response.double_clicked() && fits_on_double_click(editor, cx, tool, at) {
             // A double-click on empty canvas shows the whole drawing, whatever the tool (but for
             // those that draw there), as in the app's other views. The fit lands next frame.
             editor.request_fit();
             cx.ui.ctx().request_repaint();
         } else {
+            editor.layout_selection = None;
             let hit = editor.hit_at(at, cx.center);
             let ((), click_changed) = as_one_step(editor, |editor| {
                 if response.double_clicked() {
@@ -430,11 +450,23 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         } else if cx.held().shift && shift_moves_selection(editor, cx, tool, origin) {
             // Shift+drag moves the selection, from wherever it starts, as Alt+drag turns it.
             Some(Gesture::MoveSelection)
+        } else if let Some(id) = editor.layout_border_at(origin, cx.center) {
+            editor.select_layout(id);
+            Some(Gesture::MoveLayout { id })
         } else {
             let hit = editor.hit_at(origin, cx.center);
             tool.on_drag_start(editor, cx, origin, at, hit)
         };
-        editor.gesture = gesture.map(|gesture| ActiveGesture { gesture, tool: editor.tool.clone(), before, target });
+        if !matches!(gesture, Some(Gesture::MoveLayout { .. })) {
+            editor.layout_selection = None;
+        }
+        editor.gesture = gesture.map(|gesture| ActiveGesture {
+            cells: CellDrag::start(editor, &gesture, cx.center),
+            gesture,
+            tool: editor.tool.clone(),
+            before,
+            target,
+        });
     }
 
     if drag.dragged
@@ -451,6 +483,9 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
             changed |= editor.abort_gesture();
         } else if let Some(active) = editor.gesture.take() {
             finish(editor, cx, active.gesture);
+            if let Some(cells) = active.cells {
+                cells.finish(editor);
+            }
             if editor.molecule != active.before {
                 record_step(editor, active.before, active.target);
                 changed = true;
@@ -512,6 +547,7 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
         }
         Gesture::MoveAtom { atom } => interact::drag_atom(editor, atom, delta),
         Gesture::MoveSelection => interact::move_selection(editor, delta),
+        Gesture::MoveLayout { id } => editor.move_layout(id, delta),
         Gesture::Object(ObjectDrag::NewCurly(mut drawing)) => {
             drawing.to = interact::curly_target(editor, &drawing.from, at, cx.center, shift);
             if let Some(Gesture::Object(ObjectDrag::NewCurly(d))) = editor.gesture_mut() {
@@ -537,6 +573,12 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
             }
         }
     }
+    if let Some(mut cells) = editor.gesture.as_mut().and_then(|g| g.cells.take()) {
+        cells.drag_on(editor, delta, at, cx.center);
+        if let Some(active) = &mut editor.gesture {
+            active.cells = Some(cells);
+        }
+    }
 }
 
 /// The button was released: finish `gesture`.
@@ -552,6 +594,7 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         }
         Gesture::MoveAtom { .. }
         | Gesture::MoveSelection
+        | Gesture::MoveLayout { .. }
         | Gesture::Object(_)
         | Gesture::Rotate(_)
         | Gesture::Rotate3D(_) => {}

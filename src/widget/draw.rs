@@ -345,6 +345,8 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         painter.add(egui::Shape::convex_polygon(wing(1.0), blue, stroke));
     }
 
+    draw_layouts(editor, painter, center);
+
     if editor.lasso_path().len() > 1 {
         let path = editor.lasso_path();
         // A hand-drawn lasso is rarely convex and often crosses itself, which epaint's path
@@ -363,6 +365,29 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
             egui::Stroke::new(1.5 * editor.zoom, egui::Color32::from_rgb(80, 130, 255)),
             egui::StrokeKind::Middle,
         );
+    }
+}
+
+/// The layout frames' borders, which only the canvas shows: faint, and blue for the frame under
+/// the pointer (or being moved) and the one selected; and the line where a structure being dragged
+/// into a frame would go.
+fn draw_layouts(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2) {
+    for frame in &editor.molecule.layouts {
+        let Some(rect) = editor.layout_rect(frame.id, center) else { continue };
+        let selected = editor.selected_layout().is_some_and(|f| f.id == frame.id);
+        let stroke = if selected {
+            egui::Stroke::new(1.5, SELECTED)
+        } else if editor.hovered_layout == Some(frame.id) {
+            egui::Stroke::new(1.0, SELECTED)
+        } else {
+            egui::Stroke::new(1.0, egui::Color32::from_rgb(190, 198, 214))
+        };
+        painter.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Middle);
+    }
+    if let Some([a, b]) = editor.layout_drop_line() {
+        let ends = [editor.mol_to_screen(a, center), editor.mol_to_screen(b, center)];
+        painter.line_segment(ends, egui::Stroke::new(2.5, SELECTED));
+        ends.iter().for_each(|&p| _ = painter.circle_filled(p, 3.5, SELECTED));
     }
 }
 

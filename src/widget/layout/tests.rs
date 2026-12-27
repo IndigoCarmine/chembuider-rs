@@ -1,0 +1,519 @@
+//! Frames as they are used: made, laid out again after every kind of edit in its undo step, moved,
+//! and structures dragged in, out and about.
+
+use crate::molecule::page::{PageText, TextAlign};
+use crate::molecule::{Align, BondOrder, GridMode, LayoutFrame, LayoutKind, Molecule, PageObject, Spacing};
+use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers};
+use crate::widget::interact::select_all;
+use crate::widget::{ChemStructEditor, Tool};
+use egui::Pos2;
+use std::collections::HashSet;
+
+fn mid() -> Pos2 {
+    CANVAS.center()
+}
+
+/// A chain of `n` carbons from (x, y) to the right; their ids.
+fn chain(mol: &mut Molecule, n: usize, x: f32, y: f32) -> Vec<u32> {
+    let ids: Vec<u32> = (0..n)
+        .map(|k| mol.add_atom("C".into(), [x + 1.3 * k as f32, y + if k % 2 == 0 { 0.0 } else { 0.75 }], 0))
+        .collect();
+    ids.windows(2).for_each(|w| _ = mol.add_bond(w[0], w[1], BondOrder::Single));
+    ids
+}
+
+fn text(mol: &mut Molecule, s: &str, pos: [f32; 2]) -> u32 {
+    let align = TextAlign::Center;
+    mol.push_object(PageObject::Text(PageText { id: 0, pos, text: s.into(), align, source: None, color: None }))
+}
+
+struct Bench {
+    ctx: egui::Context,
+    editor: ChemStructEditor,
+    /// The structures' atoms.
+    s: Vec<Vec<u32>>,
+}
+
+impl Bench {
+    /// Chains of these lengths, side by side with uneven room, in a row.
+    fn row(lengths: &[usize]) -> Self {
+        let mut b = Self::loose(lengths);
+        select_all(&mut b.editor, mid());
+        b.editor.add_layout(LayoutKind::Row).unwrap();
+        b.frame(vec![]);
+        b
+    }
+
+    fn loose(lengths: &[usize]) -> Self {
+        let mut editor = ChemStructEditor { tool: Tool::Select, ..Default::default() };
+        let mut x = -7.0;
+        let s = lengths
+            .iter()
+            .enumerate()
+            .map(|(k, &n)| {
+                let ids = chain(&mut editor.molecule, n, x, -2.0 + 0.4 * k as f32);
+                x += 1.3 * n as f32 + 0.5 + 0.7 * k as f32;
+                ids
+            })
+            .collect();
+        let mut b = Self { ctx: egui::Context::default(), editor, s };
+        b.frame(vec![]);
+        b
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        run_frame(&self.ctx, CANVAS, &mut self.editor, events);
+    }
+
+    fn key(&mut self, spec: &str) {
+        let (events, modifiers) = chord(spec);
+        run_frame_with_modifiers(&self.ctx, CANVAS, &mut self.editor, events, modifiers);
+    }
+
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        let button = egui::PointerButton::Primary;
+        self.frame(vec![egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() }]);
+    }
+
+    fn point(&mut self, at: Pos2) {
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+        self.frame(vec![egui::Event::PointerMoved(at)]);
+    }
+
+    /// Press at `from` and move to `to`, the button still down.
+    fn pull(&mut self, from: Pos2, to: Pos2) {
+        self.point(from);
+        self.button(from, true);
+        for k in 1..=6 {
+            self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 6.0))]);
+        }
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.pull(from, to);
+        self.button(to, false);
+        self.frame(vec![]);
+    }
+
+    fn at(&self, atom: u32) -> Pos2 {
+        self.editor.mol_to_screen(self.pos(atom), mid())
+    }
+
+    fn pos(&self, atom: u32) -> [f32; 2] {
+        self.editor.molecule.atom_by_id(atom).unwrap().pos
+    }
+
+    fn select(&mut self, structure: usize) {
+        self.editor.selected_layout();
+        self.editor.selected_atoms = self.s[structure].iter().copied().collect();
+        self.editor.selected_bonds.clear();
+        self.editor.selected_objects.clear();
+    }
+
+    fn layout(&self) -> &LayoutFrame {
+        &self.editor.molecule.layouts[0]
+    }
+
+    /// The first atom of each cell, in order.
+    fn order(&self) -> Vec<u32> {
+        self.layout().cells.iter().map(|c| c.atoms[0]).collect()
+    }
+
+    /// The room between the structures next to each other in the row.
+    fn gaps(&self) -> Vec<f32> {
+        let xs = |c: &[u32]| {
+            let xs: Vec<f32> = c.iter().map(|&a| self.pos(a)[0]).collect();
+            (xs.iter().copied().fold(f32::INFINITY, f32::min), xs.iter().copied().fold(f32::NEG_INFINITY, f32::max))
+        };
+        self.layout().cells.windows(2).map(|w| xs(&w[1].atoms).0 - xs(&w[0].atoms).1).collect()
+    }
+
+    #[track_caller]
+    fn assert_even(&self) {
+        let gaps = self.gaps();
+        assert!(gaps.iter().all(|g| (g - self.layout().gap).abs() < 0.01), "{gaps:?}");
+    }
+
+    /// One undo takes the drawing back to `before`, and one redo to what it is.
+    #[track_caller]
+    fn assert_one_step(&mut self, before: &Molecule) {
+        let after = self.editor.molecule.clone();
+        assert!(self.editor.undo());
+        self.frame(vec![]);
+        self.frame(vec![]);
+        assert!(self.editor.molecule == *before, "one undo takes it back");
+        assert!(!self.editor.redo_stack.is_empty(), "laying out does not clear the redo");
+        assert!(self.editor.redo());
+        self.frame(vec![]);
+        assert!(self.editor.molecule == after, "one redo brings it again");
+    }
+}
+
+#[test]
+fn a_row_is_made_in_one_step_and_selected() {
+    let mut b = Bench::loose(&[3, 2, 4]);
+    let before = b.editor.molecule.clone();
+    assert_eq!(b.editor.add_layout(LayoutKind::Row), None, "nothing selected");
+    select_all(&mut b.editor, mid());
+    let id = b.editor.add_layout(LayoutKind::Row).unwrap();
+    assert_eq!(b.editor.selected_layout().map(|f| f.id), Some(id));
+    b.frame(vec![]);
+    b.assert_even();
+    assert_eq!(b.editor.undo_stack.len(), 1);
+    b.assert_one_step(&before);
+
+    for kind in LayoutKind::ALL {
+        b.editor.edit_layout(id, |f| f.kind = kind);
+        for spacing in Spacing::ALL {
+            for grid_mode in GridMode::ALL {
+                let before = b.editor.molecule.clone();
+                let changed = b.editor.edit_layout(id, |f| (f.spacing, f.grid_mode) = (spacing, grid_mode));
+                let laid = b.editor.molecule.clone();
+                assert_eq!(changed, laid != before);
+                assert!(!b.editor.edit_layout(id, |_| ()));
+                b.frame(vec![]);
+                assert!(b.editor.molecule == laid, "already laid out");
+            }
+        }
+    }
+}
+
+/// A drawing opened as it is, its frame not laid out: nothing moves, before an edit nor by one
+/// undone.
+#[test]
+fn a_file_opened_is_left_as_it_is() {
+    let mut b = Bench::row(&[3, 2]);
+    let mut file = b.editor.molecule.clone();
+    file.atoms.iter_mut().for_each(|a| a.pos[0] *= 1.7);
+    b.editor = ChemStructEditor { molecule: file.clone(), ..Default::default() };
+    b.frame(vec![]);
+    b.frame(vec![]);
+    assert!(b.editor.molecule == file);
+    assert!(b.editor.undo_stack.is_empty());
+
+    // The next edit lays it out.
+    let atom = b.s[0][0];
+    b.point(b.at(atom));
+    b.key("o");
+    b.assert_even_ish();
+    b.assert_one_step(&file);
+}
+
+impl Bench {
+    /// Laid out, whatever labels there are.
+    #[track_caller]
+    fn assert_even_ish(&self) {
+        let gaps = self.gaps();
+        assert!(gaps.iter().all(|g| (*g - self.layout().gap).abs() < 0.8), "{gaps:?}");
+    }
+}
+
+#[test]
+fn drawing_onto_a_structure_moves_the_next_ones_in_the_same_step() {
+    let mut b = Bench::row(&[2, 2, 2]);
+    let id = b.layout().id;
+    // Room for the bond: at a bond's length it would end on the next structure.
+    b.editor.edit_layout(id, |f| f.gap = 3.0);
+    let before = b.editor.molecule.clone();
+    let end = b.s[0][1];
+    b.point(b.at(end));
+    b.key("1");
+    assert!(b.editor.molecule.atoms.len() > before.atoms.len(), "the key drew a bond");
+    b.frame(vec![]);
+    assert_eq!(b.layout().cells[0].atoms.len(), 3);
+    b.assert_even();
+    b.assert_one_step(&before);
+}
+
+#[test]
+fn deleting_a_structure_closes_the_row() {
+    let mut b = Bench::row(&[2, 3, 2]);
+    let before = b.editor.molecule.clone();
+    b.select(1);
+    b.key("Delete");
+    b.frame(vec![]);
+    assert_eq!(b.order(), [b.s[0][0], b.s[2][0]]);
+    b.assert_even();
+    b.assert_one_step(&before);
+}
+
+/// What a host does between two frames: its own undo step, and the layout with it.
+#[test]
+fn a_hosts_edit_is_laid_out_in_its_step() {
+    let mut b = Bench::row(&[2, 2, 2]);
+    let before = b.editor.molecule.clone();
+    b.editor.push_undo();
+    let last = b.s[0][1];
+    b.editor.molecule.atom_by_id_mut(last).unwrap().pos[0] += 2.0;
+    b.frame(vec![]);
+    b.assert_even();
+    assert_eq!(b.editor.undo_stack.len(), 2, "the frame made, and this");
+    b.assert_one_step(&before);
+}
+
+#[test]
+fn dragged_within_the_row_a_structure_changes_places() {
+    let mut b = Bench::row(&[3, 3, 3]);
+    let before = b.editor.molecule.clone();
+    let [first, second, third] = [0, 1, 2].map(|k| b.s[k][0]);
+    b.select(0);
+    let from = b.at(b.s[0][1]);
+    let to = from + (b.at(second) - b.at(first)) + egui::vec2(35.0, 0.0);
+    b.pull(from, to);
+    assert!(b.editor.layout_drop_line().is_some(), "the place is shown");
+    b.button(to, false);
+    b.frame(vec![]);
+    assert_eq!(b.order(), [second, first, third]);
+    b.assert_even();
+    b.assert_one_step(&before);
+}
+
+/// Let go where it was, it is as if nothing happened: not even an undo step.
+#[test]
+fn a_structure_dragged_back_to_its_place_is_no_step() {
+    let mut b = Bench::row(&[3, 3, 3]);
+    let before = b.editor.molecule.clone();
+    b.select(1);
+    let from = b.at(b.s[1][1]);
+    b.drag(from, from + egui::vec2(9.0, 6.0));
+    assert!(b.editor.molecule == before);
+    assert_eq!(b.editor.undo_stack.len(), 1);
+}
+
+#[test]
+fn a_structure_is_dragged_out_and_in_again() {
+    let mut b = Bench::row(&[3, 3, 3]);
+    let before = b.editor.molecule.clone();
+    let [first, second, third] = [0, 1, 2].map(|k| b.s[k][0]);
+    b.select(1);
+    let from = b.at(b.s[1][1]);
+    b.drag(from, from + egui::vec2(0.0, 150.0));
+    assert_eq!(b.order(), [first, third]);
+    b.assert_even();
+    b.assert_one_step(&before);
+
+    // In front of the first: over the frame's left edge.
+    let out = b.editor.molecule.clone();
+    b.select(1);
+    let from = b.at(b.s[1][1]);
+    let to = b.at(first) + egui::vec2(0.0, 5.0);
+    b.drag(from, to);
+    assert_eq!(b.order(), [second, first, third]);
+    b.assert_even();
+    b.assert_one_step(&out);
+}
+
+#[test]
+fn escape_gives_a_drag_up() {
+    let mut b = Bench::row(&[3, 3, 3]);
+    let before = b.editor.molecule.clone();
+    b.select(0);
+    let from = b.at(b.s[0][1]);
+    b.pull(from, from + egui::vec2(0.0, 150.0));
+    b.key("Escape");
+    assert!(b.editor.molecule == before);
+    b.button(from, false);
+    b.frame(vec![]);
+    assert!(b.editor.molecule == before);
+    assert_eq!(b.editor.undo_stack.len(), 1);
+
+    let edge = b.editor.layout_rect(b.layout().id, mid()).unwrap().left_center();
+    b.pull(edge, edge + egui::vec2(40.0, 30.0));
+    assert!(b.editor.molecule != before, "moved by its border");
+    b.key("Escape");
+    assert!(b.editor.molecule == before);
+}
+
+/// The caption of a structure goes where it goes, selected or not.
+#[test]
+fn a_caption_goes_with_its_structure() {
+    let mut b = Bench::loose(&[3, 3]);
+    let p = b.pos(b.s[0][1]);
+    let t = text(&mut b.editor.molecule, "ab", [p[0], p[1] + 1.1]);
+    b.select(0);
+    b.editor.selected_atoms.extend(b.s[1].clone());
+    b.editor.add_layout(LayoutKind::Row).unwrap();
+    b.frame(vec![]);
+    assert_eq!(b.layout().cells[0].objects, [t]);
+    let off = |b: &Bench| {
+        let (t, a) = (b.editor.molecule.object_by_id(t).unwrap().as_text().unwrap().pos, b.pos(b.s[0][1]));
+        [t[0] - a[0], t[1] - a[1]]
+    };
+    let was = off(&b);
+    b.select(0);
+    let from = b.at(b.s[0][1]);
+    b.drag(from, from + egui::vec2(0.0, 150.0));
+    assert_eq!(b.layout().cells.len(), 1);
+    let now = off(&b);
+    assert!((was[0] - now[0]).abs() < 1e-3 && (was[1] - now[1]).abs() < 1e-3, "{was:?} {now:?}");
+    let atom = b.s[0][0];
+    // And in again, though it is in no frame now.
+    b.select(0);
+    let from = b.at(b.s[0][1]);
+    b.drag(from, b.at(b.s[1][2]) + egui::vec2(8.0, 0.0));
+    let cell = b.layout().cells.iter().find(|c| c.atoms.contains(&atom)).expect("in again");
+    assert_eq!(cell.objects, [t]);
+}
+
+/// A text put under a structure is its caption from then on.
+#[test]
+fn a_text_put_under_a_structure_is_its_caption() {
+    let mut b = Bench::row(&[3, 3]);
+    b.editor.push_undo();
+    let p = b.pos(b.s[1][1]);
+    let t = text(&mut b.editor.molecule, "ab", [p[0], p[1] + 1.1]);
+    b.frame(vec![]);
+    assert_eq!(b.layout().cells[1].objects, [t]);
+}
+
+#[test]
+fn the_border_selects_and_moves_the_frame() {
+    let mut b = Bench::row(&[3, 3]);
+    let before = b.editor.molecule.clone();
+    let id = b.layout().id;
+    b.select(0);
+    assert!(b.editor.selected_layout().is_none(), "something else is selected");
+    let edge = b.editor.layout_rect(id, mid()).unwrap().left_center();
+    b.point(edge);
+    assert_eq!(b.editor.hovered_layout, Some(id));
+    b.button(edge, true);
+    b.button(edge, false);
+    assert_eq!(b.editor.selected_layout().map(|f| f.id), Some(id));
+    assert_eq!(b.editor.take_clicked_layout(), Some(id));
+    assert_eq!(b.editor.take_clicked_layout(), None);
+    assert!(b.editor.selected_atoms.is_empty() && b.editor.molecule == before);
+    assert_eq!(b.editor.undo_stack.len(), 1);
+
+    let copied = b.editor.copied_part().unwrap();
+    assert_eq!((copied.atoms.len(), copied.layouts.len()), (6, 1));
+
+    b.drag(edge, edge + egui::vec2(60.0, 45.0));
+    let (was, is) = (before.layouts[0].pos, b.layout().pos);
+    assert!(is[0] > was[0] + 0.5 && is[1] > was[1] + 0.5);
+    b.assert_even();
+    b.assert_one_step(&before);
+
+    b.editor.select_layout(id);
+    let here = b.editor.molecule.clone();
+    b.key("Delete");
+    assert!(b.editor.molecule.layouts.is_empty(), "released");
+    assert_eq!(b.editor.molecule.atoms, here.atoms, "what was in it stays");
+    b.assert_one_step(&here);
+}
+
+#[test]
+fn a_frame_is_cut_whole() {
+    let mut b = Bench::row(&[3, 3]);
+    let before = b.editor.molecule.clone();
+    assert!(b.editor.delete_copied());
+    b.frame(vec![]);
+    assert!(b.editor.molecule.atoms.is_empty() && b.editor.molecule.layouts.is_empty());
+    b.assert_one_step(&before);
+}
+
+/// A value dragged by a host: each made again from the drawing before the step, laid out, and one
+/// step in the end. The frame of one structure too, whose layout moves all that is in it.
+#[test]
+fn a_step_made_again_is_laid_out_from_its_start() {
+    for lengths in [&[2, 2, 2][..], &[2][..]] {
+        let mut b = Bench::row(lengths);
+        let before = b.editor.molecule.clone();
+        let atom = b.s[0][0];
+        let set = |b: &mut Bench, x: f32| {
+            b.editor.push_undo();
+            b.editor.molecule.atom_by_id_mut(atom).unwrap().pos[0] -= x;
+            b.editor.update_layouts();
+        };
+        set(&mut b, 0.5);
+        for x in [1.0, 2.0, 0.7] {
+            assert!(b.editor.restart_step());
+            assert!(b.editor.molecule == before);
+            set(&mut b, x);
+            b.frame(vec![]);
+            assert_eq!(b.layout().pos, before.layouts[0].pos);
+            b.assert_even();
+        }
+        assert_eq!(b.editor.undo_stack.len(), 2);
+        b.assert_one_step(&before);
+    }
+}
+
+/// An atom under the border is taken before the border.
+#[test]
+fn what_is_drawn_wins_over_the_border() {
+    let mut b = Bench::row(&[3, 3]);
+    let id = b.layout().id;
+    let edge = b.editor.layout_rect(id, mid()).unwrap().left_center();
+    assert_eq!(b.editor.layout_border_at(edge, mid()), Some(id));
+    let at = b.editor.screen_to_mol(edge, mid());
+    let atom = b.editor.molecule.add_atom("C".into(), at, 0);
+    b.frame(vec![]);
+    assert_eq!(b.editor.layout_border_at(edge, mid()), None);
+    b.point(edge);
+    b.button(edge, true);
+    b.button(edge, false);
+    assert!(b.editor.selected_atoms.contains(&atom));
+}
+
+/// Everything selected and dragged: the frame goes along.
+#[test]
+fn dragged_with_all_that_is_in_it_the_frame_moves() {
+    let mut b = Bench::row(&[3, 3]);
+    let before = b.editor.molecule.clone();
+    select_all(&mut b.editor, mid());
+    let from = b.at(b.s[0][1]);
+    b.drag(from, from + egui::vec2(30.0, 90.0));
+    assert_eq!(b.layout().cells.len(), 2);
+    let d = b.pos(b.s[0][0])[1] - before.atom_by_id(b.s[0][0]).unwrap().pos[1];
+    assert!(d > 1.0, "{d}");
+    assert!((b.layout().pos[1] - before.layouts[0].pos[1] - d).abs() < 1e-3);
+    b.assert_one_step(&before);
+}
+
+/// The centroid of the picture follows the ink.
+#[test]
+fn a_heavier_side_draws_the_visual_centroid() {
+    let mut mol = Molecule::default();
+    let ids = chain(&mut mol, 3, 0.0, 0.0);
+    let cell = crate::molecule::LayoutCell { atoms: ids.clone(), objects: vec![] };
+    let editor = ChemStructEditor::default();
+    let ink = |mol: &Molecule| super::Ruler::new(&editor.config.style).ink(mol, &cell).unwrap();
+    let even = ink(&mol);
+    assert!((even[0] - 1.3).abs() < 0.02, "the middle: {even:?}");
+    let mut far = mol.clone();
+    far.atoms.iter_mut().for_each(|a| a.pos = [a.pos[0] + 41.3, a.pos[1] - 17.7]);
+    let moved = ink(&far);
+    assert!((moved[0] - even[0] - 41.3).abs() < 0.02 && (moved[1] - even[1] + 17.7).abs() < 0.02, "{moved:?}");
+    mol.atom_by_id_mut(ids[2]).unwrap().element = "Br".into();
+    assert!(ink(&mol)[0] > even[0] + 0.1, "a label weighs");
+    mol.atom_by_id_mut(ids[2]).unwrap().element = "C".into();
+    let bond = mol.bonds[0].id;
+    mol.bond_by_id_mut(bond).unwrap().color = Some([255, 230, 0, 255]);
+    assert!(ink(&mol)[0] > even[0] + 0.1, "a light bond weighs less");
+}
+
+/// No picture shows a frame.
+#[test]
+fn pictures_have_no_frames() {
+    let b = Bench::row(&[3, 3]);
+    let with = &b.editor.molecule;
+    let mut without = with.clone();
+    without.layouts.clear();
+    let style = &b.editor.config.style;
+    let svg = |m: &Molecule| crate::molecule::svg::molecule_to_svg_with(m, style, &Default::default());
+    assert_eq!(format!("{:?}", svg(with)), format!("{:?}", svg(&without)));
+    let cdxml = crate::molecule::cdx::molecule_to_cdxml;
+    assert_eq!(format!("{:?}", cdxml(with)), format!("{:?}", cdxml(&without)));
+}
+
+/// In a column, the structures are lined up as the frame says.
+#[test]
+fn a_column_is_lined_up() {
+    let mut b = Bench::row(&[2, 5, 3]);
+    let id = b.layout().id;
+    b.editor.edit_layout(id, |f| (f.kind, f.align_x) = (LayoutKind::Column, Align::Start));
+    let lefts: HashSet<i32> = b.s.iter().map(|s| (b.pos(s[0])[0] * 100.0).round() as i32).collect();
+    assert_eq!(lefts.len(), 1, "{lefts:?}");
+    let ys: Vec<f32> = b.s.iter().map(|s| b.pos(s[0])[1]).collect();
+    assert!(ys[0] < ys[1] && ys[1] < ys[2]);
+}

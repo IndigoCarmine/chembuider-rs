@@ -18,6 +18,7 @@ mod keyboard_solver;
 mod keyboard_tests;
 #[cfg(test)]
 mod lasso_fill_tests;
+pub(crate) mod layout;
 mod line_style;
 #[cfg(test)]
 mod page_tests;
@@ -36,7 +37,6 @@ pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
 use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
-use crate::molecule::reaction_cleanup::{Bounds, Extents};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
 use serde::{Deserialize, Serialize};
@@ -422,6 +422,22 @@ pub struct ChemStructEditor {
     /// keyboard has no other way to get one once its target is gone.
     undo_targets: VecDeque<KeyboardTarget>,
 
+    /// How many edits have asked for an undo step: tells an edit of the drawing from another
+    /// drawing put in its place.
+    edits: u64,
+
+    /// The drawing whose layout frames are laid out ([`layout`]); `None` for one without frames.
+    settled: Option<layout::Settled>,
+
+    /// The layout frame made or clicked last ([`selected_layout`](Self::selected_layout)).
+    layout_selection: Option<u32>,
+
+    /// Set by a click on a frame's border ([`take_clicked_layout`](Self::take_clicked_layout)).
+    layout_clicked: Option<u32>,
+
+    /// The layout frame whose border the pointer is on.
+    pub(crate) hovered_layout: Option<u32>,
+
     /// The same for `redo_stack`.
     redo_targets: VecDeque<KeyboardTarget>,
 
@@ -535,6 +551,11 @@ impl Default for ChemStructEditor {
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
             undo_targets: VecDeque::new(),
+            edits: 0,
+            settled: None,
+            layout_selection: None,
+            layout_clicked: None,
+            hovered_layout: None,
             redo_targets: VecDeque::new(),
             current_bond_stereo: BondStereo::None,
             last_mouse_mol: [0.0; 2],
@@ -602,6 +623,7 @@ impl ChemStructEditor {
     /// [`push_undo`](Self::push_undo), with `target` as what undo goes back to aiming at: a press
     /// has already moved the target by the time it is known to be an undo step.
     pub(crate) fn push_undo_aimed_at(&mut self, target: KeyboardTarget) {
+        self.edits += 1;
         let same = self.undo_stack.back() == Some(&self.molecule);
         if !same {
             if self.undo_stack.len() >= 50 {
@@ -624,6 +646,17 @@ impl ChemStructEditor {
         self.hotspot_atom = target.atom.filter(|&id| self.molecule.atom_by_id(id).is_some());
         self.hotspot_bond = target.bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         self.ring_repeat = target.ring_repeat;
+    }
+
+    /// Put the drawing back to before the last undo step without undoing it, for a host that makes
+    /// the change again with another value (a slider still being dragged): done after this, it goes
+    /// in the same step. False when there is no step.
+    pub fn restart_step(&mut self) -> bool {
+        let Some(before) = self.undo_stack.back() else { return false };
+        self.molecule = before.clone();
+        // What was laid out for the last value is not what the next one changes.
+        self.settle();
+        true
     }
 
     /// The bond the canvas was right-clicked on, for the host's context menu. The pointer is
@@ -995,8 +1028,13 @@ impl ChemStructEditor {
 
     /// What a copy takes: the selection as a drawing of its own ([`Molecule::part`]; a selected
     /// bond brings its two atoms), or the whole drawing when nothing is selected. `None` when
-    /// there is nothing to copy.
+    /// there is nothing to copy. A selected layout frame is copied with all it lays out.
     pub fn copied_part(&self) -> Option<Molecule> {
+        if let Some(frame) = self.selected_layout() {
+            let atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
+            let objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            return Some(self.molecule.part(&atoms, &objects));
+        }
         let nothing =
             self.selected_atoms.is_empty() && self.selected_bonds.is_empty() && self.selected_objects.is_empty();
         let part = if nothing {
@@ -1362,29 +1400,9 @@ impl ChemStructEditor {
             return false;
         }
         self.cancel_cleanup();
-        let mut fonts = fonts::standalone_fonts();
-        let mut view = fonts.with_pixels_per_point(1.0);
-        let style = &self.config.style;
+        let mut ruler = layout::Ruler::new(&self.config.style);
         let mut cleaned = self.molecule.clone();
-        let changed = cleaned.cleanup_reaction_scheme(|mol| {
-            let xf = scene::RenderTransform { coord_scale: SCALE_FACTOR, offset: egui::Vec2::ZERO, visual_scale: 1.0 };
-            let built = scene::MoleculeScene::build(mol, style, xf, |job| view.layout_job(job));
-            let to_mol = |r: egui::Rect| {
-                Bounds::new(
-                    [r.min.x / SCALE_FACTOR, r.min.y / SCALE_FACTOR],
-                    [r.max.x / SCALE_FACTOR, r.max.y / SCALE_FACTOR],
-                )
-            };
-            Extents {
-                atoms: built.labels.iter().map(|(&id, l)| (id, to_mol(l.rect))).collect(),
-                objects: built
-                    .objects
-                    .iter()
-                    .filter(|o| o.rect.is_finite())
-                    .map(|o| (o.object_id, to_mol(o.rect)))
-                    .collect(),
-            }
-        });
+        let changed = cleaned.cleanup_reaction_scheme(|mol| ruler.measure(mol));
         if !changed || cleaned == self.molecule {
             return false;
         }
@@ -1439,6 +1457,7 @@ impl ChemStructEditor {
             }
             self.clear_transient_state();
             self.aim_at(target);
+            self.settle();
             true
         } else {
             false
@@ -1461,6 +1480,7 @@ impl ChemStructEditor {
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
             self.clear_transient_state();
             self.aim_at(target);
+            self.settle();
             true
         } else {
             false
@@ -1479,6 +1499,7 @@ impl ChemStructEditor {
         self.table_edit = None;
         self.gesture = None;
         self.rotate_edit = None;
+        self.layout_selection = None;
     }
 
     /// Whether there is a selection to turn: two atoms or more (a single atom turned about
@@ -1667,9 +1688,13 @@ impl ChemStructEditor {
         (false, false)
     }
 
-    /// Delete everything selected, atoms, bonds and page objects, in one undo step. Returns
-    /// false when nothing is selected.
+    /// Delete everything selected, atoms, bonds and page objects, in one undo step; a selected
+    /// layout frame is released ([`remove_layout`](Self::remove_layout)). Returns false when
+    /// nothing is selected.
     pub fn delete_selection(&mut self) -> bool {
+        if let Some(id) = self.selected_layout().map(|f| f.id) {
+            return self.remove_layout(id);
+        }
         if self.selected_atoms.is_empty() && self.selected_bonds.is_empty() && self.selected_objects.is_empty() {
             return false;
         }
@@ -1706,6 +1731,17 @@ impl ChemStructEditor {
         }
         self.hotspot_bond = self.hotspot_bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         true
+    }
+
+    /// Delete what a copy of the selection takes ([`copied_part`](Self::copied_part)), for a cut:
+    /// a selected layout frame goes with all it lays out. One undo step; false when nothing is
+    /// selected.
+    pub fn delete_copied(&mut self) -> bool {
+        if let Some(frame) = self.selected_layout().cloned() {
+            self.selected_atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
+            self.selected_objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+        }
+        self.delete_selection()
     }
 
     /// Open the text box on page text `id` (as a double-click or the Text tool does). False
@@ -2902,6 +2938,8 @@ impl ChemStructEditor {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }
         let tool_modified = tools::dispatch(self, &response, center, ui, map, pointer_input, key_input);
+        // The layout frames follow what was edited, here or by the host since the last frame.
+        let laid_out = self.update_layouts();
         // Next frame's keys start out from here (see `interact::hover_at_key`).
         self.pointer_screen = mouse_pos;
 
@@ -2916,6 +2954,7 @@ impl ChemStructEditor {
             | rotate_committed
             | flipped
             | tool_modified
+            | laid_out
             | cleaning
             | did_undo
             | did_redo;
