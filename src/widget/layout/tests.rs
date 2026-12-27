@@ -1090,6 +1090,35 @@ fn moved_onto_a_blank_after_the_last_cell_of_a_grid() {
     }
 }
 
+/// Undo and redo during a drag give it up: what it had done so far is in no step.
+#[test]
+fn undone_or_redone_in_mid_drag_a_grid_is_as_it_was() {
+    let mut b = Bench::grid(GridMode::Both);
+    let first = b.editor.molecule.clone();
+    b.select(12);
+    b.key("Delete");
+    b.frame(vec![]);
+    let second = b.editor.molecule.clone();
+    let pull = |b: &mut Bench| {
+        b.select(5);
+        let from = b.at(b.s[5][0]);
+        b.pull(from, from + egui::vec2(120.0, 60.0));
+        from
+    };
+    let from = pull(&mut b);
+    assert!(b.editor.undo());
+    b.button(from, false);
+    b.frame(vec![]);
+    assert!(b.editor.molecule == first);
+    assert!(b.editor.redo_stack.back() == Some(&second), "the drag is in no step");
+    let from = pull(&mut b);
+    assert!(b.editor.redo());
+    b.button(from, false);
+    b.frame(vec![]);
+    assert!(b.editor.molecule == second);
+    assert!(b.editor.undo_stack.back() == Some(&first), "the drag is in no step");
+}
+
 /// A structure cut in two: the new piece is after it in its line, and no other line moves.
 #[test]
 fn a_structure_of_a_grid_cut_in_two() {

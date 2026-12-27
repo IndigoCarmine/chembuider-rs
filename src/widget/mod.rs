@@ -1459,7 +1459,12 @@ impl ChemStructEditor {
     /// Cleanup took when it started (the top of the undo stack).  The half-relaxed preview is
     /// dropped rather than pushed onto the redo stack, so the redo history stays the one from
     /// before Cleanup started.
+    ///
+    /// A drag in progress is given up first, as Escape does, so what it had moved so far is in no
+    /// step. Returns whether the drawing changed: also when giving the drag up was all there was
+    /// to do.
     pub fn undo(&mut self) -> bool {
+        let gave_up = self.abort_gesture();
         let cancelled_cleanup = self.cancel_cleanup();
         let frame = self.selected_layout().map(|f| f.id);
         self.given_up = None;
@@ -1482,7 +1487,7 @@ impl ChemStructEditor {
             self.settle();
             true
         } else {
-            false
+            gave_up
         }
     }
 
@@ -1490,7 +1495,9 @@ impl ChemStructEditor {
     ///
     /// A running cleanup is stopped first ([`cancel_cleanup`](Self::cancel_cleanup)), keeping
     /// the layout it reached as a Ctrl+K stop would, so it cannot overwrite the redone state.
+    /// A drag in progress is given up first, as for [`undo`](Self::undo).
     pub fn redo(&mut self) -> bool {
+        let gave_up = self.abort_gesture();
         self.cancel_cleanup();
         let frame = self.selected_layout().map(|f| f.id);
         self.given_up = None;
@@ -1509,7 +1516,7 @@ impl ChemStructEditor {
             self.settle();
             true
         } else {
-            false
+            gave_up
         }
     }
 
