@@ -33,11 +33,9 @@ const BORDER_ROOM: f32 = 0.3;
 const BORDER_ROOM_PX: f32 = 6.0;
 /// How near a border the pointer is on it.
 const BORDER_HIT_PX: f32 = 5.0;
-/// How far outside a grid's border the pointer still puts what it drags in the grid: a share of its
-/// gap, within these bounds (molecule units; a bond is 1.5).
-const GRID_REACH: f32 = 0.75;
-const GRID_REACH_LEAST: f32 = 0.8;
-const GRID_REACH_MOST: f32 = 2.0;
+/// How far outside a grid's border the pointer still puts what it drags in the grid (molecule
+/// units; a bond is 1.5).
+const GRID_REACH: f32 = 1.0;
 /// How little a structure of a grid is moved to be put back: a quarter of its size, within these
 /// bounds.
 const HARDLY_LEAST: f32 = 0.3;
@@ -686,9 +684,7 @@ impl CellDrag {
         // The ends of a grid's lines, and the lines before and after its own, are beside it: the
         // pointer may be a little outside.
         let beside = |f: &LayoutFrame| match f.kind {
-            LayoutKind::Grid => {
-                (f.gap * GRID_REACH).clamp(GRID_REACH_LEAST, GRID_REACH_MOST) * SCALE_FACTOR * editor.zoom
-            }
+            LayoutKind::Grid => GRID_REACH * SCALE_FACTOR * editor.zoom,
             LayoutKind::Row | LayoutKind::Column => 0.0,
         };
         let points_at =
