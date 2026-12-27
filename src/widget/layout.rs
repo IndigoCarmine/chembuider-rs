@@ -16,8 +16,8 @@
 
 use super::{ChemStructEditor, SCALE_FACTOR, fonts, interact, scene, tools};
 use crate::config::StyleConfig;
-use crate::molecule::layout::{CellBox, drop_place};
-use crate::molecule::reaction_cleanup::{Bounds, Extents, caption_of, riding_on};
+use crate::molecule::layout::{CellBox, drop_place, is_caption};
+use crate::molecule::reaction_cleanup::{Bounds, Extents, riding_on};
 use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject};
 use crate::render::egui::ink::ink_centroid;
 use crate::render::{DisplayList, RenderOpts};
@@ -311,8 +311,8 @@ impl ChemStructEditor {
     }
 
     /// The frame whose border is under screen point `at`, when nothing drawn is: that is taken
-    /// first.
-    pub(crate) fn layout_border_at(&self, at: egui::Pos2, center: egui::Pos2) -> Option<u32> {
+    /// first. For a host with drawing tools of its own.
+    pub fn layout_border_at(&self, at: egui::Pos2, center: egui::Pos2) -> Option<u32> {
         if self.molecule.layouts.is_empty() {
             return None;
         }
@@ -463,7 +463,7 @@ impl CellDrag {
             let mut cell = LayoutCell { atoms: structure, objects: Vec::new() };
             let body = mol.cell_box(&cell, &extents).body;
             for id in texts().filter(|id| !in_frames.contains(id) && !held.contains(id)).collect::<Vec<_>>() {
-                if !caption_of(&body, &box_of(id)) {
+                if !is_caption(&body, &box_of(id)) {
                 } else if objects.contains(&id) {
                     held.insert(id);
                     cell.objects.push(id);

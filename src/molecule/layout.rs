@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use super::Molecule;
 use super::depict::is_folded_h;
 use super::page::PageObject;
-use super::reaction_cleanup::{Bounds, Extents, caption_of, riding_on};
+use super::reaction_cleanup::{Bounds, CAPTION_REACH, Extents, riding_on};
 use crate::widget::DEFAULT_BOND_LENGTH;
 
 /// A move shorter than this (molecule units) is none: what measuring the same drawing again
@@ -178,9 +178,9 @@ impl Default for LayoutFrame {
 }
 
 impl LayoutFrame {
-    /// The gap of a new frame: more than a bond, which can be drawn from a structure without
+    /// The gap of a new frame, 20 pt in print: more than a bond, which can be drawn from a structure without
     /// ending on the next one.
-    pub const DEFAULT_GAP: f32 = 2.0;
+    pub const DEFAULT_GAP: f32 = 20.0 * DEFAULT_BOND_LENGTH / 14.4;
     /// The gaps a frame can have.
     pub const GAP_RANGE: std::ops::RangeInclusive<f32> = 0.0..=30.0;
 
@@ -359,6 +359,14 @@ pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
     moves
 }
 
+/// Whether `text` is a caption of the structure `body`: centred within its width, and under it. A
+/// text's box is taller than its letters, so one set close under a label may reach a little into
+/// the label's: its middle has to be below.
+pub(crate) fn is_caption(body: &Bounds, text: &Bounds) -> bool {
+    let [x, y] = text.center();
+    x >= body.min[0] && x <= body.max[0] && y >= body.max[1] && text.min[1] - body.max[1] <= CAPTION_REACH
+}
+
 /// The order cells with these boxes are read in as a `kind`: left to right, top to bottom, or row
 /// by row, those about as high up the page being a row.
 fn reading_order(kind: LayoutKind, boxes: &[Bounds]) -> Vec<usize> {
@@ -527,7 +535,7 @@ impl Molecule {
     /// text in `text` is.
     pub(crate) fn captioned<T>(text: &Bounds, cells: impl Iterator<Item = (T, Bounds)>) -> Option<T> {
         cells
-            .filter(|(_, body)| caption_of(body, text))
+            .filter(|(_, body)| is_caption(body, text))
             .min_by(|(_, a), (_, b)| (text.min[1] - a.max[1]).abs().total_cmp(&(text.min[1] - b.max[1]).abs()))
             .map(|(cell, _)| cell)
     }
@@ -983,6 +991,16 @@ mod tests {
         let t = text(&mut mol, "1", [0.75, 0.6]);
         mol.add_layout_of(LayoutKind::Row, &[a[0], b[0]].into(), &HashSet::new(), &no_extents()).unwrap();
         (mol, a, b, t)
+    }
+
+    /// A caption is under its structure: close under a label too, and not beside or far below it.
+    #[test]
+    fn a_caption_is_under_its_structure() {
+        let body = Bounds::new([0.0, 0.0], [4.0, 3.0]);
+        let at = |x: f32, y: f32| Bounds::new([x, y], [x + 0.6, y + 1.0]);
+        assert!(is_caption(&body, &at(1.0, 3.2)) && is_caption(&body, &at(1.0, 2.6)));
+        assert!(!is_caption(&body, &at(1.0, 2.3)), "beside its foot");
+        assert!(!is_caption(&body, &at(4.2, 3.2)) && !is_caption(&body, &at(1.0, 4.8)));
     }
 
     #[test]

@@ -29,7 +29,7 @@ const DEFAULT_GAP: f32 = 1.0;
 /// reagents of a reaction table).
 const REAGENT_REACH: f32 = 3.0;
 /// How far under a structure a text may start and still be its caption.
-const CAPTION_REACH: f32 = 1.5;
+pub(super) const CAPTION_REACH: f32 = 1.5;
 
 /// An axis-aligned box in molecule units (y grows downward).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -325,7 +325,7 @@ pub(crate) fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
 }
 
 /// Whether `caption` starts just under `structure` and is centred within its width.
-pub(crate) fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
+fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
     let x = caption.center()[0];
     let drop = caption.min[1] - structure.max[1];
     x >= structure.min[0] && x <= structure.max[0] && (-0.1..=CAPTION_REACH).contains(&drop)
