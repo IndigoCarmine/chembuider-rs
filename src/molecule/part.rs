@@ -221,8 +221,8 @@ impl Molecule {
                 .cells
                 .iter()
                 .map(|c| LayoutCell { atoms: of(&c.atoms, &atoms), objects: of(&c.objects, &objects) });
-            let cells: Vec<LayoutCell> = cells.filter(|c| !c.is_empty()).collect();
-            if !cells.is_empty() {
+            let cells: Vec<LayoutCell> = cells.collect();
+            if cells.iter().any(|c| !c.is_empty()) {
                 let id = self.alloc_id();
                 self.layouts.push(LayoutFrame { id, pos: moved(frame.pos), cells, ..frame.clone() });
             }

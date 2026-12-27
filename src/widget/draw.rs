@@ -1,5 +1,6 @@
 use super::ChemStructEditor;
 use super::scene::{self, MoleculeScene, RenderTransform};
+use crate::molecule::layout::DropMark;
 use crate::render::egui as render;
 use crate::render::{DisplayList, Item, Layer, Tag};
 use std::collections::HashMap;
@@ -369,8 +370,8 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
 }
 
 /// The layout frames' borders, which only the canvas shows: faint, and blue for the frame under
-/// the pointer (or being moved) and the one selected; and the line where a structure being dragged
-/// into a frame would go.
+/// the pointer (or being moved) and the one selected; and the line or the blank slot where a
+/// structure being dragged into a frame would go.
 fn draw_layouts(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2) {
     for frame in &editor.molecule.layouts {
         let Some(rect) = editor.layout_rect(frame.id, center) else { continue };
@@ -384,10 +385,19 @@ fn draw_layouts(editor: &ChemStructEditor, painter: &egui::Painter, center: egui
         };
         painter.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Middle);
     }
-    if let Some([a, b]) = editor.layout_drop_line() {
-        let ends = [editor.mol_to_screen(a, center), editor.mol_to_screen(b, center)];
-        painter.line_segment(ends, egui::Stroke::new(2.5, SELECTED));
-        ends.iter().for_each(|&p| _ = painter.circle_filled(p, 3.5, SELECTED));
+    match editor.layout_drop_mark() {
+        Some(DropMark::Line(ends)) => {
+            let ends = ends.map(|p| editor.mol_to_screen(p, center));
+            painter.line_segment(ends, egui::Stroke::new(2.5, SELECTED));
+            ends.iter().for_each(|&p| _ = painter.circle_filled(p, 3.5, SELECTED));
+        }
+        Some(DropMark::Slot(b)) => {
+            let slot =
+                egui::Rect::from_two_pos(editor.mol_to_screen(b.min, center), editor.mol_to_screen(b.max, center));
+            painter.rect_filled(slot, 4.0, SELECTED.gamma_multiply(0.12));
+            painter.rect_stroke(slot, 4.0, egui::Stroke::new(2.5, SELECTED), egui::StrokeKind::Middle);
+        }
+        None => {}
     }
 }
 

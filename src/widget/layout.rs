@@ -11,7 +11,8 @@
 //!
 //! **Drags.** A frame is moved by its border. A structure moved whole takes the rest of its cell
 //! with it, and where it is let go decides: over a frame it goes in at the place shown (a line
-//! between its neighbours to be), elsewhere it is in none. A text let go under a structure is its
+//! between its neighbours to be; in a grid also one between two lines, or a blank slot's outline),
+//! elsewhere it is in none. A text let go under a structure is its
 //! caption. What is in a frame and moves with all the rest of it moves the frame.
 //!
 //! **Other moves** (the arrow keys, a turn, a cleanup) take nothing out of a frame: a structure
@@ -19,7 +20,7 @@
 
 use super::{ChemStructEditor, KeyboardTarget, SCALE_FACTOR, fonts, interact, scene, tools};
 use crate::config::StyleConfig;
-use crate::molecule::layout::{CellBox, drop_place, is_caption};
+use crate::molecule::layout::{CellBox, DropMark, GridPlace, drop_place, is_caption};
 use crate::molecule::reaction_cleanup::{Bounds, Extents, riding_on};
 use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject};
 use crate::render::egui::ink::ink_centroid;
@@ -32,6 +33,15 @@ const BORDER_ROOM: f32 = 0.3;
 const BORDER_ROOM_PX: f32 = 6.0;
 /// How near a border the pointer is on it.
 const BORDER_HIT_PX: f32 = 5.0;
+/// How far outside a grid's border the pointer still puts what it drags in the grid: a share of its
+/// gap, within these bounds (molecule units; a bond is 1.5).
+const GRID_REACH: f32 = 0.75;
+const GRID_REACH_LEAST: f32 = 0.8;
+const GRID_REACH_MOST: f32 = 2.0;
+/// How little a structure of a grid is moved to be put back: a quarter of its size, within these
+/// bounds.
+const HARDLY_LEAST: f32 = 0.3;
+const HARDLY_MOST: f32 = 0.75;
 
 /// The fonts and the style a drawing is measured with away from the canvas, at a fixed scale: the
 /// zoom changes nothing.
@@ -184,7 +194,8 @@ fn take_near_positions(mol: &mut Molecule, kept: &Molecule) {
 struct FrameBoxes {
     id: u32,
     pos: [f32; 2],
-    cells: Vec<CellBox>,
+    /// `None` for a blank slot of a grid.
+    cells: Vec<Option<CellBox>>,
 }
 
 /// The drawing its frames were last laid out in (or were found in).
@@ -305,7 +316,7 @@ impl ChemStructEditor {
         });
     }
 
-    fn keep_boxes(&mut self, boxes: Vec<Vec<CellBox>>) {
+    fn keep_boxes(&mut self, boxes: Vec<Vec<Option<CellBox>>>) {
         if let Some(settled) = &mut self.settled {
             let frames = settled.molecule.layouts.iter().zip(boxes);
             settled.boxes = Some(frames.map(|(f, cells)| FrameBoxes { id: f.id, pos: f.pos, cells }).collect());
@@ -319,7 +330,7 @@ impl ChemStructEditor {
         }
         let mol = &self.molecule;
         let extents = Ruler::new(&self.config.style).measure_laid_out(mol, &HashSet::new());
-        let boxes = mol.layouts.iter().map(|f| f.cells.iter().map(|c| mol.cell_box(c, &extents)).collect()).collect();
+        let boxes = mol.layouts.iter().map(|f| mol.cell_boxes(f, &extents)).collect();
         self.keep_boxes(boxes);
     }
 
@@ -355,13 +366,17 @@ impl ChemStructEditor {
         Some(id)
     }
 
-    /// Change frame `id` by `change` (its kind, alignment, spacing, …) and lay it out. One undo
+    /// Change frame `id` by `change` (its kind, alignment, spacing, …) and lay it out. A grid given
+    /// another number of columns is wrapped anew ([`LayoutFrame::wrap_anew`]). One undo
     /// step; false when there is no such frame or nothing changed.
     pub fn edit_layout(&mut self, id: u32, change: impl FnOnce(&mut LayoutFrame)) -> bool {
         let before = self.molecule.clone();
         let Some(frame) = self.molecule.layout_by_id_mut(id) else { return false };
         change(frame);
         frame.id = id;
+        if let Some(before) = before.layout_by_id(id) {
+            frame.wrap_anew(before);
+        }
         if self.molecule == before {
             return false;
         }
@@ -430,7 +445,7 @@ impl ChemStructEditor {
     pub fn layout_rect(&self, id: u32, center: egui::Pos2) -> Option<egui::Rect> {
         let boxes = self.settled.as_ref()?.boxes.as_ref()?.iter().find(|b| b.id == id)?;
         let now = self.molecule.layout_by_id(id)?.pos;
-        let all = boxes.cells.iter().map(|c| c.outer).reduce(Bounds::union)?;
+        let all = boxes.cells.iter().flatten().map(|c| c.outer).reduce(Bounds::union)?;
         // Being dragged, the frame is no longer where it was measured.
         let all = all.translate([now[0] - boxes.pos[0], now[1] - boxes.pos[1]]);
         let view = self.view(center);
@@ -464,11 +479,12 @@ impl ChemStructEditor {
         }
     }
 
-    /// Where what is being dragged would go in a frame, to be shown: a line on the canvas
-    /// (molecule units).
-    pub(crate) fn layout_drop_line(&self) -> Option<[[f32; 2]; 2]> {
+    /// Where what is being dragged would go in a frame, to be shown on the canvas.
+    pub(crate) fn layout_drop_mark(&self) -> Option<DropMark> {
         match self.cell_drag()?.drop.as_ref()? {
-            Drop::Place { line, .. } | Drop::Caption { line, .. } => *line,
+            Drop::Place { line, .. } | Drop::Caption { line, .. } => line.map(DropMark::Line),
+            Drop::Grid { mark, .. } => Some(*mark),
+            Drop::Back { .. } => None,
         }
     }
 }
@@ -476,8 +492,12 @@ impl ChemStructEditor {
 /// Where what is dragged goes when it is let go.
 #[derive(Debug, Clone, PartialEq)]
 enum Drop {
-    /// In frame `frame`, at `index` among the cells that stay in it.
+    /// In the row or column `frame`, at `index` among the cells that stay in it.
     Place { frame: u32, index: usize, line: Option<[[f32; 2]; 2]> },
+    /// In the grid `frame`.
+    Grid { frame: u32, place: GridPlace, mark: DropMark },
+    /// Hardly moved from their slots of the grid `frame`: back where they were.
+    Back { frame: u32 },
     /// Under the structure that has `atom`, as its caption.
     Caption { atom: u32, line: Option<[[f32; 2]; 2]> },
 }
@@ -551,7 +571,9 @@ impl CellDrag {
                 .iter()
                 .map(|cell| {
                     let is_arrow = |o: &u32| mol.object_by_id(*o).is_some_and(|o| o.as_arrow().is_some());
-                    if !cell.atoms.is_empty() {
+                    if cell.is_empty() {
+                        false
+                    } else if !cell.atoms.is_empty() {
                         whole(&cell.atoms)
                     } else if cell.objects.iter().any(is_arrow) {
                         cell.objects.iter().filter(|o| is_arrow(o)).all(|o| objects.contains(o))
@@ -561,7 +583,8 @@ impl CellDrag {
                 })
                 .collect();
             // All of a frame moves the frame; a frame's only cell can be taken out of it.
-            let carried = dragged.len() > 1 && dragged.iter().all(|d| *d);
+            let cells = frame.cells.iter().filter(|c| !c.is_empty()).count();
+            let carried = cells > 1 && dragged.iter().filter(|d| **d).count() == cells;
             if carried {
                 drag.carried.insert(frame.id);
             }
@@ -651,7 +674,8 @@ impl CellDrag {
         {
             let bodies = frames()
                 .flat_map(|(f, b)| f.cells.iter().zip(&b.cells))
-                .filter_map(|(cell, b)| Some(((*cell.atoms.first()?, b.body), b.body)));
+                .filter_map(|(cell, b)| Some((*cell.atoms.first()?, b.as_ref()?.body)))
+                .map(|(atom, body)| ((atom, body), body));
             if let Some((atom, body)) = Molecule::captioned(&at, bodies) {
                 let y = body.max[1] + 0.1;
                 return Some(Drop::Caption { atom, line: Some([[body.min[0], y], [body.max[0], y]]) });
@@ -659,17 +683,48 @@ impl CellDrag {
         }
         // Over a frame with its middle or the pointer: a structure is held anywhere.
         let middle = editor.mol_to_screen(at.center(), center);
+        // The ends of a grid's lines, and the lines before and after its own, are beside it: the
+        // pointer may be a little outside.
+        let beside = |f: &LayoutFrame| match f.kind {
+            LayoutKind::Grid => {
+                (f.gap * GRID_REACH).clamp(GRID_REACH_LEAST, GRID_REACH_MOST) * SCALE_FACTOR * editor.zoom
+            }
+            LayoutKind::Row | LayoutKind::Column => 0.0,
+        };
+        let points_at =
+            |f: &LayoutFrame| editor.layout_rect(f.id, center).is_some_and(|r| r.expand(beside(f)).contains(pointer));
         let over = |f: &LayoutFrame| {
             editor.layout_rect(f.id, center).is_some_and(|r| r.contains(middle) || r.contains(pointer))
         };
-        let (frame, boxes) = frames().rfind(|(f, _)| !self.carried.contains(&f.id) && over(f))?;
+        // One it is in goes before one it is only beside.
+        let not_carried = |f: &LayoutFrame| !self.carried.contains(&f.id);
+        let (frame, boxes) = frames()
+            .rfind(|(f, _)| not_carried(f) && over(f))
+            .or_else(|| frames().rfind(|(f, _)| not_carried(f) && points_at(f)))?;
+        if frame.kind == LayoutKind::Grid {
+            let point = if points_at(frame) { editor.screen_to_mol(pointer, center) } else { at.center() };
+            // Where the grid is drawn; it was measured there too, unless it is moved.
+            let slots: Vec<Option<Bounds>> = boxes.cells.iter().map(|b| b.map(|b| b.outer)).collect();
+            let dragged = |k: usize| self.has(&frame.cells[k]);
+            // Held by its edge, a structure moved a little has the pointer in the next room.
+            let hardly = |axis: usize| {
+                let least = self.units.iter().map(|(_, b)| b.max[axis] - b.min[axis]).fold(f32::INFINITY, f32::min);
+                self.moved[axis].abs() < (least * 0.25).clamp(HARDLY_LEAST, HARDLY_MOST)
+            };
+            let from_here = (0..frame.cells.len()).filter(|&k| dragged(k)).count() == self.units.len();
+            if from_here && hardly(0) && hardly(1) {
+                return Some(Drop::Back { frame: frame.id });
+            }
+            let (place, mark) = frame.grid_place(&slots, dragged, point)?;
+            return Some(Drop::Grid { frame: frame.id, place, mark });
+        }
         let staying: Vec<(usize, Bounds)> = frame
             .cells
             .iter()
             .zip(&boxes.cells)
             .enumerate()
             .filter(|(_, (cell, _))| !self.has(cell))
-            .map(|(k, (_, b))| (k, b.outer))
+            .filter_map(|(k, (_, b))| Some((k, b.as_ref()?.outer)))
             .collect();
         let (index, line) = drop_place(frame, &staying, at.center());
         Some(Drop::Place { frame: frame.id, index, line })
@@ -682,26 +737,37 @@ impl CellDrag {
             return;
         }
         let mol = &mut editor.molecule;
-        for frame in &mut mol.layouts {
-            for cell in &mut frame.cells {
-                for (unit, _) in &self.units {
-                    cell.atoms.retain(|a| !unit.atoms.contains(a));
-                    cell.objects.retain(|o| !unit.objects.contains(o));
+        let drop = self.drop.take();
+        // A grid takes in what leaves one of its slots knowing which.
+        let grid = match drop {
+            Some(Drop::Grid { frame, .. } | Drop::Back { frame }) => Some(frame),
+            _ => None,
+        };
+        let atoms: HashSet<u32> = self.units.iter().flat_map(|(unit, _)| unit.atoms.iter().copied()).collect();
+        let objects: HashSet<u32> = self.units.iter().flat_map(|(unit, _)| unit.objects.iter().copied()).collect();
+        let leave = |cell: &mut LayoutCell| {
+            cell.atoms.retain(|a| !atoms.contains(a));
+            cell.objects.retain(|o| !objects.contains(o));
+        };
+        mol.layouts.iter_mut().filter(|f| Some(f.id) != grid).for_each(|f| f.change_cells(leave));
+        if let Some(Drop::Place { frame, .. } | Drop::Grid { frame, .. }) = drop {
+            for &(unit, text) in &self.behind {
+                if let Some(o) = mol.object_by_id_mut(text) {
+                    o.translate(self.moved);
+                }
+                self.units[unit].0.objects.push(text);
+            }
+            let along = mol.layout_by_id(frame).map_or(0, LayoutFrame::along);
+            self.units.sort_by(|a, b| a.1.center()[along].total_cmp(&b.1.center()[along]));
+        }
+        match drop {
+            Some(Drop::Grid { frame, place, .. }) => {
+                if let Some(frame) = mol.layout_by_id_mut(frame) {
+                    frame.move_to(place, self.units.into_iter().map(|(cell, _)| cell).collect(), leave);
                 }
             }
-            frame.cells.retain(|c| !c.is_empty());
-        }
-        match self.drop.take() {
             Some(Drop::Place { frame, index, .. }) => {
-                for &(unit, text) in &self.behind {
-                    if let Some(o) = mol.object_by_id_mut(text) {
-                        o.translate(self.moved);
-                    }
-                    self.units[unit].0.objects.push(text);
-                }
                 if let Some(frame) = mol.layout_by_id_mut(frame) {
-                    let along = usize::from(frame.kind == LayoutKind::Column);
-                    self.units.sort_by(|a, b| a.1.center()[along].total_cmp(&b.1.center()[along]));
                     let index = index.min(frame.cells.len());
                     frame.cells.splice(index..index, self.units.into_iter().map(|(cell, _)| cell));
                 }
@@ -712,7 +778,7 @@ impl CellDrag {
                     cell.objects.extend(self.units.into_iter().flat_map(|(unit, _)| unit.objects));
                 }
             }
-            None => {}
+            Some(Drop::Back { .. }) | None => {}
         }
         mol.layouts.retain(|f| !f.cells.is_empty());
     }

@@ -1,8 +1,9 @@
 //! Frames as they are used: made, laid out again after every kind of edit in its undo step, moved,
 //! and structures dragged in, out and about.
 
+use crate::molecule::layout::DropMark;
 use crate::molecule::page::{PageText, TextAlign};
-use crate::molecule::{Align, BondOrder, GridMode, LayoutFrame, LayoutKind, Molecule, PageObject, Spacing};
+use crate::molecule::{Align, BondOrder, GridMode, LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject, Spacing};
 use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers};
 use crate::widget::interact::select_all;
 use crate::widget::{ChemStructEditor, Tool};
@@ -260,7 +261,7 @@ fn dragged_within_the_row_a_structure_changes_places() {
     let from = b.at(b.s[0][1]);
     let to = from + (b.at(second) - b.at(first)) + egui::vec2(35.0, 0.0);
     b.pull(from, to);
-    assert!(b.editor.layout_drop_line().is_some(), "the place is shown");
+    assert!(b.editor.layout_drop_mark().is_some(), "the place is shown");
     b.button(to, false);
     b.frame(vec![]);
     assert_eq!(b.order(), [second, first, third]);
@@ -846,4 +847,265 @@ fn a_selected_frame_is_formatted_alone() {
     assert_eq!(b.editor.styled_atoms(), inside);
     assert!(b.editor.set_shadow(Some(Default::default())));
     assert!(b.editor.molecule.atoms.iter().all(|a| a.shadow.is_some() == inside.contains(&a.id)));
+}
+
+/// Three reactions, one to a row: two reactants, an arrow and the product, each a chain.
+const REACTIONS: &str = "ABaP/CDbQ/EFcR";
+
+impl Bench {
+    /// A grid of twelve chains of two or three atoms, by rows as [`REACTIONS`] has them, and one
+    /// more chain, X, that is in no frame.
+    fn grid(mode: GridMode) -> Self {
+        let mut editor = ChemStructEditor { tool: Tool::Select, ..Default::default() };
+        let s: Vec<Vec<u32>> = (0..12)
+            .map(|k| {
+                chain(
+                    &mut editor.molecule,
+                    2 + usize::from(k % 5 == 1),
+                    -7.0 + 3.6 * (k % 4) as f32,
+                    -4.0 + 2.0 * (k / 4) as f32,
+                )
+            })
+            .collect();
+        let mut b = Self { ctx: egui::Context::default(), editor, s };
+        select_all(&mut b.editor, mid());
+        let id = b.editor.add_layout(LayoutKind::Grid).unwrap();
+        b.editor.edit_layout(id, |f| (f.columns, f.grid_mode, f.gap) = (4, mode, 1.0));
+        let x = chain(&mut b.editor.molecule, 2, -6.0, 5.5);
+        b.s.push(x);
+        b.editor.undo_stack.clear();
+        b.frame(vec![]);
+        b.frame(vec![]);
+        assert_eq!(b.rows(), REACTIONS);
+        b
+    }
+
+    fn name(&self, atom: u32) -> char {
+        let k = self.s.iter().position(|s| s.contains(&atom)).unwrap();
+        "ABaPCDbQEFcRX".chars().nth(k).unwrap()
+    }
+
+    /// The grid's rows, a point for a blank slot.
+    fn rows(&self) -> String {
+        let name = |c: &LayoutCell| c.atoms.first().map_or('.', |&a| self.name(a));
+        let row = |r: &[LayoutCell]| r.iter().map(name).collect::<String>().trim_end_matches('.').to_owned();
+        self.layout().cells.chunks(self.layout().columns as usize).map(row).collect::<Vec<_>>().join("/")
+    }
+
+    /// Where chain `c` is on the screen.
+    fn spot(&self, c: char) -> egui::Rect {
+        let of = "ABaPCDbQEFcRX".find(c).unwrap();
+        egui::Rect::from_points(&self.s[of].iter().map(|&a| self.at(a)).collect::<Vec<_>>())
+    }
+
+    /// Drag chain `c`, all of it, so that the pointer is let go at `to`.
+    fn drop_at(&mut self, c: char, to: Pos2) {
+        let of = "ABaPCDbQEFcRX".find(c).unwrap();
+        self.select(of);
+        let from = self.at(self.s[of][0]);
+        self.drag(from, to);
+    }
+
+    /// Nothing overlaps, and laying out anew moves nothing.
+    #[track_caller]
+    fn assert_settled(&mut self) {
+        let is = self.editor.molecule.clone();
+        self.editor.edit_layout(is.layouts[0].id, |_| ());
+        assert!(self.editor.molecule == is, "it was laid out");
+        let rects: Vec<egui::Rect> =
+            is.layouts[0].cells.iter().filter(|c| !c.is_empty()).map(|c| self.spot(self.name(c.atoms[0]))).collect();
+        for (k, a) in rects.iter().enumerate() {
+            assert!(rects[k + 1..].iter().all(|b| !a.intersects(*b)));
+        }
+    }
+}
+
+/// X dropped at each end of the grid, from a little outside, and between any two of its cells or
+/// rows: the other lines are as they were, in one undo step.
+#[test]
+fn dropped_into_a_grid_no_other_line_moves() {
+    use GridMode::{Both, Columns, Rows};
+    for mode in GridMode::ALL {
+        let start = Bench::grid(mode);
+        let frame = start.editor.layout_rect(start.layout().id, mid()).unwrap();
+        let mean = |a: f32, b: f32| (a + b) * 0.5;
+        let [a, b, p, d, q, e, r] = ['A', 'B', 'P', 'D', 'Q', 'E', 'R'].map(|c| start.spot(c));
+        let out = 14.0;
+        let mut cases = vec![
+            // Outside each corner and side.
+            (Pos2::new(frame.left() - out, d.center().y), ["ABaP/XCDbQ/EFcR", ".ABaP/XCDbQ/.EFcR"]),
+            (Pos2::new(frame.right() + out, d.center().y), ["ABaP/CDbQX/EFcR", "ABaP/CDbQX/EFcR"]),
+            (Pos2::new(frame.right() + out, p.center().y), ["ABaPX/CDbQ/EFcR", "ABaPX/CDbQ/EFcR"]),
+            (Pos2::new(p.center().x, frame.top() - out), ["...X/ABaP/CDbQ/EFcR", "ABaX/CDbP/EFcQ/...R"]),
+            (Pos2::new(a.center().x, frame.top() - out), ["X/ABaP/CDbQ/EFcR", "XBaP/ADbQ/CFcR/E"]),
+            (Pos2::new(a.center().x, frame.bottom() + out), ["ABaP/CDbQ/EFcR/X", "ABaP/CDbQ/EFcR/X"]),
+            (Pos2::new(r.center().x, frame.bottom() + out), ["ABaP/CDbQ/EFcR/...X", "ABaP/CDbQ/EFcR/...X"]),
+        ];
+        if mode != Columns {
+            // Between two cells of a row.
+            cases.push((Pos2::new(mean(a.right(), b.left()), a.center().y), ["AXBaP/CDbQ/EFcR", ""]));
+            cases.push((Pos2::new(mean(d.right(), start.spot('b').left()), d.center().y), ["ABaP/CDXbQ/EFcR", ""]));
+            // Between two rows.
+            cases.push((Pos2::new(d.center().x, mean(b.bottom(), d.top())), ["ABaP/.X/CDbQ/EFcR", ""]));
+        } else {
+            // Between two cells of a column, and two columns.
+            cases.push((Pos2::new(d.center().x, mean(b.bottom(), d.top())), ["", "ABaP/CXbQ/EDcR/.F"]));
+            cases.push((Pos2::new(q.center().x, mean(q.bottom(), r.top())), ["", "ABaP/CDbQ/EFcX/...R"]));
+            cases.push((Pos2::new(mean(a.right(), b.left()), e.center().y), ["", "A.BaP/C.DbQ/EXFcR"]));
+        }
+        for (to, want) in cases {
+            let want = match mode {
+                Rows | Both => want[0],
+                Columns => want[1],
+            };
+            let mut b = Bench::grid(mode);
+            let before = b.editor.molecule.clone();
+            b.drop_at('X', to);
+            assert_eq!(b.rows(), want, "{mode:?} at {to:?}");
+            assert_eq!(b.layout().columns as usize, want.split('/').map(str::len).max().unwrap(), "{mode:?} {want}");
+            assert_eq!(b.editor.undo_stack.len(), 1);
+            b.assert_settled();
+            b.assert_one_step(&before);
+        }
+    }
+}
+
+/// The mark shows which it will be: across the row, along the whole grid, or round the blank slot.
+#[test]
+fn the_mark_shows_what_a_drop_in_a_grid_does() {
+    let mut b = Bench::grid(GridMode::Both);
+    b.select(5);
+    b.key("Delete");
+    b.frame(vec![]);
+    assert_eq!(b.rows(), "ABaP/C.bQ/EFcR");
+    b.select(12);
+    let from = b.spot('X').left_top();
+    let (a, c) = (b.spot('A'), b.spot('C'));
+    let frame = b.editor.layout_rect(b.layout().id, mid()).unwrap();
+    let mark = |b: &mut Bench, to: Pos2| {
+        b.frame(vec![egui::Event::PointerMoved(to)]);
+        b.editor.layout_drop_mark()
+    };
+    b.pull(from, from + egui::vec2(10.0, 0.0));
+    assert_eq!(mark(&mut b, from + egui::vec2(10.0, 0.0)), None);
+    let Some(DropMark::Line([p, q])) = mark(&mut b, Pos2::new(frame.right() + 10.0, a.center().y)) else { panic!() };
+    assert!(p[0] == q[0] && (q[1] - p[1]) < 2.5);
+    let between = Pos2::new(c.center().x, (a.bottom() + c.top()) * 0.5);
+    let Some(DropMark::Line([p, q])) = mark(&mut b, between) else { panic!() };
+    assert!(p[1] == q[1] && q[0] - p[0] > 8.0);
+    let blank = Pos2::new(b.spot('B').center().x, c.center().y);
+    let Some(DropMark::Slot(slot)) = mark(&mut b, blank) else { panic!() };
+    assert!(slot.min[0] < slot.max[0]);
+    let others: Vec<[f32; 2]> = b.s[..12].iter().enumerate().filter(|s| s.0 != 5).map(|s| b.pos(s.1[0])).collect();
+    b.button(blank, false);
+    b.frame(vec![]);
+    assert_eq!(b.rows(), "ABaP/CXbQ/EFcR");
+    for (k, was) in (0..12).filter(|&k| k != 5).zip(others) {
+        assert_near(b.pos(b.s[k][0]), was);
+    }
+}
+
+#[test]
+fn taken_out_of_a_grid_and_moved_within_it() {
+    for mode in GridMode::ALL {
+        let both = mode == GridMode::Both;
+        // Dragged out, and deleted: a blank, or its line closed up.
+        let without_d = match mode {
+            GridMode::Both => "ABaP/C.bQ/EFcR",
+            GridMode::Rows => "ABaP/CbQ/EFcR",
+            GridMode::Columns => "ABaP/CFbQ/E.cR",
+        };
+        let mut b = Bench::grid(mode);
+        let before = b.editor.molecule.clone();
+        b.drop_at('D', Pos2::new(CANVAS.right() - 40.0, CANVAS.bottom() - 40.0));
+        assert_eq!(b.rows(), without_d, "{mode:?}");
+        b.assert_settled();
+        b.assert_one_step(&before);
+        let mut b = Bench::grid(mode);
+        b.select(5);
+        b.key("Delete");
+        b.frame(vec![]);
+        assert_eq!(b.rows(), without_d, "{mode:?}");
+        b.assert_settled();
+        b.assert_one_step(&before);
+        if both {
+            assert!((b.spot('F').center().x - b.spot('B').center().x).abs() < 20.0, "in register");
+        }
+
+        // To the right end of the first row.
+        let mut b = Bench::grid(mode);
+        let frame = b.editor.layout_rect(b.layout().id, mid()).unwrap();
+        b.drop_at('D', Pos2::new(frame.right() + 14.0, b.spot('A').center().y));
+        let want = match mode {
+            GridMode::Both => "ABaPD/C.bQ/EFcR",
+            GridMode::Rows => "ABaPD/CbQ/EFcR",
+            GridMode::Columns => "ABaPD/CFbQ/E.cR",
+        };
+        assert_eq!(b.rows(), want, "{mode:?}");
+        b.assert_settled();
+        b.assert_one_step(&before);
+
+        // A little within its place, and not at all.
+        let mut b = Bench::grid(mode);
+        for c in ['A', 'D', 'R'] {
+            for (x, y) in [(9.0, 5.0), (-12.0, -12.0), (3.0, 13.0), (13.0, -3.0)] {
+                let from = b.at(b.s["ABaPCDbQEFcRX".find(c).unwrap()][0]);
+                b.drop_at(c, from + egui::vec2(x, y));
+                assert!(b.editor.molecule == before, "{mode:?} {c} by {x}, {y}");
+            }
+        }
+        assert!(b.editor.undo_stack.is_empty());
+    }
+}
+
+/// A structure cut in two: the new piece is after it in its line, and no other line moves.
+#[test]
+fn a_structure_of_a_grid_cut_in_two() {
+    for mode in GridMode::ALL {
+        let mut b = Bench::grid(mode);
+        let before = b.editor.molecule.clone();
+        // B is three atoms: without the middle one, two.
+        b.editor.selected_atoms = [b.s[1][1]].into();
+        b.key("Delete");
+        b.frame(vec![]);
+        let want = if mode == GridMode::Columns { "ABaP/CBbQ/EDcR/.F" } else { "ABBaP/CDbQ/EFcR" };
+        assert_eq!(b.rows(), want, "{mode:?}");
+        b.assert_one_step(&before);
+    }
+}
+
+/// What the panel does to a grid with blank slots, saved and opened, and copied.
+#[test]
+fn a_grid_with_blanks_is_set_saved_and_copied() {
+    let mut b = Bench::grid(GridMode::Both);
+    let id = b.layout().id;
+    b.drop_at('X', Pos2::new(b.spot('P').center().x, b.editor.layout_rect(id, mid()).unwrap().bottom() + 14.0));
+    assert_eq!(b.rows(), "ABaP/CDbQ/EFcR/...X");
+    let with_blanks = b.editor.molecule.clone();
+
+    let json = serde_json::to_string(&with_blanks).unwrap();
+    assert!(serde_json::from_str::<Molecule>(&json).unwrap() == with_blanks);
+    let all: HashSet<u32> = with_blanks.atoms.iter().map(|a| a.id).collect();
+    let mut pasted = Molecule::default();
+    pasted.insert(&with_blanks.part(&all, &HashSet::new()), [3.0, 0.0]);
+    let slots = |m: &Molecule| m.layouts[0].cells.iter().map(|c| c.atoms.len()).collect::<Vec<_>>();
+    assert_eq!((slots(&pasted), pasted.layouts[0].columns), (slots(&with_blanks), 4));
+
+    for mode in [GridMode::Rows, GridMode::Columns, GridMode::Both] {
+        b.editor.edit_layout(id, |f| f.grid_mode = mode);
+        assert_eq!(b.rows(), "ABaP/CDbQ/EFcR/...X", "{mode:?}");
+        b.assert_settled();
+    }
+    // Laid out three times over, but for rounding as it was.
+    let with_blanks = b.editor.molecule.clone();
+    b.editor.edit_layout(id, |f| f.columns = 5);
+    assert_eq!(b.rows(), "ABaPC/DbQEF/cRX");
+    b.assert_one_step(&with_blanks);
+    assert!(b.editor.undo());
+    b.editor.edit_layout(id, |f| f.kind = LayoutKind::Row);
+    assert!(b.layout().cells.iter().all(|c| !c.is_empty()));
+    assert_eq!(b.order().iter().map(|&a| b.name(a)).collect::<String>(), "ABaPCDbQEFcRX");
+    b.assert_one_step(&with_blanks);
+    b.editor.edit_layout(id, |f| f.kind = LayoutKind::Grid);
+    assert_eq!(b.rows(), "ABaP/CDbQ/EFcR/X", "wrapped at its columns");
 }
