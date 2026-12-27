@@ -311,7 +311,7 @@ fn across(arrow: &PageArrow, b: &Bounds) -> Option<(f32, f32, f32)> {
 /// Whether `b` rides on `arrow`: its middle is alongside the shaft, and it sits clear of the
 /// shaft's line on one side, within [`REAGENT_REACH`] of it. Returns where its near side is
 /// across the line (signed: positive on the normal's side), so that distance can be kept.
-fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
+pub(crate) fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
     let (_, _, len) = arrow_frame(arrow)?;
     let (t, lo, hi) = across(arrow, b)?;
     let near = if lo >= 0.0 {
@@ -325,7 +325,7 @@ fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
 }
 
 /// Whether `caption` starts just under `structure` and is centred within its width.
-fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
+pub(crate) fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
     let x = caption.center()[0];
     let drop = caption.min[1] - structure.max[1];
     x >= structure.min[0] && x <= structure.max[0] && (-0.1..=CAPTION_REACH).contains(&drop)
@@ -539,7 +539,7 @@ impl Molecule {
             .unwrap_or(Bounds::new([0.0; 2], [0.0; 2]))
     }
 
-    fn translate_atoms(&mut self, atoms: &[u32], d: [f32; 2]) {
+    pub(super) fn translate_atoms(&mut self, atoms: &[u32], d: [f32; 2]) {
         let ids: HashSet<u32> = atoms.iter().copied().collect();
         for atom in self.atoms.iter_mut().filter(|a| ids.contains(&a.id)) {
             atom.pos[0] += d[0];

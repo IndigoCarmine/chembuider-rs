@@ -4,11 +4,11 @@
 
 use super::curly::{self, CurlyEnd};
 use super::page::PageObject;
-use super::{Atom, Bond, Molecule, cdx_look};
+use super::{Atom, Bond, LayoutCell, LayoutFrame, Molecule, cdx_look};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// What [`Molecule::insert`] added.
+/// What [`Molecule::insert`] added, but for the layout frames.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inserted {
     /// The new atoms, by their ids in the drawing they came from.
@@ -20,8 +20,8 @@ pub struct Inserted {
 impl Molecule {
     /// The part of the drawing made of `atoms`, with the bonds, ring fills, brackets and curly
     /// arrows that stand on them alone, and the page objects `objects`. Ids stay as they are. A
-    /// part of a structure keeps the shadow the structure casts. The shapes on a ChemDraw page
-    /// cannot be chosen and are in no part.
+    /// part of a structure keeps the shadow the structure casts. A layout frame is in the part with
+    /// everything it lays out. The shapes on a ChemDraw page cannot be chosen and are in no part.
     pub fn part(&self, atoms: &HashSet<u32>, objects: &HashSet<u32>) -> Molecule {
         let mut part = self.clone();
         part.shapes = None;
@@ -55,6 +55,10 @@ impl Molecule {
                 }
             }
         }
+        part.layouts.retain(|f| {
+            let mut cells = f.cells.iter();
+            cells.all(|c| c.atoms.iter().all(|a| atoms.contains(a)) && c.objects.iter().all(|o| kept.contains(o)))
+        });
         let bonds: HashSet<u32> = part.bonds.iter().map(|b| b.id).collect();
         part.chemdraw.retain(&atoms, &bonds);
         if let Some(look) = &mut part.look {
@@ -140,6 +144,19 @@ impl Molecule {
                 }
             }
             objects.insert(old, self.push_object(object));
+        }
+
+        for frame in &other.layouts {
+            let of = |ids: &[u32], new: &HashMap<u32, u32>| ids.iter().filter_map(|id| new.get(id).copied()).collect();
+            let cells = frame
+                .cells
+                .iter()
+                .map(|c| LayoutCell { atoms: of(&c.atoms, &atoms), objects: of(&c.objects, &objects) });
+            let cells: Vec<LayoutCell> = cells.filter(|c| !c.is_empty()).collect();
+            if !cells.is_empty() {
+                let id = self.alloc_id();
+                self.layouts.push(LayoutFrame { id, pos: moved(frame.pos), cells, ..frame.clone() });
+            }
         }
 
         self.chemdraw.merge(&other.chemdraw, &atoms, &bonds);

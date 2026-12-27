@@ -1,0 +1,1078 @@
+//! Layout frames: structures put in a row, a column or a grid that lines them up and spaces them
+//! evenly, and stays, so that they are laid out again when they change.
+//!
+//! A frame ([`LayoutFrame`]) holds cells, in order. A cell is one connected structure with the
+//! captions right under it, or a text, an arrow (with the texts riding on it) or a table on its
+//! own; brackets and curly arrows go with the atoms they stand on.
+//!
+//! | | what is laid out |
+//! |---|---|
+//! | alignment ([`LayoutFrame::align_x`], [`align_y`](LayoutFrame::align_y)) | the structures, their captions left hanging under them |
+//! | spacing by [`Spacing::Gap`] | the room between the cells' boxes, captions included, is the frame's gap |
+//! | spacing by a point ([`Spacing::Centroid`], …) | the points are equally far apart, as close as leaves the frame's gap between the two boxes nearest each other: nothing overlaps |
+//!
+//! The placement is the pure [`arrange`], from the cells' boxes ([`CellBox`]) and the frame's top
+//! left corner, which stays: laying out what is laid out moves nothing. Text has no size without
+//! fonts, so the caller measures the drawing ([`Extents`]), as for a reaction's cleanup.
+//!
+//! Frames are only shown by the editor: no picture or ChemDraw file has them.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::Molecule;
+use super::depict::is_folded_h;
+use super::page::PageObject;
+use super::reaction_cleanup::{Bounds, Extents, caption_of, riding_on};
+use crate::widget::DEFAULT_BOND_LENGTH;
+
+/// A move shorter than this (molecule units) is none: what measuring the same drawing again
+/// elsewhere on the page differs by.
+const SETTLED: f32 = 1e-3;
+
+/// What a frame lays its cells out as.
+///
+/// An arrangement this version does not know (one a newer version added) reads as a row, and so
+/// for the frame's other choices, each as its default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum LayoutKind {
+    /// Top to bottom.
+    Column,
+    /// Left to right, in rows of [`LayoutFrame::columns`].
+    Grid,
+    /// Left to right. Last, as `#[serde(other)]` must be.
+    #[default]
+    #[serde(other)]
+    Row,
+}
+
+impl LayoutKind {
+    pub const ALL: [LayoutKind; 3] = [LayoutKind::Row, LayoutKind::Column, LayoutKind::Grid];
+}
+
+/// Which way a grid is spaced evenly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum GridMode {
+    /// Down the page: each column by itself, so its rows are not level with the next column's;
+    /// the columns stand evenly side by side.
+    Columns,
+    /// Both ways: the columns are straight and so are the rows, each as wide or tall as its
+    /// largest cell needs.
+    Both,
+    /// Across the page: each row by itself, so its columns do not line up with the next row's;
+    /// the rows stand evenly under each other.
+    #[default]
+    #[serde(other)]
+    Rows,
+}
+
+impl GridMode {
+    pub const ALL: [GridMode; 3] = [GridMode::Rows, GridMode::Columns, GridMode::Both];
+}
+
+/// Where along an axis things are lined up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Align {
+    /// Left, or top.
+    Start,
+    /// Right, or bottom.
+    End,
+    #[default]
+    #[serde(other)]
+    Center,
+}
+
+impl Align {
+    pub const ALL: [Align; 3] = [Align::Start, Align::Center, Align::End];
+
+    /// How far along a range the point lined up is, from 0 to 1.
+    fn at(self) -> f32 {
+        match self {
+            Align::Start => 0.0,
+            Align::Center => 0.5,
+            Align::End => 1.0,
+        }
+    }
+}
+
+/// What is equally far apart in a frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Spacing {
+    /// The structures' centroids: the mean of their atoms' positions.
+    Centroid,
+    /// The structures' centroids as pictures: each drawn on white, every point counting by how
+    /// much darker than white it is.
+    Visual,
+    /// The middles of the cells' boxes.
+    BoxCenter,
+    /// The cells' boxes: the room between them.
+    #[default]
+    #[serde(other)]
+    Gap,
+}
+
+impl Spacing {
+    pub const ALL: [Spacing; 4] = [Spacing::Gap, Spacing::Centroid, Spacing::Visual, Spacing::BoxCenter];
+}
+
+/// One cell of a frame: a structure (all of its atoms) with its captions, or page objects.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutCell {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub atoms: Vec<u32>,
+    /// Captions, or what is in the cell on its own. The brackets and curly arrows on the atoms
+    /// are not listed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<u32>,
+}
+
+impl LayoutCell {
+    pub fn is_empty(&self) -> bool {
+        self.atoms.is_empty() && self.objects.is_empty()
+    }
+}
+
+/// A frame laying out its cells (see the [module docs](self)).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayoutFrame {
+    /// From the same allocator as the atoms' ids.
+    pub id: u32,
+    pub kind: LayoutKind,
+    /// For a grid only, as are the [`columns`](Self::columns).
+    pub grid_mode: GridMode,
+    /// How many cells a row of the grid has.
+    pub columns: u32,
+    /// Where the structures of a column are lined up; in a grid spaced by its rows, where the
+    /// rows shorter than the longest go. Nothing in a row.
+    pub align_x: Align,
+    /// Where the structures of a row are lined up; in a grid spaced by its columns, where the
+    /// shorter columns go. Nothing in a column.
+    pub align_y: Align,
+    pub spacing: Spacing,
+    /// The smallest room between two cells' boxes, in molecule units.
+    pub gap: f32,
+    /// The top left corner of all the cells' boxes: laying out keeps it.
+    pub pos: [f32; 2],
+    /// In order: along the row or column, or row by row.
+    pub cells: Vec<LayoutCell>,
+}
+
+impl Default for LayoutFrame {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: LayoutKind::default(),
+            grid_mode: GridMode::default(),
+            columns: 1,
+            align_x: Align::default(),
+            align_y: Align::default(),
+            spacing: Spacing::default(),
+            gap: Self::DEFAULT_GAP,
+            pos: [0.0; 2],
+            cells: Vec::new(),
+        }
+    }
+}
+
+impl LayoutFrame {
+    /// The gap of a new frame: more than a bond, which can be drawn from a structure without
+    /// ending on the next one.
+    pub const DEFAULT_GAP: f32 = 2.0;
+    /// The gaps a frame can have.
+    pub const GAP_RANGE: std::ops::RangeInclusive<f32> = 0.0..=30.0;
+
+    /// Whether [`align_x`](Self::align_x) (`axis` 0) or [`align_y`](Self::align_y) (1) says
+    /// anything in this frame: not along a row or a column, nor in a grid whose points are put on
+    /// a lattice.
+    pub fn uses_align(&self, axis: usize) -> bool {
+        match self.kind {
+            LayoutKind::Row => axis == 1,
+            LayoutKind::Column => axis == 0,
+            LayoutKind::Grid => self.grid_mode != GridMode::Both || self.spacing == Spacing::Gap,
+        }
+    }
+
+    /// The cells as they stand side by side along one axis, and that axis (0: across the page):
+    /// the rows of a row or a grid, the columns of a column or a grid spaced by its columns.
+    /// `cells` are places in the frame, which not all have to be there.
+    fn lines(&self, cells: impl Iterator<Item = usize>) -> (Vec<Vec<usize>>, usize) {
+        let columns = self.columns.max(1) as usize;
+        let (line, axis): (fn(usize, usize) -> usize, usize) = match (self.kind, self.grid_mode) {
+            (LayoutKind::Row, _) => (|_, _| 0, 0),
+            (LayoutKind::Column, _) => (|_, _| 0, 1),
+            (LayoutKind::Grid, GridMode::Columns) => (|k, columns| k % columns, 1),
+            (LayoutKind::Grid, _) => (|k, columns| k / columns, 0),
+        };
+        let mut lines: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+        for k in cells {
+            lines.entry(line(k, columns)).or_default().push(k);
+        }
+        (lines.into_values().collect(), axis)
+    }
+
+    /// Bring what a file (or a host) says into the range it can be laid out with.
+    fn keep_in_range(&mut self) {
+        self.columns = self.columns.max(1);
+        self.gap = if self.gap.is_finite() {
+            self.gap.clamp(*Self::GAP_RANGE.start(), *Self::GAP_RANGE.end())
+        } else {
+            Self::DEFAULT_GAP
+        };
+        if !self.pos.iter().all(|v| v.is_finite()) {
+            self.pos = [0.0; 2];
+        }
+    }
+}
+
+/// A cell as [`arrange`] sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CellBox {
+    /// All of it: atoms, labels, brackets and captions.
+    pub outer: Bounds,
+    /// What is lined up: all of it but the captions.
+    pub body: Bounds,
+    /// The point that is spaced evenly, for a [`Spacing`] other than the gap.
+    pub anchor: [f32; 2],
+}
+
+/// The room one or more cells take along an axis, and where in it their point is.
+#[derive(Clone, Copy)]
+struct Extent {
+    lo: f32,
+    hi: f32,
+    at: f32,
+}
+
+/// How far each of `extents`, in order, goes to stand evenly after the one before it: `gap` apart,
+/// or their points equally far apart with `gap` between the two nearest.
+fn space(extents: &[Extent], by_gap: bool, gap: f32) -> Vec<f32> {
+    if by_gap {
+        let mut next = 0.0;
+        return extents
+            .iter()
+            .map(|e| {
+                let d = next - e.lo;
+                next = e.hi + d + gap;
+                d
+            })
+            .collect();
+    }
+    let pitch = extents.windows(2).map(|w| (w[0].hi - w[0].at) + (w[1].at - w[1].lo)).fold(0.0, f32::max) + gap;
+    extents.iter().enumerate().map(|(k, e)| k as f32 * pitch - e.at).collect()
+}
+
+/// Where each cell goes, as a move `[dx, dy]` per cell, in order (see the [module docs](self)):
+///
+/// * a row or a column is one line, spaced along it and lined up across it;
+/// * a grid spaced by its rows (or columns) is several such lines, each spaced by itself, then
+///   put side by side like cells; a line shorter than the longest goes where the alignment along
+///   it says;
+/// * a grid spaced both ways has one place for each column and each row. By the gap, the cells
+///   are lined up in it; else their points are on it.
+///
+/// All of it is put with its top left corner on the frame's.
+pub fn arrange(frame: &LayoutFrame, cells: &[CellBox]) -> Vec<[f32; 2]> {
+    let mut moves = vec![[0.0f32; 2]; cells.len()];
+    let by_gap = frame.spacing == Spacing::Gap;
+    let align = [frame.align_x.at(), frame.align_y.at()];
+    // How far cell `k`'s box and point are from what lines it up on `axis`.
+    let aligned = |k: usize, axis: usize| {
+        let c = &cells[k];
+        c.body.min[axis] + align[axis] * (c.body.max[axis] - c.body.min[axis])
+    };
+    let extent = |k: usize, axis: usize, d: f32| Extent {
+        lo: cells[k].outer.min[axis] + d,
+        hi: cells[k].outer.max[axis] + d,
+        // A point outside its box (one given by a caller) would let boxes overlap.
+        at: cells[k].anchor[axis].max(cells[k].outer.min[axis]).min(cells[k].outer.max[axis]) + d,
+    };
+    let union = |es: &mut dyn Iterator<Item = Extent>| {
+        es.reduce(|a, b| Extent { lo: a.lo.min(b.lo), hi: a.hi.max(b.hi), at: a.at }).unwrap_or(Extent {
+            lo: 0.0,
+            hi: 0.0,
+            at: 0.0,
+        })
+    };
+
+    if frame.kind == LayoutKind::Grid && frame.grid_mode == GridMode::Both {
+        let columns = frame.columns.max(1) as usize;
+        for axis in [0, 1] {
+            let mut tracks: Vec<Vec<usize>> = Vec::new();
+            for k in 0..cells.len() {
+                let t = if axis == 0 { k % columns } else { k / columns };
+                tracks.resize_with(tracks.len().max(t + 1), Vec::new);
+                tracks[t].push(k);
+            }
+            for &k in tracks.iter().flatten() {
+                moves[k][axis] = if by_gap { -aligned(k, axis) } else { -extent(k, axis, 0.0).at };
+            }
+            // The points of a track are all on 0 now.
+            let extents: Vec<Extent> = tracks
+                .iter()
+                .map(|t| Extent { at: 0.0, ..union(&mut t.iter().map(|&k| extent(k, axis, moves[k][axis]))) })
+                .collect();
+            for (track, d) in tracks.iter().zip(space(&extents, by_gap, frame.gap)) {
+                track.iter().for_each(|&k| moves[k][axis] += d);
+            }
+        }
+    } else {
+        let (lines, along) = frame.lines(0..cells.len());
+        let across = 1 - along;
+        let mut lengths = Vec::with_capacity(lines.len());
+        let mut extents = Vec::with_capacity(lines.len());
+        for line in &lines {
+            let row: Vec<Extent> = line.iter().map(|&k| extent(k, along, 0.0)).collect();
+            for (&k, d) in line.iter().zip(space(&row, by_gap, frame.gap)) {
+                moves[k][along] = d;
+                moves[k][across] = -aligned(k, across);
+            }
+            lengths.push(union(&mut line.iter().map(|&k| extent(k, along, moves[k][along]))));
+            let all = union(&mut line.iter().map(|&k| extent(k, across, moves[k][across])));
+            // A line's own point: the middle of its box, or the mean of its cells' points.
+            let at = if frame.spacing == Spacing::BoxCenter {
+                (all.lo + all.hi) * 0.5
+            } else {
+                line.iter().map(|&k| extent(k, across, moves[k][across]).at).sum::<f32>() / line.len().max(1) as f32
+            };
+            extents.push(Extent { at, ..all });
+        }
+        let longest = lengths.iter().map(|e| e.hi - e.lo).fold(0.0, f32::max);
+        for ((line, length), d) in lines.iter().zip(&lengths).zip(space(&extents, by_gap, frame.gap)) {
+            let shift = align[along] * (longest - (length.hi - length.lo)) - length.lo;
+            for &k in line {
+                moves[k][along] += shift;
+                moves[k][across] += d;
+            }
+        }
+    }
+
+    let corner = cells.iter().zip(&moves).map(|(c, &d)| c.outer.translate(d)).reduce(Bounds::union);
+    if let Some(all) = corner {
+        for d in &mut moves {
+            d[0] += frame.pos[0] - all.min[0];
+            d[1] += frame.pos[1] - all.min[1];
+        }
+    }
+    moves
+}
+
+/// The order cells with these boxes are read in as a `kind`: left to right, top to bottom, or row
+/// by row, those about as high up the page being a row.
+fn reading_order(kind: LayoutKind, boxes: &[Bounds]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..boxes.len()).collect();
+    let by = |axis: usize| move |&a: &usize, &b: &usize| boxes[a].center()[axis].total_cmp(&boxes[b].center()[axis]);
+    match kind {
+        LayoutKind::Row => order.sort_by(by(0)),
+        LayoutKind::Column => order.sort_by(by(1)),
+        LayoutKind::Grid => {
+            order.sort_by(by(1));
+            let height = |k: usize| boxes[k].max[1] - boxes[k].min[1];
+            let mut rows: Vec<Vec<usize>> = Vec::new();
+            for k in order {
+                // In the row begun while its middle is within half the height of the tallest there.
+                let y = boxes[k].center()[1];
+                let joins = |row: &&mut Vec<usize>| {
+                    let mean = row.iter().map(|&j| boxes[j].center()[1]).sum::<f32>() / row.len() as f32;
+                    let tall = row.iter().map(|&j| height(j)).fold(height(k).max(DEFAULT_BOND_LENGTH), f32::max);
+                    y - mean <= 0.5 * tall
+                };
+                match rows.last_mut().filter(joins) {
+                    Some(row) => row.push(k),
+                    None => rows.push(vec![k]),
+                }
+            }
+            rows.iter_mut().for_each(|row| row.sort_by(by(0)));
+            order = rows.into_iter().flatten().collect();
+        }
+    }
+    order
+}
+
+/// Where something dropped at `at` goes among the cells of `frame` that stay, `staying` being
+/// their places in the frame and their boxes, in order: its place among those that stay, and the
+/// two ends of a line there, between its neighbours to be (`None` with no cell to stand by).
+pub(crate) fn drop_place(
+    frame: &LayoutFrame,
+    staying: &[(usize, Bounds)],
+    at: [f32; 2],
+) -> (usize, Option<[[f32; 2]; 2]>) {
+    // The lines, as places in `staying`.
+    let place: HashMap<usize, usize> = staying.iter().enumerate().map(|(n, &(k, _))| (k, n)).collect();
+    let (lines, along) = frame.lines(staying.iter().map(|&(k, _)| k));
+    let across = 1 - along;
+    let lines: Vec<(Vec<usize>, Bounds)> = lines
+        .iter()
+        .filter_map(|line| {
+            let line: Vec<usize> = line.iter().map(|k| place[k]).collect();
+            let all = line.iter().map(|&n| staying[n].1).reduce(Bounds::union)?;
+            Some((line, all))
+        })
+        .collect();
+    let off = |b: &Bounds| (b.center()[across] - at[across]).abs();
+    let Some((line, all)) = lines.iter().min_by(|a, b| off(&a.1).total_cmp(&off(&b.1))) else { return (0, None) };
+    let next = line.iter().position(|&n| staying[n].1.center()[along] > at[along]);
+    let side = (frame.gap * 0.5).clamp(0.1, 0.5);
+    let edge = |n: usize| (staying[n].1.min[along], staying[n].1.max[along]);
+    let (index, x) = match next {
+        Some(0) => (line[0], edge(line[0]).0 - side),
+        Some(i) => (line[i], (edge(line[i - 1]).1 + edge(line[i]).0) * 0.5),
+        None => {
+            let last = line[line.len() - 1];
+            (last + 1, edge(last).1 + side)
+        }
+    };
+    let end = |y: f32| if along == 0 { [x, y] } else { [y, x] };
+    (index, Some([end(all.min[across]), end(all.max[across])]))
+}
+
+/// The frames of `layouts` as far as they are of these atoms and objects: what a saved molecule
+/// holds and what a part of a drawing keeps. Nothing is in two cells, no cell is empty and no
+/// frame has no cells.
+pub(super) fn kept_layouts(
+    layouts: Vec<LayoutFrame>,
+    atoms: &HashSet<u32>,
+    objects: &HashSet<u32>,
+) -> Vec<LayoutFrame> {
+    let mut seen = HashSet::new();
+    let mut ids = HashSet::new();
+    layouts
+        .into_iter()
+        .filter_map(|mut frame| {
+            for cell in &mut frame.cells {
+                cell.atoms.retain(|a| atoms.contains(a) && seen.insert(*a));
+                cell.objects.retain(|o| objects.contains(o) && seen.insert(*o));
+            }
+            frame.cells.retain(|c| !c.is_empty());
+            frame.keep_in_range();
+            (!frame.cells.is_empty() && ids.insert(frame.id)).then_some(frame)
+        })
+        .collect()
+}
+
+impl Molecule {
+    pub fn layout_by_id(&self, id: u32) -> Option<&LayoutFrame> {
+        self.layouts.iter().find(|f| f.id == id)
+    }
+
+    pub(crate) fn layout_by_id_mut(&mut self, id: u32) -> Option<&mut LayoutFrame> {
+        self.layouts.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Whether page object `o` can be in a cell by its own id: brackets and the curly arrows on
+    /// atoms go with their atoms.
+    pub(crate) fn stands_alone(&self, o: &PageObject) -> bool {
+        match o {
+            PageObject::Bracket(_) => false,
+            PageObject::Curly(c) => c.atoms(self).is_empty(),
+            PageObject::Arrow(_) | PageObject::Text(_) | PageObject::Table(_) => true,
+        }
+    }
+
+    /// The atoms of `atoms` that are drawn: not the hydrogens folded into a label.
+    pub(crate) fn drawn_atoms<'a>(&'a self, atoms: &'a [u32]) -> impl Iterator<Item = &'a super::Atom> {
+        atoms.iter().filter_map(|&id| self.atom_by_id(id)).filter(|a| !(a.group_h && is_folded_h(self, a.id)))
+    }
+
+    /// Whether the brackets or curly arrow `o` stand on `atoms` alone.
+    fn is_on(&self, o: &PageObject, atoms: &HashSet<u32>) -> bool {
+        let on = match o {
+            PageObject::Bracket(b) => b.atoms.clone(),
+            PageObject::Curly(c) => c.atoms(self),
+            _ => return false,
+        };
+        !on.is_empty() && on.iter().all(|a| atoms.contains(a))
+    }
+
+    /// The boxes of `cell` as measured in `extents`, its point the mean of its atoms' positions
+    /// (or the middle of what it holds, when that is no structure).
+    pub(crate) fn cell_box(&self, cell: &LayoutCell, extents: &Extents) -> CellBox {
+        let of_object = |id: u32| {
+            let o = self.object_by_id(id)?;
+            extents.objects.get(&id).copied().or_else(|| Bounds::around(o.key_points()))
+        };
+        let objects = || cell.objects.iter().filter_map(|&id| of_object(id));
+        let nowhere = Bounds::new([0.0; 2], [0.0; 2]);
+        let positions: Vec<[f32; 2]> = self.drawn_atoms(&cell.atoms).map(|a| a.pos).collect();
+        let Some(skeleton) = Bounds::around(positions.iter().copied()) else {
+            // An arrow is lined up by itself, with the texts on it around it.
+            let arrows =
+                cell.objects.iter().filter(|&&id| self.object_by_id(id).is_some_and(|o| o.as_arrow().is_some()));
+            let outer = objects().reduce(Bounds::union).unwrap_or(nowhere);
+            let body = arrows.filter_map(|&id| of_object(id)).reduce(Bounds::union).unwrap_or(outer);
+            return CellBox { outer, body, anchor: body.center() };
+        };
+        let atoms: HashSet<u32> = cell.atoms.iter().copied().collect();
+        let labels = cell.atoms.iter().filter_map(|id| extents.atoms.get(id).copied());
+        let on = self.objects.iter().filter(|o| self.is_on(o, &atoms)).filter_map(|o| of_object(o.id()));
+        let body = labels.chain(on).fold(skeleton, Bounds::union);
+        let n = positions.len() as f32;
+        let anchor = [0, 1].map(|k| positions.iter().map(|p| p[k]).sum::<f32>() / n);
+        CellBox { outer: objects().fold(body, Bounds::union), body, anchor }
+    }
+
+    /// Move everything in `cell` by `d`.
+    pub(crate) fn translate_cell(&mut self, cell: &LayoutCell, d: [f32; 2]) {
+        self.translate_atoms(&cell.atoms, d);
+        let atoms: HashSet<u32> = cell.atoms.iter().copied().collect();
+        // The free end of a curly arrow from one of the atoms goes with it.
+        let mut moving: HashSet<u32> = cell.objects.iter().copied().collect();
+        moving.extend(self.objects.iter().filter(|o| self.is_on(o, &atoms)).map(PageObject::id));
+        self.objects.iter_mut().filter(|o| moving.contains(&o.id())).for_each(|o| o.translate(d));
+    }
+
+    /// The nearest of `cells` (by number, each with the box of its structure) whose caption a
+    /// text in `text` is.
+    pub(crate) fn captioned<T>(text: &Bounds, cells: impl Iterator<Item = (T, Bounds)>) -> Option<T> {
+        cells
+            .filter(|(_, body)| caption_of(body, text))
+            .min_by(|(_, a), (_, b)| (text.min[1] - a.max[1]).abs().total_cmp(&(text.min[1] - b.max[1]).abs()))
+            .map(|(cell, _)| cell)
+    }
+
+    /// Take `atoms` and `objects` out of the frames they are in. Emptied cells go, and frames.
+    pub(crate) fn take_out_of_layouts(&mut self, atoms: &HashSet<u32>, objects: &HashSet<u32>) {
+        for frame in &mut self.layouts {
+            for cell in &mut frame.cells {
+                cell.atoms.retain(|a| !atoms.contains(a));
+                cell.objects.retain(|o| !objects.contains(o));
+            }
+            frame.cells.retain(|c| !c.is_empty());
+        }
+        self.layouts.retain(|f| !f.cells.is_empty());
+    }
+
+    /// Put the structures with an atom in `atoms`, each with the captions under it, and the page
+    /// objects `objects` in a new frame of `kind` in their present order, its top left corner
+    /// where theirs is. They leave the frames they were in. The new frame's id, or `None` when
+    /// there is nothing to put in it. Nothing moves yet.
+    ///
+    /// A text riding on an arrow (reaction conditions) goes in the arrow's cell.
+    pub(crate) fn add_layout_of(
+        &mut self,
+        kind: LayoutKind,
+        atoms: &HashSet<u32>,
+        objects: &HashSet<u32>,
+        extents: &Extents,
+    ) -> Option<u32> {
+        let mut cells: Vec<LayoutCell> = Vec::new();
+        let mut bodies: Vec<(Option<usize>, Bounds)> = Vec::new();
+        for structure in self.structures() {
+            let chosen = structure.iter().any(|a| atoms.contains(a));
+            let cell = LayoutCell { atoms: structure, objects: Vec::new() };
+            bodies.push((chosen.then_some(cells.len()), self.cell_box(&cell, extents).body));
+            if chosen {
+                cells.push(cell);
+            }
+        }
+        // Everything but the texts first, so the arrows are there for the texts on them.
+        let (texts, others): (Vec<_>, Vec<_>) =
+            self.objects.iter().filter(|o| self.stands_alone(o)).partition(|o| o.as_text().is_some());
+        let mut arrows = Vec::new();
+        for o in others.into_iter().filter(|o| objects.contains(&o.id())) {
+            arrows.extend(o.as_arrow().map(|a| (cells.len(), a)));
+            cells.push(LayoutCell { atoms: Vec::new(), objects: vec![o.id()] });
+        }
+        for o in texts {
+            let own = LayoutCell { atoms: Vec::new(), objects: vec![o.id()] };
+            let text = self.cell_box(&own, extents).outer;
+            let on_arrow = arrows.iter().find(|(_, a)| riding_on(a, &text).is_some()).map(|&(cell, _)| cell);
+            match on_arrow.or_else(|| Self::captioned(&text, bodies.iter().copied()).flatten()) {
+                Some(cell) => cells[cell].objects.push(o.id()),
+                None if objects.contains(&o.id()) => cells.push(own),
+                None => {}
+            }
+        }
+        if cells.is_empty() {
+            return None;
+        }
+        let boxes: Vec<CellBox> = cells.iter().map(|c| self.cell_box(c, extents)).collect();
+        let pos = boxes.iter().map(|b| b.outer).reduce(Bounds::union)?.min;
+        let order = reading_order(kind, &boxes.iter().map(|b| b.body).collect::<Vec<_>>());
+        let cells: Vec<LayoutCell> = order.into_iter().map(|k| std::mem::take(&mut cells[k])).collect();
+
+        self.take_out_of_layouts(
+            &cells.iter().flat_map(|c| c.atoms.iter().copied()).collect(),
+            &cells.iter().flat_map(|c| c.objects.iter().copied()).collect(),
+        );
+        let id = self.alloc_id();
+        let columns = (cells.len() as f32).sqrt().ceil().max(1.0) as u32;
+        self.layouts.push(LayoutFrame { id, kind, columns, pos, cells, ..Default::default() });
+        Some(id)
+    }
+
+    /// The atoms and page objects of the frames, each structure whole: what has to be measured
+    /// to lay the frames out, with the texts `fresh`, which may be captions.
+    pub(crate) fn laid_out_things(&self, fresh: &HashSet<u32>) -> (HashSet<u32>, HashSet<u32>) {
+        let listed: HashSet<u32> = self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.atoms.clone()).collect();
+        let atoms: HashSet<u32> =
+            self.structures().into_iter().filter(|s| s.iter().any(|a| listed.contains(a))).flatten().collect();
+        let objects = self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.iter().copied());
+        (atoms, objects.chain(fresh.iter().copied()).collect())
+    }
+
+    /// Bring the cells up to date with the drawing: atoms drawn onto a structure join its cell; a
+    /// structure cut in two is two cells, one after the other; two joined are one; what was
+    /// deleted leaves its cell, and a cell left empty goes. A text of `fresh` (new, or just put
+    /// where it is) that is under a structure becomes its caption.
+    pub(crate) fn refresh_layouts(&mut self, fresh: &HashSet<u32>, extents: &Extents) {
+        let structures = self.structures();
+        let of: HashMap<u32, usize> =
+            structures.iter().enumerate().flat_map(|(s, atoms)| atoms.iter().map(move |&a| (a, s))).collect();
+        let there: HashSet<u32> = self.objects.iter().map(PageObject::id).collect();
+        // The cell each structure is in by now, and where the captions of one taken before go.
+        let mut cell_of: HashMap<usize, (usize, usize)> = HashMap::new();
+        let mut layouts: Vec<LayoutFrame> = Vec::new();
+        for (f, mut frame) in std::mem::take(&mut self.layouts).into_iter().enumerate() {
+            let mut cells: Vec<LayoutCell> = Vec::new();
+            let mut left: Vec<((usize, usize), Vec<u32>)> = Vec::new();
+            for mut cell in std::mem::take(&mut frame.cells) {
+                cell.objects.retain(|o| there.contains(o));
+                let mut pieces: Vec<usize> = cell.atoms.iter().filter_map(|a| of.get(a).copied()).collect();
+                pieces.sort_unstable();
+                pieces.dedup();
+                let taken = pieces.iter().find_map(|s| cell_of.get(s).copied());
+                pieces.retain(|s| !cell_of.contains_key(s));
+                if pieces.is_empty() {
+                    match taken {
+                        Some(cell_there) => left.push((cell_there, cell.objects)),
+                        None if cell.objects.is_empty() => {}
+                        None => cells.push(LayoutCell { atoms: Vec::new(), objects: cell.objects }),
+                    }
+                    continue;
+                }
+                let mut pieces: Vec<(usize, Bounds)> = pieces
+                    .into_iter()
+                    .map(|s| {
+                        let cell = LayoutCell { atoms: structures[s].clone(), objects: Vec::new() };
+                        (s, self.cell_box(&cell, extents).body)
+                    })
+                    .collect();
+                let along = usize::from(frame.kind == LayoutKind::Column);
+                pieces.sort_by(|a, b| a.1.center()[along].total_cmp(&b.1.center()[along]));
+                let first = cells.len();
+                for (n, (s, _)) in pieces.iter().enumerate() {
+                    cell_of.insert(*s, (f, first + n));
+                    cells.push(LayoutCell { atoms: structures[*s].clone(), objects: Vec::new() });
+                }
+                // The captions stay with the piece they are under, else with the largest.
+                let largest = (0..pieces.len()).max_by_key(|&n| structures[pieces[n].0].len()).unwrap_or(0);
+                for o in cell.objects {
+                    let own = LayoutCell { atoms: Vec::new(), objects: vec![o] };
+                    let text = self.cell_box(&own, extents).outer;
+                    let under = Self::captioned(&text, pieces.iter().enumerate().map(|(n, p)| (n, p.1)));
+                    cells[first + under.unwrap_or(largest)].objects.push(o);
+                }
+            }
+            frame.cells = cells;
+            layouts.push(frame);
+            for ((f, c), objects) in left {
+                layouts[f].cells[c].objects.extend(objects);
+            }
+        }
+
+        let held: HashSet<u32> = layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
+        for &id in fresh.iter().filter(|id| !held.contains(id)) {
+            if self.object_by_id(id).is_none_or(|o| o.as_text().is_none()) {
+                continue;
+            }
+            let own = LayoutCell { atoms: Vec::new(), objects: vec![id] };
+            let text = self.cell_box(&own, extents).outer;
+            // Of the structures in no frame as well: a text nearer to one of those is not taken.
+            let bodies = structures.iter().enumerate().map(|(s, atoms)| {
+                let cell = LayoutCell { atoms: atoms.clone(), objects: Vec::new() };
+                (cell_of.get(&s).copied(), self.cell_box(&cell, extents).body)
+            });
+            if let Some((f, c)) = Self::captioned(&text, bodies).flatten() {
+                layouts[f].cells[c].objects.push(id);
+            }
+        }
+        layouts.retain(|f| !f.cells.is_empty());
+        self.layouts = layouts;
+    }
+
+    /// Let the frames whose whole contents have been moved together since `before` (all of it
+    /// selected and dragged, say) move with them, rather than put them back.
+    pub(crate) fn carry_layouts(&mut self, before: &Molecule) {
+        let moved = |from: [f32; 2], to: [f32; 2]| [to[0] - from[0], to[1] - from[1]];
+        let was: HashMap<u32, [f32; 2]> = before.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let is: HashMap<u32, [f32; 2]> = self.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let first = |o: Option<&PageObject>| o.and_then(|o| o.key_points().first().copied());
+        for f in 0..self.layouts.len() {
+            let frame = &self.layouts[f];
+            if before.layout_by_id(frame.id).is_none_or(|b| b.pos != frame.pos) {
+                continue;
+            }
+            let atoms =
+                frame.cells.iter().flat_map(|c| &c.atoms).filter_map(|a| Some(moved(*was.get(a)?, *is.get(a)?)));
+            let objects = frame
+                .cells
+                .iter()
+                .flat_map(|c| &c.objects)
+                .filter_map(|&o| Some(moved(first(before.object_by_id(o))?, first(self.object_by_id(o))?)));
+            let mut by = atoms.chain(objects);
+            let Some(d) = by.next() else { continue };
+            let same = by.all(|e| (e[0] - d[0]).abs() < SETTLED && (e[1] - d[1]).abs() < SETTLED);
+            if same && (d[0].abs() >= SETTLED || d[1].abs() >= SETTLED) {
+                let pos = &mut self.layouts[f].pos;
+                *pos = [pos[0] + d[0], pos[1] + d[1]];
+            }
+        }
+    }
+
+    /// Lay out every frame ([`arrange`]) from the boxes in `extents`; `ink` gives the centroid of
+    /// a cell's picture, for the frames spaced by it. A frame laid out already stays exactly as it
+    /// is. Returns the cells' boxes where they now are, frame by frame.
+    pub(crate) fn arrange_layouts(
+        &mut self,
+        extents: &Extents,
+        mut ink: impl FnMut(&Molecule, &LayoutCell) -> Option<[f32; 2]>,
+    ) -> Vec<Vec<CellBox>> {
+        let mut all = Vec::with_capacity(self.layouts.len());
+        for f in 0..self.layouts.len() {
+            self.layouts[f].keep_in_range();
+            let frame = self.layouts[f].clone();
+            let mut boxes: Vec<CellBox> = frame.cells.iter().map(|c| self.cell_box(c, extents)).collect();
+            for (b, cell) in boxes.iter_mut().zip(&frame.cells) {
+                match frame.spacing {
+                    Spacing::Visual => b.anchor = ink(self, cell).unwrap_or(b.anchor),
+                    Spacing::BoxCenter => b.anchor = b.outer.center(),
+                    Spacing::Gap | Spacing::Centroid => {}
+                }
+            }
+            let moves = arrange(&frame, &boxes);
+            for ((b, cell), d) in boxes.iter_mut().zip(&frame.cells).zip(moves) {
+                if d.iter().any(|v| v.abs() >= SETTLED) && d.iter().all(|v| v.is_finite()) {
+                    self.translate_cell(cell, d);
+                    *b = CellBox {
+                        outer: b.outer.translate(d),
+                        body: b.body.translate(d),
+                        anchor: [b.anchor[0] + d[0], b.anchor[1] + d[1]],
+                    };
+                }
+            }
+            all.push(boxes);
+        }
+        all
+    }
+
+    /// Give what is in a cell and back where it was in `before`, but for rounding, its position
+    /// there exactly: a structure dragged a little within its place leaves the drawing as it was.
+    pub(crate) fn snap_layouts_to(&mut self, before: &Molecule) {
+        let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < SETTLED && (a[1] - b[1]).abs() < SETTLED;
+        let was: HashMap<u32, [f32; 2]> = before.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let is: HashMap<u32, [f32; 2]> = self.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let mut back: HashMap<u32, [f32; 2]> = HashMap::new();
+        for cell in self.layouts.iter().flat_map(|f| &f.cells) {
+            let old: Option<Vec<_>> = cell
+                .atoms
+                .iter()
+                .map(|a| was.get(a).copied().filter(|&p| is.get(a).is_some_and(|&q| near(p, q))).map(|p| (*a, p)))
+                .collect();
+            back.extend(old.into_iter().flatten());
+        }
+        for atom in &mut self.atoms {
+            if let Some(&p) = back.get(&atom.id) {
+                atom.pos = p;
+            }
+        }
+        let objects: HashSet<u32> =
+            self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
+        for o in self.objects.iter_mut().filter(|o| objects.contains(&o.id())) {
+            let old = before.object_by_id(o.id());
+            match (o, old) {
+                (PageObject::Text(o), Some(PageObject::Text(b))) if near(o.pos, b.pos) => o.pos = b.pos,
+                (PageObject::Table(o), Some(PageObject::Table(b))) if near(o.pos, b.pos) => o.pos = b.pos,
+                (PageObject::Arrow(o), Some(PageObject::Arrow(b))) if near(o.tail, b.tail) && near(o.head, b.head) => {
+                    (o.tail, o.head) = (b.tail, b.head);
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::BondOrder;
+    use super::super::page::{PageText, TextAlign};
+    use super::*;
+
+    /// Cells of assorted sizes with a caption under some, their points off the middle.
+    fn cells(n: usize) -> Vec<CellBox> {
+        (0..n)
+            .map(|k| {
+                let (w, h) = (1.0 + (k * 7 % 5) as f32, 1.5 + (k * 5 % 4) as f32);
+                let (x, y) = (k as f32 * 2.3 - 4.0, (k * 3 % 7) as f32);
+                let body = Bounds::new([x, y], [x + w, y + h]);
+                let caption = Bounds::new([x - 0.4, y + h + 0.3], [x + w * 0.5, y + h + 1.0]);
+                let outer = if k % 3 == 1 { body.union(caption) } else { body };
+                CellBox { outer, body, anchor: [x + 0.3 * w, y + 0.6 * h] }
+            })
+            .collect()
+    }
+
+    fn moved(cells: &[CellBox], moves: &[[f32; 2]]) -> Vec<CellBox> {
+        cells
+            .iter()
+            .zip(moves)
+            .map(|(c, &d)| CellBox {
+                outer: c.outer.translate(d),
+                body: c.body.translate(d),
+                anchor: [c.anchor[0] + d[0], c.anchor[1] + d[1]],
+            })
+            .collect()
+    }
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-3
+    }
+
+    /// Every kind, alignment and spacing.
+    fn all_frames() -> Vec<LayoutFrame> {
+        let mut frames = Vec::new();
+        for kind in LayoutKind::ALL {
+            for grid_mode in GridMode::ALL {
+                for align_x in Align::ALL {
+                    for align_y in Align::ALL {
+                        for spacing in Spacing::ALL {
+                            let base = LayoutFrame { kind, grid_mode, align_x, align_y, spacing, ..Default::default() };
+                            frames.push(LayoutFrame { columns: 3, gap: 0.8, pos: [2.0, -3.0], ..base });
+                        }
+                    }
+                }
+            }
+        }
+        frames
+    }
+
+    /// Whatever the frame, its corner is kept, no two cells are nearer than the gap, and laying
+    /// out again moves nothing.
+    #[test]
+    fn nothing_overlaps_and_laying_out_again_moves_nothing() {
+        for n in [1, 2, 3, 5, 7] {
+            for frame in all_frames() {
+                let mut cells = cells(n);
+                for c in &mut cells {
+                    if frame.spacing == Spacing::BoxCenter {
+                        c.anchor = c.outer.center();
+                    }
+                }
+                let laid = moved(&cells, &arrange(&frame, &cells));
+                let all = laid.iter().map(|c| c.outer).reduce(Bounds::union).unwrap();
+                assert!(near(all.min[0], 2.0) && near(all.min[1], -3.0), "{frame:?}");
+                for (i, a) in laid.iter().enumerate() {
+                    for b in &laid[i + 1..] {
+                        let apart = |k: usize| (b.outer.min[k] - a.outer.max[k]).max(a.outer.min[k] - b.outer.max[k]);
+                        assert!(apart(0).max(apart(1)) > frame.gap - 1e-3, "{n} cells, {frame:?}");
+                    }
+                }
+                for d in arrange(&frame, &laid) {
+                    assert!(d.iter().all(|v| v.abs() < 1e-4), "{n} cells, {frame:?}: {d:?}");
+                }
+            }
+        }
+    }
+
+    /// Along each line: equal room between the boxes, or equal steps between the points with the
+    /// gap between the nearest two; across it, the structures are lined up.
+    #[test]
+    fn lines_are_evenly_spaced_and_lined_up() {
+        for frame in all_frames().into_iter().filter(|f| f.kind != LayoutKind::Grid || f.grid_mode != GridMode::Both) {
+            let cells = cells(7);
+            let laid = moved(&cells, &arrange(&frame, &cells));
+            let (lines, along) = frame.lines(0..7);
+            let across = 1 - along;
+            let align = if across == 0 { frame.align_x } else { frame.align_y };
+            for line in lines {
+                let gaps: Vec<f32> =
+                    line.windows(2).map(|w| laid[w[1]].outer.min[along] - laid[w[0]].outer.max[along]).collect();
+                let steps: Vec<f32> =
+                    line.windows(2).map(|w| laid[w[1]].anchor[along] - laid[w[0]].anchor[along]).collect();
+                let least = gaps.iter().copied().fold(f32::INFINITY, f32::min);
+                if frame.spacing == Spacing::Gap {
+                    assert!(gaps.iter().all(|&g| near(g, 0.8)), "{frame:?}: {gaps:?}");
+                } else {
+                    assert!(steps.iter().all(|&s| near(s, steps[0])), "{frame:?}: {steps:?}");
+                    assert!(gaps.is_empty() || near(least, 0.8), "{frame:?}: {gaps:?}");
+                }
+                let at = |k: usize| {
+                    let b = laid[k].body;
+                    b.min[across] + align.at() * (b.max[across] - b.min[across])
+                };
+                assert!(line.iter().all(|&k| near(at(k), at(line[0]))), "{frame:?}");
+            }
+        }
+    }
+
+    /// A grid spaced by its rows has its rows evenly under each other, and a short row where the
+    /// alignment says.
+    #[test]
+    fn rows_of_a_grid_stand_evenly_and_short_ones_are_aligned() {
+        for (align_x, at) in [(Align::Start, 0.0), (Align::Center, 0.5), (Align::End, 1.0)] {
+            let frame = LayoutFrame { kind: LayoutKind::Grid, columns: 3, align_x, gap: 0.8, ..Default::default() };
+            let cells = cells(8);
+            let laid = moved(&cells, &arrange(&frame, &cells));
+            let rows: Vec<Bounds> =
+                laid.chunks(3).map(|r| r.iter().map(|c| c.outer).reduce(Bounds::union).unwrap()).collect();
+            assert!(rows.windows(2).all(|w| near(w[1].min[1] - w[0].max[1], 0.8)), "{rows:?}");
+            let all = rows.iter().copied().reduce(Bounds::union).unwrap();
+            for r in &rows {
+                assert!(near(r.min[0] - all.min[0], at * (all.width() - r.width())), "{align_x:?}: {rows:?}");
+            }
+        }
+    }
+
+    /// A grid spaced both ways: straight columns and rows, by the gap or the points.
+    #[test]
+    fn a_full_grid_is_straight_both_ways() {
+        for frame in all_frames().into_iter().filter(|f| f.kind == LayoutKind::Grid && f.grid_mode == GridMode::Both) {
+            let cells = cells(8);
+            let laid = moved(&cells, &arrange(&frame, &cells));
+            for (k, c) in laid.iter().enumerate() {
+                for (axis, first) in [(0, k % 3), (1, k / 3 * 3)] {
+                    let align = [frame.align_x, frame.align_y][axis].at();
+                    let at = |c: &CellBox| match frame.spacing {
+                        Spacing::Gap => c.body.min[axis] + align * (c.body.max[axis] - c.body.min[axis]),
+                        _ => c.anchor[axis],
+                    };
+                    assert!(near(at(c), at(&laid[first])), "{frame:?}");
+                }
+            }
+            if frame.spacing != Spacing::Gap {
+                let x = |k: usize| laid[k].anchor[0];
+                assert!(near(x(1) - x(0), x(2) - x(1)), "{frame:?}");
+            } else {
+                let column = |t: usize| laid.iter().skip(t).step_by(3).map(|c| c.outer).reduce(Bounds::union).unwrap();
+                assert!(near(column(1).min[0] - column(0).max[0], 0.8), "{frame:?}");
+                assert!(near(column(2).min[0] - column(1).max[0], 0.8), "{frame:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_grid_is_read_row_by_row_from_a_rough_drawing() {
+        let at = |x: f32, y: f32| Bounds::new([x, y], [x + 2.0, y + 2.0]);
+        let boxes = [at(10.0, 0.4), at(0.0, 5.3), at(5.0, -0.3), at(0.0, 0.0), at(5.2, 5.0)];
+        assert_eq!(reading_order(LayoutKind::Grid, &boxes), [3, 2, 0, 1, 4]);
+        assert_eq!(reading_order(LayoutKind::Column, &boxes)[..2], [2, 3]);
+    }
+
+    fn text(mol: &mut Molecule, s: &str, pos: [f32; 2]) -> u32 {
+        let align = TextAlign::Center;
+        mol.push_object(PageObject::Text(PageText { id: 0, pos, text: s.into(), align, source: None, color: None }))
+    }
+
+    fn pair(mol: &mut Molecule, x: f32) -> [u32; 2] {
+        let a = mol.add_atom("C".into(), [x, 0.0], 0);
+        let b = mol.add_atom("C".into(), [x + 1.5, 0.0], 0);
+        mol.add_bond(a, b, BondOrder::Single);
+        [a, b]
+    }
+
+    fn no_extents() -> Extents {
+        Extents { atoms: HashMap::new(), objects: HashMap::new() }
+    }
+
+    /// A frame of two structures, the first with a caption.
+    fn framed() -> (Molecule, [u32; 2], [u32; 2], u32) {
+        let mut mol = Molecule::default();
+        let (a, b) = (pair(&mut mol, 0.0), pair(&mut mol, 5.0));
+        let t = text(&mut mol, "1", [0.75, 0.6]);
+        mol.add_layout_of(LayoutKind::Row, &[a[0], b[0]].into(), &HashSet::new(), &no_extents()).unwrap();
+        (mol, a, b, t)
+    }
+
+    #[test]
+    fn a_structure_goes_in_a_frame_with_its_caption() {
+        let (mol, a, b, t) = framed();
+        let cells = &mol.layouts[0].cells;
+        assert_eq!(cells.len(), 2);
+        assert_eq!((&cells[0].atoms[..], &cells[0].objects[..]), (&a[..], &[t][..]));
+        assert_eq!((&cells[1].atoms[..], &cells[1].objects[..]), (&b[..], &[][..]));
+    }
+
+    /// A drawing without frames is saved as it was before there were any; one with frames comes
+    /// back the same, and what a file says of things that are not there is dropped.
+    #[test]
+    fn frames_are_saved_and_checked() {
+        let mut plain = Molecule::default();
+        pair(&mut plain, 0.0);
+        assert!(!serde_json::to_string(&plain).unwrap().contains("layouts"));
+
+        let (mut mol, a, ..) = framed();
+        let json = serde_json::to_string(&mol).unwrap();
+        let mut back: Molecule = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, mol);
+        assert_ne!(back.add_atom("C".into(), [0.0; 2], 0), mol.layouts[0].id, "ids go on after the frame's");
+
+        mol.layouts[0].cells[0].atoms.push(9999);
+        mol.layouts[0].cells[1] = LayoutCell { atoms: a.to_vec(), objects: vec![9998] };
+        let mut json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        json["layouts"] = serde_json::to_value(&mol.layouts).unwrap();
+        json["layouts"][0]["kind"] = "Spiral".into();
+        json["layouts"][0]["columns"] = 0.into();
+        let back: Molecule = serde_json::from_value(json).unwrap();
+        let frame = &back.layouts[0];
+        assert_eq!((frame.cells.len(), &frame.cells[0].atoms[..]), (1, &a[..]));
+        assert_eq!((frame.kind, frame.columns), (LayoutKind::Row, 1));
+    }
+
+    /// A frame is copied with everything in it, and not with a part of it.
+    #[test]
+    fn a_frame_is_copied_whole_or_not_at_all() {
+        let (mol, a, b, t) = framed();
+        let part = mol.part(&a.into(), &[t].into());
+        assert!(part.layouts.is_empty());
+        let all = mol.part(&a.into_iter().chain(b).collect(), &[t].into());
+        assert_eq!(all.layouts, mol.layouts);
+
+        let mut page = mol.clone();
+        page.insert(&all, [0.0, 10.0]);
+        assert_eq!(page.layouts.len(), 2);
+        let (old, new) = (&page.layouts[0], &page.layouts[1]);
+        assert_ne!(old.id, new.id);
+        assert!(near(new.pos[1] - old.pos[1], 10.0) && near(new.pos[0], old.pos[0]));
+        assert_eq!(new.cells.len(), 2);
+        let ids = |f: &LayoutFrame| -> HashSet<u32> {
+            f.cells.iter().flat_map(|c| c.atoms.iter().chain(&c.objects)).copied().collect()
+        };
+        assert_eq!(ids(new).len(), 5);
+        assert!(ids(new).is_disjoint(&ids(old)));
+    }
+
+    /// What is drawn onto, cut from, or joined to a structure in a frame.
+    #[test]
+    fn cells_follow_their_structures() {
+        let (mut mol, a, b, t) = framed();
+        let c = mol.add_atom("C".into(), [-1.5, 0.0], 0);
+        mol.add_bond(a[0], c, BondOrder::Single);
+        mol.refresh_layouts(&HashSet::new(), &no_extents());
+        assert!(mol.layouts[0].cells[0].atoms.contains(&c), "grown");
+
+        let mut cut = mol.clone();
+        let bond = cut.bonds.iter().find(|b| b.begin == a[0] && b.end == a[1]).unwrap().id;
+        cut.remove_bond(bond);
+        cut.refresh_layouts(&HashSet::new(), &no_extents());
+        let cells = &cut.layouts[0].cells;
+        assert_eq!(cells.len(), 3, "cut in two");
+        assert!(cells[0].atoms.contains(&c) && cells[1].atoms == [a[1]] && cells[2].atoms == b);
+        assert_eq!(cells.iter().map(|c| c.objects.len()).sum::<usize>(), 1, "one has the caption");
+
+        mol.add_bond(a[1], b[0], BondOrder::Single);
+        mol.refresh_layouts(&HashSet::new(), &no_extents());
+        assert_eq!(mol.layouts[0].cells.len(), 1, "joined");
+        assert_eq!(mol.layouts[0].cells[0].objects, [t]);
+
+        for id in [a, b].concat().into_iter().chain([c]) {
+            mol.remove_atom(id);
+        }
+        mol.refresh_layouts(&HashSet::new(), &no_extents());
+        assert_eq!(mol.layouts[0].cells, [LayoutCell { atoms: vec![], objects: vec![t] }]);
+        mol.remove_object(t);
+        mol.refresh_layouts(&HashSet::new(), &no_extents());
+        assert!(mol.layouts.is_empty());
+    }
+}
