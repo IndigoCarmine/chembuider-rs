@@ -19,7 +19,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use super::Molecule;
 use super::curly::CurlyEnd;
@@ -184,6 +186,8 @@ impl LayoutFrame {
     pub const DEFAULT_GAP: f32 = 20.0 * DEFAULT_BOND_LENGTH / 14.4;
     /// The gaps a frame can have.
     pub const GAP_RANGE: std::ops::RangeInclusive<f32> = 0.0..=30.0;
+    /// How far from the origin a frame can be: over a hundred metres in print.
+    const FARTHEST: f32 = 1e6;
 
     /// Whether [`align_x`](Self::align_x) (`axis` 0) or [`align_y`](Self::align_y) (1) says
     /// anything in this frame: not along a row or a column, nor in a grid whose points are put on
@@ -214,16 +218,18 @@ impl LayoutFrame {
         (lines.into_values().collect(), axis)
     }
 
-    /// Bring what a file (or a host) says into the range it can be laid out with.
-    fn keep_in_range(&mut self) {
+    /// Bring what a file (or a host) says into the range it can be laid out with. `around` is the
+    /// box of its cells, whose corner is the frame's when its own makes no sense.
+    fn keep_in_range(&mut self, around: impl FnOnce(&Self) -> Option<Bounds>) {
         self.columns = self.columns.max(1);
         self.gap = if self.gap.is_finite() {
             self.gap.clamp(*Self::GAP_RANGE.start(), *Self::GAP_RANGE.end())
         } else {
             Self::DEFAULT_GAP
         };
-        if !self.pos.iter().all(|v| v.is_finite()) {
-            self.pos = [0.0; 2];
+        let on_a_page = |p: &[f32; 2]| p.iter().all(|v| v.abs() <= Self::FARTHEST);
+        if !on_a_page(&self.pos) {
+            self.pos = around(self).map(|b| b.min).filter(on_a_page).unwrap_or_default();
         }
     }
 }
@@ -437,28 +443,40 @@ pub(crate) fn drop_place(
     (index, Some([end(all.min[across]), end(all.max[across])]))
 }
 
-/// The frames of `layouts` as far as they are of these atoms and objects: what a saved molecule
-/// holds and what a part of a drawing keeps. Nothing is in two cells, no cell is empty and no
-/// frame has no cells.
-pub(super) fn kept_layouts(
-    layouts: Vec<LayoutFrame>,
-    atoms: &HashSet<u32>,
-    objects: &HashSet<u32>,
-) -> Vec<LayoutFrame> {
-    let mut seen = HashSet::new();
-    let mut ids = HashSet::new();
-    layouts
-        .into_iter()
-        .filter_map(|mut frame| {
-            for cell in &mut frame.cells {
-                cell.atoms.retain(|a| atoms.contains(a) && seen.insert(*a));
-                cell.objects.retain(|o| objects.contains(o) && seen.insert(*o));
-            }
-            frame.cells.retain(|c| !c.is_empty());
-            frame.keep_in_range();
-            (!frame.cells.is_empty() && ids.insert(frame.id)).then_some(frame)
+/// Read a drawing's frames as far as they make sense: a value of a frame that is none is its
+/// default (its place: where its cells are, see [`Molecule::check_layouts`]), and what is no frame
+/// or has no usable id is left out. Damage in a frame costs no more than the frame.
+pub(super) fn read_layouts<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<LayoutFrame>, D::Error> {
+    fn read<T: DeserializeOwned>(from: &Value, key: &str) -> Option<T> {
+        from.get(key).and_then(|v| T::deserialize(v).ok())
+    }
+    fn list(from: &Value, key: &str) -> Vec<Value> {
+        read(from, key).unwrap_or_default()
+    }
+    fn ids(from: &Value, key: &str) -> Vec<u32> {
+        list(from, key).iter().filter_map(|v| u32::deserialize(v).ok()).collect()
+    }
+    let frame = |v: &Value| {
+        let usual = LayoutFrame::default();
+        Some(LayoutFrame {
+            // The ids given out next go on from it.
+            id: read(v, "id").filter(|&id: &u32| id <= u32::MAX / 2)?,
+            kind: read(v, "kind").unwrap_or(usual.kind),
+            grid_mode: read(v, "grid_mode").unwrap_or(usual.grid_mode),
+            columns: read(v, "columns").unwrap_or(usual.columns),
+            align_x: read(v, "align_x").unwrap_or(usual.align_x),
+            align_y: read(v, "align_y").unwrap_or(usual.align_y),
+            spacing: read(v, "spacing").unwrap_or(usual.spacing),
+            gap: read(v, "gap").unwrap_or(usual.gap),
+            pos: read(v, "pos").unwrap_or([f32::NAN; 2]),
+            cells: list(v, "cells")
+                .iter()
+                .map(|c| LayoutCell { atoms: ids(c, "atoms"), objects: ids(c, "objects") })
+                .collect(),
         })
-        .collect()
+    };
+    let all = Value::deserialize(from)?;
+    Ok(all.as_array().into_iter().flatten().filter_map(frame).collect())
 }
 
 impl Molecule {
@@ -468,6 +486,34 @@ impl Molecule {
 
     pub(crate) fn layout_by_id_mut(&mut self, id: u32) -> Option<&mut LayoutFrame> {
         self.layouts.iter_mut().find(|f| f.id == id)
+    }
+
+    /// Bring the frames, as a file or a host gives them, in line with the drawing and into range:
+    /// what is saved, and what is read. Nothing is in two cells or in one that is not there or
+    /// goes with its atoms ([`stands_alone`](Self::stands_alone)), no cell is empty and no frame
+    /// has no cells.
+    pub(super) fn check_layouts(&mut self) {
+        if self.layouts.is_empty() {
+            return;
+        }
+        let atoms: HashSet<u32> = self.atoms.iter().map(|a| a.id).collect();
+        let objects: HashSet<u32> = self.objects.iter().filter(|o| self.stands_alone(o)).map(PageObject::id).collect();
+        let (mut seen, mut ids) = (HashSet::new(), HashSet::new());
+        let mut layouts = std::mem::take(&mut self.layouts);
+        layouts.retain_mut(|frame| {
+            for cell in &mut frame.cells {
+                cell.atoms.retain(|a| atoms.contains(a) && seen.insert(*a));
+                cell.objects.retain(|o| objects.contains(o) && seen.insert(*o));
+            }
+            frame.cells.retain(|c| !c.is_empty());
+            frame.keep_in_range(|frame| {
+                // By the atoms' and objects' positions: there are no fonts to measure with.
+                let unmeasured = Extents { atoms: HashMap::new(), objects: HashMap::new() };
+                frame.cells.iter().map(|c| self.cell_box(c, &unmeasured).outer).reduce(Bounds::union)
+            });
+            !frame.cells.is_empty() && ids.insert(frame.id)
+        });
+        self.layouts = layouts;
     }
 
     /// Whether page object `o` can be in a cell by its own id: brackets and the curly arrows on
@@ -624,13 +670,13 @@ impl Molecule {
 
     /// Bring the cells up to date with the drawing: atoms drawn onto a structure join its cell; a
     /// structure cut in two is two cells, one after the other; two joined are one; what was
-    /// deleted leaves its cell, and a cell left empty goes. A text of `fresh` (new, or just put
+    /// deleted leaves its cell, as does a curly arrow put on an atom, and a cell left empty goes. A text of `fresh` (new, or just put
     /// where it is) that is under a structure becomes its caption.
     pub(crate) fn refresh_layouts(&mut self, fresh: &HashSet<u32>, extents: &Extents) {
         let structures = self.structures();
         let of: HashMap<u32, usize> =
             structures.iter().enumerate().flat_map(|(s, atoms)| atoms.iter().map(move |&a| (a, s))).collect();
-        let there: HashSet<u32> = self.objects.iter().map(PageObject::id).collect();
+        let there: HashSet<u32> = self.objects.iter().filter(|o| self.stands_alone(o)).map(PageObject::id).collect();
         // The cell each structure is in by now, and where the captions of one taken before go.
         let mut cell_of: HashMap<usize, (usize, usize)> = HashMap::new();
         let mut layouts: Vec<LayoutFrame> = Vec::new();
@@ -786,9 +832,9 @@ impl Molecule {
     ) -> Vec<Vec<CellBox>> {
         let mut all = Vec::with_capacity(self.layouts.len());
         for f in 0..self.layouts.len() {
-            self.layouts[f].keep_in_range();
+            let mut boxes: Vec<CellBox> = self.layouts[f].cells.iter().map(|c| self.cell_box(c, extents)).collect();
+            self.layouts[f].keep_in_range(|_| boxes.iter().map(|b| b.outer).reduce(Bounds::union));
             let frame = self.layouts[f].clone();
-            let mut boxes: Vec<CellBox> = frame.cells.iter().map(|c| self.cell_box(c, extents)).collect();
             for (b, cell) in boxes.iter_mut().zip(&frame.cells) {
                 match frame.spacing {
                     Spacing::Visual => b.anchor = ink(self, cell).unwrap_or(b.anchor),
@@ -1149,5 +1195,72 @@ mod tests {
         mol.remove_object(t);
         mol.refresh_layouts(&HashSet::new(), &no_extents());
         assert!(mol.layouts.is_empty());
+    }
+
+    /// Damage in a frame costs its values, or the frame, and never the drawing.
+    #[test]
+    fn a_damaged_frame_does_not_lose_the_drawing() {
+        use serde_json::{Value, json};
+        let (mol, ..) = framed();
+        let good = serde_json::to_value(&mol).unwrap();
+        let read = |key: &str, v: Value| {
+            let mut json = good.clone();
+            json["layouts"][0][key] = v;
+            // As text: what a file has.
+            let back: Molecule = serde_json::from_str(&json.to_string()).unwrap();
+            assert_eq!(back.atoms, mol.atoms, "{key}");
+            back.layouts
+        };
+        for bad in [json!(null), json!(-1), json!("3"), json!(2.5), json!(1e12), json!([])] {
+            let frame = &read("columns", bad)[0];
+            assert_eq!(frame, &LayoutFrame { columns: 1, ..mol.layouts[0].clone() });
+        }
+        for bad in [json!(null), json!("wide"), json!({})] {
+            assert_eq!(read("gap", bad.clone())[0].gap, LayoutFrame::DEFAULT_GAP);
+            assert_eq!(read("kind", bad.clone())[0].kind, LayoutKind::Row);
+            assert_eq!(read("spacing", bad.clone())[0].spacing, Spacing::Gap);
+            assert_eq!(read("align_x", bad)[0].align_x, Align::Center);
+        }
+        assert_eq!(read("gap", json!(1e39))[0].gap, LayoutFrame::DEFAULT_GAP);
+        // A corner that is none, or nowhere near a page: where the structures are.
+        for bad in [json!(null), json!([1.0]), json!([null, 0.0]), json!([1e30, 0.0]), json!([0.0, -1e39])] {
+            let pos = read("pos", bad)[0].pos;
+            assert!(near(pos[0], 0.0) && near(pos[1], 0.0), "{pos:?}");
+        }
+        for bad in [json!(null), json!(-4), json!(u32::MAX)] {
+            assert!(read("id", bad).is_empty());
+        }
+        let cells = json!([null, { "atoms": [mol.atoms[0].id, null, -3], "objects": 7 }]);
+        assert_eq!(read("cells", cells)[0].cells, [LayoutCell { atoms: vec![mol.atoms[0].id], objects: vec![] }]);
+        assert!(read("cells", json!(5)).is_empty());
+
+        for bad in [json!(null), json!("frames"), json!([null, 3])] {
+            let mut json = good.clone();
+            json["layouts"] = bad;
+            let back: Molecule = serde_json::from_value(json).unwrap();
+            assert!(back.atoms == mol.atoms && back.layouts.is_empty());
+        }
+        // One bad frame leaves the others.
+        let mut json = good.clone();
+        json["layouts"].as_array_mut().unwrap().insert(0, json!("?"));
+        let back: Molecule = serde_json::from_value(json).unwrap();
+        assert_eq!(back.layouts, mol.layouts);
+    }
+
+    /// What goes with its atoms has no cell of its own, whatever a file says.
+    #[test]
+    fn a_file_puts_nothing_in_a_cell_that_stands_on_atoms() {
+        use super::super::{CurlyArrow, CurlyEnd};
+        let (mut mol, a, ..) = framed();
+        let (from, to) = (CurlyEnd::Atom(a[0]), CurlyEnd::Point([0.0, -2.0]));
+        let curly = mol.push_object(PageObject::Curly(CurlyArrow::new(from, to, Default::default())));
+        let bracket = mol.add_bracket(&a.into(), Default::default()).unwrap();
+        let good = mol.layouts.clone();
+        mol.layouts[0].cells.push(LayoutCell { atoms: vec![], objects: vec![curly, bracket] });
+        mol.layouts[0].cells[0].objects.push(curly);
+        let mut json = serde_json::to_value(&mol).unwrap();
+        json["layouts"] = serde_json::to_value(&mol.layouts).unwrap();
+        let back: Molecule = serde_json::from_value(json).unwrap();
+        assert_eq!(back.layouts, good);
     }
 }

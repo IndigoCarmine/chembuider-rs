@@ -415,7 +415,7 @@ struct MoleculeData {
     ring_fills: Vec<RingFill>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objects: Vec<PageObject>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "layout::read_layouts")]
     layouts: Vec<LayoutFrame>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
@@ -433,8 +433,8 @@ impl From<MoleculeData> for Molecule {
             .chain(d.objects.iter().map(PageObject::id))
             .chain(d.layouts.iter().map(|f| f.id))
             .max();
-        Self {
-            layouts: layouts_of(d.layouts, &d.atoms, &d.objects),
+        let mut mol = Self {
+            layouts: d.layouts,
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
@@ -445,16 +445,19 @@ impl From<MoleculeData> for Molecule {
             next_id: max_id.map_or(1, |m| m + 1),
             press_leftovers: BTreeSet::new(),
             shapes: None,
-        }
+        };
+        mol.check_layouts();
+        mol
     }
 }
 
 impl From<Molecule> for MoleculeData {
-    fn from(m: Molecule) -> Self {
+    fn from(mut m: Molecule) -> Self {
+        m.check_layouts();
         let chemdraw = kept_of(m.chemdraw, &m.atoms, &m.bonds);
         let look = look_of(m.look.map(|l| std::sync::Arc::unwrap_or_clone(l.0)), &m.atoms, &m.bonds);
         Self {
-            layouts: layouts_of(m.layouts, &m.atoms, &m.objects),
+            layouts: m.layouts,
             name: m.name,
             atoms: m.atoms,
             bonds: m.bonds,
@@ -479,15 +482,6 @@ fn look_of(mut look: Option<cdx_look::Look>, atoms: &[Atom], bonds: &[Bond]) -> 
         look.retain(&atoms.iter().map(|a| a.id).collect(), &bonds.iter().map(|b| b.id).collect());
     }
     look
-}
-
-/// [`kept_of`], for the layout frames.
-fn layouts_of(layouts: Vec<LayoutFrame>, atoms: &[Atom], objects: &[PageObject]) -> Vec<LayoutFrame> {
-    if layouts.is_empty() {
-        return layouts;
-    }
-    let atoms = atoms.iter().map(|a| a.id).collect();
-    layout::kept_layouts(layouts, &atoms, &objects.iter().map(PageObject::id).collect())
 }
 
 impl Default for Molecule {
