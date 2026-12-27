@@ -832,3 +832,18 @@ fn pictures_of_cells_that_are_gone_are_forgotten() {
     b.frame(vec![]);
     assert!(b.editor.ink.cells.is_empty());
 }
+
+/// With a frame selected, what is given to the selected structures goes to those in it, not to
+/// every structure as with nothing selected.
+#[test]
+fn a_selected_frame_is_formatted_alone() {
+    let mut b = Bench::loose(&[3, 3, 3]);
+    b.select(0);
+    b.editor.selected_atoms.extend(b.s[1].clone());
+    let id = b.editor.add_layout(LayoutKind::Row).unwrap();
+    assert_eq!(b.editor.selected_layout().map(|f| f.id), Some(id));
+    let inside: HashSet<u32> = b.s[..2].concat().into_iter().collect();
+    assert_eq!(b.editor.styled_atoms(), inside);
+    assert!(b.editor.set_shadow(Some(Default::default())));
+    assert!(b.editor.molecule.atoms.iter().all(|a| a.shadow.is_some() == inside.contains(&a.id)));
+}

@@ -892,10 +892,16 @@ impl ChemStructEditor {
 
     /// The structures (connected atoms) the selection touches — through a selected atom or
     /// bond — or every structure when nothing at all is selected, as their atom ids. A
-    /// selection of page objects alone touches none.
+    /// selection of page objects alone touches none, and a selected layout frame the structures
+    /// in it.
     fn selected_structures(&self) -> Vec<Vec<u32>> {
-        let sel = self.selection_atom_ids();
         let mut structures = self.molecule.structures();
+        if let Some(frame) = self.selected_layout() {
+            let inside: HashSet<u32> = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
+            structures.retain(|atoms| atoms.iter().any(|a| inside.contains(a)));
+            return structures;
+        }
+        let sel = self.selection_atom_ids();
         if !sel.is_empty() || !self.selected_objects.is_empty() {
             structures.retain(|atoms| atoms.iter().any(|a| sel.binary_search(a).is_ok()));
         }
@@ -946,8 +952,8 @@ impl ChemStructEditor {
     }
 
     /// The atoms a design, line style or colour style applies to: those of the structures the
-    /// selection touches (through a selected atom or bond), or of every structure when nothing
-    /// is selected.
+    /// selection touches (through a selected atom or bond, or in the selected layout frame), or of
+    /// every structure when nothing is selected.
     pub fn styled_atoms(&self) -> HashSet<u32> {
         self.selected_structures().into_iter().flatten().collect()
     }
