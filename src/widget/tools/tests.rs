@@ -3,7 +3,7 @@
 //! keyboard and pointer reaching the canvas when other widgets have focus.
 
 use super::Gesture;
-use crate::molecule::{ArrowKind, BondOrder};
+use crate::molecule::{ArrowKind, BondOrder, BondStereo};
 use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers, run_ui};
 use crate::widget::{ChemStructEditor, Tool};
 
@@ -974,4 +974,331 @@ fn shift_drag_keeps_its_own_meaning_where_it_has_one() {
     assert!(matches!(gesture, Some(Gesture::Lasso { .. })), "{gesture:?}");
     let gesture = drag_with(&ctx, &mut editor, mid(), by, shift);
     assert_eq!(gesture, Some(Gesture::MoveAtom { atom: a }));
+}
+
+// --- Bond keys that also name an element ---
+
+/// Over a bond every bond key acts on the bond, those that also name an element (`w` NH₂, `h` H,
+/// `b` Br, `B` BH₂, `d` D, `9` N₃) included: no atom is put on top of it. One undo step each.
+#[test]
+fn over_a_bond_an_element_key_with_a_bond_shortcut_acts_on_the_bond() {
+    for tool in ALL_TOOLS {
+        for (k, stereo) in [
+            ("w", BondStereo::WedgeUp),
+            ("h", BondStereo::WedgeDown),
+            ("b", BondStereo::Bold),
+            ("B", BondStereo::Bold),
+            ("d", BondStereo::Dashed),
+        ] {
+            let ctx = egui::Context::default();
+            let (mut editor, _, _, bond) = two_carbons(tool.clone());
+            let on_bond = bond_mid(&editor);
+            point(&ctx, &mut editor, on_bond);
+            key(&ctx, &mut editor, k);
+            assert_eq!(editor.molecule.atoms.len(), 2, "{tool}: `{k}` places no atom");
+            assert_eq!(editor.molecule.bond_by_id(bond).unwrap().stereo, stereo, "{tool}: `{k}`");
+            assert_eq!(editor.undo_stack.len(), 1, "{tool}: `{k}`");
+            key(&ctx, &mut editor, k);
+            assert_eq!(editor.molecule.bond_by_id(bond).unwrap().stereo, BondStereo::None, "{tool}: `{k}` again");
+        }
+        let ctx = egui::Context::default();
+        let (mut editor, ..) = two_carbons(tool.clone());
+        let on_bond = bond_mid(&editor);
+        point(&ctx, &mut editor, on_bond);
+        key(&ctx, &mut editor, "9");
+        assert_eq!((editor.molecule.atoms.len(), editor.molecule.bonds.len()), (9, 9), "{tool}: a nine-membered ring");
+    }
+}
+
+/// A key with no bond shortcut still places its atom over a bond, and the bond keys that name an
+/// element still act as such on an atom and on empty canvas.
+#[test]
+fn element_keys_elsewhere_are_as_before() {
+    let ctx = egui::Context::default();
+    let (mut editor, a, _, bond) = two_carbons(Tool::Select);
+    let on_bond = bond_mid(&editor);
+    point(&ctx, &mut editor, on_bond);
+    key(&ctx, &mut editor, "O");
+    assert_eq!(editor.molecule.atoms.len(), 3, "`O` over a bond");
+
+    let (mut editor, ..) = two_carbons(Tool::Select);
+    point(&ctx, &mut editor, mid() + egui::vec2(0.0, 120.0));
+    key(&ctx, &mut editor, "w");
+    assert_eq!(editor.molecule.atoms.last().unwrap().element, "N", "`w` on empty canvas");
+    point(&ctx, &mut editor, mid());
+    key(&ctx, &mut editor, "b");
+    assert_eq!(editor.molecule.atom_by_id(a).unwrap().element, "Br", "`b` on an atom");
+    assert_eq!(editor.molecule.bond_by_id(bond).unwrap().stereo, BondStereo::None);
+}
+
+/// A wedge made by key starts at the atom nearer the pointer, as one made by a click does. The
+/// keyboard's bond target, with no pointer to go by, keeps the bond's own direction.
+#[test]
+fn a_wedge_by_key_is_narrow_at_the_atom_nearer_the_pointer() {
+    for (k, x, from_begin) in [("w", 0.45, true), ("w", 1.05, false), ("W", 0.45, true), ("W", 1.05, false)] {
+        let ctx = egui::Context::default();
+        let (mut editor, a, b, bond) = two_carbons(Tool::Select);
+        let at = editor.mol_to_screen([x, 0.0], mid());
+        point(&ctx, &mut editor, at);
+        assert_eq!(editor.hovered_bond, Some(bond));
+        key(&ctx, &mut editor, k);
+        let wedge = editor.molecule.bond_by_id(bond).unwrap();
+        assert_eq!((wedge.begin, wedge.end), if from_begin { (a, b) } else { (b, a) }, "`{k}` at {x}");
+    }
+    let (mut editor, a, _, bond) = two_carbons(Tool::Select);
+    editor.hotspot_bond = Some(bond);
+    editor.hotspot_atom = Some(a);
+    crate::testkit::kbd_frame(&egui::Context::default(), &mut editor, "w");
+    let wedge = editor.molecule.bond_by_id(bond).unwrap();
+    assert_eq!((wedge.stereo.clone(), wedge.begin), (BondStereo::WedgeUp, a));
+}
+
+// --- Keys on several selected atoms ---
+
+/// A benzene ring (atoms 0–5 of the answer) with a carbon on every other corner (6–8), those three
+/// selected.
+fn three_methyls() -> (ChemStructEditor, Vec<u32>) {
+    let mut editor = ChemStructEditor::default();
+    let at = |r: f32, k: usize| {
+        let turn = std::f32::consts::FRAC_PI_3 * k as f32;
+        [r * turn.cos(), r * turn.sin()]
+    };
+    let mut ids: Vec<u32> = (0..6).map(|k| editor.molecule.add_atom("C".to_string(), at(1.5, k), 0)).collect();
+    for k in 0..6 {
+        let order = if k % 2 == 0 { BondOrder::Double } else { BondOrder::Single };
+        editor.molecule.add_bond(ids[k], ids[(k + 1) % 6], order);
+    }
+    for k in [0, 2, 4] {
+        let methyl = editor.molecule.add_atom("C".to_string(), at(3.0, k), 0);
+        editor.molecule.add_bond(ids[k], methyl, BondOrder::Single);
+        ids.push(methyl);
+    }
+    editor.selected_atoms = ids[6..].iter().copied().collect();
+    (editor, ids)
+}
+
+/// Bring the pointer onto atom `id`.
+fn point_at_atom(ctx: &egui::Context, editor: &mut ChemStructEditor, id: u32) {
+    let at = editor.mol_to_screen(editor.molecule.atom_by_id(id).unwrap().pos, mid());
+    point(ctx, editor, at);
+    assert_eq!(editor.hovered_atom, Some(id));
+}
+
+fn elements(editor: &ChemStructEditor, ids: &[u32]) -> Vec<String> {
+    ids.iter().map(|id| editor.molecule.atom_by_id(*id).unwrap().element.clone()).collect()
+}
+
+/// Open the label box, type `text` and press Enter.
+fn relabel(ctx: &egui::Context, editor: &mut ChemStructEditor, text: &str) {
+    key(ctx, editor, "`");
+    frame(ctx, editor, Vec::new());
+    frame(ctx, editor, vec![egui::Event::Text(text.to_string())]);
+    key(ctx, editor, "Enter");
+}
+
+/// An element, group, charge or substituent key on one of several selected atoms goes to all of
+/// them as one undo step, and they stay selected for the next key.
+#[test]
+fn a_key_on_one_of_the_selected_atoms_acts_on_all_of_them() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    let (ring, methyls) = ids.split_at(6);
+    let selected = editor.selected_atoms.clone();
+    point_at_atom(&ctx, &mut editor, methyls[1]);
+    key(&ctx, &mut editor, "n");
+    assert_eq!(elements(&editor, methyls), ["N"; 3]);
+    assert_eq!(elements(&editor, ring), ["C"; 6]);
+    assert_eq!(editor.molecule.atoms.len(), 9 + 3, "the group's hydrogen on each");
+    key(&ctx, &mut editor, "+");
+    assert!(methyls.iter().all(|id| editor.molecule.atom_by_id(*id).unwrap().charge == 1));
+    assert_eq!(editor.selected_atoms, selected);
+    assert_eq!(editor.undo_stack.len(), 2, "one step a key");
+    assert!(editor.undo() && editor.undo());
+    assert_eq!(elements(&editor, methyls), ["C"; 3]);
+    assert_eq!(editor.molecule.atoms.len(), 9);
+
+    // Undo clears the selection, as ever.
+    editor.selected_atoms = selected;
+    key(&ctx, &mut editor, "1");
+    assert_eq!(editor.molecule.atoms.len(), 12, "a carbon on each");
+}
+
+/// The same from the hotspot with no pointer, which stays among the selected atoms.
+#[test]
+fn a_key_on_a_selected_hotspot_acts_on_all_and_leaves_it_there() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    editor.hotspot_atom = Some(ids[7]);
+    crate::testkit::kbd_frame(&ctx, &mut editor, "O");
+    assert_eq!(elements(&editor, &ids[6..]), ["O"; 3]);
+    crate::testkit::kbd_frame(&ctx, &mut editor, "e");
+    assert_eq!(editor.molecule.atoms.len(), 12, "Et is the atom and one carbon more");
+    assert_eq!(editor.hotspot_atom, Some(ids[7]));
+}
+
+/// On an atom that is not selected, and with one atom or none selected, a key acts on its one atom.
+#[test]
+fn a_key_elsewhere_than_the_selection_acts_on_one_atom() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    editor.selected_atoms.remove(&ids[8]);
+    point_at_atom(&ctx, &mut editor, ids[8]);
+    key(&ctx, &mut editor, "O");
+    assert_eq!(elements(&editor, &ids[6..]), ["C", "C", "O"]);
+    editor.selected_atoms = [ids[7]].into();
+    point_at_atom(&ctx, &mut editor, ids[7]);
+    key(&ctx, &mut editor, "S");
+    assert_eq!(elements(&editor, &ids[6..]), ["C", "Si", "O"]);
+}
+
+/// Over empty canvas a selection changes nothing for a letter key: an element key places an atom,
+/// another does nothing.
+#[test]
+fn a_letter_over_empty_canvas_leaves_the_selection_alone() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    point(&ctx, &mut editor, mid());
+    assert_eq!(editor.hovered_atom, None);
+    key(&ctx, &mut editor, "e");
+    assert_eq!((editor.molecule.atoms.len(), editor.undo_stack.len()), (9, 0));
+    key(&ctx, &mut editor, "O");
+    assert_eq!(editor.molecule.atoms.len(), 10);
+    assert_eq!(elements(&editor, &ids[6..]), ["C"; 3]);
+}
+
+/// A molecule selected whole (a paste, a double-click, Ctrl+A) is not a set of atoms to write
+/// over: a key on one of its atoms, and the label box, are for that atom.
+#[test]
+fn a_key_on_a_molecule_selected_whole_acts_on_one_atom() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    let apart = editor.molecule.add_atom("C".to_string(), [0.0, 5.0], 0);
+    editor.selected_atoms = ids.iter().copied().chain([apart]).collect();
+    point_at_atom(&ctx, &mut editor, ids[6]);
+    key(&ctx, &mut editor, "O");
+    relabel(&ctx, &mut editor, "OMe");
+    assert_eq!(elements(&editor, &ids[6..]), ["OMe", "C", "C"]);
+    assert_eq!(elements(&editor, &ids[..6]), ["C"; 6]);
+    assert_eq!(elements(&editor, &[apart]), ["C"]);
+}
+
+/// Rings go on every selected atom where they stand apart. Where they would run into each other
+/// or the drawing, the key draws the one ring it draws with nothing selected.
+#[test]
+fn ring_keys_act_on_all_only_where_the_rings_stand_apart() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    point_at_atom(&ctx, &mut editor, ids[6]);
+    key(&ctx, &mut editor, "a");
+    assert_eq!(editor.molecule.atoms.len(), 9 + 3 * 5, "three phenyls");
+    assert_eq!(editor.undo_stack.len(), 1);
+
+    for k in ["a", "6", "7"] {
+        let press = |selected: &[usize]| {
+            let ctx = egui::Context::default();
+            let (mut editor, ids) = three_methyls();
+            // A second methyl beside the first, bent towards it.
+            let p = editor.molecule.atom_by_id(ids[6]).unwrap().pos;
+            let near = editor.molecule.add_atom("C".to_string(), [p[0] - 0.2, p[1] + 1.3], 0);
+            editor.molecule.add_bond(ids[1], near, BondOrder::Single);
+            let of = |i: &usize| if *i == 9 { near } else { ids[*i] };
+            editor.selected_atoms = selected.iter().map(of).collect();
+            point_at_atom(&ctx, &mut editor, ids[6]);
+            key(&ctx, &mut editor, k);
+            assert_eq!(editor.undo_stack.len(), 1, "`{k}`");
+            editor.molecule
+        };
+        let (alone, both) = (press(&[]), press(&[6, 9]));
+        assert!(both == alone, "`{k}`: the rings would overlap");
+    }
+    // Two corners of the ring itself, bonded to each other.
+    let press = |selected: bool| {
+        let ctx = egui::Context::default();
+        let (mut editor, ids) = three_methyls();
+        editor.selected_atoms = if selected { [ids[0], ids[1]].into() } else { Default::default() };
+        point_at_atom(&ctx, &mut editor, ids[1]);
+        key(&ctx, &mut editor, "a");
+        editor.molecule
+    };
+    assert!(press(true) == press(false));
+}
+
+/// The label box writes over every selected atom in one undo step, says beforehand how many that
+/// is, and `x` then expands them all.
+#[test]
+fn a_label_typed_on_a_selected_atom_goes_to_all_of_them() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    point_at_atom(&ctx, &mut editor, ids[8]);
+    key(&ctx, &mut editor, "o");
+    key(&ctx, &mut editor, "`");
+    let raw = |events| egui::RawInput { screen_rect: Some(CANVAS), events, ..Default::default() };
+    run_ui(&ctx, raw(vec![]), |ui| {
+        editor.ui(ui);
+    });
+    let shown = run_ui(&ctx, raw(vec![egui::Event::Text("OC12H25".into())]), |ui| {
+        editor.ui(ui);
+    });
+    let texts: Vec<String> = shown
+        .shapes
+        .iter()
+        .filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None })
+        .collect();
+    assert!(texts.iter().any(|t| t == "Applies to 3 atoms"), "{texts:?}");
+    key(&ctx, &mut editor, "Enter");
+    assert_eq!(elements(&editor, &ids[6..]), ["OC_{12}H_{25}"; 3]);
+    assert_eq!(editor.selected_atoms.len(), 3);
+    assert_eq!(editor.molecule.atoms.len(), 9, "the hydrogens of OH are part of what was typed over");
+    assert_eq!(editor.undo_stack.len(), 2);
+
+    key(&ctx, &mut editor, "x");
+    assert_eq!(editor.molecule.atoms.len(), 9 + 36, "`x` expands all three");
+    assert_eq!(editor.undo_stack.len(), 3);
+    assert!(editor.undo() && editor.undo());
+    assert_eq!(elements(&editor, &ids[6..]), ["O"; 3], "one undo takes the labels back");
+}
+
+/// With atoms selected and none aimed at, the label box opens on the one nearest the pointer, for
+/// all of them; with one atom selected it stays shut.
+#[test]
+fn the_label_box_opens_for_a_selection_with_no_atom_aimed_at() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    let beside = editor.mol_to_screen([4.5, 0.0], mid());
+    point(&ctx, &mut editor, beside);
+    assert_eq!((editor.hovered_atom, editor.hotspot_atom), (None, None));
+    key(&ctx, &mut editor, "`");
+    assert_eq!(editor.label_edit.as_ref().map(|(id, _)| *id), Some(ids[6]));
+    editor.label_edit = None;
+    relabel(&ctx, &mut editor, "OMe");
+    assert_eq!(elements(&editor, &ids[6..]), ["OMe"; 3]);
+
+    editor.selected_atoms = [ids[6]].into();
+    key(&ctx, &mut editor, "`");
+    assert!(editor.label_edit.is_none());
+}
+
+/// Escape writes nothing, and a click away from a box nothing was typed into does not spread the
+/// one atom's label over the others.
+#[test]
+fn a_label_box_left_untouched_changes_nothing() {
+    let ctx = egui::Context::default();
+    let (mut editor, ids) = three_methyls();
+    editor.molecule.atom_by_id_mut(ids[6]).unwrap().element = "Cl".to_string();
+    point_at_atom(&ctx, &mut editor, ids[6]);
+    key(&ctx, &mut editor, "`");
+    frame(&ctx, &mut editor, Vec::new());
+    let away = mid() + egui::vec2(0.0, 150.0);
+    frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(away), button(away, true)]);
+    frame(&ctx, &mut editor, vec![button(away, false)]);
+    frame(&ctx, &mut editor, Vec::new());
+    assert!(editor.label_edit.is_none());
+    assert_eq!(elements(&editor, &ids[6..]), ["Cl", "C", "C"]);
+    assert_eq!(editor.undo_stack.len(), 0);
+
+    point_at_atom(&ctx, &mut editor, ids[6]);
+    key(&ctx, &mut editor, "`");
+    frame(&ctx, &mut editor, vec![egui::Event::Text("Br".into())]);
+    key(&ctx, &mut editor, "Escape");
+    assert_eq!(elements(&editor, &ids[6..]), ["Cl", "C", "C"]);
 }

@@ -299,6 +299,15 @@ macro_rules! catalog {
 }
 
 catalog! {
+    // ── Label box ──
+    /// Under the label box while what is typed goes to more than one atom. `{n}`: how many (two or
+    /// more).
+    AppliesToAtoms {
+        ja: "{n} 個の原子に適用", en: "Applies to {n} atoms", zh_hans: "应用于 {n} 个原子",
+        zh_hant: "套用至 {n} 個原子", es: "Se aplica a {n} átomos", fr: "S’applique à {n} atomes",
+        de: "Gilt für {n} Atome", pt_br: "Aplica-se a {n} átomos", ko: "원자 {n}개에 적용",
+        ru: "Применяется к атомам: {n}", it: "Si applica a {n} atomi",
+    }
     // ── Analysis panel ──
     /// The analysis panel's heading.
     Analysis {

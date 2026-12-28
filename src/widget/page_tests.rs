@@ -613,3 +613,34 @@ fn ctrl_shift_k_cleans_up_the_reaction() {
         assert!(d.editor.is_cleaning(), "Ctrl+K is the plain cleanup");
     }
 }
+
+/// The text box's note on Symbol typing names the key of the system it runs on.
+#[test]
+fn the_symbol_note_names_the_systems_own_key() {
+    use egui::os::OperatingSystem;
+    for (os, note) in [
+        (OperatingSystem::Mac, "Symbol (\u{2318}G)"),
+        (OperatingSystem::Windows, "Symbol (Ctrl+G)"),
+        (OperatingSystem::Nix, "Symbol (Ctrl+G)"),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.set_os(os);
+        let edit = crate::widget::TextEditState { symbol: true, ..crate::widget::TextEditState::new([0.0, 0.0]) };
+        let mut editor = ChemStructEditor { text_edit: Some(edit), ..Default::default() };
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(crate::testkit::CANVAS), ..Default::default() };
+            let shown = crate::testkit::run_ui(&ctx, raw, |ui| {
+                editor.ui(ui);
+            });
+            texts = shown
+                .shapes
+                .iter()
+                .filter_map(
+                    |s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None },
+                )
+                .collect();
+        }
+        assert!(texts.iter().any(|t| t == note), "{os:?}: {texts:?}");
+    }
+}

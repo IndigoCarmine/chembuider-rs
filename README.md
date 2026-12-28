@@ -125,6 +125,13 @@ cancels the clean-up and restores the structure from before it; a redo or a past
 clean-up where it is. See
 [docs/MANUAL.ja.md](docs/MANUAL.ja.md) §2 for the full table.
 
+Over a bond, a key that has a meaning on bonds acts on the bond (`w` wedge, `h` hashed wedge, `b` bold,
+`d` dashed; a wedge is narrow at the atom nearer the pointer) even where it also names an element.
+
+With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
+of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
+selected whole is not written over: there the key acts on the one atom.
+
 Selected atoms can be nudged with `Shift`+arrows (or `Ctrl`+arrows) and rotated with
 `Alt`+arrows. The full, user-editable key map lives in
 [`assets/default_config.json`](assets/default_config.json).
