@@ -62,6 +62,7 @@ fn total(actions: impl Iterator<Item = ViewAction>) -> (Vec2, f32) {
     actions.fold((Vec2::ZERO, 1.0), |(pan, zoom), action| match action {
         ViewAction::Pan(by) => (pan + by, zoom),
         ViewAction::Zoom(by) => (pan, zoom * by),
+        ViewAction::Orbit(_) => panic!("not turned here"),
     })
 }
 

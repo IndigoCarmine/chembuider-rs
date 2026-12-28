@@ -72,3 +72,43 @@ fn a_pinch_that_is_none_does_nothing() {
         assert!(turns.iter().all(|turn| *turn == (0.0, Vec::new())), "{factor}: {turns:?}");
     }
 }
+
+/// All that a swipe asks of `view`, as it comes.
+fn actions(events: Vec<Event>, view: View) -> Vec<ViewAction> {
+    // egui goes by the modifiers it was last told of.
+    let held = |event: &Event| match event {
+        Event::MouseWheel { modifiers, .. } => *modifiers,
+        _ => Modifiers::NONE,
+    };
+    let events = events.into_iter().map(|e| [Event::ModifiersChanged(held(&e)), e]);
+    let ctx = egui::Context::default();
+    let mut actions = Vec::new();
+    for (k, events) in events.enumerate() {
+        let raw = egui::RawInput { time: Some(k as f64 / 60.0), events: events.into(), ..Default::default() };
+        crate::testkit::run_ui(&ctx, raw, |ui| actions.extend(Recommended.scroll(ui.ctx(), view)));
+    }
+    actions
+}
+
+#[test]
+fn with_shift_a_swipe_turns_a_model_both_ways_and_nothing_else() {
+    let delta = vec2(12.0, -7.0);
+    for source in [Trackpad, Momentum] {
+        let swiped = |view, modifiers| actions(swipe(delta, source, modifiers), view);
+        assert_eq!(swiped(View::Space, Modifiers::SHIFT), [ViewAction::Orbit(delta)]);
+        assert_eq!(swiped(View::Space, Modifiers::NONE), [ViewAction::Pan(delta)]);
+        // A page still moves sideways, and Ctrl still zooms.
+        assert_eq!(swiped(View::Page, Modifiers::SHIFT), [ViewAction::Pan(vec2(5.0, 0.0))]);
+        let zoomed = swiped(View::Space, CTRL | Modifiers::SHIFT);
+        assert!(matches!(zoomed[..], [ViewAction::Zoom(_)]), "{zoomed:?}");
+    }
+}
+
+/// Shift let go of in the middle of a swipe: what was turned is not moved as well.
+#[test]
+fn a_swipe_is_turned_or_moved_and_never_both() {
+    let step = |modifiers| scrolls(MouseWheelUnit::Point, vec2(3.0, 4.0), Trackpad, modifiers);
+    let swiped = actions(vec![step(Modifiers::SHIFT), step(Modifiers::NONE)], View::Space);
+    assert_eq!(swiped[0], ViewAction::Orbit(vec2(3.0, 4.0)));
+    assert!(matches!(swiped[1..], [ViewAction::Pan(_)]), "{swiped:?}");
+}

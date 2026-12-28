@@ -8,6 +8,29 @@ pub(super) fn swipe(delta: egui::Vec2) -> Vec<ViewAction> {
     if delta == egui::Vec2::ZERO { Vec::new() } else { vec![ViewAction::Pan(delta)] }
 }
 
+/// In space, a swipe with Shift turns the model instead, both ways: egui's own `delta` is
+/// sideways alone with Shift, so the way the fingers went is read from the `events`.
+///
+/// Shift counts where the fingers move, so a swipe may go from moving to turning. The momentum
+/// goes on with what the fingers did last only as long as Shift is held.
+pub(super) fn swipe_in_space(delta: egui::Vec2, events: &[egui::Event], held: egui::Modifiers) -> Vec<ViewAction> {
+    if !held.shift || held.command {
+        return swipe(delta);
+    }
+    let fingers = events.iter().filter_map(|event| match event {
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta,
+            phase: egui::TouchPhase::Move,
+            source: MouseWheelSource::Trackpad | MouseWheelSource::Momentum,
+            modifiers,
+        } if modifiers.shift && !modifiers.command => Some(*delta),
+        _ => None,
+    });
+    let turned = fingers.fold(egui::Vec2::ZERO, |sum, delta| sum + delta);
+    if turned == egui::Vec2::ZERO { Vec::new() } else { vec![ViewAction::Orbit(turned)] }
+}
+
 /// The notches something is turned by for a swipe as long as `notches` of a wheel. The momentum
 /// does not count: what is turned stops when the fingers do.
 pub(super) fn turn(notches: f32, source: MouseWheelSource) -> Option<f32> {
