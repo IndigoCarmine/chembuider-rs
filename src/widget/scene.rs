@@ -23,7 +23,7 @@ use crate::reaction::edit::CellRef;
 use crate::widget::rich_text::{RichText, SpanStyle};
 
 use super::rich_text::{RichGalley, RichTextStyle};
-use crate::molecule::cdx_shape::{Shapes, Shown, When};
+use crate::molecule::cdx_shape::{Shown, When};
 use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 
 /// Arrowhead proportions, in line widths: what ChemDraw 25 writes for a new reaction arrow
@@ -311,7 +311,7 @@ impl MoleculeScene {
         }
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
-        let [shapes_behind, shapes_over] = build_shapes(mol, xf, look.is_some(), &mut layout);
+        let [shapes_behind, shapes_over] = build_shapes(mol, style, xf, look.is_some(), &mut layout);
         MoleculeScene {
             shapes_behind,
             shapes_over,
@@ -789,8 +789,7 @@ pub fn build_bracket(
 /// ChemDraw's stoichiometry grid, in points (its text is 10 pt): from the grid's top to its
 /// frames. The other `TABLE_` constants are the row height, from a row's top to its baseline,
 /// the padding left of a cell's text (and right of the widest), the gap between the two
-/// blocks, and from the frames' top up to the block titles' baseline — all measured off
-/// ChemDraw 25's own `ReactionAnalysis` document.
+/// blocks, and from the frames' top up to the block titles' baseline.
 pub const TABLE_FRAME_TOP: f32 = 15.0;
 /// See [`TABLE_FRAME_TOP`].
 pub const TABLE_ROW_HEIGHT: f32 = 15.0;
@@ -1257,12 +1256,13 @@ fn lined(strokes: Vec<SceneStroke>, line: ArrowLine, width: f32, shaft: Shaft) -
 /// whether the rest is drawn in ChemDraw's look, which has some of its own.
 fn build_shapes(
     mol: &Molecule,
+    style: &StyleConfig,
     xf: RenderTransform,
     look: bool,
     layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> [Vec<SceneShape>; 2] {
     let mut out = [Vec::new(), Vec::new()];
-    for d in mol.shapes.iter().flat_map(Shapes::drawn) {
+    for d in mol.shapes.iter().flat_map(|s| s.drawn(style.tlc_design)) {
         if matches!((d.when, look), (When::NotInLook, true) | (When::InLook, false)) {
             continue;
         }

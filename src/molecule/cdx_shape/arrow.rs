@@ -1,6 +1,5 @@
 //! Lines with arrowheads: ChemDraw's `arrow` objects, and the lines, arcs and curves of older
-//! documents that carry a head themselves. Every number is measured in ChemDraw 26's SVG of
-//! arrows of several lengths, head sizes and line widths, but for what is marked.
+//! documents that carry a head themselves.
 
 use super::super::cdx;
 use super::draw::{along, flatten, length, offset, trim};

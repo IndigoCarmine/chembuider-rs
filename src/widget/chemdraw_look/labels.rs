@@ -12,22 +12,21 @@ use crate::molecule::{Atom, LabelStyle};
 use crate::widget::fonts::{FontName, display_text};
 use crate::widget::rich_text::{BASE_POINTS, Script};
 
-/// The label size the calibrated numbers below were measured at.
-const MEASURED: f64 = 240.0;
+/// The label size the numbers below are for.
+const REFERENCE_SIZE: f64 = 240.0;
 /// From the atom down to its label's baseline.
-const BASELINE: f64 = 94.5 / MEASURED;
+const BASELINE: f64 = 94.5 / REFERENCE_SIZE;
 const SCRIPT_SIZE: f64 = 0.75;
-const SUBSCRIPT_DROP: f64 = 51.0 / MEASURED;
-const SUPERSCRIPT_RISE: f64 = 80.0 / MEASURED;
-/// Hydrogens above or below their atom, baseline to baseline (calibrated).
-const STACKED: f64 = 199.5 / MEASURED;
-/// The second line of a wrapped label, baseline to baseline (calibrated) …
-const WRAPPED: f64 = 142.0 / MEASURED;
-/// … and how much higher than drawn bonds take it to be (calibrated).
-const WRAPPED_TRIM: f64 = 92.86 / MEASURED;
-/// A label moved off its default place sits this much lower than its stored position
-/// (calibrated).
-const MOVED_DROP: f64 = 7.09 / MEASURED;
+const SUBSCRIPT_DROP: f64 = 51.0 / REFERENCE_SIZE;
+const SUPERSCRIPT_RISE: f64 = 80.0 / REFERENCE_SIZE;
+/// Hydrogens above or below their atom, baseline to baseline.
+const STACKED: f64 = 199.5 / REFERENCE_SIZE;
+/// The second line of a wrapped label, baseline to baseline …
+const WRAPPED: f64 = 142.0 / REFERENCE_SIZE;
+/// … and how much higher than drawn bonds take it to be.
+const WRAPPED_TRIM: f64 = 92.86 / REFERENCE_SIZE;
+/// A label moved off its default place sits this much lower than its stored position.
+const MOVED_DROP: f64 = 7.09 / REFERENCE_SIZE;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Level {
@@ -133,7 +132,7 @@ impl Label {
             _ if l.align == 3 && l.at[0] > 0.0 => Side::Anchor(chars.len().saturating_sub(1)..chars.len()),
             _ => Side::Right(Some(at)),
         };
-        // Calibrated: which labels ChemDraw rasterises half a unit lower. Why these is not
+        // Which labels ChemDraw rasterises half a unit lower. Why these is not
         // known; it moves a bond's end by a hundredth of a point.
         let stacked_above = l.text == "NH" && l.align == 4;
         let half = !(l.text.contains(['O', 'S', 'C', 'Z']) || stacked_above);
@@ -252,17 +251,17 @@ impl Label {
     pub fn trim(&self, u: P, reach: f64, margin: f64) -> f64 {
         // Along an axis (within 10°) the letters count whole, not where the line meets them.
         let along_axis = u[0].abs().min(u[1].abs()) < 0.17;
-        let scale = self.size / MEASURED;
+        let scale = self.size / REFERENCE_SIZE;
         let mut far = f64::MIN;
         for r in &self.seen {
-            // Calibrated: a rounding of ChemDraw's in labels of several runs.
+            // A rounding of ChemDraw's in labels of several runs.
             let mut x = r.x;
             let after = x > 50.0 * scale;
             if self.seen.len() > 1 && self.toward_left != after {
                 x += if after { 0.072 } else { -0.07 };
             }
             let half = self.half && r.level == Level::Base;
-            // Calibrated: from the baseline up to where the rows are counted from.
+            // From the baseline up to where the rows are counted from.
             let up = match r.level {
                 Level::Base => 6.0 * scale + if half { 0.5 } else { 0.0 },
                 Level::Sub | Level::Super => 5.005 * scale,

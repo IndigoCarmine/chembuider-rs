@@ -129,6 +129,7 @@ fn chemdraw_points() -> StyleConfig {
         label_trim_pad: s.label_trim_pad * k,
         label_bg_pad: s.label_bg_pad * k,
         chemdraw_look: s.chemdraw_look,
+        tlc_design: s.tlc_design,
     }
 }
 

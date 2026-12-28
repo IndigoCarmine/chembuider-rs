@@ -8,6 +8,7 @@
 //! Wraps the library's [`ChemStructEditor`] in an eframe window with a toolbar, a status bar and
 //! an Analysis side panel. Everything here is host-app glue you'd write per application.
 
+use chembuider_rs::config::TlcDesign;
 use chembuider_rs::molecule::cdx::molecule_to_cdxml;
 use chembuider_rs::molecule::mol2::to_mol2_string;
 use chembuider_rs::molecule::smiles::to_smiles;
@@ -262,6 +263,13 @@ impl App for EditorApp {
                 ui.separator();
 
                 ui.toggle_value(&mut self.show_analysis, "🔬 Analysis");
+
+                // How the TLC plates of an opened ChemDraw document are drawn.
+                let design = &mut self.editor.config.style.tlc_design;
+                let mut uv = *design == TlcDesign::Uv;
+                if ui.toggle_value(&mut uv, "TLC: UV").on_hover_text("Show TLC plates under UV light").changed() {
+                    *design = if uv { TlcDesign::Uv } else { TlcDesign::Lines };
+                }
             });
         });
 

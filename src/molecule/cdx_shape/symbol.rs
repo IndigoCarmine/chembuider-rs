@@ -3,7 +3,7 @@
 
 use super::{P, PROP_SYMBOL_TYPE, Part, Path, Pen, add, ends, len, sub, unit};
 
-/// The size of a symbol that does not say (guessed).
+/// The size of a symbol that does not say.
 const DEFAULT_SIZE: f64 = 10.0;
 /// The larger dot's radius, and how far a lone pair's bar passes its points.
 const DOT: f64 = 2.0 / 9.0;

@@ -1,7 +1,8 @@
 //! The parts of a shape as polygons: outlines flattened, lines given their width and dashes,
 //! shaded insides made of steps.
 
-use super::{Outline, P, Part, Path, Shape, When, add, left_of, len, sub, unit};
+use super::{Outline, P, Part, Path, Shape, When, add, blend, left_of, len, sub, unit};
+use crate::config::TlcDesign;
 use crate::molecule::cdx::{PT, SCALE};
 use crate::widget::chemdraw_look::clip::{intersect, subtract};
 
@@ -33,16 +34,19 @@ pub(crate) enum Shown {
 const SHADOW: u8 = 63;
 /// The steps from a shaded shape's edge to its light, each a smaller copy of its outline.
 const SHADES: usize = 32;
+/// The same of a spot, from where it begins to show to where it is full.
+const SPOT_STEPS: usize = 14;
 
 fn units(p: P) -> [f32; 2] {
     p.map(|v| (v * PT / SCALE) as f32)
 }
 
-pub(super) fn draw(shapes: &[Shape]) -> Vec<Drawn> {
+pub(super) fn draw(shapes: &[Shape], tlc: TlcDesign) -> Vec<Drawn> {
     let mut out = Vec::new();
     for shape in shapes {
         let mut push = |what| out.push(Drawn { over: shape.over, when: shape.when, what });
-        for part in &shape.parts {
+        let parts = shape.uv.as_ref().filter(|_| tlc == TlcDesign::Uv).unwrap_or(&shape.parts);
+        for part in parts {
             if let Part::Text { at, long, text, size, color } = part {
                 // Its middle: a line of text lies about its baseline by the half of its height.
                 let at = [at[0] + long / 2.0, at[1] - 0.33 * size];
@@ -63,8 +67,25 @@ fn polygons(part: &Part) -> Vec<(Vec<P>, [u8; 4])> {
     match part {
         Part::Fill { path, color } => vec![(flatten(path), *color)],
         Part::Shade { path, color, kind } => {
-            shade(&flatten(path), *color, matches!(kind, Outline::Ellipse | Outline::Circle))
+            let points = flatten(path);
+            // Copies laid over one another would add up when they are translucent.
+            if color[3] < u8::MAX {
+                return vec![(points, *color)];
+            }
+            let mix = |v: u8, k: f64| (f64::from(v) + (255.0 - f64::from(v)) * (1.0 - (1.0 - k) * (1.0 - k))) as u8;
+            let at = |k: f64| [mix(color[0], k), mix(color[1], k), mix(color[2], k), 255];
+            shade(&points, matches!(kind, Outline::Ellipse | Outline::Circle), at)
         }
+        Part::Tint { path, light, middle, edge, round } => {
+            let points = flatten(path);
+            if middle[3] < u8::MAX {
+                return vec![(points, *middle)];
+            }
+            shade(&points, *round, |k| {
+                if k < 0.5 { blend(*middle, *edge, 2.0 * k) } else { blend(*light, *middle, 2.0 * k - 1.0) }
+            })
+        }
+        Part::Spot { path, color, ground } => spot(&flatten(path), *color, *ground),
         Part::Stroke { path, width, dash, color } => {
             let points = flatten(path);
             let lines = match dash {
@@ -302,22 +323,25 @@ fn reach(points: &[P], c: P, d: P) -> [f64; 2] {
     [first.min(most * 1e3), most]
 }
 
-/// `points` filled with `color` at its edge, lighter to white at a lit place inside: the outline
-/// drawn over itself, ever smaller about it. The light is as measured for rectangles (up to
-/// 115 pt; ChemDraw's own varies above that) and ellipses, and within 5 % of the size for
-/// ChemDraw's rounded and orbital shapes.
-fn shade(points: &[P], color: [u8; 4], round: bool) -> Vec<(Vec<P>, [u8; 4])> {
-    let mut out = vec![(points.to_vec(), color)];
+/// The corners of the box round `points`.
+fn corners(points: &[P]) -> [P; 2] {
     let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
     for p in points {
         for k in 0..2 {
             (lo[k], hi[k]) = (lo[k].min(p[k]), hi[k].max(p[k]));
         }
     }
-    // Copies laid over one another would add up when they are translucent.
+    [lo, hi]
+}
+
+/// `points` filled with `color` by the part of the way (0 to 1) from its edge to a lit place
+/// inside: the outline drawn over itself, ever smaller about it.
+fn shade(points: &[P], round: bool, color: impl Fn(f64) -> [u8; 4]) -> Vec<(Vec<P>, [u8; 4])> {
+    let mut out = vec![(points.to_vec(), color(0.0))];
+    let [lo, hi] = corners(points);
     let half = [(hi[0] - lo[0]) / 2.0, (hi[1] - lo[1]) / 2.0];
     let Some(d) = unit([-half[0], -half[1]]) else { return out };
-    if color[3] < u8::MAX || points.len() < 3 {
+    if points.len() < 3 {
         return out;
     }
     let c = [lo[0] + half[0], lo[1] + half[1]];
@@ -335,11 +359,25 @@ fn shade(points: &[P], color: [u8; 4], round: bool) -> Vec<(Vec<P>, [u8; 4])> {
         let k = step as f64 / SHADES as f64;
         let s = 1.0 - k * (1.0 - last);
         let smaller: Vec<P> = points.iter().map(|p| add(fixed, sub(*p, fixed), s)).collect();
-        let mix = |v: u8| (f64::from(v) + (255.0 - f64::from(v)) * (1.0 - (1.0 - k) * (1.0 - k))) as u8;
-        let color = [mix(color[0]), mix(color[1]), mix(color[2]), 255];
+        let color = color(k);
         // The copies of a bent shape can lie partly outside it.
         let shown = if whole { vec![smaller] } else { intersect(&smaller, points) };
         out.extend(shown.into_iter().map(|p| (p, color)));
     }
     out
+}
+
+/// `points` filled with `color` in its middle half, fading into `ground` towards its edge.
+fn spot(points: &[P], color: [u8; 4], ground: [u8; 4]) -> Vec<(Vec<P>, [u8; 4])> {
+    if color[3] < u8::MAX {
+        return vec![(points.to_vec(), color)];
+    }
+    let [lo, hi] = corners(points);
+    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let step = |i: usize| {
+        let k = i as f64 / SPOT_STEPS as f64;
+        let smaller = points.iter().map(|p| add(c, sub(*p, c), 1.0 - 0.5 * (i - 1) as f64 / SPOT_STEPS as f64));
+        (smaller.collect(), blend(color, ground, k * k * (3.0 - 2.0 * k)))
+    };
+    (1..=SPOT_STEPS).map(step).collect()
 }

@@ -1,7 +1,7 @@
 //! Every kind of page shape, read from CDXML and from CDX and drawn.
 
 use super::*;
-use crate::config::StyleConfig;
+use crate::config::{StyleConfig, TlcDesign};
 use crate::molecule::cdx::{cdxml_document, merge_into_cdx, read_cdx, read_cdxml};
 use crate::molecule::cdx_codec;
 use crate::molecule::svg::molecule_to_svg_with;
@@ -31,7 +31,11 @@ type Polygon = (Vec<P>, [u8; 4]);
 
 /// The polygons of `mol`'s shapes, in points.
 fn polygons(mol: &Molecule) -> Vec<Polygon> {
-    let shapes = mol.shapes.iter().flat_map(Shapes::drawn);
+    polygons_as(mol, TlcDesign::Lines)
+}
+
+fn polygons_as(mol: &Molecule, tlc: TlcDesign) -> Vec<Polygon> {
+    let shapes = mol.shapes.iter().flat_map(|s| s.drawn(tlc));
     let polygon = |d: &Drawn| match &d.what {
         Shown::Polygon { points, rgba } => {
             let pt = |p: &[f32; 2]| p.map(|v| f64::from(v) * cdx::SCALE / cdx::PT);
@@ -232,17 +236,37 @@ fn every_orbital_is_drawn_about_its_centre() {
         let r = extent(&drawn);
         assert!((r[1] - 70.0).abs() < 1.0, "{t} reaches the end of its axis: {r:?}");
         assert!(r[0] >= 69.0 && r[2] <= 131.0 && r[3] <= 131.0, "{t}: {r:?}");
-        // A coloured part is one polygon larger than any piece of a line here. ChemDraw shades a
-        // part of those of several parts when they are not filled; the rest is white inside.
-        let coloured = drawn.iter().any(|(p, c)| c[1] < 250 && p.len() > 8 && area(p) > 60.0 && convexish(p));
-        assert_eq!(coloured, !["s", "oval", "lobe"].contains(&t), "{t}");
-        let white = drawn.iter().any(|(_, c)| *c == [255; 4]);
-        assert_eq!(
-            white,
-            !matches!(t.trim_end_matches("Filled").trim_end_matches("Shaded"), "s" | "oval" | "lobe") || !coloured,
-            "{t}"
-        );
+        // Its line in the document's red, but for the parts in the other phase.
+        let one = ["s", "oval", "lobe"].contains(&t.trim_end_matches("Filled").trim_end_matches("Shaded"));
+        let blue = [30, 80, 200, 255];
+        assert!(drawn.iter().any(|(_, c)| *c == RED), "{t}");
+        assert_eq!(drawn.iter().any(|(_, c)| *c == blue), !one, "{t}");
+        // One without a phase is all but white inside.
+        let deep = drawn.iter().any(|(p, c)| c[1] < 200 && area(p) > 60.0 && convexish(p));
+        assert_eq!(deep, !["s", "oval", "lobe"].contains(&t), "{t}");
     }
+}
+
+/// The other phase of a blue is red, and of a grey white; a translucent orbital lets what is
+/// behind it through evenly.
+#[test]
+fn the_other_phase_of_an_orbital_goes_by_its_colour() {
+    let p = |attrs: &str| {
+        alone(&format!(
+            r#"<graphic id="5" BoundingBox="100 70 100 100" GraphicType="Orbital" OrbitalType="p" {attrs}/>"#
+        ))
+    };
+    // The middle of the lower lobe, the other phase, by what is drawn there last.
+    let lower = |drawn: &[Polygon]| {
+        let on = |p: &[P]| p.iter().any(|q| q[1] > 101.0) && convexish(p);
+        drawn.iter().rfind(|(q, _)| on(q)).unwrap().1
+    };
+    let blue = lower(&p(r#"color="5""#));
+    assert!(blue[0] > blue[1] && blue[0] > blue[2], "{blue:?}");
+    assert_eq!(lower(&p("")), [255; 4]);
+    let clear = p(r#"color="5" alpha="32768""#);
+    assert_eq!(clear.iter().filter(|(q, _)| convexish(q)).count(), 2, "one polygon to a lobe");
+    assert!(clear.iter().all(|(_, c)| c[3] < 255));
 }
 
 /// Whether `points` fill most of the box round them, as a filled shape does and a line does not.
@@ -266,8 +290,8 @@ fn loose_brackets_of_every_shape_are_drawn() {
     for t in ["Round", "Square", "Curly"] {
         let left = extent(&bracket(t, "100 160 100 100"));
         let right = extent(&bracket(t, "100 100 100 160"));
-        // Mirror images about the line of their ends; ChemDraw's round ones are leant a little,
-        // each its own way (`tests/chemdraw_shapes.rs`).
+        // Mirror images about the line of their ends; the round ones are leant a little, each its
+        // own way.
         let near = if t == "Round" { 1.0 } else { 0.1 };
         assert!((left[0] + right[2] - 200.0).abs() < near, "{t}: {left:?} {right:?}");
         assert!((left[2] + right[0] - 200.0).abs() < near, "{t}: {left:?} {right:?}");
@@ -294,7 +318,7 @@ fn every_symbol_is_drawn_at_its_place() {
         let drawn =
             alone(&format!(r#"<graphic id="5" BoundingBox="100 100 100 110" GraphicType="Symbol" SymbolType="{t}"/>"#));
         let r = extent(&drawn);
-        // As measured: a lone pair has a dot of 20/9 at each of its points and its bar is
+        // A lone pair has a dot of 20/9 at each of its points and its bar is
         // as long, a radical ion its
         // circled sign about the second one.
         let below = match t {
@@ -310,7 +334,7 @@ fn every_symbol_is_drawn_at_its_place() {
         let (mol, others) = read_both(&xml);
         assert_eq!(others, 0);
         // The word in a frame.
-        let drawn = mol.shapes.as_ref().unwrap().drawn();
+        let drawn = mol.shapes.as_ref().unwrap().drawn(TlcDesign::Lines);
         let words: Vec<_> =
             drawn.iter().filter(|d| matches!(&d.what, Shown::Text { text: s, .. } if s == text)).collect();
         assert!(words.len() == 1 && drawn.len() > 1, "{t}");
@@ -330,7 +354,7 @@ fn a_charge_symbol_is_drawn_only_where_its_atom_shows_no_charge() {
     );
     let (mol, others) = read_both(&xml);
     assert_eq!(others, 0);
-    let drawn = mol.shapes.as_ref().unwrap().drawn();
+    let drawn = mol.shapes.as_ref().unwrap().drawn(TlcDesign::Lines);
     assert!(!drawn.is_empty() && drawn.iter().all(|d| d.when == When::InLook));
 }
 
@@ -403,8 +427,28 @@ fn tlc_plates_have_their_plate_lines_and_spots() {
     assert_extent(&empty, [99.5, 99.5, 150.5, 200.5], 0.6);
     let spot = plate(r#"<tlcspot id="7" Rf="0.5" Width="8" Height="8" CurveType="128" color="4"/>"#);
     let red: Vec<Polygon> = spot.into_iter().filter(|(_, c)| *c == RED).collect();
+    assert_eq!(red.len(), 1, "the line round it");
     // Half way from the origin (190) to the front (110), in the middle of the only lane.
     assert_extent(&red, [121.0, 146.0, 129.0, 154.0], 0.6);
+}
+
+/// Under UV light the plate is green to its edge, and a spot of any colour dark, in its place.
+#[test]
+fn a_tlc_plate_has_a_design_for_uv_light() {
+    let xml = xml(
+        r#"<tlcplate id="5" TopLeft="100 100" TopRight="150 100" BottomRight="150 200" BottomLeft="100 200" OriginFraction="0.1" SolventFrontFraction="0.1" ShowBorders="yes"><tlclane id="6"><tlcspot id="7" Rf="0.5" Width="8" Height="8" CurveType="128" color="4"/></tlclane></tlcplate>"#,
+    );
+    let (mol, _) = read_both(&xml);
+    let uv = polygons_as(&mol, TlcDesign::Uv);
+    let lines = polygons_as(&mol, TlcDesign::Lines);
+    assert!(extent(&uv).iter().zip(extent(&lines)).all(|(a, b)| (a - b).abs() < 1e-6), "the same size");
+    assert_eq!(uv[0].1, [150, 215, 130, 255]);
+    assert_extent(&uv[..1], [100.0, 100.0, 150.0, 200.0], 0.01);
+    assert!(uv.iter().all(|(_, c)| *c != RED));
+    let dark: Vec<Polygon> = uv.into_iter().filter(|(_, c)| c[1] < 60 && c[2] > 70).collect();
+    assert!(!dark.is_empty());
+    let [left, top, right, bottom] = extent(&dark);
+    assert!(((left + right) / 2.0 - 125.0).abs() < 0.01 && ((top + bottom) / 2.0 - 150.0).abs() < 0.01);
 }
 
 /// The table: what ChemDraw shows but the editor does not is counted, what only records
