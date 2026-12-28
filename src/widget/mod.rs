@@ -36,6 +36,7 @@ mod ring_fusion_tests;
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
+use crate::i18n::{self, Msg};
 use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
@@ -49,6 +50,9 @@ pub const DEFAULT_BOND_LENGTH: f32 = 1.5;
 /// exact in theory, but `f32` rounding tips them differently on each platform's maths library.
 /// A tie keeps the choice the code makes for equal scores.
 const PLACEMENT_TIE: f32 = 1e-3;
+
+/// The colour of the small note under one of the canvas's own boxes.
+const BOX_NOTE: egui::Color32 = egui::Color32::from_rgb(40, 90, 200);
 
 /// Marker prefix on the clipboard text so paste can recognise our own format and
 /// ignore unrelated text. The remainder is JSON (`ClipMol`).
@@ -476,6 +480,9 @@ pub struct ChemStructEditor {
     /// menu before this editor was shown, or on another document's canvas in the same place —
     /// is not its to act on.
     pub(crate) press_seen: bool,
+    /// A press now is for closing something: a popup (a host's menu or list, a right-click menu),
+    /// which closes when the button is let go, or the box of a text or a table's cell.
+    pub(crate) press_closes: bool,
 
     /// The angle box, while it is open: the selection is turned by the angle typed into it
     /// (see [`open_rotate_input`](Self::open_rotate_input)).
@@ -572,6 +579,7 @@ impl Default for ChemStructEditor {
             #[cfg(windows)]
             last_v_down: false,
             press_seen: false,
+            press_closes: false,
             rotate_edit: None,
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
@@ -2458,9 +2466,8 @@ impl ChemStructEditor {
                     edit.selection = Some(usize::from(a.index)..usize::from(b.index));
                 }
                 if symbol {
-                    ui.label(
-                        egui::RichText::new("Symbol (Ctrl+G)").small().color(egui::Color32::from_rgb(40, 90, 200)),
-                    );
+                    let hint = if ui.ctx().os().is_mac() { "Symbol (\u{2318}G)" } else { "Symbol (Ctrl+G)" };
+                    ui.label(egui::RichText::new(hint).small().color(BOX_NOTE));
                 }
                 for line in &preview {
                     ui.add(rich_text::RichLabel::new(line.clone()).size(size).family(fonts::drawing_family()));
@@ -2833,6 +2840,10 @@ impl ChemStructEditor {
             Some((*atom_id, self.mol_to_screen(pos, center)))
         });
 
+        // Set when the box is confirmed: the text, and whether it is for every selected atom.
+        let mut label_typed: Option<(String, bool)> = None;
+        let label_atoms = label_state.map_or(1, |(id, _)| interact::key_targets(self, id).len());
+
         if let (Some((edit_id, screen_pos)), Some((_, text))) = (label_state, self.label_edit.as_mut()) {
             let box_id = response.id.with("label_edit_box");
             let area_resp = egui::Area::new(egui::Id::unique("label_edit_area"))
@@ -2853,7 +2864,9 @@ impl ChemStructEditor {
                     }
                     let response = egui::TextEdit::singleline(text)
                         .id(box_id)
+                        // As wide as what is typed: the letters are as large as the label's.
                         .desired_width(80.0)
+                        .clip_text(false)
                         .font(egui::FontId::new(label_size, fonts::drawing_family()))
                         .show(ui)
                         .response;
@@ -2862,6 +2875,10 @@ impl ChemStructEditor {
                     // selects the typed text for the next key to replace.
                     if ui.is_sizing_pass() {
                         ui.memory_mut(|m| m.request_focus(box_id));
+                    }
+                    if label_atoms > 1 {
+                        let note = i18n::trf(i18n::language(), Msg::AppliesToAtoms, &[("n", &label_atoms)]);
+                        ui.label(egui::RichText::new(note).small().color(BOX_NOTE));
                     }
                     response
                 });
@@ -2872,22 +2889,11 @@ impl ChemStructEditor {
             let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
             let lost_focus = area_resp.inner.lost_focus();
             if enter || lost_focus {
-                let t = text.trim().to_string();
-                if !t.is_empty()
-                    && let Some(a) = self.molecule.atom_by_id_mut(edit_id)
-                {
-                    use crate::molecule::depict::{subscript_counts, typed_ion};
-                    if let Some((element, charge)) = typed_ion(&t) {
-                        // A lone ion (`Fe2+`) is the element with that charge, which the
-                        // label then shows as a superscript (Fe²⁺), not a count (Fe₂+).
-                        a.element = element;
-                        a.charge = charge;
-                    } else {
-                        // Counts typed as plain digits (`CH2OH`) are subscripts, as in a
-                        // formula, and a charge at the end a superscript.
-                        a.element = subscript_counts(&t);
-                    }
-                }
+                let typed = text.trim().to_string();
+                // A click away from a box nothing was typed into is no order to write the one
+                // atom's label over the others.
+                let unchanged = self.molecule.atom_by_id(edit_id).is_some_and(|a| a.element == typed);
+                label_typed = Some((typed, enter || !unchanged));
                 label_confirmed = true;
             }
             if escape {
@@ -2940,6 +2946,10 @@ impl ChemStructEditor {
         } else if self.label_edit.is_some() {
             label_confirmed = true; // atom no longer exists
         }
+        if let (Some((atom_id, _)), Some((typed, all))) = (label_state, label_typed) {
+            let targets = if all { interact::key_targets(self, atom_id) } else { vec![atom_id] };
+            tools::as_one_step(self, |editor| interact::write_label(editor, &targets, &typed));
+        }
         if label_confirmed {
             self.label_edit = None;
         }
@@ -2972,6 +2982,7 @@ impl ChemStructEditor {
         if cleaning && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }
+        self.press_closes = text_was_open || egui::Popup::is_any_open(ui.ctx());
         let tool_modified = tools::dispatch(self, &response, center, ui, map, pointer_input, key_input);
         // The layout frames follow what was edited, here or by the host since the last frame.
         let laid_out = self.update_layouts();
