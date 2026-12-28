@@ -271,6 +271,9 @@ its order or stereo changes. What still does not survive a save:
 - A fragment's own properties and object tags (other than this library's drop shadow).
 - In CDXML, an attribute the CDXML codec does not know (one a newer ChemDraw added) is not
   read, and a property read from CDX that CDXML has no name for is not written.
+- A new document (`molecule_to_cdxml`, `molecule_to_cdx_document`) has the shapes read from a page
+  (rectangles, ovals, orbitals, TLC plates, …) as the kinds of object they were. The design of
+  orbitals and TLC plates is this library's: ChemDraw shows them in its own.
 - A structure pasted from ChemDraw's clipboard keeps only what the editor models.
 
 ## Status

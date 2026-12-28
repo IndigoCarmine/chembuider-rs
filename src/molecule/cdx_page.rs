@@ -1024,7 +1024,7 @@ mod tests {
             assert!(arrows(&read.molecule).is_empty());
             assert_eq!(read.other_objects, 0);
             // The line, the head and the bar across.
-            assert!(read.molecule.shapes.as_ref().unwrap().drawn().len() >= 3);
+            assert!(read.molecule.shapes.as_ref().unwrap().drawn(Default::default()).len() >= 3);
         }
     }
 
@@ -1055,7 +1055,7 @@ mod tests {
         assert_eq!((curly[0].is_shaped(), curly[0].source), (true, Some(900)), "drawn as ChemDraw drew it");
         assert_eq!(import.other_objects, 0);
         // The hollow one's outline; the resonance one's line and two heads.
-        assert!(import.molecule.shapes.as_ref().unwrap().drawn().len() >= 4);
+        assert!(import.molecule.shapes.as_ref().unwrap().drawn(Default::default()).len() >= 4);
         let saved = cdx_codec::parse(&merge_into_cdx(&bytes, &import.molecule)).unwrap();
         for o in [hollow, resonance] {
             assert_eq!(find(&saved, o.id, o.tag), Some(o));

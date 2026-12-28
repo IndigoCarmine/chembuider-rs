@@ -737,19 +737,29 @@ fn page_extent(obj: &CdxObject) -> Option<[f64; 4]> {
     bounding_box(obj).or_else(|| cdx_table::grid_extent(obj))
 }
 
-/// How far to move `mol` (its atoms and page objects) so it does not start above or left of
-/// the page.
+/// How far to move `mol` (its atoms, page objects and shapes) so it does not start above or left
+/// of the page.
 fn page_shift(mol: &Molecule) -> (f64, f64) {
-    shift_onto_page(mol, PAGE_MARGIN)
+    onto_page(drawn_points(mol).chain(cdx_shape::write::corners(mol)), PAGE_MARGIN)
 }
 
 /// How far to move `mol` so that nothing is closer to the page's top or left edge than `limit`
 /// (CDX units); whatever is moved ends up [`PAGE_MARGIN`] from the edge.
 fn shift_onto_page(mol: &Molecule, limit: f64) -> (f64, f64) {
-    let points = || mol.atoms.iter().map(|a| a.pos).chain(mol.objects.iter().flat_map(|o| o.key_points()));
-    let min = |i: usize| points().map(|p| p[i] as f64 * SCALE).fold(f64::INFINITY, f64::min);
-    let fix = |m: f64| if m.is_finite() && m < limit { (PAGE_MARGIN - m).ceil() } else { 0.0 };
-    (fix(min(0)), fix(min(1)))
+    onto_page(drawn_points(mol), limit)
+}
+
+fn drawn_points(mol: &Molecule) -> impl Iterator<Item = [f32; 2]> {
+    mol.atoms.iter().map(|a| a.pos).chain(mol.objects.iter().flat_map(|o| o.key_points()))
+}
+
+fn onto_page(points: impl Iterator<Item = [f32; 2]>, limit: f64) -> (f64, f64) {
+    let least = points.fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+    let fix = |m: f32| match f64::from(m) * SCALE {
+        m if m.is_finite() && m < limit => (PAGE_MARGIN - m).ceil(),
+        _ => 0.0,
+    };
+    (fix(least[0]), fix(least[1]))
 }
 
 pub(crate) fn bounding_box(obj: &CdxObject) -> Option<[f64; 4]> {
@@ -801,6 +811,7 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     page.children.extend(brackets);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut page.children);
+    cdx_shape::write::insert(mol, &doc, shift, &mut next, &mut colors, &mut page.children);
     colors.store(&mut doc);
     if let Some(bbox) = page.children.iter().filter_map(page_extent).reduce(|a, b| union(Some(a), b)) {
         doc.props.insert(1, (PROP_BOUNDING_BOX, rect(bbox)));

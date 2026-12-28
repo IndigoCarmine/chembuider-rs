@@ -8,7 +8,7 @@ use crate::config::StyleConfig;
 use crate::molecule::cdx_look::{BoxLook, BracketLook, HeadLook, Look};
 use crate::molecule::{ArrowKind, Molecule, PageArrow, PageObject};
 
-/// The control points of a rounded corner, from the box's corner, in radii (calibrated; a true
+/// The control points of a rounded corner, from the box's corner, in radii (a true
 /// quarter circle has 0.4477).
 const CORNER: f64 = 0.44803;
 /// A shadow's colour: a quarter black.
@@ -52,7 +52,7 @@ fn arc(b: &BracketLook, width: f64) -> Vec<P> {
     // The centre is to the left of the way (y down), so that the line bows to the right.
     let h = 3f64.sqrt() / 2.0;
     let centre = [(from[0] + to[0]) / 2.0 + dy * h, (from[1] + to[1]) / 2.0 - dx * h];
-    // Calibrated: ChemDraw turns a closing bracket one degree about that centre.
+    // ChemDraw turns a closing bracket one degree about that centre.
     let turn = if dy < 0.0 { 1f64.to_radians() } else { 0.0 };
     let start = (from[1] - centre[1]).atan2(from[0] - centre[0]) + turn;
     let on = |k: usize, r: f64| {

@@ -72,6 +72,7 @@ fn figure_structure_style() -> StyleConfig {
         label_trim_pad: 2.0,
         label_bg_pad: 1.0,
         chemdraw_look: StyleConfig::default().chemdraw_look,
+        tlc_design: StyleConfig::default().tlc_design,
     }
 }
 
@@ -412,6 +413,7 @@ mod tests {
             label_trim_pad: 3.5,
             label_bg_pad: 2.0,
             chemdraw_look: StyleConfig::default().chemdraw_look,
+            tlc_design: StyleConfig::default().tlc_design,
         };
         for (name, value, default) in [
             ("label_size", s.label_size, d.label_size),
