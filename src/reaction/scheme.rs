@@ -44,7 +44,8 @@ impl StructureId {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SchemeStructure {
     id: StructureId,
-    molecule: Molecule,
+    // Boxed: a label with none or a text ([`ArrowLabel`]) is not to have the room of a molecule.
+    molecule: Box<Molecule>,
     /// The compound label drawn under the structure (`(I)`, **4**); empty for none.
     #[serde(default, skip_serializing_if = "RichText::is_empty")]
     label: RichText,
@@ -52,7 +53,7 @@ pub struct SchemeStructure {
 
 impl SchemeStructure {
     pub fn new(molecule: Molecule) -> Self {
-        Self { id: StructureId::fresh(), molecule, label: RichText::new() }
+        Self { id: StructureId::fresh(), molecule: Box::new(molecule), label: RichText::new() }
     }
 
     pub fn with_label(mut self, label: impl Into<RichText>) -> Self {
@@ -92,7 +93,7 @@ impl SchemeStructure {
     }
 
     pub fn into_molecule(self) -> Molecule {
-        self.molecule
+        *self.molecule
     }
 }
 
@@ -118,7 +119,7 @@ impl DerefMut for SchemeStructure {
 
 impl PartialEq<Molecule> for SchemeStructure {
     fn eq(&self, other: &Molecule) -> bool {
-        self.molecule == *other
+        *self.molecule == *other
     }
 }
 

@@ -335,6 +335,11 @@ fn a_reaction_table_is_inserted_edited_moved_and_deleted() {
     let eq = CellRef::new(BlockKind::Reactants, 0, 3);
     assert!(!d.editor.edit_table_cell(id, eq), "opening the box changes nothing");
     assert!(d.editor.table_edit.is_some(), "the box opens");
+    d.frame(Vec::new());
+    // Over the value: its right end is the cell's.
+    let cell = d.editor.last_table_cells[&id].iter().find(|(c, _)| *c == eq).unwrap().1;
+    let area = d.ctx.memory(|m| m.area_rect(egui::Id::unique("chembuilder_table_cell_edit"))).expect("shown");
+    assert!((area.right() - cell.right()).abs() < 2.0 && area.contains(cell.center()), "{area:?} over {cell:?}");
     d.type_text("abc");
     assert_eq!(d.editor.table_edit.as_ref().map(|e| e.text.as_str()), Some("abc"));
     d.key(egui::Key::Enter, Default::default());

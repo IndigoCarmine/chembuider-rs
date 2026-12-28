@@ -120,7 +120,7 @@ impl FragmentDef {
 
 /// All values are in screen pixels. Every field has a `#[serde(default)]`, so a user
 /// config may set only the parameters they care about (or omit the whole `style` block).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StyleConfig {
     /// Atom label font size: the document's, which a label with a size of its own
     /// ([`LabelStyle::size`](crate::molecule::LabelStyle::size)) scales.
@@ -163,6 +163,19 @@ pub struct StyleConfig {
     /// structure, the values above say how it is drawn.
     #[serde(default = "def_chemdraw_look")]
     pub chemdraw_look: bool,
+    /// How the TLC plates of a ChemDraw document are drawn.
+    #[serde(default)]
+    pub tlc_design: TlcDesign,
+}
+
+/// A design of the TLC plates on a ChemDraw page.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TlcDesign {
+    /// Thin lines, the spots pale in their own colours.
+    #[default]
+    Lines,
+    /// The plate under UV light (254 nm): green, every spot dark whatever its colour.
+    Uv,
 }
 
 /// One point of a ChemDraw document in the editor's pixels at zoom 1: a document's bond is
@@ -234,6 +247,7 @@ impl Default for StyleConfig {
             label_trim_pad: def_label_trim_pad(),
             label_bg_pad: def_label_bg_pad(),
             chemdraw_look: def_chemdraw_look(),
+            tlc_design: TlcDesign::default(),
         }
     }
 }

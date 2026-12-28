@@ -2,9 +2,7 @@
 //! molecule read from a ChemDraw document ([`crate::molecule::cdx_look`]).
 //!
 //! Everything is worked out from the molecule as it is now, so it stays right while the
-//! structure is edited. The rules were found by comparing ChemDraw 26's own SVG export of a
-//! drawing with its CDX file; a constant marked *calibrated* is a measured number whose origin
-//! in ChemDraw is not known.
+//! structure is edited.
 //!
 //! - Two lines meeting at an atom are mitred, each with the neighbour nearest on that side.
 //! - A line to a label stops a margin short of the letters' own outline ([`glyphs`]), not of

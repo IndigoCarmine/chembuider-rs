@@ -23,7 +23,7 @@ use crate::reaction::edit::CellRef;
 use crate::widget::rich_text::{RichText, SpanStyle};
 
 use super::rich_text::{RichGalley, RichTextStyle};
-use crate::molecule::cdx_shape::{Shapes, Shown, When};
+use crate::molecule::cdx_shape::{Shown, When};
 use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 
 /// Arrowhead proportions, in line widths: what ChemDraw 25 writes for a new reaction arrow
@@ -311,7 +311,7 @@ impl MoleculeScene {
         }
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
-        let [shapes_behind, shapes_over] = build_shapes(mol, xf, look.is_some(), &mut layout);
+        let [shapes_behind, shapes_over] = build_shapes(mol, style, xf, look.is_some(), &mut layout);
         MoleculeScene {
             shapes_behind,
             shapes_over,
@@ -789,8 +789,7 @@ pub fn build_bracket(
 /// ChemDraw's stoichiometry grid, in points (its text is 10 pt): from the grid's top to its
 /// frames. The other `TABLE_` constants are the row height, from a row's top to its baseline,
 /// the padding left of a cell's text (and right of the widest), the gap between the two
-/// blocks, and from the frames' top up to the block titles' baseline — all measured off
-/// ChemDraw 25's own `ReactionAnalysis` document.
+/// blocks, and from the frames' top up to the block titles' baseline.
 pub const TABLE_FRAME_TOP: f32 = 15.0;
 /// See [`TABLE_FRAME_TOP`].
 pub const TABLE_ROW_HEIGHT: f32 = 15.0;
@@ -817,11 +816,214 @@ pub struct TableScene {
     pub cells: Vec<(CellRef, Rect)>,
 }
 
-/// Lay `table` out against the structures of `mol`, as ChemDraw draws its stoichiometry grid:
-/// the italic, letter-spaced block title over a framed block with a rule between columns,
-/// row labels in the first column, values left-aligned, units smaller. Sizes follow the atom
-/// label size (taken as ChemDraw's 10 pt).
+/// Whether a table of `mol` is drawn as ChemDraw's grid: only in a document ChemDraw wrote, shown
+/// in its look.
+pub(crate) fn table_is_chemdraws(mol: &Molecule, style: &StyleConfig) -> bool {
+    style.chemdraw_look && mol.look.is_some()
+}
+
+/// Lay `table` out against the structures of `mol`: in a ChemDraw document as ChemDraw's grid
+/// ([`chemdraw_table`]), else in the editor's own look ([`ruled_table`]). Sizes follow the atom
+/// label size (taken as ChemDraw's 10 pt); rows and columns ([`grid_block`]) are the same in both,
+/// so a table takes the same room on the page here and in ChemDraw.
 pub fn build_table(
+    table: &ReactionTable,
+    mol: &Molecule,
+    style: &StyleConfig,
+    xf: RenderTransform,
+    layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> TableScene {
+    if table_is_chemdraws(mol, style) {
+        chemdraw_table(table, mol, style, xf, layout)
+    } else {
+        ruled_table(table, mol, style, xf, layout)
+    }
+}
+
+/// The text of one block of ChemDraw's grid, laid out, and the edges its columns get from it.
+struct GridBlock {
+    labels: Vec<RichGalley>,
+    /// Each column's values, with their units.
+    values: Vec<Vec<TableText>>,
+    /// The left edge of the labels and of every column, then the block's right edge.
+    column_x: Vec<f32>,
+}
+
+/// Lay out `block` as ChemDraw's grid has it, from `x0` on, a point being `pt`: columns as wide as
+/// their widest text and its padding.
+fn grid_block(
+    block: &crate::reaction::table::TableBlock,
+    x0: f32,
+    pt: f32,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> GridBlock {
+    let text_style = RichTextStyle::drawing(10.0 * pt, Color32::BLACK);
+    let unit_style = RichTextStyle::drawing(10.0 * pt * TABLE_UNIT_SCALE, Color32::BLACK);
+    let pad = TABLE_CELL_PAD * pt;
+    let labels: Vec<_> =
+        block.row_labels.iter().map(|l| RichText::plain(l.clone()).layout_with(&text_style, &mut *layout)).collect();
+    let mut value = |c: &crate::reaction::table::Cell| {
+        let value = c.text.layout_with(&text_style, &mut *layout);
+        let unit = (!c.unit.is_empty()).then(|| RichText::plain(c.unit.clone()).layout_with(&unit_style, &mut *layout));
+        (value, unit)
+    };
+    let values: Vec<Vec<_>> = block.columns.iter().map(|column| column.iter().map(&mut value).collect()).collect();
+    let label_w = labels.iter().map(|g| g.size().x).fold(0.0, f32::max);
+    let mut x = x0 + label_w + 2.0 * pad;
+    let mut column_x = vec![x0, x];
+    for column in &values {
+        let w = column.iter().map(|(v, u)| v.size().x + u.as_ref().map_or(0.0, |u| u.size().x)).fold(0.0, f32::max);
+        x += (w + 2.0 * pad).max(TABLE_MIN_COLUMN * pt);
+        column_x.push(x);
+    }
+    GridBlock { labels, values, column_x }
+}
+
+/// The sizes of [`ruled_table`], in points.
+mod ruled {
+    /// Left of a row label, and right of a value: how far the rules reach past the text.
+    pub const PAD: f32 = 3.0;
+    /// How far short of its block's edge a rule stops where the other block is, to part the two.
+    pub const INNER_INSET: f32 = 5.0;
+    /// The least room left of a column's widest value.
+    pub const MIN_GAP: f32 = 1.0;
+    pub const TITLE_SIZE: f32 = 11.0;
+    /// From the top rule up to the title's baseline.
+    pub const TITLE_RAISE: f32 = 5.0;
+    /// Between a number and its unit.
+    pub const UNIT_GAP: f32 = 1.5;
+    /// The bond width the rules are measured beside.
+    pub const BOND: f32 = 0.6;
+    pub const HEAVY_RULE: f32 = 1.0;
+    pub const THIN_RULE: f32 = 0.5;
+    /// Row labels and units, quieter than the values.
+    pub const QUIET: egui::Color32 = egui::Color32::from_rgb(0x59, 0x59, 0x59);
+}
+
+/// A value of a table laid out, and its unit.
+type TableText = (RichGalley, Option<RichGalley>);
+
+/// A table with three horizontal rules to a block (over it, under its formulas and at its foot)
+/// and nothing between columns: a bold title, grey row labels at the left, values and their
+/// units at the right of their column, what the user entered in bold. Set in
+/// [`table_font`](super::fonts::table_font), inside the columns of ChemDraw's grid
+/// ([`grid_block`]); a column whose text is too wide for it in this font is set smaller.
+fn ruled_table(
+    table: &ReactionTable,
+    mol: &Molecule,
+    style: &StyleConfig,
+    xf: RenderTransform,
+    mut layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> TableScene {
+    let blocks = crate::molecule::reaction_table::TableState::of(mol, table).blocks();
+    let pt = style.label_size * xf.visual_scale / 10.0;
+    // A point of the rules, which keep to the drawing's lines.
+    let line = style.bond_width / ruled::BOND * xf.visual_scale;
+    let font = super::fonts::table_font();
+    let text_style = |scale: f32| RichTextStyle::drawing(10.0 * pt * scale, Color32::BLACK);
+    let title_style = RichTextStyle::drawing(ruled::TITLE_SIZE * pt, Color32::BLACK);
+    let quiet = SpanStyle { font, color: Some(ruled::QUIET), ..Default::default() };
+    let origin = xf.apply(table.pos);
+    let top = origin.y + TABLE_FRAME_TOP * pt;
+    let row_height = TABLE_ROW_HEIGHT * pt;
+    let baseline = |r: usize| top + r as f32 * row_height + TABLE_BASELINE * pt;
+    let (pad, unit_gap) = (ruled::PAD * pt, ruled::UNIT_GAP * pt);
+
+    let mut strokes = Vec::new();
+    let mut texts = Vec::new();
+    let mut cells = Vec::new();
+    let mut place = |galley: RichGalley, x: f32, baseline: f32| {
+        if !galley.parts.is_empty() {
+            let rect = Rect::from_min_size(Pos2::new(x, baseline - galley.baseline()), galley.size());
+            texts.push(SceneText { galley, rect });
+        }
+    };
+    let mut x0 = origin.x;
+    let mut bottom = top;
+    let mut right_edge = x0;
+    for (k, block) in blocks.iter().enumerate() {
+        let edges = grid_block(block, x0, pt, &mut layout).column_x;
+        let x1 = *edges.last().expect("one edge at least");
+        // The rules' ends, and from a column's right edge to its values' end.
+        let inset = |inner: bool| if inner { ruled::INNER_INSET * pt } else { 0.0 };
+        let (rule_left, rule_right) = (x0 + inset(k > 0), x1 - inset(k + 1 < blocks.len()));
+        let value_pad = x1 - rule_right + pad;
+
+        let title = SpanStyle { font, bold: true, ..Default::default() };
+        let title = RichText::new().span(block.title.clone(), title).layout_with(&title_style, &mut layout);
+        place(title, rule_left + pad, top - ruled::TITLE_RAISE * pt);
+
+        // `lay` at full size, or smaller where that is wider than `room`.
+        let fit = |room: f32, lay: &mut dyn FnMut(f32) -> (Vec<TableText>, f32)| {
+            let (texts, widest) = lay(1.0);
+            if widest <= room { texts } else { lay(room / widest * 0.99).0 }
+        };
+        let labels = fit(edges[1] - rule_left - pad, &mut |scale| {
+            let mut widest = 0.0_f32;
+            let mut lay = |label: &String| {
+                let g = RichText::new().span(label.clone(), quiet).layout_with(&text_style(scale), &mut layout);
+                widest = widest.max(g.size().x);
+                (g, None)
+            };
+            (block.row_labels.iter().map(&mut lay).collect(), widest)
+        });
+        for (r, (label, _)) in labels.into_iter().enumerate() {
+            place(label, rule_left + pad, baseline(r));
+        }
+        for (c, column) in block.columns.iter().enumerate() {
+            let (left, right) = (edges[c + 1], edges[c + 2]);
+            let values = fit(right - value_pad - left - ruled::MIN_GAP * pt, &mut |scale| {
+                let mut widest = 0.0_f32;
+                let mut lay = |cell: &crate::reaction::table::Cell| {
+                    let mut value = cell.text.clone();
+                    for span in &mut value.spans {
+                        span.style.font = font;
+                        span.style.italic = false;
+                    }
+                    let value = value.layout_with(&text_style(scale), &mut layout);
+                    let unit = (!cell.unit.is_empty()).then(|| {
+                        let style = text_style(scale * TABLE_UNIT_SCALE);
+                        RichText::new().span(cell.unit.clone(), quiet).layout_with(&style, &mut layout)
+                    });
+                    widest = widest.max(value.size().x + unit.as_ref().map_or(0.0, |u| unit_gap + u.size().x));
+                    (value, unit)
+                };
+                (column.iter().map(&mut lay).collect(), widest)
+            });
+            for (r, (value, unit)) in values.into_iter().enumerate() {
+                let mut end = right - value_pad;
+                if let Some(unit) = unit {
+                    end -= unit.size().x;
+                    place(unit, end, baseline(r));
+                    end -= unit_gap;
+                }
+                let start = end - value.size().x;
+                place(value, start, baseline(r));
+                let y = top + r as f32 * row_height;
+                let rect = Rect::from_min_max(Pos2::new(left, y), Pos2::new(right, y + row_height));
+                cells.push((CellRef::new(block.kind, c, r), rect));
+            }
+        }
+        let foot = top + block.row_labels.len() as f32 * row_height;
+        for (y, width) in [(top, ruled::HEAVY_RULE), (top + row_height, ruled::THIN_RULE), (foot, ruled::HEAVY_RULE)] {
+            strokes.push(SceneStroke { a: Pos2::new(rule_left, y), b: Pos2::new(rule_right, y), width: width * line });
+        }
+        bottom = bottom.max(foot);
+        right_edge = x1;
+        x0 = x1 + TABLE_BLOCK_GAP * pt;
+    }
+    // As wide as the grid with its frame, lines as wide as bonds.
+    let outside = Vec2::new(style.bond_width * xf.visual_scale, ruled::HEAVY_RULE * line) * 0.5;
+    let mut rect = Rect::from_min_max(origin, Pos2::new(right_edge, bottom)).expand2(outside);
+    for t in &texts {
+        rect = rect.union(t.rect);
+    }
+    TableScene { object: SceneObject { object_id: table.id, strokes, fills: Vec::new(), texts, rect }, cells }
+}
+
+/// A table as ChemDraw draws its stoichiometry grid: the italic, letter-spaced block title over a
+/// framed block with a rule between columns, row labels in the first column, values left-aligned, units smaller.
+fn chemdraw_table(
     table: &ReactionTable,
     mol: &Molecule,
     style: &StyleConfig,
@@ -833,7 +1035,6 @@ pub fn build_table(
     let pt = style.label_size * xf.visual_scale / 10.0;
     let width = style.bond_width * xf.visual_scale;
     let text_style = RichTextStyle::drawing(10.0 * pt, Color32::BLACK);
-    let unit_style = RichTextStyle::drawing(10.0 * pt * TABLE_UNIT_SCALE, Color32::BLACK);
     let origin = xf.apply(table.pos);
     let frame_top = origin.y + TABLE_FRAME_TOP * pt;
     let rows = blocks.iter().map(|b| b.row_labels.len()).max().unwrap_or(0);
@@ -853,32 +1054,7 @@ pub fn build_table(
     };
     let mut x0 = origin.x;
     for block in &blocks {
-        // Lay every cell out first: the columns are as wide as their widest text.
-        let labels: Vec<_> =
-            block.row_labels.iter().map(|l| RichText::plain(l.clone()).layout_with(&text_style, &mut layout)).collect();
-        let values: Vec<Vec<_>> = block
-            .columns
-            .iter()
-            .map(|column| {
-                column
-                    .iter()
-                    .map(|c| {
-                        let value = c.text.layout_with(&text_style, &mut layout);
-                        let unit = (!c.unit.is_empty())
-                            .then(|| RichText::plain(c.unit.clone()).layout_with(&unit_style, &mut layout));
-                        (value, unit)
-                    })
-                    .collect()
-            })
-            .collect();
-        let mut column_x = vec![x0];
-        let label_w = labels.iter().map(|g| g.size().x).fold(0.0, f32::max);
-        column_x.push(x0 + label_w + 2.0 * pad);
-        for column in &values {
-            let w = column.iter().map(|(v, u)| v.size().x + u.as_ref().map_or(0.0, |u| u.size().x)).fold(0.0, f32::max);
-            let last = *column_x.last().expect("one edge at least");
-            column_x.push(last + (w + 2.0 * pad).max(TABLE_MIN_COLUMN * pt));
-        }
+        let GridBlock { labels, values, column_x } = grid_block(block, x0, pt, &mut layout);
         let x1 = *column_x.last().expect("one edge at least");
         // The frame and the rules between columns.
         for (a, b) in [
@@ -1080,12 +1256,13 @@ fn lined(strokes: Vec<SceneStroke>, line: ArrowLine, width: f32, shaft: Shaft) -
 /// whether the rest is drawn in ChemDraw's look, which has some of its own.
 fn build_shapes(
     mol: &Molecule,
+    style: &StyleConfig,
     xf: RenderTransform,
     look: bool,
     layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> [Vec<SceneShape>; 2] {
     let mut out = [Vec::new(), Vec::new()];
-    for d in mol.shapes.iter().flat_map(Shapes::drawn) {
+    for d in mol.shapes.iter().flat_map(|s| s.drawn(style.tlc_design)) {
         if matches!((d.when, look), (When::NotInLook, true) | (When::InLook, false)) {
             continue;
         }
@@ -2312,8 +2489,11 @@ mod tests {
     /// each) with a rule between columns, the letter-spaced titles, labels and values, and a
     /// cell rect for every value; the scene's bounds take it in.
     #[test]
-    fn a_reaction_table_draws_frames_rules_and_cells() {
+    fn a_table_in_a_chemdraw_document_draws_frames_rules_and_cells() {
         let mut m = Molecule::default();
+        let theirs = r#"<CDXML CreationProgram="ChemDraw 21.0.0.28" BondLength="14.4"><page id="2"><fragment id="1"><n id="9" p="10 10"/></fragment></page></CDXML>"#;
+        m.look = crate::molecule::cdx::read_cdxml(theirs).unwrap().molecule.look;
+        assert!(m.look.is_some());
         let a = m.add_atom("C".into(), [0.0, 0.0], 0);
         let b = m.add_atom("O".into(), [1.3, 0.0], 0);
         m.add_bond(a, b, BondOrder::Single);
@@ -2343,5 +2523,151 @@ mod tests {
         let full = MoleculeScene::build(&m, &style, xf, |job| view.layout_job(job));
         let bounds = full.bounds(&m, xf).unwrap();
         assert!(bounds.max.y >= scene.object.rect.max.y - 1e-3 && bounds.max.x >= scene.object.rect.max.x - 1e-3);
+    }
+
+    /// The editor's own table has the edges of ChemDraw's grid, however many columns it has and
+    /// whatever is in them, and keeps every text in its own cell.
+    #[test]
+    fn both_looks_of_a_table_have_the_same_columns() {
+        use crate::molecule::reaction_table::{edit_cell, new_table};
+        use crate::reaction::BlockKind::{Products, Reactants};
+        let style = StyleConfig::default();
+        let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
+        let pt = style.label_size / 10.0;
+        let check = |reactants: usize, products: usize, carbons: usize, entries: &[(CellRef, &str)]| {
+            let mut m = Molecule::default();
+            let chain = |m: &mut Molecule, x: f32| {
+                let mut last = m.add_atom("N".into(), [x, 0.0], 0);
+                for k in 0..carbons {
+                    let el = if k % 5 == 4 { "O" } else { "C" };
+                    let next = m.add_atom(el.into(), [x + 0.01 * k as f32, 0.0], 0);
+                    m.add_bond(last, next, BondOrder::Single);
+                    last = next;
+                }
+            };
+            (0..reactants).for_each(|k| chain(&mut m, 3.0 * k as f32));
+            let x = 3.0 * reactants as f32;
+            m.add_arrow([x, 0.0], [x + 3.0, 0.0], ArrowKind::Reaction);
+            (0..products).for_each(|k| chain(&mut m, x + 5.0 + 3.0 * k as f32));
+            let mut table = new_table(&m, None).unwrap();
+            for (cell, text) in entries {
+                table = edit_cell(&m, &table, *cell, text).unwrap().unwrap();
+            }
+            let mut fonts = super::super::fonts::standalone_fonts();
+            let mut view = fonts.with_pixels_per_point(1.0);
+            let grid = chemdraw_table(&table, &m, &style, xf, |job| view.layout_job(job));
+            let own = ruled_table(&table, &m, &style, xf, |job| view.layout_job(job));
+            let what = format!("{reactants} + {products}, {carbons} long");
+            assert_eq!(own.cells, grid.cells, "{what}");
+            assert_eq!(own.object.rect.x_range(), grid.object.rect.x_range(), "{what}");
+            assert_eq!(own.object.strokes[0].a.x, grid.object.strokes[0].a.x, "{what}");
+
+            // Every text in one cell, or left of its block's first: a label or a title.
+            let labels_end = |kind| {
+                let mut of = own.cells.iter().filter(|(c, _)| c.block == kind && c.column == 0);
+                of.next().map_or(f32::INFINITY, |(_, r)| r.min.x)
+            };
+            let products_from = own.object.strokes[3].a.x;
+            let mut in_cells = 0;
+            for t in &own.object.texts {
+                let text: String = t.galley.parts.iter().map(|p| p.galley.job.text.as_str()).collect();
+                if let Some((_, r)) = own.cells.iter().find(|(_, r)| r.contains(t.rect.center())) {
+                    assert!(t.rect.min.x > r.min.x && t.rect.max.x < r.max.x, "{what}: {text} in {r:?}");
+                    in_cells += 1;
+                } else {
+                    let end = labels_end(if t.rect.min.x > products_from { Products } else { Reactants });
+                    assert!(t.rect.max.x < end, "{what}: {text} before {end}");
+                }
+            }
+            // No two texts of a row touch.
+            for (i, a) in own.object.texts.iter().enumerate() {
+                for b in &own.object.texts[i + 1..] {
+                    let row = (a.rect.center().y - b.rect.center().y).abs() < 7.0 * pt;
+                    assert!(
+                        !row || !a.rect.x_range().intersects(b.rect.x_range()),
+                        "{what}: {:?} {:?}",
+                        a.rect,
+                        b.rect
+                    );
+                }
+            }
+            in_cells
+        };
+        let at = CellRef::new;
+        let long = [
+            (at(Reactants, 0, 4), "123456.78 g"),
+            (at(Reactants, 0, 5), "97.25"),
+            (at(Reactants, 1, 3), "1234.56"),
+            (at(Reactants, 1, 7), "12345.67"),
+            (at(Products, 0, 6), "98765.43 g"),
+        ];
+        let all = || {
+            for n in [1, 2, 4, 8] {
+                assert!(check(n, 1, 1, &[]) > 0);
+            }
+            check(1, 0, 1, &[]);
+            check(2, 3, 3, &long);
+            check(4, 1, 100, &long);
+            // Far past any padding: the text gives way, not the column.
+            check(2, 1, 1, &[(at(Reactants, 1, 3), "123456789012345678901234567890123456789012345678901234567890")]);
+        };
+        all();
+        super::super::fonts::tests::with_drawing_font(|_| all());
+    }
+
+    /// The editor's own table: three horizontal rules to a block and none between columns, every
+    /// value ending at the right of its cell, what was entered in the bold face, all in the
+    /// table's font where the system has one.
+    #[test]
+    fn a_table_of_the_editors_own_has_three_rules_a_block_and_values_at_the_right() {
+        use crate::molecule::reaction_table::{edit_cell, new_table};
+        let mut m = Molecule::default();
+        m.add_atom("O".into(), [0.0, 0.0], 0);
+        m.add_arrow([2.5, 0.0], [5.5, 0.0], ArrowKind::Reaction);
+        m.add_atom("C".into(), [6.5, 0.0], 0);
+        let mass = CellRef::new(crate::reaction::BlockKind::Reactants, 0, 4);
+        let table = edit_cell(&m, &new_table(&m, None).unwrap(), mass, "1.5 g").unwrap().unwrap();
+        let style = StyleConfig::default();
+        let xf = RenderTransform { coord_scale: SCALE_FACTOR, offset: Vec2::ZERO, visual_scale: 1.0 };
+        let pt = style.label_size / 10.0;
+        let check = |font: Option<super::super::fonts::FontName>| {
+            let mut fonts = super::super::fonts::standalone_fonts();
+            let mut view = fonts.with_pixels_per_point(1.0);
+            let scene = build_table(&table, &m, &style, xf, |job| view.layout_job(job));
+            let rules = &scene.object.strokes;
+            assert_eq!(rules.len(), 6);
+            assert!(rules.iter().all(|s| s.a.y == s.b.y));
+            for block in rules.chunks(3) {
+                assert!((block[1].a.y - block[0].a.y - TABLE_ROW_HEIGHT * pt).abs() < 1e-3, "under the formulas");
+                assert!(block[0].width > block[1].width && block[0].width == block[2].width);
+            }
+            assert!(rules[3].a.x > rules[0].b.x + 8.0 * pt, "the blocks stand apart");
+            assert_eq!(scene.cells.len(), 2 * 11);
+            for (cell, r) in &scene.cells {
+                assert!((r.height() - TABLE_ROW_HEIGHT * pt).abs() < 1e-3);
+                let inside: Vec<_> = scene.object.texts.iter().filter(|t| r.contains(t.rect.center())).collect();
+                let Some(end) = inside.iter().map(|t| t.rect.max.x).reduce(f32::max) else { continue };
+                let rule = rules[if cell.block == crate::reaction::BlockKind::Reactants { 0 } else { 3 }].b.x;
+                assert!((rule - end - ruled::PAD * pt).abs() < 1e-2, "{cell:?} ends at {end}, its rule at {rule}");
+                assert!(inside.iter().all(|t| t.rect.min.x > r.min.x), "{cell:?} fits its cell");
+            }
+            let parts = || scene.object.texts.iter().flat_map(|t| &t.galley.parts);
+            assert!(parts().all(|p| !p.italic));
+            let of = |text: &str| parts().find(|p| p.galley.job.text == text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(of("Sample Mass").color, ruled::QUIET);
+            if let Some(font) = font {
+                let family = |p: &crate::widget::rich_text::RichGalleyPart| {
+                    let name = p.font.expect("a font of its own").as_str();
+                    let (family, bold, _) = super::super::fonts::split_styled_name(name);
+                    (family, bold || p.bold_offset.is_some())
+                };
+                assert!(parts().all(|p| family(p).0 == font.as_str()));
+                assert_eq!((family(of("1.50")).1, family(of("MW")).1), (true, false));
+            } else {
+                assert!(of("1.50").bold_offset.is_some() && of("MW").bold_offset.is_none());
+            }
+        };
+        check(None);
+        super::super::fonts::tests::with_drawing_font(|_| check(super::super::fonts::table_font()));
     }
 }

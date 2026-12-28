@@ -4,11 +4,11 @@
 
 use super::curly::{self, CurlyEnd};
 use super::page::PageObject;
-use super::{Atom, Bond, Molecule, cdx_look};
+use super::{Atom, Bond, LayoutCell, LayoutFrame, Molecule, cdx_look};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-/// What [`Molecule::insert`] added.
+/// What [`Molecule::insert`] added, but for the layout frames.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Inserted {
     /// The new atoms, by their ids in the drawing they came from.
@@ -20,8 +20,8 @@ pub struct Inserted {
 impl Molecule {
     /// The part of the drawing made of `atoms`, with the bonds, ring fills, brackets and curly
     /// arrows that stand on them alone, and the page objects `objects`. Ids stay as they are. A
-    /// part of a structure keeps the shadow the structure casts. The shapes on a ChemDraw page
-    /// cannot be chosen and are in no part.
+    /// part of a structure keeps the shadow the structure casts. A layout frame is in the part with
+    /// everything it lays out. The shapes on a ChemDraw page cannot be chosen and are in no part.
     pub fn part(&self, atoms: &HashSet<u32>, objects: &HashSet<u32>) -> Molecule {
         let mut part = self.clone();
         part.shapes = None;
@@ -55,6 +55,10 @@ impl Molecule {
                 }
             }
         }
+        part.layouts.retain(|f| {
+            let mut cells = f.cells.iter();
+            cells.all(|c| c.atoms.iter().all(|a| atoms.contains(a)) && c.objects.iter().all(|o| kept.contains(o)))
+        });
         let bonds: HashSet<u32> = part.bonds.iter().map(|b| b.id).collect();
         part.chemdraw.retain(&atoms, &bonds);
         if let Some(look) = &mut part.look {
@@ -63,6 +67,75 @@ impl Molecule {
             look.retain_objects(&kept);
         }
         part
+    }
+
+    /// The [`part`](Self::part) of each of `cells` as a drawing by itself, away from where it is
+    /// on the page: its structure alone (without the captions), or the page objects in it when it
+    /// has none. With each, the point of the page its origin is at (its first atom). Two of them
+    /// are equal, but for the rounding of positions, when they look the same.
+    pub(crate) fn cells_alone(&self, cells: &[LayoutCell]) -> Vec<(Molecule, [f32; 2])> {
+        // Everything is dealt out once, as `part` goes through all of the drawing it is given.
+        let mut of: HashMap<u32, usize> = HashMap::new();
+        for (k, cell) in cells.iter().enumerate() {
+            let own = if cell.atoms.is_empty() { &cell.objects } else { &cell.atoms };
+            of.extend(own.iter().map(|&id| (id, k)));
+        }
+        let all = |ids: &[u32]| {
+            let first = of.get(ids.first()?)?;
+            ids.iter().all(|id| of.get(id) == Some(first)).then_some(*first)
+        };
+        let mut alone: Vec<Molecule> = cells
+            .iter()
+            .map(|_| Molecule { chemdraw: self.chemdraw.clone(), look: self.look.clone(), ..Default::default() })
+            .collect();
+        for a in &self.atoms {
+            if let Some(&k) = of.get(&a.id) {
+                alone[k].atoms.push(a.clone());
+            }
+        }
+        for b in &self.bonds {
+            if let Some(k) = all(&[b.begin, b.end]) {
+                alone[k].bonds.push(b.clone());
+            }
+        }
+        for f in &self.ring_fills {
+            if let Some(k) = all(&f.atoms) {
+                alone[k].ring_fills.push(f.clone());
+            }
+        }
+        for o in &self.objects {
+            let cell = match o {
+                PageObject::Bracket(b) => all(&b.atoms),
+                PageObject::Curly(c) if !c.atoms(self).is_empty() => all(&c.atoms(self)),
+                _ => of.get(&o.id()).copied(),
+            };
+            if let Some(k) = cell {
+                alone[k].objects.push(o.clone());
+            }
+        }
+        alone
+            .into_iter()
+            .map(|dealt| {
+                let atoms = dealt.atoms.iter().map(|a| a.id).collect();
+                let mut part = dealt.part(&atoms, &dealt.objects.iter().map(PageObject::id).collect());
+                if let Some(look) = &mut part.look
+                    && !(look.brackets.is_empty() && look.placed.is_empty())
+                {
+                    // Where the document had its brackets on the page.
+                    let look = Arc::make_mut(&mut look.0);
+                    look.brackets.clear();
+                    look.placed.clear();
+                }
+                let first = part.atoms.first().map(|a| a.pos);
+                let origin = first.or_else(|| part.objects.iter().find_map(|o| o.key_points().first().copied()));
+                let [x, y] = origin.unwrap_or_default();
+                for a in &mut part.atoms {
+                    a.pos = [a.pos[0] - x, a.pos[1] - y];
+                }
+                part.objects.iter_mut().for_each(|o| o.translate([-x, -y]));
+                (part, [x, y])
+            })
+            .collect()
     }
 
     /// Put `other` into this drawing, moved by `delta`, under new ids. An empty drawing without
@@ -142,6 +215,19 @@ impl Molecule {
             objects.insert(old, self.push_object(object));
         }
 
+        for frame in &other.layouts {
+            let of = |ids: &[u32], new: &HashMap<u32, u32>| ids.iter().filter_map(|id| new.get(id).copied()).collect();
+            let cells = frame
+                .cells
+                .iter()
+                .map(|c| LayoutCell { atoms: of(&c.atoms, &atoms), objects: of(&c.objects, &objects) });
+            let cells: Vec<LayoutCell> = cells.collect();
+            if cells.iter().any(|c| !c.is_empty()) {
+                let id = self.alloc_id();
+                self.layouts.push(LayoutFrame { id, pos: moved(frame.pos), cells, ..frame.clone() });
+            }
+        }
+
         self.chemdraw.merge(&other.chemdraw, &atoms, &bonds);
         if let Some(from) = &other.look
             && (empty || self.look.is_some())
@@ -190,6 +276,29 @@ mod tests {
         let part = m.part(&[a, o].into(), &[arrow].into());
         assert_eq!((part.atoms.len(), part.bonds.len(), part.objects.len()), (2, 0, 1));
         assert_eq!(part.objects[0].id(), arrow, "no brackets without all they enclose");
+    }
+
+    #[test]
+    fn a_cell_alone_is_its_part_wherever_it_is() {
+        let (m, ..) = drawing();
+        let cells: Vec<LayoutCell> =
+            m.structures().into_iter().map(|atoms| LayoutCell { atoms, objects: Vec::new() }).collect();
+        let alone = m.cells_alone(&cells);
+        for (cell, (alone, at)) in cells.iter().zip(&alone) {
+            let part = m.part(&cell.atoms.iter().copied().collect(), &HashSet::new());
+            assert_eq!(alone.atoms.len(), part.atoms.len());
+            for (a, p) in alone.atoms.iter().zip(&part.atoms) {
+                assert_eq!(*a, Atom { pos: [p.pos[0] - at[0], p.pos[1] - at[1]], ..p.clone() });
+            }
+            assert_eq!((&alone.bonds, &alone.ring_fills), (&part.bonds, &part.ring_fills));
+            assert_eq!(alone.objects.len(), part.objects.len());
+        }
+        let mut far = m.clone();
+        far.atoms.iter_mut().for_each(|a| a.pos = [a.pos[0] + 64.0, a.pos[1] - 32.0]);
+        for ((a, _), (b, _)) in far.cells_alone(&cells).iter().zip(&alone) {
+            let near = |p: &Atom, q: &Atom| (p.pos[0] - q.pos[0]).hypot(p.pos[1] - q.pos[1]) < 1e-4;
+            assert!(a.atoms.iter().zip(&b.atoms).all(|(p, q)| near(p, q)));
+        }
     }
 
     #[test]

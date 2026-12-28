@@ -153,6 +153,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
             editor.selected_atoms.clear();
             editor.selected_bonds.clear();
             editor.selected_objects.clear();
+            editor.layout_selection = None;
             return KeyFlow::Continue;
         }
         _ => {}

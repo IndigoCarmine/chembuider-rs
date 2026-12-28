@@ -216,6 +216,59 @@ fn escape_mid_drag_puts_the_atom_back() {
     assert!(editor.undo_stack.is_empty());
 }
 
+/// Undo and redo called during a drag (a host's button) give it up first: the step they put away
+/// has the drawing from before the drag, and with no step to go to the drag is all that goes.
+#[test]
+fn undo_and_redo_mid_drag_give_the_drag_up() {
+    let ctx = egui::Context::default();
+    let (mut editor, a, _, _) = two_carbons(Tool::Select);
+    let drag = |editor: &mut ChemStructEditor| {
+        point(&ctx, editor, mid());
+        frame(&ctx, editor, vec![button(mid(), true)]);
+        for k in 1..=4 {
+            frame(&ctx, editor, vec![egui::Event::PointerMoved(mid() + egui::vec2(15.0 * k as f32, 0.0))]);
+        }
+        assert!(matches!(editor.gesture(), Some(Gesture::MoveAtom { .. })));
+    };
+    let release = |editor: &mut ChemStructEditor| {
+        assert!(editor.gesture().is_none());
+        frame(&ctx, editor, vec![button(mid() + egui::vec2(60.0, 0.0), false)]);
+        frame(&ctx, editor, vec![]);
+    };
+    let carbon = editor.molecule.clone();
+    editor.push_undo();
+    editor.molecule.atom_by_id_mut(a).unwrap().element = "N".into();
+    let nitrogen = editor.molecule.clone();
+
+    // A redo with nothing to redo.
+    drag(&mut editor);
+    assert!(editor.redo(), "the drawing changed back");
+    release(&mut editor);
+    assert!(editor.molecule == nitrogen);
+    assert_eq!((editor.undo_stack.len(), editor.redo_stack.len()), (1, 0));
+
+    drag(&mut editor);
+    assert!(editor.undo());
+    release(&mut editor);
+    assert!(editor.molecule == carbon);
+    assert!(editor.undo_stack.is_empty());
+    assert!(editor.redo_stack.back() == Some(&nitrogen), "not half dragged");
+
+    // An undo with nothing to undo.
+    drag(&mut editor);
+    assert!(editor.undo(), "the drawing changed back");
+    release(&mut editor);
+    assert!(editor.molecule == carbon);
+    assert_eq!((editor.undo_stack.len(), editor.redo_stack.len()), (0, 1), "the redo is still there");
+    assert!(!editor.undo());
+
+    drag(&mut editor);
+    assert!(editor.redo());
+    release(&mut editor);
+    assert!(editor.molecule == nitrogen);
+    assert!(editor.undo_stack.back() == Some(&carbon), "not half dragged");
+}
+
 /// Tab keeps egui's keyboard focus on the canvas, so the canvas still takes keys and clicks.
 #[test]
 fn tab_does_not_lock_the_canvas() {

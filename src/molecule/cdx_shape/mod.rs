@@ -3,17 +3,17 @@
 //! nothing, symbols, curves, TLC plates and the arrows that are no reaction or curly arrow.
 //!
 //! They are shown, not edited: the document keeps the objects themselves, so a [`Molecule`]
-//! has them only while it is open and a save writes nothing of them. Each is reduced here to
+//! has them only while it is open and a save into that document writes nothing of them. A new
+//! document gets them as the objects they were ([`write`]). Each is reduced here to
 //! [`Part`]s (outlines to fill or stroke, in points); [`draw`] makes polygons of those.
 //!
 //! They are drawn in either style and for any program's document. In ChemDraw's look the plain
-//! rounded boxes and round brackets are drawn, as measured, by `chemdraw_look::page` instead
+//! rounded boxes and round brackets are drawn by `chemdraw_look::page` instead
 //! ([`When::NotInLook`]).
 //!
 //! The values and points are those of the CDX specification (`doc/md` of the `cdx-file-rs`
-//! codec), and sizes given as numbers are hundredths of the line width. How each is drawn is
-//! measured in the SVG that ChemDraw 26 exports of them, of several sizes and with several
-//! document settings (`tests/fixtures/shapes`), but for what is marked *guessed*.
+//! codec), and sizes given as numbers are hundredths of the line width. Orbitals and TLC plates
+//! have a design of the editor's own, in the size and place the document gives them.
 //!
 //! An object that would be seen in ChemDraw and is not drawn is counted
 //! ([`CdxImport::other_objects`](super::cdx::CdxImport)).
@@ -25,6 +25,7 @@ mod symbol;
 #[cfg(test)]
 mod tests;
 mod tlc;
+pub(crate) mod write;
 
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
@@ -35,6 +36,7 @@ use super::cdx::{self, OBJ_BOND, OBJ_FRAGMENT, OBJ_GROUP, OBJ_NODE, OBJ_TEXT, PR
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
 use super::curly;
+use crate::config::TlcDesign;
 
 pub(crate) use draw::{Drawn, Shown};
 
@@ -78,6 +80,7 @@ const PROP_CLOSED: u16 = 0x0A39;
 const PROP_CORNER_RADIUS: u16 = 0x0A3C;
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
+const WHITE: [u8; 4] = [255; 4];
 /// A corner's control points, from the corner, in radii (as `chemdraw_look::page` has it).
 const CORNER: f64 = 0.44803;
 /// The same for a quarter of an ellipse, from its middle.
@@ -94,8 +97,8 @@ pub(crate) struct Shapes(Arc<List>);
 struct List {
     /// The lowest in the document's stack first.
     shapes: Vec<Shape>,
-    /// What they are drawn as, worked out once: they do not change.
-    drawn: OnceLock<Vec<Drawn>>,
+    /// What they are drawn as with each [`TlcDesign`], worked out once: they do not change.
+    drawn: [OnceLock<Vec<Drawn>>; 2],
 }
 
 impl PartialEq for Shapes {
@@ -105,8 +108,8 @@ impl PartialEq for Shapes {
 }
 
 impl Shapes {
-    pub fn drawn(&self) -> &[Drawn] {
-        self.0.drawn.get_or_init(|| draw::draw(&self.0.shapes))
+    pub fn drawn(&self, tlc: TlcDesign) -> &[Drawn] {
+        self.0.drawn[usize::from(tlc == TlcDesign::Uv)].get_or_init(|| draw::draw(&self.0.shapes, tlc))
     }
 }
 
@@ -120,13 +123,25 @@ pub(crate) enum When {
     InLook,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Shape {
     z: u16,
     /// Over the structures: higher in the document's stack than every one of them.
     over: bool,
     when: When,
     parts: Vec<Part>,
+    /// A TLC plate as it looks under UV light, drawn in place of `parts` where that is chosen.
+    uv: Option<Vec<Part>>,
+    /// What it is written as.
+    source: write::Source,
+}
+
+/// Two that look the same are the same.
+impl PartialEq for Shape {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |s: &Self| (s.z, s.over, s.when);
+        of(self) == of(other) && self.parts == other.parts && self.uv == other.uv
+    }
 }
 
 /// An outline: a first point, then for each piece its two control points and its end.
@@ -206,7 +221,6 @@ impl Path {
         let all = degrees.abs().to_radians();
         let quarters = ((all / quarter - 1e-9).ceil() - 1.0).max(0.0);
         let rest = all - quarters * quarter;
-        // Measured from 10 to 90 degrees, to 0.0002 of the radius.
         let flat = rest / 3.0 * (1.0 + 0.0017 * rest.powi(4));
         let mut steps = vec![(quarter, QUARTER); quarters as usize];
         steps.push((rest, flat));
@@ -259,6 +273,20 @@ enum Part {
         color: [u8; 4],
         kind: Outline,
     },
+    /// Filled from `light` at the same lit point through `middle` to `edge` at the outline.
+    Tint {
+        path: Path,
+        light: [u8; 4],
+        middle: [u8; 4],
+        edge: [u8; 4],
+        round: bool,
+    },
+    /// A spot of `color` that fades into `ground` towards its outline.
+    Spot {
+        path: Path,
+        color: [u8; 4],
+        ground: [u8; 4],
+    },
     Stroke {
         path: Path,
         width: f64,
@@ -280,6 +308,12 @@ enum Part {
         size: f64,
         color: [u8; 4],
     },
+}
+
+/// So much (0 to 1) of `color` over `ground`, as opaque as `color`.
+fn blend(color: [u8; 4], ground: [u8; 4], k: f64) -> [u8; 4] {
+    let mix = |i: usize| (f64::from(ground[i]) + (f64::from(color[i]) - f64::from(ground[i])) * k).round() as u8;
+    [mix(0), mix(1), mix(2), color[3]]
 }
 
 fn add(a: P, b: P, k: f64) -> P {
@@ -337,6 +371,9 @@ struct Widths {
 }
 
 impl Widths {
+    /// ChemDraw's own style, for a document that names none.
+    const DEFAULT: Self = Self { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 };
+
     fn inside(self, obj: &CdxObject) -> Self {
         let own = |tag, outer| match obj.prop_int(tag) {
             Some(v) if v > 0 => f64::from(v) / cdx::PT,
@@ -381,9 +418,7 @@ impl Pen<'_> {
     /// is filled with so much of its colour over white, open curves too.
     fn faded(&self) -> Option<[u8; 4]> {
         let k = f64::from(self.obj.prop_int(PROP_FADE_PERCENT).filter(|v| (0..1000).contains(v))?) / 1000.0;
-        let [r, g, b, a] = self.color;
-        let mix = |v: u8| (255.0 + (f64::from(v) - 255.0) * k).round() as u8;
-        Some([mix(r), mix(g), mix(b), a])
+        Some(blend(self.color, WHITE, k))
     }
 
     /// The parts of a closed `path`: shadow, inside, then its line. Which line a filled or shaded
@@ -513,15 +548,14 @@ struct Reader<'a> {
 pub(crate) fn read(doc: &CdxObject, taken: &HashSet<u32>, colors: &ColorTable, mol: &mut Molecule) -> usize {
     let mut reader =
         Reader { taken, ids: HashSet::new(), look: mol.look.is_some(), top: None, shapes: Vec::new(), others: 0 };
-    // ChemDraw's own style, for a document that names none.
-    let widths = Widths { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 }.inside(doc);
+    let widths = Widths::DEFAULT.inside(doc);
     let pages = || doc.children.iter().filter(|c| c.tag == cdx::OBJ_PAGE);
     pages().for_each(|p| reader.survey(p));
     pages().for_each(|p| reader.container(p, colors, widths));
     let Reader { mut shapes, others, .. } = reader;
     if !shapes.is_empty() {
         shapes.sort_by_key(|s| s.z);
-        mol.shapes = Some(Shapes(Arc::new(List { shapes, drawn: OnceLock::new() })));
+        mol.shapes = Some(Shapes(Arc::new(List { shapes, drawn: Default::default() })));
     }
     others
 }
@@ -591,7 +625,7 @@ impl Reader<'_> {
             },
             OBJ_CURVE => curve(&pen),
             OBJ_ARROW => arrow::parts(&pen),
-            _ => tlc::parts(&pen, colors),
+            _ => tlc::parts(&pen, colors, TlcDesign::Lines),
         };
         let Some(parts) = parts else {
             self.others += 1;
@@ -610,7 +644,9 @@ impl Reader<'_> {
         };
         let z = z_order(obj);
         let over = z.zip(self.top).is_some_and(|(z, top)| z > top);
-        self.shapes.push(Shape { z: z.unwrap_or(0), over, when, parts });
+        let source = write::Source::of(obj, colors, pen.widths);
+        let uv = if obj.tag == OBJ_TLC_PLATE { tlc::parts(&pen, colors, TlcDesign::Uv) } else { None };
+        self.shapes.push(Shape { z: z.unwrap_or(0), over, when, parts, uv, source });
     }
 }
 
@@ -637,9 +673,11 @@ fn is_seen(tag: u16) -> bool {
 }
 
 /// Whether a symbol stands for an atom's charge (`RepresentsProperty`: object, property).
+/// ChemDraw says so of the words (Rac, Abs, Rel) as well, which no atom shows.
 fn shows_charge(obj: &CdxObject) -> bool {
     let v = obj.prop(PROP_REPRESENTS).unwrap_or_default();
-    v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
+    !obj.prop_int(PROP_SYMBOL_TYPE).is_some_and(|t| symbol::WORDS.contains(&t))
+        && v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
 }
 
 /// A line or an arc, with the arrowheads an older document gives it.
