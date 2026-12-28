@@ -203,6 +203,14 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
             continue;
         }
         let obj = scene::build_object(object, &editor.molecule, style, xf, |job| painter.layout_job(job));
+        if let PageObject::Shape(_) = object {
+            // It is painted with the structures, in its own colour: here only that it is chosen.
+            if (selected || hovered) && obj.rect.is_finite() {
+                let stroke = egui::Stroke::new(1.0, color);
+                painter.rect_stroke(obj.rect.expand(3.0), 2.0, stroke, egui::StrokeKind::Outside);
+            }
+            continue;
+        }
         paint(&obj, color);
         if let PageObject::Bracket(_) = object {
             // Its label, for hit testing (the marks are tested by their geometry).
@@ -253,6 +261,37 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
                 c + egui::vec2(-4.5, 0.0),
             ];
             painter.add(egui::Shape::convex_polygon(diamond, egui::Color32::WHITE, egui::Stroke::new(1.5, SELECTED)));
+        }
+    }
+    // The handles of a lone selected shape: rings, and squares at the knots of a curve, each
+    // control point on a line from its knot.
+    if let Some(shape) = super::interact::lone_selected_shape(editor) {
+        let handles = shape.handles();
+        let ring = egui::Stroke::new(1.5, SELECTED);
+        for (h, base) in handles.iter().filter_map(|h| Some((h, h.base?))) {
+            painter
+                .line_segment([xf.apply(base), xf.apply(h.at)], egui::Stroke::new(1.0, SELECTED.gamma_multiply(0.7)));
+        }
+        let curve = shape.closed().is_some();
+        for h in &handles {
+            let at = xf.apply(h.at);
+            if curve && h.base.is_none() {
+                let knot = egui::Rect::from_center_size(at, egui::vec2(7.0, 7.0));
+                painter.rect(knot, 0.0, egui::Color32::WHITE, ring, egui::StrokeKind::Middle);
+            } else {
+                painter.circle(at, 3.5, egui::Color32::WHITE, ring);
+            }
+        }
+    }
+    // The shape being drawn with the Shape tool.
+    if let Some(&super::interact::ObjectDrag::NewShape { kind, from, to }) = editor.object_drag() {
+        let mut preview = crate::molecule::PageShape::new(kind, from, to, &editor.molecule);
+        preview.set_color([80, 140, 255, 180]);
+        for piece in scene::build_shape(&preview, xf, &mut |job| painter.layout_job(job)) {
+            match piece {
+                scene::SceneShape::Polygon(p) => _ = painter.add(crate::render::egui::polygon(&p.points, p.color)),
+                scene::SceneShape::Text(t) => t.galley.paint(painter, t.rect.min),
+            }
         }
     }
     // The curly arrow being drawn with the Curly arrow tool, bending as it will.

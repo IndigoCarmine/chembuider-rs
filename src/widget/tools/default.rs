@@ -68,7 +68,7 @@ pub(crate) fn edit_object(editor: &mut ChemStructEditor, id: u32, at: egui::Pos2
 }
 
 /// A drag moves what it was pressed on (an end of the lone selected arrow, the handle of the lone
-/// selected curly arrow, an atom, a page object), and draws a rubber band from anywhere else.
+/// selected curly arrow or shape, an atom, a page object), and draws a rubber band from anywhere else.
 pub(crate) fn on_drag_start(
     editor: &mut ChemStructEditor,
     cx: &Cx,
@@ -81,6 +81,9 @@ pub(crate) fn on_drag_start(
     }
     if let Some(bend) = interact::curly_handle_at(editor, origin, cx.center) {
         return Some(Gesture::Object(bend));
+    }
+    if let Some(handle) = interact::shape_handle_at(editor, origin, cx.center) {
+        return Some(Gesture::Object(handle));
     }
     Some(match hit {
         Hit::Atom(atom) => Gesture::MoveAtom { atom },
@@ -95,11 +98,18 @@ pub(crate) fn on_drag_start(
 ///
 /// What a drawing key acts on, in order:
 ///  1. the atom under the pointer (change its element, attach a fragment);
-///  2. else, for a key that names an element, a new atom at the pointer, ahead of a stale
+///  2. else, for a key with a bond shortcut, the bond under the pointer, ahead of the element the
+///     key may also name (`w` on a bond is a wedge, not an N on top of it);
+///  3. else, for a key that names an element, a new atom at the pointer, ahead of a stale
 ///     hotspot (so O, N, S start a new atom rather than editing the hotspot);
-///  3. else the bond under the pointer, or the keyboard's bond target (either beats a stale
-///     atom hotspot, so fusing a ring targets the bond);
-///  4. else the hotspot atom (build from it: chains, rings, fused fragments).
+///  4. else the keyboard's bond target (it beats a stale atom hotspot, so fusing a ring targets
+///     the bond);
+///  5. else the hotspot atom (build from it: chains, rings, fused fragments).
+///
+/// An atom key, `x` and the label box act on every selected atom when the atom they are aimed at
+/// is one of two or more ([`interact::key_targets`]). With no atom to aim at, the label box alone
+/// takes the selection: it says how many atoms it is for before anything is changed, where a
+/// letter typed with a forgotten selection would change them unseen.
 ///
 /// Besides those: arrows walk the hotspot (Shift: aim at the bond that way), or with a selection
 /// and a modifier move or turn it (the configured selection shortcuts); Enter and `g` take the
@@ -189,8 +199,12 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
             if let Some(atom_id) = editor.hovered_atom.or(editor.hotspot_atom) {
                 // A label with no reading is reported (`unexpanded_label`), unless it is a plain
                 // element, which has nothing to expand.
-                if interact::label_reading(editor, atom_id).is_some() {
-                    interact::expand_label(editor, atom_id);
+                let mut readable = interact::key_targets(editor, atom_id);
+                readable.retain(|&id| interact::label_reading(editor, id).is_some());
+                if !readable.is_empty() {
+                    for id in readable {
+                        interact::expand_label(editor, id);
+                    }
                 } else if let Some(atom) = editor.molecule.atom_by_id(atom_id)
                     && crate::molecule::elements::atomic_number(&atom.element).is_none()
                 {
@@ -201,7 +215,8 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
         }
         // Open the label box.
         "`" => {
-            if let Some(atom_id) = editor.hovered_atom.or(editor.hotspot_atom) {
+            let aimed = editor.hovered_atom.or(editor.hotspot_atom);
+            if let Some(atom_id) = aimed.or_else(|| interact::nearest_selected_target(editor)) {
                 interact::open_label_edit(editor, cx.ui, atom_id, k.index);
                 return KeyFlow::Stop;
             }
@@ -210,10 +225,11 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
     }
 
     if let Some(atom_id) = editor.hovered_atom {
-        interact::press_on_atom(editor, atom_id, key, target, Aim::User);
+        interact::press_on_atoms(editor, atom_id, key, target);
         return KeyFlow::Continue;
     }
-    if interact::place_element_at_cursor(editor, key) {
+    let on_bond = editor.hovered_bond.is_some() && interact::is_bond_key(editor, key);
+    if !on_bond && interact::place_element_at_cursor(editor, key) {
         return KeyFlow::Continue;
     }
     if let Some(bond_id) = editor.hovered_bond.or(editor.hotspot_bond) {
@@ -227,7 +243,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
     } else if let Some(atom_id) = repeat {
         interact::press_on_atom(editor, atom_id, key, target, Aim::Repeat);
     } else if let Some(atom_id) = editor.hotspot_atom {
-        interact::press_on_atom(editor, atom_id, key, target, Aim::User);
+        interact::press_on_atoms(editor, atom_id, key, target);
     }
     KeyFlow::Continue
 }

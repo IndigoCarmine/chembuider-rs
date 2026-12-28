@@ -2,7 +2,9 @@ use super::{ChemStructEditor, DEFAULT_BOND_LENGTH};
 use crate::config::{AtomAction, BondAction, ResolvedAtomAction, SelectionAction};
 use crate::input::{DrawingKey, InputMap};
 use crate::molecule::page::snap_direction;
-use crate::molecule::{ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject};
+use crate::molecule::{
+    ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject, PageShape, ShapeKind,
+};
 
 // --- Group-hydrogen bookkeeping ---
 
@@ -72,14 +74,26 @@ pub(crate) fn retype_bond_with_tool(editor: &mut ChemStructEditor, bond_id: u32,
         cycle_bond_order(editor, bond_id);
         return;
     }
-    let directed =
-        matches!(chosen, BondStereo::WedgeUp | BondStereo::WedgeDown | BondStereo::HollowWedge | BondStereo::Dative);
-    let (same, begin, end) = (bond.stereo == chosen, bond.begin, bond.end);
+    let directed = is_directed(&chosen);
+    let (same, end) = (bond.stereo == chosen, bond.end);
     let reverse = if same { directed } else { directed && narrow == Some(end) };
     let stereo = if same && !directed { BondStereo::None } else { chosen };
     edit_bond_type(editor, bond_id, BondOrder::Single, stereo);
-    if reverse && let Some(bond) = editor.molecule.bond_by_id_mut(bond_id) {
-        (bond.begin, bond.end) = (end, begin);
+    if reverse {
+        turn_bond_round(editor, bond_id);
+    }
+}
+
+/// Whether a bond of style `stereo` has a direction, from its begin atom (a wedge's narrow end, a
+/// dative bond's donor) to its end atom.
+fn is_directed(stereo: &BondStereo) -> bool {
+    matches!(stereo, BondStereo::WedgeUp | BondStereo::WedgeDown | BondStereo::HollowWedge | BondStereo::Dative)
+}
+
+/// Swap the two ends of `bond_id`, which turns a style with a direction round.
+fn turn_bond_round(editor: &mut ChemStructEditor, bond_id: u32) {
+    if let Some(bond) = editor.molecule.bond_by_id_mut(bond_id) {
+        std::mem::swap(&mut bond.begin, &mut bond.end);
     }
 }
 
@@ -418,6 +432,24 @@ pub(crate) fn drag_object(
             let head = if shift { to } else { snap_direction(tail, to, 15.0) };
             ObjectDrag::NewArrow { tail, head, kind }
         }
+        ObjectDrag::NewShape { kind, from, .. } => {
+            let d = [to[0] - from[0], to[1] - from[1]];
+            let to = if kind.has_direction() {
+                if shift { to } else { snap_direction(from, to, 15.0) }
+            } else if shift && kind != ShapeKind::Curve {
+                let side = d[0].abs().max(d[1].abs());
+                [from[0] + side.copysign(d[0]), from[1] + side.copysign(d[1])]
+            } else {
+                to
+            };
+            ObjectDrag::NewShape { kind, from, to }
+        }
+        ObjectDrag::ShapeHandle { id, key } => {
+            if let Some(PageObject::Shape(s)) = editor.molecule.object_by_id_mut(id) {
+                s.move_handle(key, to, shift);
+            }
+            drag
+        }
         ObjectDrag::CurlyPoint { id, index } => {
             if let Some(PageObject::Curly(c)) = editor.molecule.object_by_id(id) {
                 let mut c = c.clone();
@@ -457,6 +489,10 @@ pub(crate) enum ObjectDrag {
     Move { id: u32, with_selection: bool },
     /// Dragging one end of arrow `id` (its head, or its tail).
     ArrowEnd { id: u32, head: bool },
+    /// The Shape tool drawing a new shape, from where the drag began to the pointer.
+    NewShape { kind: ShapeKind, from: [f32; 2], to: [f32; 2] },
+    /// Dragging handle `key` of shape `id` ([`PageShape::handles`]).
+    ShapeHandle { id: u32, key: u32 },
     /// The Curly arrow tool drawing a new curly arrow.
     NewCurly(CurlyDrag),
     /// Dragging point `index` of curly arrow `id`'s path (see
@@ -855,6 +891,125 @@ pub(crate) fn arrow_end_at(editor: &ChemStructEditor, screen: egui::Pos2, center
     }
 }
 
+/// Make page object `id` the selection.
+pub(crate) fn select_object(editor: &mut ChemStructEditor, id: u32) {
+    editor.selected_atoms.clear();
+    editor.selected_bonds.clear();
+    editor.selected_objects = [id].into_iter().collect();
+}
+
+/// The shape that is the whole selection, whose handles can then be dragged.
+pub(crate) fn lone_selected_shape(editor: &ChemStructEditor) -> Option<&PageShape> {
+    if editor.selected_objects.len() != 1 || !editor.selected_atoms.is_empty() || !editor.selected_bonds.is_empty() {
+        return None;
+    }
+    let id = *editor.selected_objects.iter().next()?;
+    editor.molecule.object_by_id(id)?.as_shape()
+}
+
+/// The handle of the lone selected shape nearest screen point `screen`, if one is under it, as
+/// the drag it starts.
+pub(crate) fn shape_handle_at(editor: &ChemStructEditor, screen: egui::Pos2, center: egui::Pos2) -> Option<ObjectDrag> {
+    let shape = lone_selected_shape(editor)?;
+    shape
+        .handles()
+        .into_iter()
+        .map(|h| (h.key, editor.mol_to_screen(h.at, center).distance(screen)))
+        .filter(|(_, d)| *d <= super::NODE_HIT_RADIUS_PX * 0.7)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(key, _)| ObjectDrag::ShapeHandle { id: shape.id, key })
+}
+
+/// The shape under screen point `at` that a double-click changes: a curve or a TLC plate.
+fn changed_by_double_click(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> Option<u32> {
+    let super::tools::Hit::Object(id) = editor.hit_at(at, center) else { return None };
+    let shape = editor.molecule.object_by_id(id)?.as_shape()?;
+    (shape.closed().is_some() || shape.lanes().is_some()).then_some(id)
+}
+
+/// Whether a double-click at screen point `at` is for a shape there.
+pub(crate) fn takes_double_click(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
+    changed_by_double_click(editor, at, center).is_some()
+}
+
+/// A double-click at screen point `at` on a curve or a TLC plate ([`PageShape::double_click`]),
+/// which becomes the selection, with its handles. Whether it changed something.
+pub(crate) fn shape_double_click(editor: &mut ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
+    let (id, key) = match shape_handle_at(editor, at, center) {
+        Some(ObjectDrag::ShapeHandle { id, key }) => (id, Some(key)),
+        _ => match changed_by_double_click(editor, at, center) {
+            Some(id) => (id, None),
+            None => return false,
+        },
+    };
+    let to = editor.screen_to_mol(at, center);
+    let Some(PageObject::Shape(s)) = editor.molecule.object_by_id_mut(id) else { return false };
+    let changed = s.double_click(key, to);
+    select_object(editor, id);
+    changed
+}
+
+/// Put a shape of `kind` from `from` to `to` on the page, leaving it the selection.
+pub(crate) fn add_shape(editor: &mut ChemStructEditor, kind: ShapeKind, from: [f32; 2], to: [f32; 2]) {
+    let shape = PageShape::new(kind, from, to, &editor.molecule);
+    let id = editor.molecule.push_object(PageObject::Shape(shape));
+    select_object(editor, id);
+}
+
+/// End a shape drawn by dragging from `from` to `to`. A drag too short to be one draws nothing,
+/// but for a symbol, which has its own size.
+pub(crate) fn finish_shape(editor: &mut ChemStructEditor, kind: ShapeKind, from: [f32; 2], to: [f32; 2]) {
+    let long = (to[0] - from[0]).hypot(to[1] - from[1]) >= DEFAULT_BOND_LENGTH * 0.25;
+    if long || matches!(kind, ShapeKind::Symbol(_)) {
+        add_shape(editor, kind, from, to);
+    }
+}
+
+/// Where a symbol for atom `id` goes: beside it, in the middle of the widest gap between its
+/// bonds, the hydrogens of its label and the symbols it has, and along which way it lies (square
+/// to the way there).
+pub(crate) fn beside_atom(editor: &ChemStructEditor, id: u32) -> Option<[[f32; 2]; 2]> {
+    use crate::molecule::depict;
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let mol = &editor.molecule;
+    let at = mol.atom_by_id(id)?.pos;
+    let labelled = depict::should_show_label(mol, id);
+    // From the middle of a letter to clear of it; a carbon's vertex has none.
+    let away = if labelled { 0.95 } else { 0.55 };
+    let way = |p: [f32; 2]| (p[1] - at[1]).atan2(p[0] - at[0]);
+    let mut taken: Vec<f32> = mol
+        .neighbor_atom_ids(id)
+        .into_iter()
+        .filter(|n| !depict::is_folded_h(mol, *n))
+        .filter_map(|n| Some(way(mol.atom_by_id(n)?.pos)))
+        .collect();
+    if labelled && depict::displayed_h_count(mol, id) > 0 {
+        let mirrored = depict::atom_label(mol, mol.atom_by_id(id)?).mirrored;
+        taken.push(if mirrored { PI } else { 0.0 });
+    }
+    taken.extend(mol.page_shapes().filter_map(|s| s.bounds()).filter_map(|[a, b]| {
+        let p = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let small = (b[0] - a[0]).max(b[1] - a[1]) < DEFAULT_BOND_LENGTH;
+        (small && (p[0] - at[0]).hypot(p[1] - at[1]) < away * 1.5).then(|| way(p))
+    }));
+    taken.iter_mut().for_each(|a| *a = a.rem_euclid(TAU));
+    taken.sort_by(f32::total_cmp);
+    // Each gap with the way through its middle; with nothing there, up.
+    let gaps = taken.iter().enumerate().map(|(k, &a)| {
+        let next = taken.get(k + 1).copied().unwrap_or(taken[0] + TAU);
+        (next - a, a + (next - a) / 2.0)
+    });
+    // Of gaps as wide, the one farthest up.
+    let widest = gaps.reduce(|a, b| {
+        let higher = b.1.sin() < a.1.sin() - 1e-3;
+        if b.0 > a.0 + 1e-3 || (b.0 > a.0 - 1e-3 && higher) { b } else { a }
+    });
+    let angle = widest.map_or(-FRAC_PI_2, |g| g.1);
+    let (sin, cos) = angle.sin_cos();
+    let from = [at[0] + cos * away, at[1] + sin * away];
+    Some([from, [from[0] - sin, from[1] + cos]])
+}
+
 /// Move page objects `ids` by `delta`. A bracket stands where its atoms are, so moving it
 /// moves them, except those in `moved` (which the caller moves itself).
 fn move_objects(
@@ -903,6 +1058,46 @@ pub(crate) fn open_label_edit(editor: &mut ChemStructEditor, ui: &egui::Ui, atom
     editor.carried_keys = carry;
     if !editor.carried_keys.is_empty() {
         ui.ctx().request_repaint();
+    }
+}
+
+/// Write `typed`, the text of the label box, over each of `atoms`. Nothing typed changes nothing.
+///
+/// What is written over is the label as it is drawn, so a hydrogen folded into it goes too where the
+/// new one does not fold it: `OMe` over an OH is not an OMe with a hydrogen beside it.
+pub(crate) fn write_label(editor: &mut ChemStructEditor, atoms: &[u32], typed: &str) {
+    use crate::molecule::depict::{subscript_counts, typed_ion};
+    if typed.is_empty() {
+        return;
+    }
+    let ion = typed_ion(typed);
+    for &id in atoms {
+        let folded: Vec<u32> = editor
+            .molecule
+            .neighbor_atom_ids(id)
+            .into_iter()
+            .filter(|&n| crate::molecule::depict::is_folded_h(&editor.molecule, n))
+            .collect();
+        let Some(a) = editor.molecule.atom_by_id_mut(id) else { continue };
+        if let Some((element, charge)) = &ion {
+            // A lone ion (`Fe2+`) is the element with that charge, which the label then shows as
+            // a superscript (Fe²⁺), not a count (Fe₂+).
+            a.element = element.clone();
+            a.charge = *charge;
+        } else {
+            // Counts typed as plain digits (`CH2OH`) are subscripts, as in a formula, and a
+            // charge at the end a superscript.
+            a.element = subscript_counts(typed);
+        }
+        for h in folded {
+            if !crate::molecule::depict::is_folded_h(&editor.molecule, h) {
+                editor.molecule.remove_atom(h);
+                editor.selected_atoms.remove(&h);
+                if editor.hotspot_atom == Some(h) {
+                    editor.hotspot_atom = Some(id);
+                }
+            }
+        }
     }
 }
 
@@ -1041,6 +1236,117 @@ pub(crate) fn press_on_atom(
     modified
 }
 
+/// The selected atoms a key can be meant for all of, by id.
+///
+/// Left out are the hydrogens folded into a label, which nobody sees being selected, and the
+/// atoms of a molecule that is selected whole. That is how a paste, a double-click and Ctrl+A
+/// leave it, to be moved or turned as one thing: a key on one of its atoms means that atom, and
+/// writing the same over all of them would only destroy it. (An atom on its own is not such a
+/// molecule.)
+pub(crate) fn selected_targets(editor: &ChemStructEditor) -> Vec<u32> {
+    let mol = &editor.molecule;
+    let drawn = |id: &u32| !crate::molecule::depict::is_folded_h(mol, *id);
+    let mut left: std::collections::BTreeSet<u32> =
+        editor.selected_atoms.iter().copied().filter(|&id| mol.atom_by_id(id).is_some()).filter(drawn).collect();
+    let mut targets = Vec::new();
+    while let Some(&seed) = left.first() {
+        let molecule: Vec<u32> = mol.connected_atoms(seed).into_iter().filter(drawn).collect();
+        let whole = molecule.len() > 1 && molecule.iter().all(|id| left.contains(id));
+        for id in molecule {
+            if left.remove(&id) && !whole {
+                targets.push(id);
+            }
+        }
+        // Whatever `connected_atoms` says, the seed is dealt with.
+        left.remove(&seed);
+    }
+    targets.sort_unstable();
+    targets
+}
+
+/// The atoms a key aimed at `atom_id` acts on: every one of [`selected_targets`] when it is one of
+/// two or more, else only itself.
+pub(crate) fn key_targets(editor: &ChemStructEditor, atom_id: u32) -> Vec<u32> {
+    if editor.selected_atoms.len() >= 2 && editor.selected_atoms.contains(&atom_id) {
+        let targets = selected_targets(editor);
+        if targets.len() >= 2 && targets.contains(&atom_id) {
+            return targets;
+        }
+    }
+    vec![atom_id]
+}
+
+/// The atom the label box opens on for a selection of two or more when none is aimed at: the one
+/// nearest the pointer.
+pub(crate) fn nearest_selected_target(editor: &ChemStructEditor) -> Option<u32> {
+    let targets = selected_targets(editor);
+    let [x, y] = editor.last_mouse_mol;
+    let far = |id: &u32| editor.molecule.atom_by_id(*id).map_or(f32::MAX, |a| (a.pos[0] - x).hypot(a.pos[1] - y));
+    if targets.len() < 2 {
+        return None;
+    }
+    targets.into_iter().min_by(|a, b| far(a).total_cmp(&far(b)))
+}
+
+/// Press `key` where the user aimed it, at `atom_id`: on every selected atom when it is one of them
+/// ([`key_targets`]), as one undo step, else on it alone ([`press_on_atom`]).
+///
+/// It is all or one. Where what the key draws on one of the atoms would run into another atom,
+/// the new parts of the others included (rings on two atoms of one ring, say), the key acts on
+/// `atom_id` alone, as with nothing selected.
+pub(crate) fn press_on_atoms(editor: &mut ChemStructEditor, atom_id: u32, key: &str, target: super::KeyboardTarget) {
+    let targets = key_targets(editor, atom_id);
+    if targets.len() < 2 || !press_on_each(editor, &targets, atom_id, key) {
+        press_on_atom(editor, atom_id, key, target, Aim::User);
+    }
+}
+
+/// Press `key` on each of `targets`, leaving the keyboard aimed at `aimed` among them, so that the
+/// next key acts on all of them again. If it does nothing on one of them, or there is no room for
+/// all, nothing is changed and the answer is false. The undo step is the caller's to take
+/// ([`as_one_step`](super::tools::as_one_step)).
+fn press_on_each(editor: &mut ChemStructEditor, targets: &[u32], aimed: u32, key: &str) -> bool {
+    let untouched = (editor.molecule.clone(), editor.selected_atoms.clone(), editor.hotspot_atom);
+    for &id in targets {
+        let before = editor.molecule.clone();
+        let pressed = dispatch_atom_key(editor, id, key, Aim::User) != KeyOutcome::Nothing;
+        if !pressed || !grew_clear(&before, &editor.molecule, id) {
+            (editor.molecule, editor.selected_atoms, editor.hotspot_atom) = untouched;
+            return false;
+        }
+    }
+    editor.hotspot_atom = Some(aimed);
+    true
+}
+
+/// Whether what was drawn on atom `on` between `before` and `after` keeps clear of everything
+/// that was there: bonded to nothing but `on`, on top of no atom and across no bond.
+fn grew_clear(before: &crate::molecule::Molecule, after: &crate::molecule::Molecule, on: u32) -> bool {
+    /// Atoms closer than this are on top of each other.
+    const APART: f32 = DEFAULT_BOND_LENGTH / 2.0;
+    use crate::molecule::{cleanup::segments_cross, depict::is_folded_h};
+    use std::collections::{HashMap, HashSet};
+
+    let old_atoms: HashSet<u32> = before.atoms.iter().map(|a| a.id).collect();
+    let old_bonds: HashSet<u32> = before.bonds.iter().map(|b| b.id).collect();
+    let (old, new): (Vec<_>, Vec<_>) = after.bonds.iter().partition(|b| old_bonds.contains(&b.id));
+    if new.iter().any(|b| [b.begin, b.end].iter().any(|id| *id != on && old_atoms.contains(id))) {
+        return false;
+    }
+    // The hydrogens folded into a label take no room of their own.
+    let drawn: HashMap<u32, [f32; 2]> =
+        after.atoms.iter().filter(|a| !is_folded_h(after, a.id)).map(|a| (a.id, a.pos)).collect();
+    let near = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < APART;
+    let on_top = drawn
+        .iter()
+        .filter(|(id, _)| !old_atoms.contains(id))
+        .any(|(_, p)| drawn.iter().any(|(id, q)| *id != on && old_atoms.contains(id) && near(*p, *q)));
+    let ends = |b: &crate::molecule::Bond| Some((*drawn.get(&b.begin)?, *drawn.get(&b.end)?));
+    let old: Vec<_> = old.into_iter().filter(|b| b.begin != on && b.end != on).filter_map(ends).collect();
+    let across = new.into_iter().filter_map(ends).any(|(p, q)| old.iter().any(|(r, s)| segments_cross(p, q, *r, *s)));
+    !on_top && !across
+}
+
 /// Record `before`, the drawing as it was before the press just made and where the keyboard was
 /// aiming, as an undo step.
 fn push_undo_of(editor: &mut ChemStructEditor, (molecule, target): (crate::molecule::Molecule, super::KeyboardTarget)) {
@@ -1175,6 +1481,11 @@ pub(crate) enum KeyOutcome {
     RingDrawn(Vec<u32>),
 }
 
+/// Whether `key` has a bond shortcut, whatever it then does on a given bond.
+pub(crate) fn is_bond_key(editor: &ChemStructEditor, key: &str) -> bool {
+    editor.config.bond_shortcuts.iter().any(|s| s.key == key && !s.ctrl && !s.alt)
+}
+
 pub(crate) fn dispatch_bond_key(editor: &mut ChemStructEditor, bond_id: u32, key: &str) -> KeyOutcome {
     let actions: Vec<BondAction> = editor
         .config
@@ -1299,7 +1610,16 @@ fn apply_bond_action(editor: &mut ChemStructEditor, bond_id: u32, action: &BondA
             if let Some(bond) = editor.molecule.bond_by_id(bond_id) {
                 // Cycle through stereo if same type pressed again
                 let next = if bond.stereo == *stereo { BondStereo::None } else { stereo.clone() };
+                // Under the pointer, a style with a direction starts at the atom nearer to it, as
+                // where the Bond tool clicks. The keyboard's own target keeps the bond's direction.
+                let turn = bond.order == BondOrder::Single
+                    && is_directed(&next)
+                    && editor.hovered_bond == Some(bond_id)
+                    && nearer_bond_atom(editor, bond_id, editor.last_mouse_mol) == Some(bond.end);
                 edit_bond_type(editor, bond_id, bond.order.clone(), next);
+                if turn {
+                    turn_bond_round(editor, bond_id);
+                }
             }
             KeyOutcome::Edited
         }

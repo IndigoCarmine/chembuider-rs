@@ -85,7 +85,8 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 | --- | --- |
 | **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · `Ctrl`+`A` (`⌘`+`A` on macOS) for everything · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move, or `Shift`-drag (in any tool but Arrow and Curly arrow) to move the selection from wherever the drag starts · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
 | **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
-| **Eraser** | Click an atom or bond to remove it |
+| **Eraser** | Click an atom or bond to remove it; drag to remove everything the pointer passes over |
+| **Shape** | Drag or click to draw what no other tool does: resonance, retrosynthesis and other arrows, chemical symbols (a click on an atom puts a lone pair beside it), shapes, orbitals, TLC plates · drag the handles of a selected one to reshape it (see `ShapeKind` and `PageShape`) |
 
 In every tool, the mouse wheel (or a pinch) zooms about the cursor, and a middle- or
 right-button drag pans the view. So does a two-finger swipe on a trackpad on macOS; elsewhere
@@ -124,6 +125,13 @@ clean-up runs, the tools' keys and mouse gestures and the middle- and right-butt
 cancels the clean-up and restores the structure from before it; a redo or a paste first stops the
 clean-up where it is. See
 [docs/MANUAL.ja.md](docs/MANUAL.ja.md) §2 for the full table.
+
+Over a bond, a key that has a meaning on bonds acts on the bond (`w` wedge, `h` hashed wedge, `b` bold,
+`d` dashed; a wedge is narrow at the atom nearer the pointer) even where it also names an element.
+
+With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
+of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
+selected whole is not written over: there the key acts on the one atom.
 
 Selected atoms can be nudged with `Shift`+arrows (or `Ctrl`+arrows) and rotated with
 `Alt`+arrows. The full, user-editable key map lives in

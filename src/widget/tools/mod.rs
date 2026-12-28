@@ -6,11 +6,11 @@
 //!
 //! | input | default | overridden by |
 //! |---|---|---|
-//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond, Eraser, Arrow, Text, Curly arrow |
-//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow |
+//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond, Eraser, Arrow, Text, Curly arrow, Shape |
+//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it; a curve or a TLC plate: a knot or a spot more, or (on one) less | Bond, Eraser, Arrow, Shape |
 //! | double-click on empty canvas | fit the drawing to the view, as Ctrl+0 | tools that [draw there](ToolBehavior::draws_on_empty_click) |
-//! | drag | from an atom, object, arrow end or curly handle: move it; from empty canvas: lasso | Bond, Arrow, Curly arrow, 3D rotate |
-//! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
+//! | drag | from an atom, object, arrow end, curly handle or shape handle: move it; from empty canvas: lasso | Bond, Arrow, Curly arrow, Shape, 3D rotate |
+//! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly or shape handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
 //! | keys | drawing shortcuts, Delete, arrows; Escape aborts a drag, else clears the selection | — |
 //!
 //! Not overridable by tools: a layout frame's border, where nothing drawn is under the pointer (a
@@ -35,7 +35,10 @@ mod curly;
 pub(crate) mod default;
 mod eraser;
 pub(crate) mod rotate3d;
+mod shape;
 mod text;
+
+use std::collections::HashSet;
 
 use super::interact::{self, ObjectDrag, PrimaryDrag, RotateDrag};
 use super::layout::CellDrag;
@@ -147,6 +150,7 @@ impl Tool {
             Tool::Eraser => &eraser::Eraser,
             Tool::Arrow(_) => &arrow::Arrow,
             Tool::Text => &text::Text,
+            Tool::Shape(_) => &shape::Shape,
             Tool::CurlyArrow(_) => &curly::Curly,
             Tool::Rotate3D => &rotate3d::Rotate3D,
         }
@@ -167,6 +171,8 @@ pub(crate) enum Gesture {
     /// A selection rectangle from the press at `from` to the pointer at `to` (screen), dragged
     /// with Ctrl (⌘ on macOS) held: what it takes in is added to the selection.
     Band { from: egui::Pos2, to: egui::Pos2 },
+    /// Erasing what the pointer passes over, now at `at` (screen).
+    Erase { at: egui::Pos2 },
     /// Moving atom `atom`, with the whole selection when it is part of it.
     MoveAtom { atom: u32 },
     /// Moving the whole selection, from wherever the drag started (a Shift+drag).
@@ -186,7 +192,8 @@ impl Gesture {
     fn moves(&self) -> bool {
         matches!(
             self,
-            Gesture::MoveAtom { .. }
+            Gesture::Erase { .. }
+                | Gesture::MoveAtom { .. }
                 | Gesture::MoveSelection
                 | Gesture::Rotate(_)
                 | Gesture::Rotate3D(_)
@@ -196,6 +203,7 @@ impl Gesture {
                         | ObjectDrag::ArrowEnd { .. }
                         | ObjectDrag::CurlyPoint { .. }
                         | ObjectDrag::CurlyRepoint { .. }
+                        | ObjectDrag::ShapeHandle { .. }
                 )
         )
     }
@@ -208,6 +216,8 @@ pub(crate) struct ActiveGesture {
     pub(crate) gesture: Gesture,
     tool: Tool,
     before: Molecule,
+    /// What was selected then: the eraser takes what it erases out of the selection.
+    selected: [HashSet<u32>; 3],
     target: KeyboardTarget,
     /// What the drag does in the layout frames, for one that moves things in or into them.
     cells: Option<CellDrag>,
@@ -270,6 +280,7 @@ impl ChemStructEditor {
         match self.gesture.take() {
             Some(active) if active.gesture.moves() && self.molecule != active.before => {
                 self.molecule = active.before;
+                [self.selected_atoms, self.selected_bonds, self.selected_objects] = active.selected;
                 true
             }
             _ => false,
@@ -382,7 +393,8 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
     if cx.ui.input(|i| i.pointer.any_pressed())
         && cx.ui.input(|i| i.pointer.press_origin()).is_some_and(|p| response.rect.contains(p))
     {
-        editor.press_seen = true;
+        // Not one that closes a popup or a box: that is all it does, wherever it is let go.
+        editor.press_seen = !editor.press_closes;
     }
     let seen = editor.press_seen;
 
@@ -405,6 +417,14 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
             // selection, and a double-click there, or on a curly arrow's curve, shapes it.
             if response.double_clicked() {
                 let (_, shaped) = as_one_step(editor, |editor| interact::curly_double_click(editor, at, cx.center));
+                changed |= shaped;
+            }
+        } else if interact::shape_handle_at(editor, at, cx.center).is_some()
+            || (response.double_clicked() && interact::takes_double_click(editor, at, cx.center))
+        {
+            // So are a shape's; a double-click changes the knots of a curve, the spots of a plate.
+            if response.double_clicked() {
+                let (_, shaped) = as_one_step(editor, |editor| interact::shape_double_click(editor, at, cx.center));
                 changed |= shaped;
             }
         } else if let Some(id) = editor.layout_border_at(at, cx.center) {
@@ -439,6 +459,7 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         let origin = cx.ui.input(|i| i.pointer.press_origin()).unwrap_or(at);
         editor.gesture = None;
         let before = editor.molecule.clone();
+        let selected = [&editor.selected_atoms, &editor.selected_bonds, &editor.selected_objects].map(HashSet::clone);
         let target = editor.keyboard_target();
         let by_handle = on_handle(origin);
         let gesture = if by_handle || (cx.held().turn && !editor.selected_atoms.is_empty()) {
@@ -465,6 +486,7 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
             gesture,
             tool: editor.tool.clone(),
             before,
+            selected,
             target,
         });
     }
@@ -519,6 +541,7 @@ fn shift_moves_selection(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBeha
         && !tool.uses_shift_in_drags()
         && interact::arrow_end_at(editor, origin, cx.center).is_none()
         && interact::curly_handle_at(editor, origin, cx.center).is_none()
+        && interact::shape_handle_at(editor, origin, cx.center).is_none()
 }
 
 fn is_curly_at(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
@@ -543,6 +566,12 @@ fn drag_on(editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2) {
         Gesture::Band { .. } => {
             if let Some(Gesture::Band { to, .. }) = editor.gesture_mut() {
                 *to = at;
+            }
+        }
+        Gesture::Erase { at: from } => {
+            eraser::rub(editor, cx.center, from, at);
+            if let Some(Gesture::Erase { at: last }) = editor.gesture_mut() {
+                *last = at;
             }
         }
         Gesture::MoveAtom { atom } => interact::drag_atom(editor, atom, delta),
@@ -589,10 +618,12 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         Gesture::Band { from, to } => interact::band_select(editor, egui::Rect::from_two_pos(from, to), cx.center),
         Gesture::Object(ObjectDrag::NewArrow { tail, head, kind }) => interact::finish_arrow(editor, tail, head, kind),
         Gesture::Object(ObjectDrag::NewCurly(drag)) => interact::finish_curly(editor, &drag),
+        Gesture::Object(ObjectDrag::NewShape { kind, from, to }) => interact::finish_shape(editor, kind, from, to),
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {
             interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.held().shift)
         }
-        Gesture::MoveAtom { .. }
+        Gesture::Erase { .. }
+        | Gesture::MoveAtom { .. }
         | Gesture::MoveSelection
         | Gesture::MoveLayout { .. }
         | Gesture::Object(_)

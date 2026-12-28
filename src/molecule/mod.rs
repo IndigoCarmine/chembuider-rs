@@ -44,6 +44,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
+pub use cdx_shape::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, ShapeHandle, ShapeKind, SymbolKind};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
 pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
 pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
@@ -397,9 +398,8 @@ pub struct Molecule {
     /// How the ChemDraw document it was read from draws it ([`cdx_look`]); `None` for a molecule
     /// that came from no such document.
     pub(crate) look: Option<cdx_look::Shared>,
-    /// What else its ChemDraw document shows on the page ([`cdx_shape`]): drawn, not edited, and
-    /// not saved with the molecule, since the document keeps the objects themselves
-    /// ([`take_shapes_of`](Self::take_shapes_of)).
+    /// The symbols its ChemDraw document shows charges by ([`cdx_shape`]): drawn, not edited, and
+    /// not saved with the molecule ([`take_shapes_of`](Self::take_shapes_of)).
     pub(crate) shapes: Option<cdx_shape::Shapes>,
 }
 
@@ -415,6 +415,10 @@ struct MoleculeData {
     ring_fills: Vec<RingFill>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     objects: Vec<PageObject>,
+    /// The shapes, each with its place among the objects: apart from those, so that a version
+    /// that does not know them reads the rest.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    shapes: Vec<(usize, PageShape)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "layout::read_layouts")]
     layouts: Vec<LayoutFrame>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
@@ -424,7 +428,10 @@ struct MoleculeData {
 }
 
 impl From<MoleculeData> for Molecule {
-    fn from(d: MoleculeData) -> Self {
+    fn from(mut d: MoleculeData) -> Self {
+        for (at, shape) in std::mem::take(&mut d.shapes) {
+            d.objects.insert(at.min(d.objects.len()), PageObject::Shape(shape));
+        }
         let max_id = d
             .atoms
             .iter()
@@ -454,6 +461,13 @@ impl From<MoleculeData> for Molecule {
 impl From<Molecule> for MoleculeData {
     fn from(mut m: Molecule) -> Self {
         m.check_layouts();
+        let (mut objects, mut shapes) = (Vec::with_capacity(m.objects.len()), Vec::new());
+        for (at, object) in m.objects.into_iter().enumerate() {
+            match object {
+                PageObject::Shape(shape) => shapes.push((at, shape)),
+                object => objects.push(object),
+            }
+        }
         let chemdraw = kept_of(m.chemdraw, &m.atoms, &m.bonds);
         let look = look_of(m.look.map(|l| std::sync::Arc::unwrap_or_clone(l.0)), &m.atoms, &m.bonds);
         Self {
@@ -462,7 +476,8 @@ impl From<Molecule> for MoleculeData {
             atoms: m.atoms,
             bonds: m.bonds,
             ring_fills: m.ring_fills,
-            objects: m.objects,
+            objects,
+            shapes,
             chemdraw,
             look,
         }
@@ -629,15 +644,44 @@ impl Molecule {
     }
 
     /// True when a picture of it would be empty: it [`is_blank`](Self::is_blank) and its
-    /// document has no shapes (rectangles, ovals, symbols, …) that are shown with it.
+    /// document shows no charge as a symbol.
     pub fn draws_nothing(&self) -> bool {
         self.is_blank() && self.shapes.is_none()
     }
 
-    /// Show the page shapes of the document `read` was read from with this molecule: for one
-    /// kept in another form beside the document, which does not hold them.
+    /// Have the page shapes of `read`, which was read from the document this molecule was kept
+    /// beside in another form, in place of its own: for one kept by a version that did not know
+    /// them, or a document whose shapes were edited since.
     pub fn take_shapes_of(&mut self, read: &Molecule) {
+        self.take_charges_of(read);
+        self.objects.retain(|o| o.as_shape().is_none());
+        for shape in read.objects.iter().filter(|o| o.as_shape().is_some()) {
+            self.push_object(shape.clone());
+        }
+        self.check_layouts();
+    }
+
+    /// Show the charges `read` shows as symbols ([`take_shapes_of`](Self::take_shapes_of)); the
+    /// shapes stay.
+    pub fn take_charges_of(&mut self, read: &Molecule) {
         self.shapes = read.shapes.clone();
+    }
+
+    /// The shapes on the page.
+    pub fn page_shapes(&self) -> impl Iterator<Item = &PageShape> {
+        self.objects.iter().filter_map(PageObject::as_shape)
+    }
+
+    /// What the shapes and the charges' symbols are drawn as, for the tests of reading them.
+    #[cfg(test)]
+    pub(crate) fn drawn_shapes(&self) -> Vec<cdx_shape::Drawn> {
+        self.drawn_shapes_as(Default::default())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawn_shapes_as(&self, tlc: crate::config::TlcDesign) -> Vec<cdx_shape::Drawn> {
+        let own = self.page_shapes().flat_map(|s| s.drawn_as(tlc));
+        self.shapes.iter().flat_map(cdx_shape::Shapes::drawn).chain(own).cloned().collect()
     }
 
     pub fn remove_atom(&mut self, id: u32) {

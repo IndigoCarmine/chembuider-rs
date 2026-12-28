@@ -26,6 +26,8 @@ mod page_tests;
 mod render_tests;
 pub mod rich_text;
 pub mod scene;
+#[cfg(test)]
+mod shape_tests;
 pub mod text_format;
 pub(crate) mod tools;
 pub mod view;
@@ -36,6 +38,7 @@ mod ring_fusion_tests;
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
+use crate::i18n::{self, Msg};
 use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
@@ -49,6 +52,9 @@ pub const DEFAULT_BOND_LENGTH: f32 = 1.5;
 /// exact in theory, but `f32` rounding tips them differently on each platform's maths library.
 /// A tie keeps the choice the code makes for equal scores.
 const PLACEMENT_TIE: f32 = 1e-3;
+
+/// The colour of the small note under one of the canvas's own boxes.
+const BOX_NOTE: egui::Color32 = egui::Color32::from_rgb(40, 90, 200);
 
 /// Marker prefix on the clipboard text so paste can recognise our own format and
 /// ignore unrelated text. The remainder is JSON (`ClipMol`).
@@ -283,6 +289,12 @@ pub enum Tool {
     /// double-click adds or removes one; on a control point it restores the automatic shape),
     /// and the ends, which dragged elsewhere change its roles.
     CurlyArrow(crate::molecule::CurlyKind),
+    /// Draw a shape on the page ([`crate::molecule::PageShape`]): an arrow of another kind, a
+    /// symbol, a rectangle, an orbital, a TLC plate, …. Drag it out (Shift: any angle, or a
+    /// square), or click to put one of the usual size; a symbol for an atom clicked on that goes
+    /// beside it. The shape drawn is selected: its handles reshape it, with this tool and the
+    /// Select tool.
+    Shape(crate::molecule::ShapeKind),
     /// Turn a structure in space, as ChemDraw's 3D rotation tool does: drag to turn the
     /// selection (else the structure under the press, else the whole drawing) about its centroid
     /// like a trackball. The drawing is its projection; each atom keeps its depth
@@ -290,6 +302,33 @@ pub enum Tool {
     /// drag puts it back; each drag is one undo step. Wedges are left as they are. Clicks and
     /// keys are the Select tool's.
     Rotate3D,
+}
+
+/// An arrow on the page of any kind but a curly one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AnyArrow {
+    /// One a reaction can have ([`PageArrow`](crate::molecule::PageArrow)).
+    Page(ArrowKind),
+    /// One that is a shape ([`PageShape`](crate::molecule::PageShape)).
+    Shape(crate::molecule::ArrowShape),
+}
+
+impl AnyArrow {
+    fn of(object: &PageObject) -> Option<Self> {
+        match object {
+            PageObject::Arrow(a) => Some(AnyArrow::Page(a.kind)),
+            PageObject::Shape(s) => s.arrow_shape().map(AnyArrow::Shape),
+            _ => None,
+        }
+    }
+
+    /// The tool that draws it.
+    pub fn tool(self) -> Tool {
+        match self {
+            AnyArrow::Page(kind) => Tool::Arrow(kind),
+            AnyArrow::Shape(shape) => Tool::Shape(crate::molecule::ShapeKind::Arrow(shape)),
+        }
+    }
 }
 
 impl std::fmt::Display for Tool {
@@ -303,6 +342,7 @@ impl std::fmt::Display for Tool {
             Tool::Text => write!(f, "Text"),
             Tool::CurlyArrow(crate::molecule::CurlyKind::Pair) => write!(f, "Curly Arrow"),
             Tool::CurlyArrow(crate::molecule::CurlyKind::Single) => write!(f, "Fish-hook Arrow"),
+            Tool::Shape(_) => write!(f, "Shape"),
             Tool::Rotate3D => write!(f, "3D Rotate"),
         }
     }
@@ -476,6 +516,9 @@ pub struct ChemStructEditor {
     /// menu before this editor was shown, or on another document's canvas in the same place —
     /// is not its to act on.
     pub(crate) press_seen: bool,
+    /// A press now is for closing something: a popup (a host's menu or list, a right-click menu),
+    /// which closes when the button is let go, or the box of a text or a table's cell.
+    pub(crate) press_closes: bool,
 
     /// The angle box, while it is open: the selection is turned by the angle typed into it
     /// (see [`open_rotate_input`](Self::open_rotate_input)).
@@ -518,6 +561,8 @@ pub struct ChemStructEditor {
     /// The style new page texts are given where their characters set none (font, size, bold,
     /// italic); follows the format bar ([`text_format`]).
     pub new_text_style: rich_text::SpanStyle,
+    /// How a new text is aligned ([`set_text_align`](Self::set_text_align)).
+    pub new_text_align: TextAlign,
 
     /// Rects a host's text UI (a format bar) covers, registered with
     /// [`keep_text_edit_open_over`](Self::keep_text_edit_open_over) since the last frame.
@@ -572,6 +617,7 @@ impl Default for ChemStructEditor {
             #[cfg(windows)]
             last_v_down: false,
             press_seen: false,
+            press_closes: false,
             rotate_edit: None,
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
@@ -585,6 +631,7 @@ impl Default for ChemStructEditor {
             last_object_rects: std::collections::HashMap::new(),
             last_table_cells: std::collections::HashMap::new(),
             new_text_style: rich_text::SpanStyle::default(),
+            new_text_align: TextAlign::Left,
             text_ui_rects: Vec::new(),
         }
     }
@@ -813,6 +860,7 @@ impl ChemStructEditor {
     /// Give the selected bonds — those selected on their own and those with both atoms selected
     /// — the line colour `color` (straight RGBA; `None` is the style's colour), as one undo step.
     /// Their atoms' labels keep their own colour. Returns false when no selected bond changes.
+    /// The selected shapes take it too: it is the colour of all of one.
     pub fn set_selected_bond_color(&mut self, color: Option<[u8; 4]>) -> bool {
         let selected = |b: &crate::molecule::Bond| {
             self.selected_bonds.contains(&b.id)
@@ -820,12 +868,21 @@ impl ChemStructEditor {
         };
         let ids: Vec<u32> =
             self.molecule.bonds.iter().filter(|b| selected(b) && b.color != color).map(|b| b.id).collect();
-        if ids.is_empty() {
+        let of_shape = color.unwrap_or([0, 0, 0, 255]);
+        let shapes: Vec<u32> = self.selected_shapes().filter(|s| s.color() != of_shape).map(|s| s.id).collect();
+        if ids.is_empty() && shapes.is_empty() {
             return false;
         }
         self.push_undo();
         for b in self.molecule.bonds.iter_mut().filter(|b| ids.contains(&b.id)) {
             b.color = color;
+        }
+        for o in &mut self.molecule.objects {
+            if let PageObject::Shape(s) = o
+                && shapes.contains(&s.id)
+            {
+                s.set_color(of_shape);
+            }
         }
         true
     }
@@ -1123,7 +1180,8 @@ impl ChemStructEditor {
             None => return false, // not our format
         };
         let Ok(clip) = serde_json::from_str::<ClipMol>(json) else { return false };
-        if clip.atoms.is_empty() && clip.texts.is_empty() && clip.curly.is_empty() {
+        let nothing = clip.atoms.is_empty() && clip.texts.is_empty() && clip.curly.is_empty();
+        if nothing && clip.molecule.as_ref().is_none_or(Molecule::is_blank) {
             return false;
         }
         if let Some(copied) = &clip.molecule {
@@ -1859,6 +1917,143 @@ impl ChemStructEditor {
         true
     }
 
+    /// Change the selected page objects, as one undo step: `change` is given each in turn. False
+    /// when none is selected or nothing changed.
+    fn change_selected_objects(&mut self, mut change: impl FnMut(&mut PageObject)) -> bool {
+        if self.selected_objects.is_empty() {
+            return false;
+        }
+        let before = self.molecule.clone();
+        for o in self.molecule.objects.iter_mut().filter(|o| self.selected_objects.contains(&o.id())) {
+            change(o);
+        }
+        if self.molecule == before {
+            return false;
+        }
+        let after = std::mem::replace(&mut self.molecule, before);
+        self.push_undo();
+        self.molecule = after;
+        true
+    }
+
+    /// The selected page objects, in the order drawn.
+    fn chosen_objects(&self) -> impl Iterator<Item = &PageObject> {
+        self.molecule.objects.iter().filter(|o| self.selected_objects.contains(&o.id()))
+    }
+
+    /// The shapes that are selected.
+    pub fn selected_shapes(&self) -> impl Iterator<Item = &crate::molecule::PageShape> {
+        self.chosen_objects().filter_map(PageObject::as_shape)
+    }
+
+    /// How each selected line is drawn, dashed or bold: of the arrows of every kind, the curly
+    /// arrows, and the shapes that have a line.
+    pub fn selected_lines(&self) -> impl Iterator<Item = crate::molecule::ArrowLine> {
+        self.chosen_objects().filter_map(|o| match o {
+            PageObject::Arrow(a) => Some(a.line),
+            PageObject::Curly(c) => Some(c.line),
+            PageObject::Shape(s) => s.line(),
+            _ => None,
+        })
+    }
+
+    /// Change how the selected lines ([`selected_lines`](Self::selected_lines)) are drawn: `None`
+    /// leaves dashed, or bold, as each has it. One undo step; false when that changes nothing.
+    pub fn set_selected_lines(&mut self, dashed: Option<bool>, bold: Option<bool>) -> bool {
+        let new = |line: crate::molecule::ArrowLine| crate::molecule::ArrowLine {
+            dashed: dashed.unwrap_or(line.dashed),
+            bold: bold.unwrap_or(line.bold),
+        };
+        self.change_selected_objects(|o| match o {
+            PageObject::Arrow(a) => a.line = new(a.line),
+            PageObject::Curly(c) => c.line = new(c.line),
+            PageObject::Shape(s) => {
+                if let Some(line) = s.line() {
+                    s.set_line(new(line));
+                }
+            }
+            _ => {}
+        })
+    }
+
+    /// What each selected arrow is, but for the curly ones.
+    pub fn selected_arrows(&self) -> impl Iterator<Item = AnyArrow> {
+        self.chosen_objects().filter_map(AnyArrow::of)
+    }
+
+    /// Make each selected arrow, but for the curly ones, a `kind`, where it is and with its line.
+    /// One undo step; false when that changes nothing.
+    pub fn set_selected_arrows(&mut self, kind: AnyArrow) -> bool {
+        let mut page = Molecule::default();
+        page.look = self.molecule.look.clone();
+        self.change_selected_objects(|o| match (&mut *o, kind) {
+            (PageObject::Arrow(a), AnyArrow::Page(kind)) => a.kind = kind,
+            (PageObject::Arrow(a), AnyArrow::Shape(shape)) => {
+                *o = PageObject::Shape(crate::molecule::PageShape::of_arrow(a, shape, &page));
+            }
+            (PageObject::Shape(s), AnyArrow::Page(kind)) => {
+                if let Some(arrow) = s.to_arrow(kind) {
+                    *o = PageObject::Arrow(arrow);
+                }
+            }
+            (PageObject::Shape(s), AnyArrow::Shape(shape)) => {
+                s.set_arrow_shape(shape);
+            }
+            _ => {}
+        })
+    }
+
+    /// Fill the selected shapes with `fill`. One undo step; false when that changes nothing.
+    pub fn set_selected_shape_fill(&mut self, fill: crate::molecule::ShapeFill) -> bool {
+        self.change_selected_shapes(|s| _ = s.set_fill(fill))
+    }
+
+    /// Put the selected shapes over the structures, or behind them, and over or behind the other
+    /// shapes there. One undo step; false when none is selected or that changes nothing.
+    pub fn stack_selected_shapes(&mut self, over: bool) -> bool {
+        let chosen = self.selected_objects.clone();
+        let is_chosen = |o: &PageObject| o.as_shape().is_some_and(|s| chosen.contains(&s.id));
+        if !self.molecule.objects.iter().any(is_chosen) {
+            return false;
+        }
+        let before = self.molecule.clone();
+        let (mut moved, rest): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.molecule.objects).into_iter().partition(is_chosen);
+        for o in &mut moved {
+            if let PageObject::Shape(s) = o {
+                s.set_over(over);
+            }
+        }
+        self.molecule.objects =
+            if over { rest.into_iter().chain(moved).collect() } else { moved.into_iter().chain(rest).collect() };
+        if self.molecule == before {
+            return false;
+        }
+        let after = std::mem::replace(&mut self.molecule, before);
+        self.push_undo();
+        self.molecule = after;
+        true
+    }
+
+    /// Close the selected curves, or open them. One undo step; false when that changes nothing.
+    pub fn set_selected_curves_closed(&mut self, closed: bool) -> bool {
+        self.change_selected_shapes(|s| _ = s.set_closed(closed))
+    }
+
+    /// Give the selected TLC plates one lane more, or one less. One undo step; false when that
+    /// changes nothing.
+    pub fn change_selected_lanes(&mut self, more: bool) -> bool {
+        self.change_selected_shapes(|s| _ = s.change_lanes(more))
+    }
+
+    fn change_selected_shapes(&mut self, change: impl Fn(&mut crate::molecule::PageShape)) -> bool {
+        self.change_selected_objects(|o| {
+            if let PageObject::Shape(s) = o {
+                change(s);
+            }
+        })
+    }
+
     /// The curly arrows that are selected.
     pub fn selected_curly_arrows(&self) -> Vec<u32> {
         self.molecule.curly_arrows().filter(|c| self.selected_objects.contains(&c.id)).map(|c| c.id).collect()
@@ -1944,10 +2139,13 @@ impl ChemStructEditor {
                     self.molecule.remove_object(id);
                     self.selected_objects.remove(&id);
                     true
-                } else if current.text != text {
+                } else if current.text != text || current.align != edit.align {
                     self.push_undo();
                     if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                         t.text = text;
+                        if t.align != edit.align {
+                            (t.align, t.pos) = (edit.align, edit.pos);
+                        }
                     }
                     true
                 } else {
@@ -2060,6 +2258,13 @@ impl ChemStructEditor {
                     Some(r) => r.contains(screen),
                     None => view.mol_to_screen(t.pos).distance(screen) <= NODE_HIT_RADIUS_PX,
                 },
+                // On its lines; on what it is filled with only where no bond is, which it may lie
+                // behind.
+                PageObject::Shape(s) => {
+                    let reach = BOND_HIT_THRESHOLD_PX * 0.75 / (SCALE_FACTOR * self.zoom).max(1e-6);
+                    let (line, inside) = s.hit(view.screen_to_mol(screen), reach);
+                    line || (inside && self.hit_test_bond(screen, center).is_none())
+                }
                 // Near its curve, or on its lone pair.
                 PageObject::Curly(c) => crate::molecule::curly::geometry(&self.molecule, c).is_some_and(|path| {
                     let near_curve = path.points.windows(2).any(|w| {
@@ -2415,7 +2620,15 @@ impl ChemStructEditor {
         }
         let size = self.config.style.label_size * self.zoom;
         let anchor = self.mol_to_screen(edit.pos, center);
-        let top_left = anchor - egui::vec2(4.0, size * 1.1);
+        let width = (size * 12.0).max(120.0);
+        // The box lies about its anchor as the text will.
+        let along = text_format::along_line(edit.align);
+        let top_left = anchor - egui::vec2(4.0 + along * width, size * 1.1);
+        let halign = match edit.align {
+            TextAlign::Left => egui::Align::Min,
+            TextAlign::Center => egui::Align::Center,
+            TextAlign::Right => egui::Align::Max,
+        };
         let rows = edit.text.lines().count().max(1);
         // Ctrl+G: Symbol (ChemDraw's Greek font) for the selection, or Symbol typing on or off.
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::G)) {
@@ -2447,7 +2660,8 @@ impl ChemStructEditor {
             egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
                 let output = egui::TextEdit::multiline(&mut edit.text)
                     .id(box_id)
-                    .desired_width((size * 12.0).max(120.0))
+                    .desired_width(width)
+                    .align(egui::Align2([halign, egui::Align::TOP]))
                     .desired_rows(rows)
                     .font(egui::FontId::new(size, fonts::drawing_family()))
                     .hint_text("H_2O, 25 \u{b0}C")
@@ -2458,9 +2672,8 @@ impl ChemStructEditor {
                     edit.selection = Some(usize::from(a.index)..usize::from(b.index));
                 }
                 if symbol {
-                    ui.label(
-                        egui::RichText::new("Symbol (Ctrl+G)").small().color(egui::Color32::from_rgb(40, 90, 200)),
-                    );
+                    let hint = if ui.ctx().os().is_mac() { "Symbol (\u{2318}G)" } else { "Symbol (Ctrl+G)" };
+                    ui.label(egui::RichText::new(hint).small().color(BOX_NOTE));
                 }
                 for line in &preview {
                     ui.add(rich_text::RichLabel::new(line.clone()).size(size).family(fonts::drawing_family()));
@@ -2833,6 +3046,10 @@ impl ChemStructEditor {
             Some((*atom_id, self.mol_to_screen(pos, center)))
         });
 
+        // Set when the box is confirmed: the text, and whether it is for every selected atom.
+        let mut label_typed: Option<(String, bool)> = None;
+        let label_atoms = label_state.map_or(1, |(id, _)| interact::key_targets(self, id).len());
+
         if let (Some((edit_id, screen_pos)), Some((_, text))) = (label_state, self.label_edit.as_mut()) {
             let box_id = response.id.with("label_edit_box");
             let area_resp = egui::Area::new(egui::Id::unique("label_edit_area"))
@@ -2853,7 +3070,9 @@ impl ChemStructEditor {
                     }
                     let response = egui::TextEdit::singleline(text)
                         .id(box_id)
+                        // As wide as what is typed: the letters are as large as the label's.
                         .desired_width(80.0)
+                        .clip_text(false)
                         .font(egui::FontId::new(label_size, fonts::drawing_family()))
                         .show(ui)
                         .response;
@@ -2862,6 +3081,10 @@ impl ChemStructEditor {
                     // selects the typed text for the next key to replace.
                     if ui.is_sizing_pass() {
                         ui.memory_mut(|m| m.request_focus(box_id));
+                    }
+                    if label_atoms > 1 {
+                        let note = i18n::trf(i18n::language(), Msg::AppliesToAtoms, &[("n", &label_atoms)]);
+                        ui.label(egui::RichText::new(note).small().color(BOX_NOTE));
                     }
                     response
                 });
@@ -2872,22 +3095,11 @@ impl ChemStructEditor {
             let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
             let lost_focus = area_resp.inner.lost_focus();
             if enter || lost_focus {
-                let t = text.trim().to_string();
-                if !t.is_empty()
-                    && let Some(a) = self.molecule.atom_by_id_mut(edit_id)
-                {
-                    use crate::molecule::depict::{subscript_counts, typed_ion};
-                    if let Some((element, charge)) = typed_ion(&t) {
-                        // A lone ion (`Fe2+`) is the element with that charge, which the
-                        // label then shows as a superscript (Fe²⁺), not a count (Fe₂+).
-                        a.element = element;
-                        a.charge = charge;
-                    } else {
-                        // Counts typed as plain digits (`CH2OH`) are subscripts, as in a
-                        // formula, and a charge at the end a superscript.
-                        a.element = subscript_counts(&t);
-                    }
-                }
+                let typed = text.trim().to_string();
+                // A click away from a box nothing was typed into is no order to write the one
+                // atom's label over the others.
+                let unchanged = self.molecule.atom_by_id(edit_id).is_some_and(|a| a.element == typed);
+                label_typed = Some((typed, enter || !unchanged));
                 label_confirmed = true;
             }
             if escape {
@@ -2940,6 +3152,10 @@ impl ChemStructEditor {
         } else if self.label_edit.is_some() {
             label_confirmed = true; // atom no longer exists
         }
+        if let (Some((atom_id, _)), Some((typed, all))) = (label_state, label_typed) {
+            let targets = if all { interact::key_targets(self, atom_id) } else { vec![atom_id] };
+            tools::as_one_step(self, |editor| interact::write_label(editor, &targets, &typed));
+        }
         if label_confirmed {
             self.label_edit = None;
         }
@@ -2972,6 +3188,7 @@ impl ChemStructEditor {
         if cleaning && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }
+        self.press_closes = text_was_open || egui::Popup::is_any_open(ui.ctx());
         let tool_modified = tools::dispatch(self, &response, center, ui, map, pointer_input, key_input);
         // The layout frames follow what was edited, here or by the host since the last frame.
         let laid_out = self.update_layouts();

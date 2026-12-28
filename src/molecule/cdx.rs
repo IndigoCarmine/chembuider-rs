@@ -122,8 +122,7 @@ const LABEL_BASELINE: f64 = 3.9 * PT;
 pub struct CdxImport {
     pub molecule: Molecule,
     /// The objects ChemDraw shows on the page and the editor does not (a table, an embedded
-    /// picture, a spectrum, …): kept by [`merge_into_cdx`]. Not counted are the shapes that are
-    /// shown but not edited (rectangles, ovals, symbols, …), and what has no appearance of its
+    /// picture, a spectrum, …): kept by [`merge_into_cdx`]. Not counted is what has no appearance of its
     /// own (a reaction scheme, an annotation, a bracketed group's record, a hidden object),
     /// which are kept as well.
     pub other_objects: usize,
@@ -740,20 +739,23 @@ fn page_extent(obj: &CdxObject) -> Option<[f64; 4]> {
 /// How far to move `mol` (its atoms, page objects and shapes) so it does not start above or left
 /// of the page.
 fn page_shift(mol: &Molecule) -> (f64, f64) {
-    onto_page(drawn_points(mol).chain(cdx_shape::write::corners(mol)), PAGE_MARGIN)
+    onto_page(mol, true, PAGE_MARGIN)
 }
 
 /// How far to move `mol` so that nothing is closer to the page's top or left edge than `limit`
 /// (CDX units); whatever is moved ends up [`PAGE_MARGIN`] from the edge.
 fn shift_onto_page(mol: &Molecule, limit: f64) -> (f64, f64) {
-    onto_page(drawn_points(mol), limit)
+    // A shape the document had there may lie off the page, as it did.
+    onto_page(mol, false, limit)
 }
 
-fn drawn_points(mol: &Molecule) -> impl Iterator<Item = [f32; 2]> {
-    mol.atoms.iter().map(|a| a.pos).chain(mol.objects.iter().flat_map(|o| o.key_points()))
-}
-
-fn onto_page(points: impl Iterator<Item = [f32; 2]>, limit: f64) -> (f64, f64) {
+fn onto_page(mol: &Molecule, all_shapes: bool, limit: f64) -> (f64, f64) {
+    let objects = mol.objects.iter().flat_map(|o| match o {
+        PageObject::Shape(s) if all_shapes || s.source.is_none() => s.bounds().map_or(Vec::new(), |b| b.to_vec()),
+        PageObject::Shape(_) => Vec::new(),
+        _ => o.key_points(),
+    });
+    let points = mol.atoms.iter().map(|a| a.pos).chain(objects);
     let least = points.fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
     let fix = |m: f32| match f64::from(m) * SCALE {
         m if m.is_finite() && m < limit => (PAGE_MARGIN - m).ceil(),
@@ -809,13 +811,16 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut page.children);
     fonts.store(&mut doc);
     page.children.extend(brackets);
+    let mut over = Default::default();
+    let shapes = cdx_shape::save::add(&doc, mol, shift, &mut next, &mut colors, &mut over);
+    page.children.extend(shapes);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut page.children);
-    cdx_shape::write::insert(mol, &doc, shift, &mut next, &mut colors, &mut page.children);
     colors.store(&mut doc);
     if let Some(bbox) = page.children.iter().filter_map(page_extent).reduce(|a, b| union(Some(a), b)) {
         doc.props.insert(1, (PROP_BOUNDING_BOX, rect(bbox)));
     }
+    cdx_shape::save::stack_anew(&mut page.children, &over);
     doc.children.push(page);
     doc
 }
@@ -839,8 +844,8 @@ fn strip_structures(obj: &mut CdxObject) {
     });
 }
 
-/// `original` (a ChemDraw document) with its structures and the arrows, texts, tables and
-/// brackets the editor reads ([`read_cdx`]) replaced by `mol`'s. An object read from the
+/// `original` (a ChemDraw document) with its structures and the arrows, texts, tables, brackets
+/// and shapes the editor reads ([`read_cdx`]) replaced by `mol`'s. An object read from the
 /// document goes back under its id with only what was edited rewritten; everything else on the
 /// page and the document settings stay as they were. Structures are written anew, carrying what
 /// `cdx_kept` kept. If `original` is not CDX, a new document as
@@ -853,7 +858,15 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     let mut next = cdx_table::document_max_id(&doc);
     let mut owned = cdx_page::Owned::new();
     let mut fonts = cdx_fonts::FontTable::of(&doc);
-    let colors = ColorTable::of(&doc);
+    let mut colors = ColorTable::of(&doc);
+    // Only a drawing dragged off the top or left edge moves: ChemDraw's own drawings often sit
+    // within the margin, beside the kept objects.
+    let shift = shift_onto_page(mol, 0.0);
+    // First, while what they are among is still there.
+    let mut over = Default::default();
+    cdx_shape::save::update(&mut doc, mol, shift, &mut next, &mut colors, &mut over, |doc| {
+        read_document(doc).map(|read| read.molecule)
+    });
     for page in doc.children.iter_mut().filter(|c| c.tag == OBJ_PAGE) {
         cdx_page::take_owned(page, &mut owned, &fonts, &colors);
         strip_structures(page);
@@ -864,20 +877,19 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     }
     // What is written goes on the first page: what names no colour there is in the page's.
     let mut colors = colors.inside(doc.children.iter().find(|c| c.tag == OBJ_PAGE).expect("a page"));
-    // Only a drawing dragged off the top or left edge moves: ChemDraw's own drawings often sit
-    // within the margin, beside the kept objects.
-    let shift = shift_onto_page(mol, 0.0);
     let mut ids = WrittenIds::default();
     let mut new = fragments_mapped(mol, shift, &mut next, &mut ids, &mut colors, &mut fonts);
     new.extend(cdx_page::write_objects(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut colors));
     let brackets = cdx_bracket::write_brackets(mol, &ids, &mut owned, shift, &mut next, &mut fonts, &mut new);
     fonts.store(&mut doc);
     new.extend(brackets);
+    new.extend(cdx_shape::save::add(&doc, mol, shift, &mut next, &mut colors, &mut over));
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut new);
     colors.store(&mut doc);
     let page = doc.children.iter_mut().find(|c| c.tag == OBJ_PAGE).expect("a page");
     page.children.extend(new);
+    cdx_shape::save::stack(&mut doc, &over);
     let bbox = doc
         .children
         .iter()

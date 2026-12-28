@@ -24,6 +24,7 @@ fn xml(page: &str) -> String {
 fn read_both(xml: &str) -> (Molecule, usize) {
     let a = read_cdxml(xml).unwrap();
     let b = read_cdx(&cdx_codec::write(&cdxml_document(xml).unwrap())).unwrap();
+    assert!(a.molecule.page_shapes().eq(b.molecule.page_shapes()), "CDXML and CDX: {xml}");
     assert_eq!(a.molecule.shapes, b.molecule.shapes, "CDXML and CDX: {xml}");
     assert_eq!(a.other_objects, b.other_objects, "{xml}");
     (a.molecule, a.other_objects)
@@ -37,7 +38,7 @@ fn polygons(mol: &Molecule) -> Vec<Polygon> {
 }
 
 fn polygons_as(mol: &Molecule, tlc: TlcDesign) -> Vec<Polygon> {
-    let shapes = mol.shapes.iter().flat_map(|s| s.drawn(tlc));
+    let shapes = mol.drawn_shapes_as(tlc);
     let polygon = |d: &Drawn| match &d.what {
         Shown::Polygon { points, rgba } => {
             let pt = |p: &[f32; 2]| p.map(|v| f64::from(v) * cdx::SCALE / cdx::PT);
@@ -45,7 +46,7 @@ fn polygons_as(mol: &Molecule, tlc: TlcDesign) -> Vec<Polygon> {
         }
         Shown::Text { .. } => None,
     };
-    shapes.filter_map(polygon).collect()
+    shapes.iter().filter_map(polygon).collect()
 }
 
 /// The box round `polygons`: left, top, right, bottom.
@@ -74,7 +75,7 @@ fn area(points: &[P]) -> f64 {
 fn alone(object: &str) -> Vec<Polygon> {
     let (mol, others) = read_both(&xml(object));
     assert_eq!(others, 0, "{object}");
-    assert_eq!(mol.shapes.as_ref().map(|s| s.0.shapes.len()), Some(1), "{object}");
+    assert_eq!(mol.page_shapes().count(), 1, "{object}");
     let drawn = polygons(&mol);
     assert!(!drawn.is_empty(), "{object}");
     drawn
@@ -336,7 +337,7 @@ fn every_symbol_is_drawn_at_its_place() {
         let (mol, others) = read_both(&xml);
         assert_eq!(others, 0);
         // The word in a frame.
-        let drawn = mol.shapes.as_ref().unwrap().drawn(TlcDesign::Lines);
+        let drawn = mol.drawn_shapes();
         let words: Vec<_> =
             drawn.iter().filter(|d| matches!(&d.what, Shown::Text { text: s, .. } if s == text)).collect();
         assert!(words.len() == 1 && drawn.len() > 1, "{t}");
@@ -356,7 +357,7 @@ fn a_charge_symbol_is_drawn_only_where_its_atom_shows_no_charge() {
     );
     let (mol, others) = read_both(&xml);
     assert_eq!(others, 0);
-    let drawn = mol.shapes.as_ref().unwrap().drawn(TlcDesign::Lines);
+    let drawn = mol.drawn_shapes();
     assert!(!drawn.is_empty() && drawn.iter().all(|d| d.when == When::InLook));
 }
 
@@ -387,7 +388,7 @@ fn curves_are_lines_and_areas() {
 #[test]
 fn a_curve_of_one_point_is_nothing_and_a_loop_on_one_is_drawn() {
     let (mol, others) = read_both(&xml(r#"<curve id="5" CurveType="1" CurvePoints="10 10 10 10 10 10"/>"#));
-    assert!(mol.shapes.is_none() && others == 0);
+    assert!(mol.drawn_shapes().is_empty() && others == 0);
     let r = extent(&alone(r#"<curve id="5" CurveType="129" CurvePoints="80 70 100 100 120 70"/>"#));
     assert!(r[0] < 98.0 && r[2] > 102.0 && r[1] < 80.0, "{r:?}");
 }
@@ -475,7 +476,7 @@ fn the_count_is_what_chemdraw_shows_and_the_editor_does_not() {
         for object in [object.to_owned(), format!(r#"<group id="4">{object}</group>"#)] {
             let (mol, others) = read_both(&xml(&object));
             assert_eq!(others, count, "{object}");
-            assert!(mol.shapes.is_none(), "{object}");
+            assert!(mol.drawn_shapes().is_empty(), "{object}");
         }
     }
 }
@@ -503,10 +504,9 @@ fn page() -> String {
 #[test]
 fn shapes_are_stacked_about_the_structures() {
     let (mol, _) = read_both(&xml(&page()));
-    let shapes = &mol.shapes.as_ref().unwrap().0.shapes;
     assert_eq!(
-        shapes.iter().map(|s| (s.z, s.over)).collect::<Vec<_>>(),
-        [(1, false), (2, false), (3, false), (9, true)]
+        mol.page_shapes().map(|s| (s.source, s.is_over())).collect::<Vec<_>>(),
+        [(Some(11), false), (Some(12), false), (Some(13), false), (Some(10), true)]
     );
     // Without the black shapes, what lies between the two coloured ones is the structure.
     let two = page().lines().take(3).collect::<String>();
@@ -525,19 +525,19 @@ fn shapes_are_stacked_about_the_structures() {
 fn every_shape_is_drawn_once_in_either_look_and_in_any_programs_document() {
     let (mol, others) = read_both(&xml(&page()));
     assert_eq!(others, 0);
-    let whens = |m: &Molecule| m.shapes.as_ref().unwrap().0.shapes.iter().map(|s| s.when).collect::<Vec<_>>();
-    assert_eq!(whens(&mol), [When::Always, When::NotInLook, When::NotInLook, When::Always]);
     let mut without = mol.clone();
-    without.shapes = None;
+    without.objects.clear();
     let polygons = |m: &Molecule, look: bool| svg(m, look).matches("<polygon").count();
-    // Of the four, the look draws two itself; the other style has none of them on its own.
-    assert_eq!(polygons(&mol, true), polygons(&without, true) + 2);
-    assert!(polygons(&mol, false) >= polygons(&without, false) + 4);
+    // The same of them in either look.
+    let drawn = mol.drawn_shapes().len();
+    for look in [true, false] {
+        assert_eq!(polygons(&mol, look), polygons(&without, look) + drawn, "look {look}");
+    }
 
-    // Another program's document has no look, so all of it is drawn here, whatever the setting.
+    // Another program's document has no look.
     let (other, others) = read_both(&xml_with(r#"LineWidth="1""#, &page()));
     assert!(other.look.is_none() && others == 0);
-    assert_eq!(whens(&other), [When::Always; 4]);
+    assert_eq!(other.page_shapes().count(), 4);
     assert_eq!(svg(&other, true).matches("rgb(255,0,0)").count(), 1);
 }
 
@@ -559,9 +559,9 @@ fn pictures_reach_round_the_shapes() {
 }
 
 #[test]
-fn shapes_alone_are_a_picture_but_nothing_to_edit() {
+fn shapes_alone_are_a_drawing() {
     let (mol, _) = read_both(&xml(r#"<graphic id="1" BoundingBox="0 0 100 50" GraphicType="Rectangle"/>"#));
-    assert!(mol.is_blank() && !mol.draws_nothing());
+    assert!(!mol.is_blank() && !mol.draws_nothing());
     #[cfg(windows)]
     assert!(crate::molecule::image::preview_png(&mol, 200).is_some());
     assert!(Molecule::default().draws_nothing());
@@ -614,7 +614,7 @@ fn a_new_document_has_the_shapes() {
     for (page, moves) in [(theirs.to_owned(), false), (theirs.replace("\"40 40 120 160\"", "\"-20 10 120 160\""), true)]
     {
         let (mol, others) = read_both(&xml(&page));
-        assert_eq!((others, mol.shapes.as_ref().unwrap().0.shapes.len()), (0, 6));
+        assert_eq!((others, mol.page_shapes().count()), (0, 6));
         let text = molecule_to_cdxml(&mol);
         for kind in ["OrbitalType=\"p\"", "OrbitalType=\"dxyFilled\"", "<tlcplate", "<tlcspot", "<curve", "<arrow"] {
             assert!(text.contains(kind), "{kind}");
@@ -632,10 +632,10 @@ fn a_new_document_has_the_shapes() {
                     assert!(p.iter().zip(q).all(|(p, q)| len(sub(add(*p, by, 1.0), *q)) < 0.01), "{p:?} {q:?}");
                 }
             }
-            let over = |m: &Molecule| m.shapes.as_ref().unwrap().0.shapes.iter().map(|s| s.over).collect::<Vec<_>>();
+            let over = |m: &Molecule| m.page_shapes().map(PageShape::is_over).collect::<Vec<_>>();
             assert_eq!(over(new), over(&mol));
             // And again from there.
-            assert_eq!(read_cdxml(&molecule_to_cdxml(new)).unwrap().molecule.shapes, new.shapes);
+            assert_eq!(polygons(&read_cdxml(&molecule_to_cdxml(new)).unwrap().molecule), polygons(new));
         }
     }
 }
@@ -653,7 +653,7 @@ fn a_new_document_has_no_charge_twice() {
 
     let (mol, _) =
         read_both(&xml(r#"<graphic id="1" BoundingBox="100 70 100 100" GraphicType="Orbital" OrbitalType="s"/>"#));
-    assert!(read_cdxml(&molecule_to_cdxml(&mol)).unwrap().molecule.shapes.is_some());
+    assert_eq!(read_cdxml(&molecule_to_cdxml(&mol)).unwrap().molecule.page_shapes().count(), 1);
 }
 
 /// Broken input is counted or left out, and never drawn at no place.
@@ -664,7 +664,7 @@ fn broken_numbers_do_not_reach_the_picture() {
     let points = page.children[0].prop(PROP_CURVE_POINTS).unwrap().to_vec();
     page.children[0].set(PROP_CURVE_POINTS, points[..20].to_vec());
     let read = read_cdx(&cdx_codec::write(&doc)).unwrap();
-    assert!(read.molecule.shapes.is_none() && read.other_objects == 1);
+    assert!(read.molecule.drawn_shapes().is_empty() && read.other_objects == 1);
     let far = "-32000 -32000 32000 32000";
     // Long lines with the finest dashes and waves: a bounded number of pieces.
     let page = format!(

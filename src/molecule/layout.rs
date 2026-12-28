@@ -566,7 +566,7 @@ impl Molecule {
         match o {
             PageObject::Bracket(_) => false,
             PageObject::Curly(c) => c.atoms(self).is_empty(),
-            PageObject::Arrow(_) | PageObject::Text(_) | PageObject::Table(_) => true,
+            PageObject::Arrow(_) | PageObject::Text(_) | PageObject::Table(_) | PageObject::Shape(_) => true,
         }
     }
 
@@ -969,6 +969,11 @@ impl Molecule {
                 (PageObject::Table(o), Some(PageObject::Table(b))) if near(o.pos, b.pos) => o.pos = b.pos,
                 (PageObject::Arrow(o), Some(PageObject::Arrow(b))) if near(o.tail, b.tail) && near(o.head, b.head) => {
                     (o.tail, o.head) = (b.tail, b.head);
+                }
+                (PageObject::Shape(o), Some(PageObject::Shape(b)))
+                    if o.key_points().iter().zip(b.key_points()).all(|(p, q)| near(*p, q)) =>
+                {
+                    *o = b.clone();
                 }
                 (PageObject::Curly(o), Some(PageObject::Curly(b))) => {
                     for (end, was) in [(&mut o.from, b.from), (&mut o.to, b.to)] {

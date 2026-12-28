@@ -641,6 +641,25 @@ mod tests {
         Config::embedded()
     }
 
+    /// No atom of a built-in fragment has more bonds than its element and charge allow, the bond
+    /// it is attached by included, and none has a charge left over.
+    #[test]
+    fn built_in_fragments_have_sound_valences_and_charges() {
+        for frag in &cfg().fragments {
+            let mut orders = vec![0i16; frag.atoms.len()];
+            orders[frag.attach_idx] = 1;
+            for b in &frag.bonds {
+                orders[b.begin] += b.order.valence();
+                orders[b.end] += b.order.valence();
+            }
+            for (a, order) in frag.atoms.iter().zip(orders) {
+                let limit = crate::molecule::charged_max_valence(&a.element, a.charge);
+                assert!(limit.is_none_or(|l| order <= l), "{}: {} has {order}", frag.name, a.element);
+            }
+            assert_eq!(frag.atoms.iter().map(|a| i32::from(a.charge)).sum::<i32>(), 0, "{}", frag.name);
+        }
+    }
+
     /// Every label in a built-in fragment has its counts as subscripts, as a typed one does
     /// ([`subscript_counts`](crate::molecule::depict::subscript_counts): `OC_{12}H_{25}`).
     #[test]

@@ -6,7 +6,7 @@
 //! is ChemDraw's `arrow` object (ChemDraw 9+), usually with the older line `graphic` it
 //! supersedes beside it, or a lone graphic in an older file; both stand for one arrow. Only
 //! straight solid reaction and equilibrium arrows are taken; hollow, crossed-out, dipole and
-//! resonance arrows stay in the document untouched.
+//! resonance arrows are page shapes ([`cdx_shape`](super::cdx_shape)), as are those tagged so.
 //!
 //! Saving into the source document ([`take_owned`] + [`write_objects`]) writes each read object
 //! back under its id (reaction steps and chemical properties point at it), rewriting only what
@@ -18,11 +18,13 @@ use super::Molecule;
 use super::cdx::{
     self, OBJ_GROUP, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE,
 };
+use super::cdx_appearance;
 use super::cdx_bracket::{self, OBJ_BRACKETED_GROUP};
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
 use super::cdx_curly;
 use super::cdx_fonts::{self, FontTable};
+use super::cdx_shape::object::SHAPE_TAG;
 use super::cdx_table::{self, OBJ_STOICHIOMETRY_GRID};
 use super::page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
 use crate::widget::rich_text::RichText;
@@ -138,6 +140,11 @@ fn arrow_object_kind(a: &CdxObject) -> Option<ArrowKind> {
     }
 }
 
+/// Whether an `arrow` would be read as a [`PageArrow`], were it not for a tag.
+pub(crate) fn is_page_arrow(a: &CdxObject) -> bool {
+    arrow_object_kind(a).is_some()
+}
+
 /// The kind of a legacy line `graphic` arrow, when it is one the editor draws.
 fn graphic_kind(g: &CdxObject) -> Option<ArrowKind> {
     if g.prop_i16(PROP_GRAPHIC_TYPE) != Some(GRAPHIC_LINE) || g.prop_i16(PROP_LINE_TYPE).is_some_and(|t| t != 0) {
@@ -235,6 +242,10 @@ pub(crate) fn convert_page(page: &CdxObject, fonts: &FontTable, colors: &ColorTa
     let graphics = cdx_bracket::graphics(page);
     let mut out = Vec::new();
     for obj in objects {
+        // Drawn as a shape, whatever it looks like.
+        if obj.tag == OBJ_ARROW && cdx_appearance::tag_named(obj, SHAPE_TAG).is_some() {
+            continue;
+        }
         match obj.tag {
             cdx_curly::OBJ_CURVE if cdx_curly::is_curly_curve(obj) => {
                 let Some((arrow, links)) = cdx_curly::read_curve(obj) else { continue };
@@ -488,6 +499,12 @@ fn text_runs(text: &PageText, fonts: &mut FontTable, colors: &mut ColorTable) ->
     (runs, chars)
 }
 
+/// About how wide `text` is, in molecule units.
+pub(crate) fn text_width(text: &PageText) -> f32 {
+    let lines = text.lines();
+    (lines.iter().map(cdx_fonts::estimated_width).fold(0.0, f64::max) * TEXT_PT / 10.0 / SCALE) as f32
+}
+
 /// Where ChemDraw will draw `text` anchored at `at` (CDX units): an estimate from Arial's
 /// widths at 10 pt, as for atom labels.
 fn text_bbox(text: &PageText, at: (f64, f64)) -> [f64; 4] {
@@ -681,6 +698,8 @@ pub(crate) fn write_objects(
                     original.and_then(|(read, objects)| matches!(read, PageObject::Curly(_)).then_some(objects));
                 out.extend(cdx_curly::write(mol, c, original, ids, shift, next));
             }
+            // Written beside these (`cdx_shape::save`).
+            (PageObject::Shape(_), _) => {}
             // Written with the fragments they enclose (`cdx_bracket::write_brackets`); what
             // reading took for it goes back to `owned` for that.
             (PageObject::Bracket(b), original) => {
@@ -1024,7 +1043,7 @@ mod tests {
             assert!(arrows(&read.molecule).is_empty());
             assert_eq!(read.other_objects, 0);
             // The line, the head and the bar across.
-            assert!(read.molecule.shapes.as_ref().unwrap().drawn(Default::default()).len() >= 3);
+            assert!(read.molecule.drawn_shapes().len() >= 3);
         }
     }
 
@@ -1055,7 +1074,7 @@ mod tests {
         assert_eq!((curly[0].is_shaped(), curly[0].source), (true, Some(900)), "drawn as ChemDraw drew it");
         assert_eq!(import.other_objects, 0);
         // The hollow one's outline; the resonance one's line and two heads.
-        assert!(import.molecule.shapes.as_ref().unwrap().drawn(Default::default()).len() >= 4);
+        assert!(import.molecule.drawn_shapes().len() >= 4);
         let saved = cdx_codec::parse(&merge_into_cdx(&bytes, &import.molecule)).unwrap();
         for o in [hollow, resonance] {
             assert_eq!(find(&saved, o.id, o.tag), Some(o));
