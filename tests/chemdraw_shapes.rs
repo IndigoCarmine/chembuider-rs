@@ -2,12 +2,19 @@
 //! drawn: none is counted as an object that is not shown.
 
 use chembuider_rs::config::{StyleConfig, TlcDesign};
-use chembuider_rs::molecule::cdx::{CdxImport, read_cdx, read_cdxml};
+use chembuider_rs::molecule::cdx::{CdxImport, molecule_to_cdxml, read_cdx, read_cdxml};
 use chembuider_rs::molecule::svg::molecule_to_svg_with;
 
 #[track_caller]
 fn all_shown(read: CdxImport) {
     assert_eq!(read.other_objects, 0, "none is left out");
+    // Every one is in a new document too.
+    let new = molecule_to_cdxml(&read.molecule);
+    let count = |kind: &str| new.matches(kind).count();
+    let kinds = ["RectangleType=", "OvalType=", "OrbitalType=", "SymbolType=", "<tlcspot"].map(count);
+    assert_eq!(kinds, [17, 19, 22, 14, 3]);
+    assert_eq!(count(">Rac<"), 1);
+    assert_eq!(read_cdxml(&new).unwrap().other_objects, 0);
     let svg = |tlc_design| {
         let style = StyleConfig { tlc_design, ..StyleConfig::default() };
         molecule_to_svg_with(&read.molecule, &style, &Default::default()).unwrap()

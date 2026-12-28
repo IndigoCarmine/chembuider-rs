@@ -3,6 +3,8 @@
 
 use super::{P, PROP_SYMBOL_TYPE, Part, Path, Pen, add, ends, len, sub, unit};
 
+/// The symbol types that are a word in a frame.
+pub(super) const WORDS: std::ops::RangeInclusive<i32> = 10..=12;
 /// The size of a symbol that does not say.
 const DEFAULT_SIZE: f64 = 10.0;
 /// The larger dot's radius, and how far a lone pair's bar passes its points.

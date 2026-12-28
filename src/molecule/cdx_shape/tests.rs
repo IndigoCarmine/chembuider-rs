@@ -2,7 +2,9 @@
 
 use super::*;
 use crate::config::{StyleConfig, TlcDesign};
-use crate::molecule::cdx::{cdxml_document, merge_into_cdx, read_cdx, read_cdxml};
+use crate::molecule::cdx::{
+    cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
+};
 use crate::molecule::cdx_codec;
 use crate::molecule::svg::molecule_to_svg_with;
 
@@ -595,6 +597,63 @@ fn saving_keeps_the_objects_as_they_were() {
     let again = read_cdx(&saved).unwrap();
     assert_eq!(again.other_objects, 1);
     assert_eq!(polygons(&again.molecule), polygons(&mol));
+}
+
+/// A new document, CDXML or CDX, has every shape as the kind of object it was, drawn the same:
+/// in its colour and line, at its place about the structure, and in the stack.
+#[test]
+fn a_new_document_has_the_shapes() {
+    let theirs = r#"<fragment id="2" Z="5"><n id="3" p="100 100" Z="5"/><n id="4" p="114.4 100" Z="6"/><b id="5" Z="7" B="3" E="4"/></fragment>
+<group id="6" color="5"><graphic id="7" Z="9" BoundingBox="100 76 100 100" GraphicType="Orbital" OrbitalType="p"/></group>
+<graphic id="8" Z="1" BoundingBox="150 76 150 100" GraphicType="Orbital" OrbitalType="dxyFilled" color="4" LineWidth="2"/>
+<graphic id="9" Z="2" BoundingBox="40 40 120 160" GraphicType="Rectangle" RectangleType="Dashed" alpha="32768"/>
+<curve id="10" Z="3" CurvePoints="40 40 40 40 60 80 80 80 90 60 90 60" CurveType="0"/>
+<arrow id="11" Z="4" ArrowheadHead="Full" ArrowheadType="Hollow" ArrowShaftSpacing="400" Head3D="90 50 0" Tail3D="50 50 0"/>
+<tlcplate id="12" Z="10" TopLeft="200 100" TopRight="250 100" BottomRight="250 200" BottomLeft="200 200" OriginFraction="0.1" SolventFrontFraction="0.1" ShowOrigin="yes" ShowSolventFront="yes" ShowBorders="yes" color="5"><tlclane id="13"><tlcspot id="14" Rf="0.5" Width="8" Height="8" CurveType="128" color="4"/></tlclane><tlclane id="15"><tlcspot id="16" Rf="0.25" Tail="4" Width="8" Height="6" ShowRf="yes"/></tlclane></tlcplate>"#;
+    // One beside the page's edge is moved, everything else with it.
+    for (page, moves) in [(theirs.to_owned(), false), (theirs.replace("\"40 40 120 160\"", "\"-20 10 120 160\""), true)]
+    {
+        let (mol, others) = read_both(&xml(&page));
+        assert_eq!((others, mol.shapes.as_ref().unwrap().0.shapes.len()), (0, 6));
+        let text = molecule_to_cdxml(&mol);
+        for kind in ["OrbitalType=\"p\"", "OrbitalType=\"dxyFilled\"", "<tlcplate", "<tlcspot", "<curve", "<arrow"] {
+            assert!(text.contains(kind), "{kind}");
+        }
+        for read in [read_cdxml(&text).unwrap(), read_cdx(&molecule_to_cdx_document(&mol)).unwrap()] {
+            assert_eq!(read.other_objects, 0);
+            let new = &read.molecule;
+            let by = [0, 1].map(|k| f64::from(new.atoms[0].pos[k] - mol.atoms[0].pos[k]) * cdx::SCALE / cdx::PT);
+            assert_eq!(by[0] > 1.0 && by[1] > 1.0, moves, "{by:?}");
+            for tlc in [TlcDesign::Lines, TlcDesign::Uv] {
+                let (was, is) = (polygons_as(&mol, tlc), polygons_as(new, tlc));
+                assert_eq!(was.len(), is.len());
+                for ((p, c), (q, d)) in was.iter().zip(&is) {
+                    assert_eq!((c, p.len()), (d, q.len()));
+                    assert!(p.iter().zip(q).all(|(p, q)| len(sub(add(*p, by, 1.0), *q)) < 0.01), "{p:?} {q:?}");
+                }
+            }
+            let over = |m: &Molecule| m.shapes.as_ref().unwrap().0.shapes.iter().map(|s| s.over).collect::<Vec<_>>();
+            assert_eq!(over(new), over(&mol));
+            // And again from there.
+            assert_eq!(read_cdxml(&molecule_to_cdxml(new)).unwrap().molecule.shapes, new.shapes);
+        }
+    }
+}
+
+/// The atoms of a new document show their charges, so a symbol for one is not written too; and
+/// one with shapes alone is a document as well.
+#[test]
+fn a_new_document_has_no_charge_twice() {
+    let (mol, _) = read_both(&xml(
+        r#"<fragment id="2"><n id="3" p="100 100" Element="7" Charge="1" NumHydrogens="0"/><graphic id="5" BoundingBox="108 92 108 98" GraphicType="Symbol" SymbolType="CirclePlus"><represent attribute="Charge" object="3"/></graphic></fragment>"#,
+    ));
+    assert!(mol.shapes.is_some());
+    let text = molecule_to_cdxml(&mol);
+    assert!(!text.contains("<graphic") && text.contains("Charge=\"1\""), "{text}");
+
+    let (mol, _) =
+        read_both(&xml(r#"<graphic id="1" BoundingBox="100 70 100 100" GraphicType="Orbital" OrbitalType="s"/>"#));
+    assert!(read_cdxml(&molecule_to_cdxml(&mol)).unwrap().molecule.shapes.is_some());
 }
 
 /// Broken input is counted or left out, and never drawn at no place.

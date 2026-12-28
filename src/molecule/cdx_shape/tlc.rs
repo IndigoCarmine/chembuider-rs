@@ -7,9 +7,9 @@ use super::super::cdx_colors::{self, ColorTable};
 use super::{P, PROP_CURVE_TYPE, Part, Path, Pen, WHITE, add, blend, hidden, len, point_2d, sub, unit};
 use crate::config::TlcDesign;
 
-const OBJ_LANE: u16 = 0x801E;
-const OBJ_SPOT: u16 = 0x801F;
-const PROP_CORNERS: [u16; 4] = [0x0209, 0x020A, 0x020B, 0x020C];
+pub(super) const OBJ_LANE: u16 = 0x801E;
+pub(super) const OBJ_SPOT: u16 = 0x801F;
+pub(super) const PROP_CORNERS: [u16; 4] = [0x0209, 0x020A, 0x020B, 0x020C];
 const PROP_TRANSPARENT: u16 = 0x0012;
 const PROP_WIDTH: u16 = 0x0812;
 const PROP_HEIGHT: u16 = 0x0813;

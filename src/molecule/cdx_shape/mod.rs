@@ -3,7 +3,8 @@
 //! nothing, symbols, curves, TLC plates and the arrows that are no reaction or curly arrow.
 //!
 //! They are shown, not edited: the document keeps the objects themselves, so a [`Molecule`]
-//! has them only while it is open and a save writes nothing of them. Each is reduced here to
+//! has them only while it is open and a save into that document writes nothing of them. A new
+//! document gets them as the objects they were ([`write`]). Each is reduced here to
 //! [`Part`]s (outlines to fill or stroke, in points); [`draw`] makes polygons of those.
 //!
 //! They are drawn in either style and for any program's document. In ChemDraw's look the plain
@@ -24,6 +25,7 @@ mod symbol;
 #[cfg(test)]
 mod tests;
 mod tlc;
+pub(crate) mod write;
 
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
@@ -121,7 +123,7 @@ pub(crate) enum When {
     InLook,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 struct Shape {
     z: u16,
     /// Over the structures: higher in the document's stack than every one of them.
@@ -130,6 +132,16 @@ struct Shape {
     parts: Vec<Part>,
     /// A TLC plate as it looks under UV light, drawn in place of `parts` where that is chosen.
     uv: Option<Vec<Part>>,
+    /// What it is written as.
+    source: write::Source,
+}
+
+/// Two that look the same are the same.
+impl PartialEq for Shape {
+    fn eq(&self, other: &Self) -> bool {
+        let of = |s: &Self| (s.z, s.over, s.when);
+        of(self) == of(other) && self.parts == other.parts && self.uv == other.uv
+    }
 }
 
 /// An outline: a first point, then for each piece its two control points and its end.
@@ -359,6 +371,9 @@ struct Widths {
 }
 
 impl Widths {
+    /// ChemDraw's own style, for a document that names none.
+    const DEFAULT: Self = Self { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 };
+
     fn inside(self, obj: &CdxObject) -> Self {
         let own = |tag, outer| match obj.prop_int(tag) {
             Some(v) if v > 0 => f64::from(v) / cdx::PT,
@@ -533,8 +548,7 @@ struct Reader<'a> {
 pub(crate) fn read(doc: &CdxObject, taken: &HashSet<u32>, colors: &ColorTable, mol: &mut Molecule) -> usize {
     let mut reader =
         Reader { taken, ids: HashSet::new(), look: mol.look.is_some(), top: None, shapes: Vec::new(), others: 0 };
-    // ChemDraw's own style, for a document that names none.
-    let widths = Widths { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 }.inside(doc);
+    let widths = Widths::DEFAULT.inside(doc);
     let pages = || doc.children.iter().filter(|c| c.tag == cdx::OBJ_PAGE);
     pages().for_each(|p| reader.survey(p));
     pages().for_each(|p| reader.container(p, colors, widths));
@@ -630,8 +644,9 @@ impl Reader<'_> {
         };
         let z = z_order(obj);
         let over = z.zip(self.top).is_some_and(|(z, top)| z > top);
+        let source = write::Source::of(obj, colors, pen.widths);
         let uv = if obj.tag == OBJ_TLC_PLATE { tlc::parts(&pen, colors, TlcDesign::Uv) } else { None };
-        self.shapes.push(Shape { z: z.unwrap_or(0), over, when, parts, uv });
+        self.shapes.push(Shape { z: z.unwrap_or(0), over, when, parts, uv, source });
     }
 }
 
@@ -658,9 +673,11 @@ fn is_seen(tag: u16) -> bool {
 }
 
 /// Whether a symbol stands for an atom's charge (`RepresentsProperty`: object, property).
+/// ChemDraw says so of the words (Rac, Abs, Rel) as well, which no atom shows.
 fn shows_charge(obj: &CdxObject) -> bool {
     let v = obj.prop(PROP_REPRESENTS).unwrap_or_default();
-    v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
+    !obj.prop_int(PROP_SYMBOL_TYPE).is_some_and(|t| symbol::WORDS.contains(&t))
+        && v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
 }
 
 /// A line or an arc, with the arrowheads an older document gives it.

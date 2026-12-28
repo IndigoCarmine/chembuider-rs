@@ -368,7 +368,7 @@ impl EditorApp {
     }
 
     fn save_cdxml(&mut self) {
-        if self.editor.molecule.atoms.is_empty() {
+        if self.editor.molecule.draws_nothing() {
             self.status = "Nothing to export — draw a molecule first.".to_string();
             return;
         }
