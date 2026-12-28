@@ -150,7 +150,7 @@ fn find_simple_cycles(adj: &PerAtom<Vec<u32>>, atom_ids: &[u32]) -> Vec<Vec<u32>
 
 /// Returns true when the two line segments (p1-p2) and (p3-p4) properly intersect
 /// (strictly in their interiors — shared endpoints are not a crossing).
-fn segments_cross(p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], p4: [f32; 2]) -> bool {
+pub(crate) fn segments_cross(p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], p4: [f32; 2]) -> bool {
     let cross2d = |a: [f32; 2], b: [f32; 2]| a[0] * b[1] - a[1] * b[0];
     let sub = |a: [f32; 2], b: [f32; 2]| [a[0] - b[0], a[1] - b[1]];
     let d1 = cross2d(sub(p2, p1), sub(p3, p1));
