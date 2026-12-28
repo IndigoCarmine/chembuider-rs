@@ -1122,6 +1122,16 @@ fn a_label_with_more_bonds_than_its_fragment_takes_is_left_alone() {
     }
 }
 
+/// `9` draws an azide with its charges where they belong, C–N=N⁺=N⁻, as the label does expanded.
+#[test]
+fn an_azide_has_its_charges_on_the_last_two_nitrogens() {
+    let keyed = type_keys("c 1 9").molecule;
+    for mol in [&keyed, &expand("1", "N3")] {
+        assert!(crate::molecule::smiles::to_smiles(mol).contains("N=[N+]=[N-]"));
+        assert_eq!(mol.atoms.iter().map(|a| i32::from(a.charge)).sum::<i32>(), 0);
+    }
+}
+
 /// `DDP` has no chain reading: D–D–P would put the middle deuterium on two bonds.
 #[test]
 fn a_hydrogen_isotope_is_not_read_inside_a_chained_label() {
