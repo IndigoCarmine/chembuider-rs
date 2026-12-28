@@ -280,11 +280,7 @@ fn a_chemdraw_bezier_arrow_reads_as_a_shaped_curly_arrow() {
     let a = curlies(&import.molecule);
     assert_eq!(a.len(), 2, "{a:?}");
     assert_eq!(import.other_objects, 0);
-    assert_eq!(
-        import.molecule.shapes.as_ref().unwrap().drawn(Default::default()).len(),
-        1,
-        "the closed curve is drawn as a shape"
-    );
+    assert_eq!(import.molecule.drawn_shapes().len(), 1, "the closed curve is drawn as a shape");
     assert!(a[0].is_shaped() && a[0].kind == CurlyKind::Pair);
     let CurlyEnd::Atom(br) = a[0].to else { panic!("{:?}", a[0]) };
     assert_eq!(import.molecule.atom_by_id(br).unwrap().element, "Br");

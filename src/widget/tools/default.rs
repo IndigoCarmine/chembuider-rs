@@ -68,7 +68,7 @@ pub(crate) fn edit_object(editor: &mut ChemStructEditor, id: u32, at: egui::Pos2
 }
 
 /// A drag moves what it was pressed on (an end of the lone selected arrow, the handle of the lone
-/// selected curly arrow, an atom, a page object), and draws a rubber band from anywhere else.
+/// selected curly arrow or shape, an atom, a page object), and draws a rubber band from anywhere else.
 pub(crate) fn on_drag_start(
     editor: &mut ChemStructEditor,
     cx: &Cx,
@@ -81,6 +81,9 @@ pub(crate) fn on_drag_start(
     }
     if let Some(bend) = interact::curly_handle_at(editor, origin, cx.center) {
         return Some(Gesture::Object(bend));
+    }
+    if let Some(handle) = interact::shape_handle_at(editor, origin, cx.center) {
+        return Some(Gesture::Object(handle));
     }
     Some(match hit {
         Hit::Atom(atom) => Gesture::MoveAtom { atom },

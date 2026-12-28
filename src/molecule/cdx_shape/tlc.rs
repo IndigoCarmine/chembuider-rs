@@ -11,15 +11,15 @@ pub(super) const OBJ_LANE: u16 = 0x801E;
 pub(super) const OBJ_SPOT: u16 = 0x801F;
 pub(super) const PROP_CORNERS: [u16; 4] = [0x0209, 0x020A, 0x020B, 0x020C];
 const PROP_TRANSPARENT: u16 = 0x0012;
-const PROP_WIDTH: u16 = 0x0812;
-const PROP_HEIGHT: u16 = 0x0813;
-const PROP_ORIGIN: u16 = 0x0AA0;
-const PROP_FRONT: u16 = 0x0AA1;
-const PROP_SHOW_ORIGIN: u16 = 0x0AA2;
-const PROP_SHOW_FRONT: u16 = 0x0AA3;
-const PROP_SHOW_BORDERS: u16 = 0x0AA4;
+pub(super) const PROP_WIDTH: u16 = 0x0812;
+pub(super) const PROP_HEIGHT: u16 = 0x0813;
+pub(super) const PROP_ORIGIN: u16 = 0x0AA0;
+pub(super) const PROP_FRONT: u16 = 0x0AA1;
+pub(super) const PROP_SHOW_ORIGIN: u16 = 0x0AA2;
+pub(super) const PROP_SHOW_FRONT: u16 = 0x0AA3;
+pub(super) const PROP_SHOW_BORDERS: u16 = 0x0AA4;
 const PROP_SHOW_TICKS: u16 = 0x0AA5;
-const PROP_RF: u16 = 0x0AB0;
+pub(super) const PROP_RF: u16 = 0x0AB0;
 const PROP_TAIL: u16 = 0x0AB1;
 const PROP_SHOW_RF: u16 = 0x0AB2;
 /// Text beside a spot, in points.
@@ -42,23 +42,80 @@ const GREEN_TICK: [u8; 4] = [106, 165, 98, 255];
 const DARK: [u8; 4] = [45, 35, 80, 255];
 const DARK_LINE: [u8; 4] = [45, 74, 43, 255];
 
-fn number(obj: &CdxObject, tag: u16) -> Option<f64> {
+pub(super) fn number(obj: &CdxObject, tag: u16) -> Option<f64> {
     obj.prop(tag).and_then(|v| <[u8; 8]>::try_from(v).ok()).map(f64::from_le_bytes).filter(|v| v.is_finite())
 }
 
-pub(super) fn parts(pen: &Pen, colors: &ColorTable, design: TlcDesign) -> Option<Vec<Part>> {
-    let plate = pen.obj;
+/// The colours of the spots of `plate`, lane by lane, read through `colors`.
+pub(super) fn spot_colors(plate: &CdxObject, colors: &ColorTable) -> Vec<[u8; 4]> {
+    let colors = colors.inside(plate);
+    let lanes = plate.children.iter().filter(|c| c.tag == OBJ_LANE);
+    lanes
+        .flat_map(|lane| {
+            let colors = colors.inside(lane);
+            let spots = lane.children.iter().filter(|c| c.tag == OBJ_SPOT);
+            spots
+                .map(|spot| {
+                    let [r, g, b, _] = cdx_colors::foreground(spot, &colors).unwrap_or(super::BLACK);
+                    [r, g, b, cdx_colors::alpha(spot)]
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// A place on a plate: `x` across from the left and `y` up from the bottom, as parts of it.
+fn place([tl, tr, br, bl]: [P; 4], x: f64, y: f64) -> P {
+    let (bottom, top) = (add(bl, sub(br, bl), x), add(tl, sub(tr, tl), x));
+    add(bottom, sub(top, bottom), y)
+}
+
+/// The corners of `plate`: top left, top right, bottom right, bottom left.
+pub(super) fn corners(plate: &CdxObject) -> Option<[P; 4]> {
     let [tl, tr, br, bl] = PROP_CORNERS.map(|tag| point_2d(plate, tag));
-    let (tl, tr, br, bl) = (tl?, tr?, br?, bl?);
-    // `x` across from the left, `y` up from the bottom, as parts of the plate.
-    let at = |x: f64, y: f64| -> P {
-        let (bottom, top) = (add(bl, sub(br, bl), x), add(tl, sub(tr, tl), x));
-        add(bottom, sub(top, bottom), y)
-    };
+    Some([tl?, tr?, br?, bl?])
+}
+
+/// How far up the origin and the solvent front are, as parts of the plate.
+fn run(plate: &CdxObject) -> (f64, f64) {
+    (number(plate, PROP_ORIGIN).unwrap_or(0.0), 1.0 - number(plate, PROP_FRONT).unwrap_or(0.0))
+}
+
+/// How far across lane `k` of `lanes` is on a plate `wide`.
+fn lane_at(wide: f64, k: usize, lanes: usize) -> f64 {
+    (SIDE + (wide - 2.0 * SIDE) * (k as f64 + 0.5) / lanes as f64) / wide
+}
+
+/// Where a spot of `rf` in lane `k` of `plate` is.
+pub(super) fn spot_at(plate: &CdxObject, k: usize, rf: f64) -> Option<P> {
+    let c = corners(plate)?;
+    let lanes = plate.children.iter().filter(|c| c.tag == OBJ_LANE).count();
+    let (origin, front) = run(plate);
+    Some(place(c, lane_at(len(sub(c[2], c[3])), k, lanes), origin + (front - origin) * rf))
+}
+
+/// The lane of `plate` nearest `p`, and the retention factor there (of 0 to 1).
+pub(super) fn lane_near(plate: &CdxObject, p: P) -> Option<(usize, f64)> {
+    let lanes = plate.children.iter().filter(|c| c.tag == OBJ_LANE).count();
+    let nearest = (0..lanes)
+        .filter_map(|k| Some((k, spot_at(plate, k, 0.0)?, spot_at(plate, k, 1.0)?)))
+        .map(|(k, from, to)| {
+            let (d, way) = (sub(p, from), sub(to, from));
+            let rf = (d[0] * way[0] + d[1] * way[1]) / (way[0] * way[0] + way[1] * way[1]).max(1e-9);
+            (k, rf.clamp(0.0, 1.0), len(sub(p, add(from, way, rf))))
+        })
+        .min_by(|a, b| a.2.total_cmp(&b.2))?;
+    Some((nearest.0, nearest.1))
+}
+
+/// `spots` are the colours of its spots ([`spot_colors`]).
+pub(super) fn parts(pen: &Pen, spots: &[[u8; 4]], design: TlcDesign) -> Option<Vec<Part>> {
+    let plate = pen.obj;
+    let [tl, tr, br, bl] = corners(plate)?;
+    let at = |x: f64, y: f64| place([tl, tr, br, bl], x, y);
     let height = len(sub(tl, bl));
     let (across, up) = (unit(sub(br, bl))?, unit(sub(tl, bl))?);
-    let origin = number(plate, PROP_ORIGIN).unwrap_or(0.0);
-    let front = 1.0 - number(plate, PROP_FRONT).unwrap_or(0.0);
+    let (origin, front) = run(plate);
     let shown = |tag| cdx::is_set(plate, tag);
     let uv = design == TlcDesign::Uv;
     let [border_color, line_color, tick_color] =
@@ -94,23 +151,29 @@ pub(super) fn parts(pen: &Pen, colors: &ColorTable, design: TlcDesign) -> Option
         }
     }
     let lanes: Vec<&CdxObject> = plate.children.iter().filter(|c| c.tag == OBJ_LANE).collect();
-    for (k, lane) in lanes.iter().enumerate().filter(|(_, l)| !hidden(l)) {
-        let colors = &colors.inside(plate).inside(lane);
-        let wide = len(sub(br, bl));
-        let x = (SIDE + (wide - 2.0 * SIDE) * (k as f64 + 0.5) / lanes.len() as f64) / wide;
+    // The number of the first spot of the lane.
+    let mut before = 0;
+    for (k, lane) in lanes.iter().enumerate() {
+        let own: Vec<&CdxObject> = lane.children.iter().filter(|c| c.tag == OBJ_SPOT).collect();
+        let first = before;
+        before += own.len();
+        if hidden(lane) {
+            continue;
+        }
+        let x = lane_at(len(sub(br, bl)), k, lanes.len());
         // Where its spot was put on.
         let start = at(x, origin);
         let mark = 2.0 * pen.widths.line;
         parts.push(line(add(start, up, mark), add(start, up, -mark), THIN, line_color));
-        for spot in lane.children.iter().filter(|c| c.tag == OBJ_SPOT && !hidden(c)) {
+        for (n, spot) in own.into_iter().enumerate().filter(|(_, s)| !hidden(s)) {
             let c = at(x, origin + (front - origin) * number(spot, PROP_RF).unwrap_or(0.0));
             let length = |tag| spot.prop_int(tag).map_or(0.0, |v| f64::from(v) / super::cdx::PT);
             let (w, h) = (length(PROP_WIDTH) / 2.0, length(PROP_HEIGHT) / 2.0);
             if w <= 0.0 || h <= 0.0 {
                 continue;
             }
-            let [r, g, b, _] = cdx_colors::foreground(spot, colors).unwrap_or(super::BLACK);
-            let pen = Pen { obj: spot, widths: pen.widths.inside(spot), color: [r, g, b, cdx_colors::alpha(spot)] };
+            let color = spots.get(first + n).copied().unwrap_or(super::BLACK);
+            let pen = Pen { obj: spot, widths: pen.widths.inside(spot), color };
             let t = spot.prop_int(PROP_CURVE_TYPE).unwrap_or(0);
             let has = |bit: i32| t & bit != 0;
             // Its line lies round the spot.

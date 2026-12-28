@@ -2,7 +2,6 @@
 //! shaded insides made of steps.
 
 use super::{Outline, P, Part, Path, Shape, When, add, blend, left_of, len, sub, unit};
-use crate::config::TlcDesign;
 use crate::molecule::cdx::{PT, SCALE};
 use crate::widget::chemdraw_look::clip::{intersect, subtract};
 
@@ -11,6 +10,8 @@ use crate::widget::chemdraw_look::clip::{intersect, subtract};
 pub(crate) struct Drawn {
     pub over: bool,
     pub when: When,
+    /// Whether its outline is one to see: not that of a step of shading or of a shadow.
+    pub edge: bool,
     pub what: Shown,
 }
 
@@ -41,21 +42,22 @@ fn units(p: P) -> [f32; 2] {
     p.map(|v| (v * PT / SCALE) as f32)
 }
 
-pub(super) fn draw(shapes: &[Shape], tlc: TlcDesign) -> Vec<Drawn> {
+pub(super) fn draw(shapes: &[Shape]) -> Vec<Drawn> {
     let mut out = Vec::new();
     for shape in shapes {
-        let mut push = |what| out.push(Drawn { over: shape.over, when: shape.when, what });
-        let parts = shape.uv.as_ref().filter(|_| tlc == TlcDesign::Uv).unwrap_or(&shape.parts);
-        for part in parts {
+        let mut push = |edge, what| out.push(Drawn { over: shape.over, when: shape.when, edge, what });
+        for part in &shape.parts {
             if let Part::Text { at, long, text, size, color } = part {
                 // Its middle: a line of text lies about its baseline by the half of its height.
                 let at = [at[0] + long / 2.0, at[1] - 0.33 * size];
-                push(Shown::Text { at: units(at), text: text.clone(), size: *size as f32, rgba: *color });
+                push(true, Shown::Text { at: units(at), text: text.clone(), size: *size as f32, rgba: *color });
                 continue;
             }
-            for (points, rgba) in polygons(part) {
+            for (k, (points, rgba)) in polygons(part).into_iter().enumerate() {
+                let edge = !matches!(part, Part::Shadow { .. })
+                    && (k == 0 || !matches!(part, Part::Shade { .. } | Part::Tint { .. } | Part::Spot { .. }));
                 if points.len() > 2 && points.iter().flatten().all(|v| v.is_finite()) {
-                    push(Shown::Polygon { points: points.into_iter().map(units).collect(), rgba });
+                    push(edge, Shown::Polygon { points: points.into_iter().map(units).collect(), rgba });
                 }
             }
         }

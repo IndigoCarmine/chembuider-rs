@@ -17,13 +17,13 @@ use crate::config::StyleConfig;
 use crate::molecule::lookup::{AtomLookup, MolIndex};
 use crate::molecule::{
     ArrowKind, ArrowLine, BondOrder, BondStereo, Bracket, CurlyArrow, CurlyKind, DoublePosition, Molecule, PageObject,
-    PageText, ReactionTable, TextAlign,
+    PageShape, PageText, ReactionTable, TextAlign,
 };
 use crate::reaction::edit::CellRef;
 use crate::widget::rich_text::{RichText, SpanStyle};
 
 use super::rich_text::{RichGalley, RichTextStyle};
-use crate::molecule::cdx_shape::{Shown, When};
+use crate::molecule::cdx_shape::{Shapes, Shown, When};
 use crate::molecule::depict::{atom_label, folded_h, should_show_label};
 
 /// Arrowhead proportions, in line widths: what ChemDraw 25 writes for a new reaction arrow
@@ -214,8 +214,7 @@ pub struct ScenePolygon {
     pub rgba: [u8; 4],
 }
 
-/// A piece of a shape on the page that is shown but not edited
-/// ([`cdx_shape`](crate::molecule::cdx_shape)).
+/// A piece of a shape on the page ([`PageShape`]).
 pub enum SceneShape {
     Polygon(ScenePolygon),
     Text(SceneText),
@@ -300,15 +299,7 @@ impl MoleculeScene {
                 (labels, bonds)
             }
         };
-        let mut ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
-        if let Some(look) = &look {
-            // After the ring fills, whose places the shadows go by.
-            ring_fills.extend(look.backdrop.iter().map(|(points, rgba)| ScenePolygon {
-                points: look_points(points, xf),
-                color: color32(*rgba),
-                rgba: *rgba,
-            }));
-        }
+        let ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
         let [shapes_behind, shapes_over] = build_shapes(mol, style, xf, look.is_some(), &mut layout);
@@ -626,6 +617,14 @@ pub fn build_object(
         PageObject::Table(t) => build_table(t, mol, style, xf, layout).object,
         PageObject::Bracket(b) => build_bracket(b, mol, style, xf, layout),
         PageObject::Curly(c) => curly_with(c, mol, style, xf, shaft),
+        // Painted behind or over the structures ([`build_shapes`]); here is only where it is.
+        PageObject::Shape(s) => SceneObject {
+            object_id: s.id,
+            strokes: Vec::new(),
+            fills: Vec::new(),
+            texts: Vec::new(),
+            rect: s.bounds().map_or(Rect::NOTHING, |[a, b]| Rect::from_two_pos(xf.apply(a), xf.apply(b))),
+        },
     }
 }
 
@@ -1252,8 +1251,8 @@ fn lined(strokes: Vec<SceneStroke>, line: ArrowLine, width: f32, shaft: Shaft) -
 
 // ─── Page shapes ──────────────────────────────────────────────────────────────
 
-/// The shapes of `mol`'s document, those behind the structures and those over them. `look`:
-/// whether the rest is drawn in ChemDraw's look, which has some of its own.
+/// The shapes of `mol`, those behind the structures and those over them. `look`: whether the rest
+/// is drawn in ChemDraw's look, in which charges can be symbols.
 fn build_shapes(
     mol: &Molecule,
     style: &StyleConfig,
@@ -1262,27 +1261,41 @@ fn build_shapes(
     layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> [Vec<SceneShape>; 2] {
     let mut out = [Vec::new(), Vec::new()];
-    for d in mol.shapes.iter().flat_map(|s| s.drawn(style.tlc_design)) {
-        if matches!((d.when, look), (When::NotInLook, true) | (When::InLook, false)) {
-            continue;
-        }
-        let shape = match &d.what {
-            Shown::Polygon { points, rgba } => SceneShape::Polygon(ScenePolygon {
-                points: points.iter().map(|p| xf.apply(*p)).collect(),
-                color: color32(*rgba),
-                rgba: *rgba,
-            }),
-            Shown::Text { at, text, size, rgba } => {
-                let size = size / PT_PER_UNIT * xf.coord_scale;
-                let style = RichTextStyle::drawing(size, color32(*rgba));
-                let galley = RichText::plain(text).layout_with(&style, &mut *layout);
-                let rect = Rect::from_center_size(xf.apply(*at), galley.size());
-                SceneShape::Text(SceneText { galley, rect })
-            }
-        };
-        out[usize::from(d.over)].push(shape);
+    let charges = mol.shapes.iter().flat_map(Shapes::drawn).filter(|d| d.when != When::InLook || look);
+    for d in charges.chain(mol.page_shapes().flat_map(|s| s.drawn_as(style.tlc_design))) {
+        out[usize::from(d.over)].push(scene_shape(&d.what, xf, layout));
     }
     out
+}
+
+/// The pieces of `shape`, back to front: what is painted of one that is not in the drawing yet.
+pub(crate) fn build_shape(
+    shape: &PageShape,
+    xf: RenderTransform,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> Vec<SceneShape> {
+    shape.drawn().iter().map(|d| scene_shape(&d.what, xf, layout)).collect()
+}
+
+fn scene_shape(
+    what: &Shown,
+    xf: RenderTransform,
+    layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> SceneShape {
+    match what {
+        Shown::Polygon { points, rgba } => SceneShape::Polygon(ScenePolygon {
+            points: points.iter().map(|p| xf.apply(*p)).collect(),
+            color: color32(*rgba),
+            rgba: *rgba,
+        }),
+        Shown::Text { at, text, size, rgba } => {
+            let size = size / PT_PER_UNIT * xf.coord_scale;
+            let style = RichTextStyle::drawing(size, color32(*rgba));
+            let galley = RichText::plain(text).layout_with(&style, &mut *layout);
+            let rect = Rect::from_center_size(xf.apply(*at), galley.size());
+            SceneShape::Text(SceneText { galley, rect })
+        }
+    }
 }
 
 // ─── Ring fills ───────────────────────────────────────────────────────────────

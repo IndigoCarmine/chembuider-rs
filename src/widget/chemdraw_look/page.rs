@@ -1,19 +1,11 @@
-//! What ChemDraw draws on the page beside the structures: rounded boxes and their shadows,
-//! round brackets and arrows.
+//! What ChemDraw draws on the page beside the structures: round brackets and arrows. Its boxes
+//! are page shapes ([`cdx_shape`](crate::molecule::cdx_shape)).
 
-use super::clip::subtract;
 use super::glyphs::Face;
 use super::{Marks, P, PER_UNIT, labels};
 use crate::config::StyleConfig;
-use crate::molecule::cdx_look::{BoxLook, BracketLook, HeadLook, Look};
+use crate::molecule::cdx_look::{BracketLook, HeadLook, Look};
 use crate::molecule::{ArrowKind, Molecule, PageArrow, PageObject};
-
-/// The control points of a rounded corner, from the box's corner, in radii (a true
-/// quarter circle has 0.4477).
-const CORNER: f64 = 0.44803;
-/// A shadow's colour: a quarter black.
-const SHADOW: [u8; 4] = [0, 0, 0, 63];
-const STEPS: usize = 24;
 
 /// The width of the page objects' lines: ChemDraw draws them with whole-unit pens. The user's
 /// own bond width changes it in proportion.
@@ -133,59 +125,4 @@ fn arrow(a: &PageArrow, head: &HeadLook, look: &Look, pen: f64) -> Option<Marks>
     let end = if head.ratio.is_some() { (length + back) / 2.0 } else { length + s };
     one(at(end, -s), [-u[0], -u[1]], back, false);
     Some(marks)
-}
-
-pub(super) fn backdrop(look: &Look, style: &StyleConfig) -> Vec<(Vec<P>, [u8; 4])> {
-    let half = pen(look, style) / 2.0;
-    let mut out = Vec::new();
-    for b in &look.boxes {
-        let outline = |grow: f64| outline(b, grow);
-        if b.shadow > 0.0 {
-            let d = b.shadow * 20.0;
-            let cast: Vec<P> = outline(0.0).into_iter().map(|p| [p[0] + d, p[1] + d]).collect();
-            out.extend(subtract(&cast, &outline(0.0)).into_iter().map(|p| (p, SHADOW)));
-        }
-        // The line as one ring: round the outside, then back round the inside.
-        let mut ring = outline(half);
-        ring.push(ring[0]);
-        let mut inside = outline(-half);
-        inside.push(inside[0]);
-        inside.reverse();
-        ring.extend(inside);
-        out.push((ring, [0, 0, 0, 255]));
-    }
-    // The brackets that are no object of the editor's.
-    out.extend(look.brackets.iter().filter(|b| b.object.is_none()).map(|b| (arc(b, 2.0 * half), [0, 0, 0, 255])));
-    out
-}
-
-/// The outline of `b` moved out by `grow`, anticlockwise from its lower left on the screen's
-/// (y down) axes.
-fn outline(b: &BoxLook, grow: f64) -> Vec<P> {
-    let [x0, y0] = b.min.map(|v| v * PER_UNIT);
-    let [x1, y1] = b.max.map(|v| v * PER_UNIT);
-    let r = (b.radius * 20.0).min((x1 - x0) / 2.0).min((y1 - y0) / 2.0).max(0.0);
-    let k = r * CORNER;
-    let mut out = Vec::with_capacity(4 * (STEPS + 1));
-    // Each corner's curve: start, two controls, end.
-    for c in [
-        [[x0, y0 + r], [x0, y0 + k], [x0 + k, y0], [x0 + r, y0]],
-        [[x1 - r, y0], [x1 - k, y0], [x1, y0 + k], [x1, y0 + r]],
-        [[x1, y1 - r], [x1, y1 - k], [x1 - k, y1], [x1 - r, y1]],
-        [[x0 + r, y1], [x0 + k, y1], [x0, y1 - k], [x0, y1 - r]],
-    ] {
-        for i in 0..=STEPS {
-            let t = i as f64 / STEPS as f64;
-            let s = 1.0 - t;
-            let p: P = [0, 1].map(|a| {
-                s * s * s * c[0][a] + 3.0 * s * s * t * c[1][a] + 3.0 * s * t * t * c[2][a] + t * t * t * c[3][a]
-            });
-            let d: P = [0, 1]
-                .map(|a| s * s * (c[1][a] - c[0][a]) + 2.0 * s * t * (c[2][a] - c[1][a]) + t * t * (c[3][a] - c[2][a]));
-            let length = d[0].hypot(d[1]).max(1e-9);
-            // Outward: left of the way round, on y-down axes.
-            out.push([p[0] + d[1] / length * grow, p[1] - d[0] / length * grow]);
-        }
-    }
-    out
 }
