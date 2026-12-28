@@ -7,7 +7,7 @@
         0.0,
         0.0
       ],
-      "charge": 1
+      "charge": 0
     },
     {
       "element": "N",
@@ -15,7 +15,7 @@
         1.5001,
         0.0
       ],
-      "charge": -1
+      "charge": 1
     },
     {
       "element": "N",
@@ -23,7 +23,7 @@
         3.0002,
         0.0
       ],
-      "charge": 0
+      "charge": -1
     }
   ],
   "bonds": [
