@@ -302,7 +302,7 @@ impl MoleculeScene {
         let ring_fills = if ring_fills { build_ring_fills(mol, xf) } else { Vec::new() };
         let shadows = build_shadows(mol, xf, &bonds, &labels);
         let label_bg_pad = style.label_bg_pad * xf.visual_scale;
-        let [shapes_behind, shapes_over] = build_shapes(mol, xf, look.is_some(), &mut layout);
+        let [shapes_behind, shapes_over] = build_shapes(mol, style, xf, look.is_some(), &mut layout);
         MoleculeScene {
             shapes_behind,
             shapes_over,
@@ -788,8 +788,7 @@ pub fn build_bracket(
 /// ChemDraw's stoichiometry grid, in points (its text is 10 pt): from the grid's top to its
 /// frames. The other `TABLE_` constants are the row height, from a row's top to its baseline,
 /// the padding left of a cell's text (and right of the widest), the gap between the two
-/// blocks, and from the frames' top up to the block titles' baseline — all measured off
-/// ChemDraw 25's own `ReactionAnalysis` document.
+/// blocks, and from the frames' top up to the block titles' baseline.
 pub const TABLE_FRAME_TOP: f32 = 15.0;
 /// See [`TABLE_FRAME_TOP`].
 pub const TABLE_ROW_HEIGHT: f32 = 15.0;
@@ -1256,13 +1255,14 @@ fn lined(strokes: Vec<SceneStroke>, line: ArrowLine, width: f32, shaft: Shaft) -
 /// is drawn in ChemDraw's look, in which charges can be symbols.
 fn build_shapes(
     mol: &Molecule,
+    style: &StyleConfig,
     xf: RenderTransform,
     look: bool,
     layout: &mut impl FnMut(LayoutJob) -> Arc<egui::Galley>,
 ) -> [Vec<SceneShape>; 2] {
     let mut out = [Vec::new(), Vec::new()];
     let charges = mol.shapes.iter().flat_map(Shapes::drawn).filter(|d| d.when != When::InLook || look);
-    for d in charges.chain(mol.page_shapes().flat_map(PageShape::drawn)) {
+    for d in charges.chain(mol.page_shapes().flat_map(|s| s.drawn_as(style.tlc_design))) {
         out[usize::from(d.over)].push(scene_shape(&d.what, xf, layout));
     }
     out

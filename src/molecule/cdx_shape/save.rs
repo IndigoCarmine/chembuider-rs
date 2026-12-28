@@ -17,6 +17,8 @@ use super::draw::Shown;
 use super::object::{SHAPE_TAG, arc_centre, named};
 use super::*;
 
+const PROP_BACKGROUND_COLOR: u16 = 0x0302;
+
 /// By the id each shape is written under, whether it lies over the structures ([`stack`]).
 pub(crate) type Over = HashMap<u32, bool>;
 
@@ -179,14 +181,28 @@ pub(crate) fn add(
             (PROP_HASH_SPACING, own.hash, widths.hash),
         ] {
             o.props.retain(|(t, _)| *t != tag);
-            if (own - around).abs() > 0.02 * around {
+            if (own - around).abs() > 1e-4 {
                 o.set(tag, ((own * PT).round() as i32).to_le_bytes().to_vec());
             }
         }
-        // A ring's fill that was read as a curve names atoms of the document it came from.
-        o.children.retain(|c| !cdx_appearance::is_tag_named(c, cdx_appearance::RING_FILL_TAG));
-        // So does what a symbol stands for; and its place is one in that document's stack.
-        o.props.retain(|(t, _)| !matches!(*t, PROP_Z_ORDER | PROP_REPRESENTS));
+        o.props.retain(|(t, _)| *t != PROP_CAPTION_SIZE);
+        if (own.caption - widths.caption).abs() > 0.01 {
+            o.set(PROP_CAPTION_SIZE, ((own.caption * 20.0).round() as i16).to_le_bytes().to_vec());
+        }
+        // Its own parts, and a symbol's word. A tag can name atoms of the document it came from.
+        o.children.retain(|c| matches!(c.tag, tlc::OBJ_LANE | tlc::OBJ_SPOT | OBJ_TEXT));
+        // So can what a symbol stands for; and its place is one in that document's stack, a
+        // background one of its colours.
+        let foreign = [PROP_Z_ORDER, PROP_REPRESENTS, PROP_SUPERSEDED_BY, PROP_BACKGROUND_COLOR];
+        o.props.retain(|(t, _)| !foreign.contains(t));
+        // In the usual font: the others are of that document's table.
+        for text in o.children.iter_mut().filter(|c| c.tag == OBJ_TEXT) {
+            set_color(text, color, colors);
+            if let Some((_, word)) = text.prop(PROP_TEXT).and_then(cdx::parse_cdx_string) {
+                let color = colors.index_of(named(color));
+                text.set(PROP_TEXT, cdx::cdx_string_with_colors(&[(0, 0, color)], &word));
+            }
+        }
         if o.tag == OBJ_ARROW {
             *next += 1;
             let mut older = CdxObject::new(OBJ_GRAPHIC, *next);
@@ -344,4 +360,53 @@ pub(crate) fn stack(doc: &mut CdxObject, over: &Over) {
         }
     }
     put(doc, over, top, &mut top.saturating_add(1), first);
+}
+
+/// Give all of the page `objects` of a new document its height in the stack, and put the shapes
+/// behind the structures first and those over them last: some programs go by the one, some by
+/// the other.
+pub(crate) fn stack_anew(objects: &mut [CdxObject], over: &Over) {
+    if over.is_empty() {
+        return;
+    }
+    // The older form of an arrow goes with it.
+    let of = |o: &CdxObject| over.get(&o.prop_u32(PROP_SUPERSEDED_BY).unwrap_or(o.id)).copied();
+    let place = |o: &CdxObject| match of(o) {
+        Some(false) => 0,
+        None => 1,
+        Some(true) => 2,
+    };
+    objects.sort_by_key(place);
+    let first = objects.partition_point(|o| place(o) == 0);
+    let last = objects.partition_point(|o| place(o) < 2);
+    let mut z = 0u16;
+    let mut rise = || {
+        z = z.saturating_add(1);
+        z.to_le_bytes().to_vec()
+    };
+    objects[..first].iter_mut().for_each(|o| o.set(PROP_Z_ORDER, rise()));
+    let mut rest = Vec::new();
+    heights(&mut objects[first..last], &mut rest);
+    // Those with a height keep their order.
+    rest.sort_by_key(|(z, _)| *z);
+    rest.into_iter().for_each(|(_, value)| *value = rise());
+    objects[last..].iter_mut().for_each(|o| o.set(PROP_Z_ORDER, rise()));
+}
+
+/// The heights of `objects`, and of the nodes and bonds in them, to be written.
+fn heights<'a>(objects: &'a mut [CdxObject], out: &mut Vec<(u16, &'a mut Vec<u8>)>) {
+    for object in objects {
+        let holds = matches!(object.tag, OBJ_FRAGMENT | OBJ_GROUP);
+        if holds || matches!(object.tag, OBJ_NODE | OBJ_BOND | OBJ_TEXT | OBJ_GRAPHIC | OBJ_CURVE | OBJ_ARROW) {
+            let z = z_order(object).unwrap_or(0);
+            object.set(PROP_Z_ORDER, z.to_le_bytes().to_vec());
+            let CdxObject { props, children, .. } = object;
+            if let Some((_, value)) = props.iter_mut().find(|(t, _)| *t == PROP_Z_ORDER) {
+                out.push((z, value));
+            }
+            if holds {
+                heights(children, out);
+            }
+        }
+    }
 }

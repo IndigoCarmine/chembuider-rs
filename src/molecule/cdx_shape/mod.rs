@@ -12,9 +12,8 @@
 //! They are drawn in either style and for any program's document.
 //!
 //! The values and points are those of the CDX specification (`doc/md` of the `cdx-file-rs`
-//! codec), and sizes given as numbers are hundredths of the line width. How each is drawn is
-//! measured in the SVG that ChemDraw 26 exports of them, of several sizes and with several
-//! document settings (`tests/fixtures/shapes`), but for what is marked *guessed*.
+//! codec), and sizes given as numbers are hundredths of the line width. Orbitals and TLC plates
+//! have a design of the editor's own, in the size and place the document gives them.
 //!
 //! An object that would be seen in ChemDraw and is not drawn is counted
 //! ([`CdxImport::other_objects`](super::cdx::CdxImport)).
@@ -41,6 +40,7 @@ use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
 use super::curly;
 use super::page::PageObject;
+use crate::config::TlcDesign;
 use object::PageShape;
 
 pub(crate) use draw::{Drawn, Shown};
@@ -85,6 +85,7 @@ const PROP_CLOSED: u16 = 0x0A39;
 const PROP_CORNER_RADIUS: u16 = 0x0A3C;
 
 const BLACK: [u8; 4] = [0, 0, 0, 255];
+const WHITE: [u8; 4] = [255; 4];
 /// A corner's control points, from the corner, in radii (as `chemdraw_look::page` has it).
 const CORNER: f64 = 0.44803;
 /// The same for a quarter of an ellipse, from its middle.
@@ -212,7 +213,6 @@ impl Path {
         let all = degrees.abs().to_radians();
         let quarters = ((all / quarter - 1e-9).ceil() - 1.0).max(0.0);
         let rest = all - quarters * quarter;
-        // Measured from 10 to 90 degrees, to 0.0002 of the radius.
         let flat = rest / 3.0 * (1.0 + 0.0017 * rest.powi(4));
         let mut steps = vec![(quarter, QUARTER); quarters as usize];
         steps.push((rest, flat));
@@ -265,6 +265,20 @@ enum Part {
         color: [u8; 4],
         kind: Outline,
     },
+    /// Filled from `light` at the same lit point through `middle` to `edge` at the outline.
+    Tint {
+        path: Path,
+        light: [u8; 4],
+        middle: [u8; 4],
+        edge: [u8; 4],
+        round: bool,
+    },
+    /// A spot of `color` that fades into `ground` towards its outline.
+    Spot {
+        path: Path,
+        color: [u8; 4],
+        ground: [u8; 4],
+    },
     Stroke {
         path: Path,
         width: f64,
@@ -286,6 +300,12 @@ enum Part {
         size: f64,
         color: [u8; 4],
     },
+}
+
+/// So much (0 to 1) of `color` over `ground`, as opaque as `color`.
+fn blend(color: [u8; 4], ground: [u8; 4], k: f64) -> [u8; 4] {
+    let mix = |i: usize| (f64::from(ground[i]) + (f64::from(color[i]) - f64::from(ground[i])) * k).round() as u8;
+    [mix(0), mix(1), mix(2), color[3]]
 }
 
 fn add(a: P, b: P, k: f64) -> P {
@@ -394,9 +414,7 @@ impl Pen<'_> {
     /// is filled with so much of its colour over white, open curves too.
     fn faded(&self) -> Option<[u8; 4]> {
         let k = f64::from(self.obj.prop_int(PROP_FADE_PERCENT).filter(|v| (0..1000).contains(v))?) / 1000.0;
-        let [r, g, b, a] = self.color;
-        let mix = |v: u8| (255.0 + (f64::from(v) - 255.0) * k).round() as u8;
-        Some([mix(r), mix(g), mix(b), a])
+        Some(blend(self.color, WHITE, k))
     }
 
     /// The parts of a closed `path`: shadow, inside, then its line. Which line a filled or shaded
@@ -539,7 +557,7 @@ pub(crate) fn read(doc: &CdxObject, taken: &HashSet<u32>, colors: &ColorTable, m
     }
     if !shapes.is_empty() {
         shapes.sort_by_key(|s| s.z);
-        mol.shapes = Some(Shapes(Arc::new(List { shapes, drawn: OnceLock::new() })));
+        mol.shapes = Some(Shapes(Arc::new(List { shapes, drawn: Default::default() })));
     }
     others
 }
@@ -600,7 +618,7 @@ impl Reader<'_> {
             return;
         }
         let spots = if obj.tag == OBJ_TLC_PLATE { tlc::spot_colors(obj, colors) } else { Vec::new() };
-        let Some(parts) = parts_of(&pen, &spots) else {
+        let Some(parts) = parts_of(&pen, &spots, TlcDesign::Lines) else {
             self.others += 1;
             return;
         };
@@ -619,7 +637,7 @@ impl Reader<'_> {
 
 /// What the object of `pen` is drawn as; `spots` are the colours of a TLC plate's spots
 /// ([`tlc::spot_colors`]). `None` for one that cannot be read.
-fn parts_of(pen: &Pen, spots: &[[u8; 4]]) -> Option<Vec<Part>> {
+fn parts_of(pen: &Pen, spots: &[[u8; 4]], design: TlcDesign) -> Option<Vec<Part>> {
     match pen.obj.tag {
         OBJ_GRAPHIC => match pen.obj.prop_int(PROP_GRAPHIC_TYPE).unwrap_or(0) {
             1 | 2 => line(pen),
@@ -632,7 +650,7 @@ fn parts_of(pen: &Pen, spots: &[[u8; 4]]) -> Option<Vec<Part>> {
         },
         OBJ_CURVE => curve(pen),
         OBJ_ARROW => arrow::parts(pen),
-        OBJ_TLC_PLATE => tlc::parts(pen, spots),
+        OBJ_TLC_PLATE => tlc::parts(pen, spots, design),
         _ => None,
     }
 }
@@ -660,9 +678,11 @@ fn is_seen(tag: u16) -> bool {
 }
 
 /// Whether a symbol stands for an atom's charge (`RepresentsProperty`: object, property).
+/// ChemDraw says so of the words (Rac, Abs, Rel) as well, which no atom shows.
 fn shows_charge(obj: &CdxObject) -> bool {
     let v = obj.prop(PROP_REPRESENTS).unwrap_or_default();
-    v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
+    !obj.prop_int(PROP_SYMBOL_TYPE).is_some_and(|t| symbol::WORDS.contains(&t))
+        && v.as_chunks::<6>().0.iter().any(|e| u16::from_le_bytes([e[4], e[5]]) == PROP_ATOM_CHARGE)
 }
 
 /// A line or an arc, with the arrowheads an older document gives it.

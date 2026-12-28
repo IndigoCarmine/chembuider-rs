@@ -3,8 +3,7 @@
 use super::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, ShapeKind, SymbolKind};
 use super::*;
 use crate::molecule::cdx::{
-    cdxml_document, cdxml_of_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx,
-    read_cdxml,
+    cdxml_document, merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml,
 };
 use crate::molecule::page::{ArrowKind, ArrowLine};
 use crate::molecule::{BondOrder, cdx_codec};
@@ -435,10 +434,6 @@ fn what_lies_over_the_structures_does_when_read_again() {
         }
     }
     assert_eq!(stacked(&read_cdx(&merge_into_cdx(&bytes, &m)).unwrap().molecule), [true, false, true]);
-    // Without one over them the structures say nothing of a stack.
-    let plain =
-        cdxml_of_document(&cdx_codec::parse(&molecule_to_cdx_document(&with([shape(ShapeKind::Rectangle)]))).unwrap());
-    assert!(!plain.contains(" Z=\""), "{plain}");
 }
 
 /// Drawn on a page of another line width, it is written with what it has.

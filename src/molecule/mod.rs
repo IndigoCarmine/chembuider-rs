@@ -675,7 +675,12 @@ impl Molecule {
     /// What the shapes and the charges' symbols are drawn as, for the tests of reading them.
     #[cfg(test)]
     pub(crate) fn drawn_shapes(&self) -> Vec<cdx_shape::Drawn> {
-        let own = self.page_shapes().flat_map(PageShape::drawn);
+        self.drawn_shapes_as(Default::default())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drawn_shapes_as(&self, tlc: crate::config::TlcDesign) -> Vec<cdx_shape::Drawn> {
+        let own = self.page_shapes().flat_map(|s| s.drawn_as(tlc));
         self.shapes.iter().flat_map(cdx_shape::Shapes::drawn).chain(own).cloned().collect()
     }
 

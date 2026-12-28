@@ -446,6 +446,7 @@ Dative・DoublePosition）。ホストアプリに組み込むときは `ChemStr
 | **⚗ Clean Up Reaction** | 反応式のクリーンアップ（Ctrl+Shift+K と同じ） |
 | **Fragment: [名前欄] ➕ Save Fragment** | **選択中の原子群**を `fragments/<名前>.json` として保存。選択が空だとエラー（「select the atoms to save first」） |
 | **⚙ Save Config** | 現在のショートカット設定・スタイル・フラグメントを `chembuilder_config.json` に書き出す |
+| **TLC: UV** | ChemDraw 文書の TLC プレートを UV 254 nm 風（緑の板に暗いスポット）で表示する。オフなら線画（設定ファイルの `style.tlc_design`: `"Lines"` / `"Uv"`） |
 | **🗑 Clear** | キャンバスを空の分子にリセット（選択もクリア） |
 | **💾 Save MOL2** | Tripos MOL2 形式でエクスポート。ネイティブ版はファイル保存ダイアログ（`rfd`）、Web 版はブラウザのダウンロード（Blob + `<a download>`）。原子が 0 個の場合は何もしない |
 

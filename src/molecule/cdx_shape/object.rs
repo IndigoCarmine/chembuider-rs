@@ -281,7 +281,8 @@ struct Inner {
     /// Whether it lies over the structures rather than behind them.
     over: bool,
     /// What it is drawn as, worked out when first asked for.
-    drawn: OnceLock<Vec<Drawn>>,
+    /// With either [`TlcDesign`].
+    drawn: [OnceLock<Vec<Drawn>>; 2],
 }
 
 impl PartialEq for Inner {
@@ -365,7 +366,7 @@ impl From<Saved> for PageShape {
             caption: width(caption, own.caption),
         };
         let object = CdxObject::from(s.object);
-        let inner = Inner { object, widths, color: s.color, spots: s.spots, over: s.over, drawn: OnceLock::new() };
+        let inner = Inner { object, widths, color: s.color, spots: s.spots, over: s.over, drawn: Default::default() };
         Self { id: s.id, source: s.source, inner: Arc::new(inner) }
     }
 }
@@ -647,14 +648,14 @@ impl PageShape {
     pub(super) fn read(pen: &Pen, spots: Vec<[u8; 4]>, over: bool) -> Self {
         let mut object = pen.obj.clone();
         let source = std::mem::take(&mut object.id);
-        let inner = Inner { object, widths: pen.widths, color: pen.color, spots, over, drawn: OnceLock::new() };
+        let inner = Inner { object, widths: pen.widths, color: pen.color, spots, over, drawn: Default::default() };
         Self { id: 0, source: Some(source), inner: Arc::new(inner) }
     }
 
     fn of(object: CdxObject, widths: Widths) -> Self {
         let spots = object.children.iter().map(|lane| lane.children.len()).sum();
         let spots = vec![BLACK; spots];
-        let inner = Inner { object, widths, color: BLACK, spots, over: false, drawn: OnceLock::new() };
+        let inner = Inner { object, widths, color: BLACK, spots, over: false, drawn: Default::default() };
         Self { id: 0, source: None, inner: Arc::new(inner) }
     }
 
@@ -773,7 +774,7 @@ impl PageShape {
 
     fn edit(&mut self, change: impl FnOnce(&mut Inner)) {
         let inner = Arc::make_mut(&mut self.inner);
-        inner.drawn = OnceLock::new();
+        inner.drawn = Default::default();
         change(inner);
     }
 
@@ -980,10 +981,17 @@ impl PageShape {
 
     /// What it is drawn as.
     pub(crate) fn drawn(&self) -> &[Drawn] {
+        self.drawn_as(TlcDesign::Lines)
+    }
+
+    /// The same, a TLC plate in `design`.
+    pub(crate) fn drawn_as(&self, design: TlcDesign) -> &[Drawn] {
         let i = &*self.inner;
-        i.drawn.get_or_init(|| {
+        // Only a plate looks different.
+        let uv = design == TlcDesign::Uv && i.object.tag == OBJ_TLC_PLATE;
+        i.drawn[usize::from(uv)].get_or_init(|| {
             let pen = Pen { obj: &i.object, widths: i.widths, color: i.color };
-            let parts = parts_of(&pen, &i.spots).unwrap_or_default();
+            let parts = parts_of(&pen, &i.spots, design).unwrap_or_default();
             draw::draw(&[Shape { z: 0, over: i.over, when: When::Always, parts }])
         })
     }

@@ -736,21 +736,32 @@ fn page_extent(obj: &CdxObject) -> Option<[f64; 4]> {
     bounding_box(obj).or_else(|| cdx_table::grid_extent(obj))
 }
 
-/// How far to move `mol` (its atoms and page objects) so it does not start above or left of
-/// the page.
+/// How far to move `mol` (its atoms, page objects and shapes) so it does not start above or left
+/// of the page.
 fn page_shift(mol: &Molecule) -> (f64, f64) {
-    shift_onto_page(mol, PAGE_MARGIN)
+    onto_page(mol, true, PAGE_MARGIN)
 }
 
 /// How far to move `mol` so that nothing is closer to the page's top or left edge than `limit`
 /// (CDX units); whatever is moved ends up [`PAGE_MARGIN`] from the edge.
 fn shift_onto_page(mol: &Molecule, limit: f64) -> (f64, f64) {
-    // A shape ChemDraw had there may lie off the page, as it did.
-    let objects = || mol.objects.iter().filter(|o| o.as_shape().is_none_or(|s| s.source.is_none()));
-    let points = || mol.atoms.iter().map(|a| a.pos).chain(objects().flat_map(|o| o.key_points()));
-    let min = |i: usize| points().map(|p| p[i] as f64 * SCALE).fold(f64::INFINITY, f64::min);
-    let fix = |m: f64| if m.is_finite() && m < limit { (PAGE_MARGIN - m).ceil() } else { 0.0 };
-    (fix(min(0)), fix(min(1)))
+    // A shape the document had there may lie off the page, as it did.
+    onto_page(mol, false, limit)
+}
+
+fn onto_page(mol: &Molecule, all_shapes: bool, limit: f64) -> (f64, f64) {
+    let objects = mol.objects.iter().flat_map(|o| match o {
+        PageObject::Shape(s) if all_shapes || s.source.is_none() => s.bounds().map_or(Vec::new(), |b| b.to_vec()),
+        PageObject::Shape(_) => Vec::new(),
+        _ => o.key_points(),
+    });
+    let points = mol.atoms.iter().map(|a| a.pos).chain(objects);
+    let least = points.fold([f32::INFINITY; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+    let fix = |m: f32| match f64::from(m) * SCALE {
+        m if m.is_finite() && m < limit => (PAGE_MARGIN - m).ceil(),
+        _ => 0.0,
+    };
+    (fix(least[0]), fix(least[1]))
 }
 
 pub(crate) fn bounding_box(obj: &CdxObject) -> Option<[f64; 4]> {
@@ -809,8 +820,8 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     if let Some(bbox) = page.children.iter().filter_map(page_extent).reduce(|a, b| union(Some(a), b)) {
         doc.props.insert(1, (PROP_BOUNDING_BOX, rect(bbox)));
     }
+    cdx_shape::save::stack_anew(&mut page.children, &over);
     doc.children.push(page);
-    cdx_shape::save::stack(&mut doc, &over);
     doc
 }
 

@@ -17,15 +17,15 @@ use crate::molecule::{BondOrder, BondStereo, DoublePosition, Molecule};
 const DOUBLE_SPACING: f64 = 2.5;
 /// A solid wedge's wide end, half its width, in bold widths.
 const WEDGE_HALF: f64 = 0.75;
-/// A hashed wedge's narrow end, half its width, in line widths (calibrated).
+/// A hashed wedge's narrow end, half its width, in line widths.
 const HASHED_TIP: f64 = 0.358;
 /// Lines that meet at more than this angle (degrees) and leave less than this much room across
-/// (line widths; the second when either is bold) end square instead of mitred (calibrated).
+/// (line widths; the second when either is bold) end square instead of mitred.
 const SQUARE_ANGLE: f64 = 60.5;
 const SQUARE_ROOM: f64 = 4.25;
 const SQUARE_ROOM_BOLD: f64 = 3.024;
 /// How far the gap in a crossed bond runs past the ends of the double bond over it, in margins
-/// (calibrated; the second when it is bold). A single bond's runs a whole margin.
+/// (the second when it is bold). A single bond's runs a whole margin.
 const DOUBLE_END_GAP: f64 = 0.4;
 const DOUBLE_END_GAP_BOLD: f64 = 0.694;
 /// The side of a cell of the grid the crossings are looked up in.
@@ -704,7 +704,7 @@ impl Drawing {
                 (-half, half, self.margin)
             }
             Double::Beside(side) => {
-                // The far side reaches the second line's middle and a margin (calibrated: a hair
+                // The far side reaches the second line's middle and a margin (a hair
                 // less for a bold one); the near side the line's, likewise.
                 let far = self.double * w + h - w / 2.0 + self.margin - if bold { 0.092 } else { 0.0 };
                 let near = h - w / 2.0 + self.margin;
