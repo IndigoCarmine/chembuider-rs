@@ -2,13 +2,14 @@
 //! ([`cdx_page`](super::cdx_page)): rectangles, ovals, lines, arcs, orbitals, brackets around
 //! nothing, symbols, curves, TLC plates and the arrows that are no reaction or curly arrow.
 //!
-//! They are shown, not edited: the document keeps the objects themselves, so a [`Molecule`]
-//! has them only while it is open and a save writes nothing of them. Each is reduced here to
-//! [`Part`]s (outlines to fill or stroke, in points); [`draw`] makes polygons of those.
+//! Each is read as a [`PageShape`] ([`object`]), a page object that holds the ChemDraw object
+//! itself: it can be moved, reshaped and restyled, new ones are made the same way, and one that
+//! was not edited is written back as it was ([`save`]). To draw one it is reduced here to
+//! [`Part`]s (outlines to fill or stroke, in points); [`draw`] makes polygons of those. A symbol
+//! that stands for an atom's charge is only shown, in ChemDraw's look: elsewhere its atom shows
+//! the charge.
 //!
-//! They are drawn in either style and for any program's document. In ChemDraw's look the plain
-//! rounded boxes and round brackets are drawn, as measured, by `chemdraw_look::page` instead
-//! ([`When::NotInLook`]).
+//! They are drawn in either style and for any program's document.
 //!
 //! The values and points are those of the CDX specification (`doc/md` of the `cdx-file-rs`
 //! codec), and sizes given as numbers are hundredths of the line width. How each is drawn is
@@ -20,7 +21,11 @@
 
 mod arrow;
 mod draw;
+pub(crate) mod object;
+#[cfg(test)]
+mod object_tests;
 mod orbital;
+pub(crate) mod save;
 mod symbol;
 #[cfg(test)]
 mod tests;
@@ -35,6 +40,8 @@ use super::cdx::{self, OBJ_BOND, OBJ_FRAGMENT, OBJ_GROUP, OBJ_NODE, OBJ_TEXT, PR
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::{self, ColorTable};
 use super::curly;
+use super::page::PageObject;
+use object::PageShape;
 
 pub(crate) use draw::{Drawn, Shown};
 
@@ -86,7 +93,8 @@ const QUARTER: f64 = 0.552_285;
 const DEFAULT_RADIUS: f64 = 6.0;
 const DEFAULT_SHADOW: f64 = 4.0;
 
-/// The shapes of a drawing, shared by the copies of its molecule (an undo step is one).
+/// The shapes of a drawing that are shown but are no page object (the symbols of charges), shared
+/// by the copies of its molecule (an undo step is one).
 #[derive(Debug, Clone)]
 pub(crate) struct Shapes(Arc<List>);
 
@@ -114,8 +122,6 @@ impl Shapes {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum When {
     Always,
-    /// Drawn by ChemDraw's look itself when that is on.
-    NotInLook,
     /// An atom's charge as a symbol: outside ChemDraw's look the atom shows its own.
     InLook,
 }
@@ -327,13 +333,20 @@ fn hidden(obj: &CdxObject) -> bool {
 }
 
 /// The lengths objects take from what they are in, in points.
-#[derive(Debug, Clone, Copy)]
-struct Widths {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Widths {
     line: f64,
     bold: f64,
     hash: f64,
     /// The size of captions, in points.
     caption: f64,
+}
+
+impl Default for Widths {
+    /// ChemDraw's own style, for a document that names none.
+    fn default() -> Self {
+        Self { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 }
+    }
 }
 
 impl Widths {
@@ -458,8 +471,8 @@ struct Style {
 
 // --- Reading ---
 
-/// Whether ChemDraw's look draws `rectangle` ([`cdx_look::Reader::boxes`](super::cdx_look)): a
-/// black, unfilled rounded one of the document's line.
+/// Whether `rectangle` is one [`cdx_look::Reader::boxes`](super::cdx_look) keeps for earlier
+/// versions, whose look drew it itself: a black, unfilled rounded one of the document's line.
 pub(crate) fn in_look_box(obj: &CdxObject, colors: &ColorTable) -> bool {
     obj.tag == OBJ_GRAPHIC
         && obj.prop_i16(PROP_GRAPHIC_TYPE) == Some(3)
@@ -471,7 +484,7 @@ pub(crate) fn in_look_box(obj: &CdxObject, colors: &ColorTable) -> bool {
         && in_look_pen(obj, colors)
 }
 
-/// Whether ChemDraw's look draws `graphic` as a bracket, when it is no side of an editor's one.
+/// The same of `graphic`, a round bracket, when it is no side of an editor's one.
 pub(crate) fn in_look_bracket(obj: &CdxObject, colors: &ColorTable) -> bool {
     obj.prop_int(PROP_BRACKET_TYPE) == Some(5) && in_look_pen(obj, colors)
 }
@@ -499,11 +512,12 @@ struct Reader<'a> {
     taken: &'a HashSet<u32>,
     /// Every object's id, for what a graphic is superseded by.
     ids: HashSet<u32>,
-    /// Whether the document is drawn in ChemDraw's look.
-    look: bool,
     /// The highest a structure is in the stack.
     top: Option<u16>,
+    /// The symbols of charges.
     shapes: Vec<Shape>,
+    /// The rest, with where each is in the stack.
+    objects: Vec<(u16, PageShape)>,
     /// The objects seen in ChemDraw that are not drawn.
     others: usize,
 }
@@ -512,13 +526,17 @@ struct Reader<'a> {
 /// objects that are not drawn.
 pub(crate) fn read(doc: &CdxObject, taken: &HashSet<u32>, colors: &ColorTable, mol: &mut Molecule) -> usize {
     let mut reader =
-        Reader { taken, ids: HashSet::new(), look: mol.look.is_some(), top: None, shapes: Vec::new(), others: 0 };
-    // ChemDraw's own style, for a document that names none.
-    let widths = Widths { line: 0.6, bold: 2.0, hash: 2.5, caption: 10.0 }.inside(doc);
+        Reader { taken, ids: HashSet::new(), top: None, shapes: Vec::new(), objects: Vec::new(), others: 0 };
+    let widths = Widths::default().inside(doc);
     let pages = || doc.children.iter().filter(|c| c.tag == cdx::OBJ_PAGE);
     pages().for_each(|p| reader.survey(p));
     pages().for_each(|p| reader.container(p, colors, widths));
-    let Reader { mut shapes, others, .. } = reader;
+    let Reader { mut shapes, mut objects, others, .. } = reader;
+    // After everything else, so that the ids of the rest are what they are without them.
+    objects.sort_by_key(|(z, _)| *z);
+    for (_, shape) in objects {
+        mol.push_object(PageObject::Shape(shape));
+    }
     if !shapes.is_empty() {
         shapes.sort_by_key(|s| s.z);
         mol.shapes = Some(Shapes(Arc::new(List { shapes, drawn: OnceLock::new() })));
@@ -577,40 +595,45 @@ impl Reader<'_> {
         }
         let [r, g, b, _] = cdx_colors::foreground(obj, colors).unwrap_or(BLACK);
         let pen = Pen { obj, widths: widths.inside(obj), color: [r, g, b, cdx_colors::alpha(obj)] };
-        let parts = match obj.tag {
-            OBJ_GRAPHIC => match obj.prop_int(PROP_GRAPHIC_TYPE).unwrap_or(0) {
-                // Undefined: nothing to see.
-                0 => return,
-                1 | 2 => line(&pen),
-                3 => rectangle(&pen),
-                4 => oval(&pen),
-                5 => orbital::parts(&pen),
-                6 => loose_bracket(&pen),
-                7 => symbol::parts(&pen),
-                _ => None,
-            },
-            OBJ_CURVE => curve(&pen),
-            OBJ_ARROW => arrow::parts(&pen),
-            _ => tlc::parts(&pen, colors),
-        };
-        let Some(parts) = parts else {
+        // Undefined: nothing to see.
+        if obj.tag == OBJ_GRAPHIC && obj.prop_int(PROP_GRAPHIC_TYPE).unwrap_or(0) == 0 {
+            return;
+        }
+        let spots = if obj.tag == OBJ_TLC_PLATE { tlc::spot_colors(obj, colors) } else { Vec::new() };
+        let Some(parts) = parts_of(&pen, &spots) else {
             self.others += 1;
             return;
         };
         if parts.is_empty() {
             return;
         }
-        let graphic = |t: i16| obj.tag == OBJ_GRAPHIC && obj.prop_i16(PROP_GRAPHIC_TYPE) == Some(t);
-        let when = if self.look && (in_look_box(obj, colors) || graphic(6) && in_look_bracket(obj, colors)) {
-            When::NotInLook
-        } else if graphic(7) && shows_charge(obj) {
-            When::InLook
-        } else {
-            When::Always
-        };
         let z = z_order(obj);
         let over = z.zip(self.top).is_some_and(|(z, top)| z > top);
-        self.shapes.push(Shape { z: z.unwrap_or(0), over, when, parts });
+        if obj.tag == OBJ_GRAPHIC && obj.prop_i16(PROP_GRAPHIC_TYPE) == Some(7) && shows_charge(obj) {
+            self.shapes.push(Shape { z: z.unwrap_or(0), over, when: When::InLook, parts });
+        } else {
+            self.objects.push((z.unwrap_or(0), PageShape::read(&pen, spots, over)));
+        }
+    }
+}
+
+/// What the object of `pen` is drawn as; `spots` are the colours of a TLC plate's spots
+/// ([`tlc::spot_colors`]). `None` for one that cannot be read.
+fn parts_of(pen: &Pen, spots: &[[u8; 4]]) -> Option<Vec<Part>> {
+    match pen.obj.tag {
+        OBJ_GRAPHIC => match pen.obj.prop_int(PROP_GRAPHIC_TYPE).unwrap_or(0) {
+            1 | 2 => line(pen),
+            3 => rectangle(pen),
+            4 => oval(pen),
+            5 => orbital::parts(pen),
+            6 => loose_bracket(pen),
+            7 => symbol::parts(pen),
+            _ => None,
+        },
+        OBJ_CURVE => curve(pen),
+        OBJ_ARROW => arrow::parts(pen),
+        OBJ_TLC_PLATE => tlc::parts(pen, spots),
+        _ => None,
     }
 }
 

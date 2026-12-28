@@ -178,6 +178,13 @@ fn take_near_positions(mol: &mut Molecule, kept: &Molecule) {
                 take(&mut o.tail, k.tail);
                 take(&mut o.head, k.head);
             }
+            (PageObject::Shape(o), PageObject::Shape(k)) => {
+                let near =
+                    |(p, q): (&[f32; 2], [f32; 2])| (p[0] - q[0]).abs() <= ROUNDING && (p[1] - q[1]).abs() <= ROUNDING;
+                if o.key_points().iter().zip(k.key_points()).all(near) {
+                    *o = k.clone();
+                }
+            }
             (PageObject::Curly(o), PageObject::Curly(k)) => {
                 let kept = PageObject::Curly(k.clone()).key_points();
                 o.free_points_mut().into_iter().zip(kept).for_each(|(p, q)| take(p, q));

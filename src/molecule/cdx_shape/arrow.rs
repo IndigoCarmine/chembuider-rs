@@ -10,16 +10,16 @@ use super::{
 };
 
 pub(super) const PROP_HEAD_SIZE: u16 = 0x0A20;
-const PROP_ARROWHEAD_TYPE: u16 = 0x0A2F;
-const PROP_ARROWHEAD_CENTER_SIZE: u16 = 0x0A30;
-const PROP_ARROWHEAD_WIDTH: u16 = 0x0A31;
-const PROP_SHAFT_SPACING: u16 = 0x0A33;
+pub(super) const PROP_ARROWHEAD_TYPE: u16 = 0x0A2F;
+pub(super) const PROP_ARROWHEAD_CENTER_SIZE: u16 = 0x0A30;
+pub(super) const PROP_ARROWHEAD_WIDTH: u16 = 0x0A31;
+pub(super) const PROP_SHAFT_SPACING: u16 = 0x0A33;
 const PROP_EQUILIBRIUM_RATIO: u16 = 0x0A34;
-const PROP_ARROWHEAD_HEAD: u16 = 0x0A35;
-const PROP_ARROWHEAD_TAIL: u16 = 0x0A36;
-const PROP_FILL_TYPE: u16 = 0x0A37;
+pub(super) const PROP_ARROWHEAD_HEAD: u16 = 0x0A35;
+pub(super) const PROP_ARROWHEAD_TAIL: u16 = 0x0A36;
+pub(super) const PROP_FILL_TYPE: u16 = 0x0A37;
 const PROP_DIPOLE: u16 = 0x0A3A;
-const PROP_NO_GO: u16 = 0x0A3B;
+pub(super) const PROP_NO_GO: u16 = 0x0A3B;
 
 /// A head that says nothing of its size, in line widths: from its tip to its barbs, from its tip
 /// to its notch, and half across the barbs.

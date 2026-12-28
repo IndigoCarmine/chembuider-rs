@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::bracket::Bracket;
+use super::cdx_shape::object::PageShape;
 use super::curly::{CurlyArrow, CurlyEnd};
 use crate::widget::rich_text::RichText;
 
@@ -189,6 +190,10 @@ pub enum PageObject {
     /// An electron-pushing arrow of a mechanism ([`super::curly`]). It stands where the atoms
     /// and bonds its ends name are; only its free ends have positions of their own.
     Curly(CurlyArrow),
+    /// Anything else that is drawn on the page: arrows of other kinds, symbols, rectangles,
+    /// orbitals, TLC plates, … ([`PageShape`]). In a saved [`Molecule`](super::Molecule) they are
+    /// beside the objects, for the versions that do not know them.
+    Shape(PageShape),
 }
 
 impl PageObject {
@@ -199,6 +204,7 @@ impl PageObject {
             PageObject::Table(t) => t.id,
             PageObject::Bracket(b) => b.id,
             PageObject::Curly(c) => c.id,
+            PageObject::Shape(s) => s.id,
         }
     }
 
@@ -209,6 +215,7 @@ impl PageObject {
             PageObject::Table(t) => t.id = id,
             PageObject::Bracket(b) => b.id = id,
             PageObject::Curly(c) => c.id = id,
+            PageObject::Shape(s) => s.id = id,
         }
     }
 
@@ -220,6 +227,7 @@ impl PageObject {
             PageObject::Table(t) => t.source,
             PageObject::Bracket(b) => b.source,
             PageObject::Curly(c) => c.source,
+            PageObject::Shape(s) => s.source,
         }
     }
 
@@ -239,6 +247,7 @@ impl PageObject {
             PageObject::Table(t) => shift(&mut t.pos),
             PageObject::Bracket(_) => {}
             PageObject::Curly(c) => c.free_points_mut().into_iter().for_each(shift),
+            PageObject::Shape(s) => s.translate(delta),
         }
     }
 
@@ -259,6 +268,7 @@ impl PageObject {
             PageObject::Table(t) => rot(&mut t.pos),
             PageObject::Bracket(_) => {}
             PageObject::Curly(c) => c.free_points_mut().into_iter().for_each(rot),
+            PageObject::Shape(s) => s.rotate_about(center, angle),
         }
     }
 
@@ -282,6 +292,7 @@ impl PageObject {
                     c.flip();
                 }
             }
+            PageObject::Shape(s) => s.reflect_about(a, b),
         }
     }
 
@@ -301,6 +312,7 @@ impl PageObject {
                     _ => None,
                 })
                 .collect(),
+            PageObject::Shape(s) => s.key_points(),
         }
     }
 
@@ -328,6 +340,13 @@ impl PageObject {
     pub fn as_bracket(&self) -> Option<&Bracket> {
         match self {
             PageObject::Bracket(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_shape(&self) -> Option<&PageShape> {
+        match self {
+            PageObject::Shape(s) => Some(s),
             _ => None,
         }
     }

@@ -2,7 +2,9 @@ use super::{ChemStructEditor, DEFAULT_BOND_LENGTH};
 use crate::config::{AtomAction, BondAction, ResolvedAtomAction, SelectionAction};
 use crate::input::{DrawingKey, InputMap};
 use crate::molecule::page::snap_direction;
-use crate::molecule::{ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject};
+use crate::molecule::{
+    ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject, PageShape, ShapeKind,
+};
 
 // --- Group-hydrogen bookkeeping ---
 
@@ -418,6 +420,24 @@ pub(crate) fn drag_object(
             let head = if shift { to } else { snap_direction(tail, to, 15.0) };
             ObjectDrag::NewArrow { tail, head, kind }
         }
+        ObjectDrag::NewShape { kind, from, .. } => {
+            let d = [to[0] - from[0], to[1] - from[1]];
+            let to = if kind.has_direction() {
+                if shift { to } else { snap_direction(from, to, 15.0) }
+            } else if shift && kind != ShapeKind::Curve {
+                let side = d[0].abs().max(d[1].abs());
+                [from[0] + side.copysign(d[0]), from[1] + side.copysign(d[1])]
+            } else {
+                to
+            };
+            ObjectDrag::NewShape { kind, from, to }
+        }
+        ObjectDrag::ShapeHandle { id, key } => {
+            if let Some(PageObject::Shape(s)) = editor.molecule.object_by_id_mut(id) {
+                s.move_handle(key, to, shift);
+            }
+            drag
+        }
         ObjectDrag::CurlyPoint { id, index } => {
             if let Some(PageObject::Curly(c)) = editor.molecule.object_by_id(id) {
                 let mut c = c.clone();
@@ -457,6 +477,10 @@ pub(crate) enum ObjectDrag {
     Move { id: u32, with_selection: bool },
     /// Dragging one end of arrow `id` (its head, or its tail).
     ArrowEnd { id: u32, head: bool },
+    /// The Shape tool drawing a new shape, from where the drag began to the pointer.
+    NewShape { kind: ShapeKind, from: [f32; 2], to: [f32; 2] },
+    /// Dragging handle `key` of shape `id` ([`PageShape::handles`]).
+    ShapeHandle { id: u32, key: u32 },
     /// The Curly arrow tool drawing a new curly arrow.
     NewCurly(CurlyDrag),
     /// Dragging point `index` of curly arrow `id`'s path (see
@@ -853,6 +877,125 @@ pub(crate) fn arrow_end_at(editor: &ChemStructEditor, screen: egui::Pos2, center
     } else {
         None
     }
+}
+
+/// Make page object `id` the selection.
+pub(crate) fn select_object(editor: &mut ChemStructEditor, id: u32) {
+    editor.selected_atoms.clear();
+    editor.selected_bonds.clear();
+    editor.selected_objects = [id].into_iter().collect();
+}
+
+/// The shape that is the whole selection, whose handles can then be dragged.
+pub(crate) fn lone_selected_shape(editor: &ChemStructEditor) -> Option<&PageShape> {
+    if editor.selected_objects.len() != 1 || !editor.selected_atoms.is_empty() || !editor.selected_bonds.is_empty() {
+        return None;
+    }
+    let id = *editor.selected_objects.iter().next()?;
+    editor.molecule.object_by_id(id)?.as_shape()
+}
+
+/// The handle of the lone selected shape nearest screen point `screen`, if one is under it, as
+/// the drag it starts.
+pub(crate) fn shape_handle_at(editor: &ChemStructEditor, screen: egui::Pos2, center: egui::Pos2) -> Option<ObjectDrag> {
+    let shape = lone_selected_shape(editor)?;
+    shape
+        .handles()
+        .into_iter()
+        .map(|h| (h.key, editor.mol_to_screen(h.at, center).distance(screen)))
+        .filter(|(_, d)| *d <= super::NODE_HIT_RADIUS_PX * 0.7)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(key, _)| ObjectDrag::ShapeHandle { id: shape.id, key })
+}
+
+/// The shape under screen point `at` that a double-click changes: a curve or a TLC plate.
+fn changed_by_double_click(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> Option<u32> {
+    let super::tools::Hit::Object(id) = editor.hit_at(at, center) else { return None };
+    let shape = editor.molecule.object_by_id(id)?.as_shape()?;
+    (shape.closed().is_some() || shape.lanes().is_some()).then_some(id)
+}
+
+/// Whether a double-click at screen point `at` is for a shape there.
+pub(crate) fn takes_double_click(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
+    changed_by_double_click(editor, at, center).is_some()
+}
+
+/// A double-click at screen point `at` on a curve or a TLC plate ([`PageShape::double_click`]),
+/// which becomes the selection, with its handles. Whether it changed something.
+pub(crate) fn shape_double_click(editor: &mut ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
+    let (id, key) = match shape_handle_at(editor, at, center) {
+        Some(ObjectDrag::ShapeHandle { id, key }) => (id, Some(key)),
+        _ => match changed_by_double_click(editor, at, center) {
+            Some(id) => (id, None),
+            None => return false,
+        },
+    };
+    let to = editor.screen_to_mol(at, center);
+    let Some(PageObject::Shape(s)) = editor.molecule.object_by_id_mut(id) else { return false };
+    let changed = s.double_click(key, to);
+    select_object(editor, id);
+    changed
+}
+
+/// Put a shape of `kind` from `from` to `to` on the page, leaving it the selection.
+pub(crate) fn add_shape(editor: &mut ChemStructEditor, kind: ShapeKind, from: [f32; 2], to: [f32; 2]) {
+    let shape = PageShape::new(kind, from, to, &editor.molecule);
+    let id = editor.molecule.push_object(PageObject::Shape(shape));
+    select_object(editor, id);
+}
+
+/// End a shape drawn by dragging from `from` to `to`. A drag too short to be one draws nothing,
+/// but for a symbol, which has its own size.
+pub(crate) fn finish_shape(editor: &mut ChemStructEditor, kind: ShapeKind, from: [f32; 2], to: [f32; 2]) {
+    let long = (to[0] - from[0]).hypot(to[1] - from[1]) >= DEFAULT_BOND_LENGTH * 0.25;
+    if long || matches!(kind, ShapeKind::Symbol(_)) {
+        add_shape(editor, kind, from, to);
+    }
+}
+
+/// Where a symbol for atom `id` goes: beside it, in the middle of the widest gap between its
+/// bonds, the hydrogens of its label and the symbols it has, and along which way it lies (square
+/// to the way there).
+pub(crate) fn beside_atom(editor: &ChemStructEditor, id: u32) -> Option<[[f32; 2]; 2]> {
+    use crate::molecule::depict;
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    let mol = &editor.molecule;
+    let at = mol.atom_by_id(id)?.pos;
+    let labelled = depict::should_show_label(mol, id);
+    // From the middle of a letter to clear of it; a carbon's vertex has none.
+    let away = if labelled { 0.95 } else { 0.55 };
+    let way = |p: [f32; 2]| (p[1] - at[1]).atan2(p[0] - at[0]);
+    let mut taken: Vec<f32> = mol
+        .neighbor_atom_ids(id)
+        .into_iter()
+        .filter(|n| !depict::is_folded_h(mol, *n))
+        .filter_map(|n| Some(way(mol.atom_by_id(n)?.pos)))
+        .collect();
+    if labelled && depict::displayed_h_count(mol, id) > 0 {
+        let mirrored = depict::atom_label(mol, mol.atom_by_id(id)?).mirrored;
+        taken.push(if mirrored { PI } else { 0.0 });
+    }
+    taken.extend(mol.page_shapes().filter_map(|s| s.bounds()).filter_map(|[a, b]| {
+        let p = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+        let small = (b[0] - a[0]).max(b[1] - a[1]) < DEFAULT_BOND_LENGTH;
+        (small && (p[0] - at[0]).hypot(p[1] - at[1]) < away * 1.5).then(|| way(p))
+    }));
+    taken.iter_mut().for_each(|a| *a = a.rem_euclid(TAU));
+    taken.sort_by(f32::total_cmp);
+    // Each gap with the way through its middle; with nothing there, up.
+    let gaps = taken.iter().enumerate().map(|(k, &a)| {
+        let next = taken.get(k + 1).copied().unwrap_or(taken[0] + TAU);
+        (next - a, a + (next - a) / 2.0)
+    });
+    // Of gaps as wide, the one farthest up.
+    let widest = gaps.reduce(|a, b| {
+        let higher = b.1.sin() < a.1.sin() - 1e-3;
+        if b.0 > a.0 + 1e-3 || (b.0 > a.0 - 1e-3 && higher) { b } else { a }
+    });
+    let angle = widest.map_or(-FRAC_PI_2, |g| g.1);
+    let (sin, cos) = angle.sin_cos();
+    let from = [at[0] + cos * away, at[1] + sin * away];
+    Some([from, [from[0] - sin, from[1] + cos]])
 }
 
 /// Move page objects `ids` by `delta`. A bracket stands where its atoms are, so moving it

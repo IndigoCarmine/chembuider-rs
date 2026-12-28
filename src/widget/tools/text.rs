@@ -1,5 +1,6 @@
 //! The Text tool: a click on a text opens it for editing; a click anywhere else opens a new,
-//! empty text there (the click is on its first line, at its left end). Typing goes to the text
+//! empty text there (the click is on its first line, at its left end, its middle or its right end, as new texts are
+//! aligned). Typing goes to the text
 //! box ([`ChemStructEditor::text_edit`]) until it is committed. Everything else is the default.
 
 use super::{Cx, Hit, ToolBehavior};
@@ -28,7 +29,8 @@ impl ToolBehavior for Text {
                 // baseline sits a little below it.
                 let size = editor.config.style.label_size / SCALE_FACTOR;
                 let pos = editor.screen_to_mol(at, cx.center);
-                editor.text_edit = Some(TextEditState::new([pos[0], pos[1] + size * 0.35]));
+                let align = editor.new_text_align;
+                editor.text_edit = Some(TextEditState { align, ..TextEditState::new([pos[0], pos[1] + size * 0.35]) });
             }
         }
     }

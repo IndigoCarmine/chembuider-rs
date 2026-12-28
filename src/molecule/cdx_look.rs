@@ -241,8 +241,8 @@ pub(crate) struct BondLook {
     pub crossing: Vec<u32>,
 }
 
-/// A rounded box, in molecule units (its lengths in points). It is shown, not edited: the
-/// document keeps the object itself.
+/// A rounded box, in molecule units (its lengths in points). It is drawn as the page shape it is
+/// ([`cdx_shape`]); kept and saved for earlier versions, whose look drew it from this.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct BoxLook {
     pub min: [f64; 2],
@@ -565,8 +565,7 @@ impl Reader {
         }
     }
 
-    /// The rounded boxes in `obj` (a page, and the groups in it) that are drawn in this look; any
-    /// other rectangle is a shape ([`cdx_shape`]).
+    /// The plain rounded boxes in `obj` (a page, and the groups in it): see [`BoxLook`].
     pub fn boxes(&mut self, obj: &CdxObject, colors: &ColorTable) {
         let Some(look) = &mut self.look else { return };
         let colors = &colors.inside(obj);
@@ -615,7 +614,7 @@ impl Reader {
                         Some((text, run_look(runs.first()?, fonts), at.map(|v| v * 65536.0 / cdx::SCALE)))
                     });
                     let object = object_of.get(&c.id).copied();
-                    // One around nothing that is not plain is a shape.
+                    // One around nothing is a shape, kept here as a box is ([`BoxLook`]).
                     if object.is_none() && !cdx_shape::in_look_bracket(c, colors) {
                         continue;
                     }

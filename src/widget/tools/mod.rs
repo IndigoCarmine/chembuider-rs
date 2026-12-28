@@ -6,11 +6,11 @@
 //!
 //! | input | default | overridden by |
 //! |---|---|---|
-//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond, Eraser, Arrow, Text, Curly arrow |
-//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it | Bond, Eraser, Arrow |
+//! | click | toggle what is under the pointer in the selection; on empty canvas, clear it | Bond, Eraser, Arrow, Text, Curly arrow, Shape |
+//! | double-click | an atom or bond: select its molecule; a text or table cell: edit it; a curve or a TLC plate: a knot or a spot more, or (on one) less | Bond, Eraser, Arrow, Shape |
 //! | double-click on empty canvas | fit the drawing to the view, as Ctrl+0 | tools that [draw there](ToolBehavior::draws_on_empty_click) |
-//! | drag | from an atom, object, arrow end or curly handle: move it; from empty canvas: lasso | Bond, Arrow, Curly arrow, 3D rotate |
-//! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
+//! | drag | from an atom, object, arrow end, curly handle or shape handle: move it; from empty canvas: lasso | Bond, Arrow, Curly arrow, Shape, 3D rotate |
+//! | Shift+drag | with a selection: move it, unless pressed on what Shift steers (rotation handle, selected arrow end, curly or shape handle); else as a drag | tools that [use Shift](ToolBehavior::uses_shift_in_drags) |
 //! | keys | drawing shortcuts, Delete, arrows; Escape aborts a drag, else clears the selection | — |
 //!
 //! Not overridable by tools: a layout frame's border, where nothing drawn is under the pointer (a
@@ -35,6 +35,7 @@ mod curly;
 pub(crate) mod default;
 mod eraser;
 pub(crate) mod rotate3d;
+mod shape;
 mod text;
 
 use super::interact::{self, ObjectDrag, PrimaryDrag, RotateDrag};
@@ -147,6 +148,7 @@ impl Tool {
             Tool::Eraser => &eraser::Eraser,
             Tool::Arrow(_) => &arrow::Arrow,
             Tool::Text => &text::Text,
+            Tool::Shape(_) => &shape::Shape,
             Tool::CurlyArrow(_) => &curly::Curly,
             Tool::Rotate3D => &rotate3d::Rotate3D,
         }
@@ -196,6 +198,7 @@ impl Gesture {
                         | ObjectDrag::ArrowEnd { .. }
                         | ObjectDrag::CurlyPoint { .. }
                         | ObjectDrag::CurlyRepoint { .. }
+                        | ObjectDrag::ShapeHandle { .. }
                 )
         )
     }
@@ -407,6 +410,14 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
                 let (_, shaped) = as_one_step(editor, |editor| interact::curly_double_click(editor, at, cx.center));
                 changed |= shaped;
             }
+        } else if interact::shape_handle_at(editor, at, cx.center).is_some()
+            || (response.double_clicked() && interact::takes_double_click(editor, at, cx.center))
+        {
+            // So are a shape's; a double-click changes the knots of a curve, the spots of a plate.
+            if response.double_clicked() {
+                let (_, shaped) = as_one_step(editor, |editor| interact::shape_double_click(editor, at, cx.center));
+                changed |= shaped;
+            }
         } else if let Some(id) = editor.layout_border_at(at, cx.center) {
             editor.select_layout(id);
             editor.layout_clicked = Some(id);
@@ -519,6 +530,7 @@ fn shift_moves_selection(editor: &ChemStructEditor, cx: &Cx, tool: &dyn ToolBeha
         && !tool.uses_shift_in_drags()
         && interact::arrow_end_at(editor, origin, cx.center).is_none()
         && interact::curly_handle_at(editor, origin, cx.center).is_none()
+        && interact::shape_handle_at(editor, origin, cx.center).is_none()
 }
 
 fn is_curly_at(editor: &ChemStructEditor, at: egui::Pos2, center: egui::Pos2) -> bool {
@@ -589,6 +601,7 @@ fn finish(editor: &mut ChemStructEditor, cx: &Cx, gesture: Gesture) {
         Gesture::Band { from, to } => interact::band_select(editor, egui::Rect::from_two_pos(from, to), cx.center),
         Gesture::Object(ObjectDrag::NewArrow { tail, head, kind }) => interact::finish_arrow(editor, tail, head, kind),
         Gesture::Object(ObjectDrag::NewCurly(drag)) => interact::finish_curly(editor, &drag),
+        Gesture::Object(ObjectDrag::NewShape { kind, from, to }) => interact::finish_shape(editor, kind, from, to),
         Gesture::Object(ObjectDrag::CurlyRepoint { id, target, at }) => {
             interact::finish_curly_repoint(editor, id, target, at, cx.center, cx.held().shift)
         }

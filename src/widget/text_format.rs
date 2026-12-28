@@ -24,7 +24,7 @@ use super::fonts::{self, FontName};
 use super::rich_text::{RichText, Script, SpanStyle};
 use crate::molecule::depict::{atom_label, should_show_label};
 use crate::molecule::lookup::MolIndex;
-use crate::molecule::{LabelStyle, PageObject};
+use crate::molecule::{LabelStyle, PageObject, TextAlign};
 
 /// The format of the text the user is working on: the first selected character's style (or the
 /// one before the cursor), or the style of new text when nothing is being edited.
@@ -182,6 +182,15 @@ fn fill_style(style: &mut SpanStyle, base: &SpanStyle) {
     }
     style.bold |= base.bold;
     style.italic |= base.italic;
+}
+
+/// How far along a line the anchor of a text aligned by `align` is, as a part of its length.
+pub(super) fn along_line(align: TextAlign) -> f32 {
+    match align {
+        TextAlign::Left => 0.0,
+        TextAlign::Center => 0.5,
+        TextAlign::Right => 1.0,
+    }
 }
 
 impl ChemStructEditor {
@@ -432,6 +441,59 @@ impl ChemStructEditor {
             }
         }
         true
+    }
+
+    /// How the text being edited is aligned, else the first selected one, else a new one.
+    pub fn text_align(&self) -> TextAlign {
+        let selected = || {
+            let first = *self.selected_texts().first()?;
+            Some(self.molecule.object_by_id(first)?.as_text()?.align)
+        };
+        self.text_edit.as_ref().map(|e| e.align).or_else(selected).unwrap_or(self.new_text_align)
+    }
+
+    /// Align the text being edited, or the selected texts, by `align`, each staying where it is on
+    /// the page; and new texts from now on. Selected texts change as one undo step; the text being
+    /// edited when the edit is committed. Returns whether the molecule changed.
+    pub fn set_text_align(&mut self, align: TextAlign) -> bool {
+        self.new_text_align = align;
+        if let Some(edit) = &self.text_edit {
+            // Of a new text the place clicked stays its anchor.
+            let moved = edit.id.map_or(0.0, |id| self.anchor_shift(id, edit.align, align));
+            if let Some(edit) = self.text_edit.as_mut() {
+                edit.pos[0] += moved;
+                edit.align = align;
+            }
+            return false;
+        }
+        let changed: Vec<(u32, f32)> = self
+            .selected_texts()
+            .into_iter()
+            .filter_map(|id| {
+                let was = self.molecule.object_by_id(id)?.as_text()?.align;
+                (was != align).then(|| (id, self.anchor_shift(id, was, align)))
+            })
+            .collect();
+        if changed.is_empty() {
+            return false;
+        }
+        self.push_undo();
+        for (id, moved) in changed {
+            if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
+                t.pos[0] += moved;
+                t.align = align;
+            }
+        }
+        true
+    }
+
+    /// How far right the anchor of text `id` goes when its alignment goes from `was` to `now` and
+    /// it stays in place: by its width as last painted, else about.
+    fn anchor_shift(&self, id: u32, was: TextAlign, now: TextAlign) -> f32 {
+        let Some(text) = self.molecule.object_by_id(id).and_then(|o| o.as_text()) else { return 0.0 };
+        let painted = self.last_object_rects.get(&id).map(|r| r.width() / (super::SCALE_FACTOR * self.zoom));
+        let width = painted.unwrap_or_else(|| crate::molecule::cdx_page::text_width(text));
+        (along_line(now) - along_line(was)) * width
     }
 
     /// Markup for a new text typed as `markup`: [`new_text_style`](Self::new_text_style) fills

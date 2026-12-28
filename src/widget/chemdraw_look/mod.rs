@@ -55,8 +55,6 @@ pub(crate) struct Picture {
     /// The labelled atoms whose label another bond is drawn over: lower in the stack than one
     /// that passes through it.
     pub under: HashSet<u32>,
-    /// What lies behind the structures: the page's rounded boxes and their shadows.
-    pub backdrop: Vec<(Vec<P>, [u8; 4])>,
 }
 
 /// A piece of a label in one font and size.
@@ -172,6 +170,5 @@ fn build(mol: &Molecule, look: &crate::molecule::cdx_look::Look, style: &StyleCo
         order: drawing.order(),
         under: drawing.labels_under_bonds(),
         labels: drawing.labels(),
-        backdrop: page::backdrop(look, style),
     })
 }

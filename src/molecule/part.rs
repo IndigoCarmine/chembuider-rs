@@ -21,7 +21,7 @@ impl Molecule {
     /// The part of the drawing made of `atoms`, with the bonds, ring fills, brackets and curly
     /// arrows that stand on them alone, and the page objects `objects`. Ids stay as they are. A
     /// part of a structure keeps the shadow the structure casts. A layout frame is in the part with
-    /// everything it lays out. The shapes on a ChemDraw page cannot be chosen and are in no part.
+    /// everything it lays out.
     pub fn part(&self, atoms: &HashSet<u32>, objects: &HashSet<u32>) -> Molecule {
         let mut part = self.clone();
         part.shapes = None;
@@ -187,6 +187,7 @@ impl Molecule {
                         e.fragment = None;
                     }
                 }
+                PageObject::Shape(s) => s.source = None,
                 PageObject::Bracket(b) => {
                     b.source = None;
                     b.atoms = b.atoms.iter().filter_map(|id| atoms.get(id).copied()).collect();
