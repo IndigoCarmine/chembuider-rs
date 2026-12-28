@@ -480,6 +480,9 @@ pub struct ChemStructEditor {
     /// menu before this editor was shown, or on another document's canvas in the same place —
     /// is not its to act on.
     pub(crate) press_seen: bool,
+    /// A press now is for closing something: a popup (a host's menu or list, a right-click menu),
+    /// which closes when the button is let go, or the box of a text or a table's cell.
+    pub(crate) press_closes: bool,
 
     /// The angle box, while it is open: the selection is turned by the angle typed into it
     /// (see [`open_rotate_input`](Self::open_rotate_input)).
@@ -576,6 +579,7 @@ impl Default for ChemStructEditor {
             #[cfg(windows)]
             last_v_down: false,
             press_seen: false,
+            press_closes: false,
             rotate_edit: None,
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
@@ -2858,7 +2862,9 @@ impl ChemStructEditor {
                     }
                     let response = egui::TextEdit::singleline(text)
                         .id(box_id)
+                        // As wide as what is typed: the letters are as large as the label's.
                         .desired_width(80.0)
+                        .clip_text(false)
                         .font(egui::FontId::new(label_size, fonts::drawing_family()))
                         .show(ui)
                         .response;
@@ -2974,6 +2980,7 @@ impl ChemStructEditor {
         if cleaning && response.hovered() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Progress);
         }
+        self.press_closes = text_was_open || egui::Popup::is_any_open(ui.ctx());
         let tool_modified = tools::dispatch(self, &response, center, ui, map, pointer_input, key_input);
         // The layout frames follow what was edited, here or by the host since the last frame.
         let laid_out = self.update_layouts();

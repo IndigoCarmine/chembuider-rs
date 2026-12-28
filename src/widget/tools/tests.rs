@@ -157,7 +157,7 @@ fn a_click_that_changes_nothing_leaves_no_undo_step() {
 /// the drag alone.
 #[test]
 fn dragging_an_atom_moves_it_in_one_undo_step() {
-    for tool in [Tool::Select, Tool::Eraser, Tool::Text] {
+    for tool in [Tool::Select, Tool::Text] {
         let ctx = egui::Context::default();
         let (mut editor, a, _, _) = two_carbons(tool.clone());
         frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(mid())]);
@@ -1301,4 +1301,192 @@ fn a_label_box_left_untouched_changes_nothing() {
     frame(&ctx, &mut editor, vec![egui::Event::Text("Br".into())]);
     key(&ctx, &mut editor, "Escape");
     assert_eq!(elements(&editor, &ids[6..]), ["Cl", "C", "C"]);
+}
+
+// --- The eraser's stroke ---
+
+/// Press at `from`, move to `to` in `moves` frames and let go.
+fn stroke(ctx: &egui::Context, editor: &mut ChemStructEditor, from: egui::Pos2, to: egui::Pos2, moves: u32) {
+    point(ctx, editor, from);
+    frame(ctx, editor, vec![button(from, true)]);
+    for k in 1..=moves {
+        frame(ctx, editor, vec![egui::Event::PointerMoved(from.lerp(to, k as f32 / moves as f32))]);
+    }
+    frame(ctx, editor, vec![button(to, false)]);
+}
+
+/// An eraser and a chain of six carbons, zigzag from the left of the canvas centre.
+fn chain_to_rub() -> ChemStructEditor {
+    let mut editor = ChemStructEditor { tool: Tool::Eraser, ..Default::default() };
+    let atoms: Vec<u32> = (0..6)
+        .map(|k| editor.molecule.add_atom("C".to_string(), [k as f32 * 1.3 - 3.25, (k % 2) as f32 * 0.75], 0))
+        .collect();
+    for w in atoms.windows(2) {
+        editor.molecule.add_bond(w[0], w[1], BondOrder::Single);
+    }
+    editor
+}
+
+/// A drag of the eraser takes what it passes over, however quick, from an atom or from empty
+/// canvas; what is left stays where it was, and one undo brings all of it back.
+#[test]
+fn an_eraser_drag_erases_what_it_passes_over() {
+    for (moves, from_atom) in [(1, true), (12, true), (1, false), (12, false)] {
+        let ctx = egui::Context::default();
+        let mut editor = chain_to_rub();
+        let before = editor.molecule.clone();
+        let screen = |e: &ChemStructEditor, k: usize| e.mol_to_screen(before.atoms[k].pos, mid());
+        let start = screen(&editor, 0);
+        let from = if from_atom { start } else { start - egui::vec2(40.0, 0.0) };
+        let to = screen(&editor, 2);
+        stroke(&ctx, &mut editor, from, to, moves);
+        let left: Vec<_> = editor.molecule.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        let expected: Vec<_> = before.atoms[3..].iter().map(|a| (a.id, a.pos)).collect();
+        assert_eq!(left, expected, "{moves} moves");
+        assert_eq!(editor.undo_stack.len(), 1);
+        assert!(editor.undo());
+        assert_eq!(editor.molecule, before);
+    }
+}
+
+/// Rubbing out a bond takes a carbon that hung on it alone, but not a labelled atom.
+#[test]
+fn rubbing_out_a_bond_takes_the_bare_carbon_at_its_end() {
+    for (element, left) in [("C", 0), ("O", 1)] {
+        let ctx = egui::Context::default();
+        let (mut editor, _, b, _) = two_carbons(Tool::Eraser);
+        editor.molecule.atom_by_id_mut(b).unwrap().element = element.to_string();
+        let on = bond_mid(&editor);
+        stroke(&ctx, &mut editor, on - egui::vec2(0.0, 40.0), on + egui::vec2(0.0, 40.0), 4);
+        assert_eq!(editor.molecule.atoms.len(), left, "{element}");
+    }
+}
+
+/// Escape in mid-stroke brings back what it took, and a stroke over nothing is no undo step.
+#[test]
+fn an_eraser_drag_can_be_given_up() {
+    let ctx = egui::Context::default();
+    let mut editor = chain_to_rub();
+    let before = editor.molecule.clone();
+    let from = editor.mol_to_screen(before.atoms[0].pos, mid());
+    let to = editor.mol_to_screen(before.atoms[3].pos, mid());
+    point(&ctx, &mut editor, from);
+    frame(&ctx, &mut editor, vec![button(from, true)]);
+    frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(to)]);
+    assert_eq!(editor.molecule.atoms.len(), 2);
+    key(&ctx, &mut editor, "Escape");
+    frame(&ctx, &mut editor, vec![button(to, false)]);
+    assert_eq!(editor.molecule, before);
+    let far = mid() + egui::vec2(0.0, 150.0);
+    stroke(&ctx, &mut editor, far, far + egui::vec2(60.0, 0.0), 3);
+    assert_eq!((editor.molecule == before, editor.undo_stack.len()), (true, 0));
+}
+
+// --- A click that closes something ---
+
+/// A frame with a menu (a popup of the host's) shown before the canvas, or after it.
+fn frame_with_menu(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>, before: bool) {
+    let raw = egui::RawInput { screen_rect: Some(CANVAS), events, ..Default::default() };
+    run_ui(ctx, raw, |ui| {
+        let menu = |ui: &mut egui::Ui| {
+            let id = egui::Id::unique("a menu");
+            let anchor = egui::Rect::from_min_size(egui::pos2(5.0, 5.0), egui::vec2(20.0, 20.0));
+            egui::Popup::new(id, ui.ctx().clone(), anchor, ui.layer_id())
+                .open_memory(None)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| ui.label("item"));
+        };
+        if before {
+            menu(ui);
+        }
+        editor.show(ui);
+        if !before {
+            menu(ui);
+        }
+    });
+}
+
+/// The click on the canvas that closes a menu does nothing else there; the next one draws. So
+/// too for a drag.
+#[test]
+fn the_click_that_closes_a_menu_draws_nothing() {
+    for before in [true, false] {
+        for drag in [false, true] {
+            let what = format!("menu before the canvas: {before}, drag: {drag}");
+            let ctx = egui::Context::default();
+            let (mut editor, a, _, _) = two_carbons(Tool::Bond);
+            let drawing = editor.molecule.clone();
+            let at = if drag { mid() } else { mid() + egui::vec2(-80.0, 90.0) };
+            let end = if drag { at + egui::vec2(0.0, 90.0) } else { at };
+            let f = |editor: &mut ChemStructEditor, events| frame_with_menu(&ctx, editor, events, before);
+            for _ in 0..2 {
+                f(&mut editor, vec![egui::Event::PointerMoved(at)]);
+            }
+            egui::Popup::open_id(&ctx, egui::Id::unique("a menu"));
+            f(&mut editor, vec![]);
+            f(&mut editor, vec![]);
+            assert!(egui::Popup::is_any_open(&ctx), "{what}");
+            let click = |editor: &mut ChemStructEditor| {
+                f(editor, vec![button(at, true)]);
+                f(editor, vec![egui::Event::PointerMoved(end)]);
+                f(editor, vec![button(end, false)]);
+                f(editor, vec![]);
+            };
+            click(&mut editor);
+            assert!(editor.molecule == drawing, "{what}: nothing drawn, atom {a} not moved");
+            if drag {
+                egui::Popup::close_all(&ctx);
+                click(&mut editor);
+            } else {
+                assert!(!egui::Popup::is_any_open(&ctx), "{what}: closed");
+                click(&mut editor);
+            }
+            assert!(editor.molecule != drawing, "{what}: the next one draws");
+        }
+    }
+}
+
+/// The click that closes the box of a text does nothing else, whatever the tool.
+#[test]
+fn the_click_that_closes_a_text_box_does_nothing_else() {
+    for tool in ALL_TOOLS {
+        let ctx = egui::Context::default();
+        let (mut editor, a, _, _) = two_carbons(tool.clone());
+        let id = editor.molecule.add_text([-2.0, -2.0], "hv");
+        editor.selected_atoms = [a].into();
+        frame(&ctx, &mut editor, vec![]);
+        editor.edit_text(id);
+        frame(&ctx, &mut editor, vec![]);
+        frame(&ctx, &mut editor, vec![]);
+        let drawing = editor.molecule.clone();
+        let at = mid() + egui::vec2(60.0, 100.0);
+        point(&ctx, &mut editor, at);
+        assert!(editor.text_edit.is_some(), "{tool}");
+        frame(&ctx, &mut editor, vec![button(at, true)]);
+        frame(&ctx, &mut editor, vec![button(at, false)]);
+        frame(&ctx, &mut editor, vec![]);
+        assert!(editor.text_edit.is_none(), "{tool}: closed, and no other opened");
+        assert!(editor.molecule == drawing, "{tool}: nothing drawn");
+        assert_eq!(editor.selected_atoms, [a].into(), "{tool}: the selection stays");
+    }
+}
+
+/// The label box is as wide as its text, at any zoom.
+#[test]
+fn the_label_box_shows_all_that_is_typed() {
+    for zoom in [1.0, 2.0] {
+        let ctx = egui::Context::default();
+        let (mut editor, _, _, _) = two_carbons(Tool::Bond);
+        editor.zoom *= zoom;
+        point(&ctx, &mut editor, mid());
+        key(&ctx, &mut editor, "`");
+        frame(&ctx, &mut editor, vec![]);
+        frame(&ctx, &mut editor, vec![egui::Event::Text("OC12H25".to_string())]);
+        frame(&ctx, &mut editor, vec![]);
+        let size = editor.config.style.label_size * editor.zoom;
+        let font = egui::FontId::new(size, crate::widget::fonts::drawing_family());
+        let text = ctx.fonts_mut(|f| f.layout_no_wrap("OC12H25".into(), font, egui::Color32::BLACK)).size().x;
+        let area = ctx.memory(|m| m.area_rect(egui::Id::unique("label_edit_area"))).unwrap();
+        assert!(area.width() >= text, "{} for {text}", area.width());
+    }
 }
