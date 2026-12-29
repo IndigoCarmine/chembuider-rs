@@ -4,7 +4,7 @@
 
 use super::curly::{self, CurlyEnd};
 use super::page::PageObject;
-use super::{Atom, Bond, LayoutCell, LayoutFrame, Molecule, OnArrow, cdx_look};
+use super::{Atom, Bond, CompoundNotice, LayoutCell, LayoutFrame, Molecule, OnArrow, cdx_look};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,13 +15,16 @@ pub struct Inserted {
     pub atoms: HashMap<u32, u32>,
     /// The new page objects, in the same way.
     pub objects: HashMap<u32, u32>,
+    /// What there is to tell of the compounds it brought.
+    pub notices: Vec<CompoundNotice>,
 }
 
 impl Molecule {
     /// The part of the drawing made of `atoms`, with the bonds, ring fills, brackets and curly
     /// arrows that stand on them alone, and the page objects `objects`. Ids stay as they are. A
     /// part of a structure keeps the shadow the structure casts. A layout frame is in the part with
-    /// everything it lays out, and what is on an arrow stays on it when both are in the part.
+    /// everything it lays out, and what is on an arrow stays on it when both are in the part. A label
+    /// takes along what it stands for.
     pub fn part(&self, atoms: &HashSet<u32>, objects: &HashSet<u32>) -> Molecule {
         let mut part = self.clone();
         part.shapes = None;
@@ -64,6 +67,7 @@ impl Molecule {
             let whole = what.atoms.iter().all(|a| atoms.contains(a)) && what.objects.iter().all(|o| kept.contains(o));
             kept.contains(&on.arrow) && whole
         });
+        part.compounds = self.compounds_in(&part.atoms, &kept);
         let bonds: HashSet<u32> = part.bonds.iter().map(|b| b.id).collect();
         part.chemdraw.retain(&atoms, &bonds);
         if let Some(look) = &mut part.look {
@@ -91,7 +95,12 @@ impl Molecule {
         };
         let mut alone: Vec<Molecule> = cells
             .iter()
-            .map(|_| Molecule { chemdraw: self.chemdraw.clone(), look: self.look.clone(), ..Default::default() })
+            .map(|_| Molecule {
+                chemdraw: self.chemdraw.clone(),
+                look: self.look.clone(),
+                compounds: self.compounds.clone(),
+                ..Default::default()
+            })
             .collect();
         for a in &self.atoms {
             if let Some(&k) = of.get(&a.id) {
@@ -253,7 +262,8 @@ impl Molecule {
             let look = self.look.get_or_insert_with(|| cdx_look::Shared(Arc::new(from.settings())));
             Arc::make_mut(&mut look.0).merge(from, &ids, delta.map(f64::from));
         }
-        Inserted { atoms, objects }
+        let notices = self.insert_compounds(other, &atoms, &objects);
+        Inserted { atoms, objects, notices }
     }
 }
 

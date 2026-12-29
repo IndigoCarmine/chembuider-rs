@@ -132,8 +132,10 @@ impl MolecularFormula {
     /// An atom labelled with a written formula counts as the atoms it spells
     /// ([`MolecularFormula::of_label`]). Any other label stays a symbol with no weight, as does
     /// a whole formula whose counts overflow.
+    ///
+    /// The label of a compound ([`crate::molecule::compound`]) counts as its structure does.
     pub fn of(mol: &Molecule) -> Self {
-        counts_of(mol, |_| true)
+        counts_of(&mol.resolve_compounds().molecule, |_| true)
     }
 
     /// A formula from per-element counts, put into Hill order. Zero counts are dropped.
@@ -280,6 +282,13 @@ pub(super) fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> Molecular
                 continue;
             }
             let times = if has_brackets { multiplicity(mol, atom.id)? } else { 1 };
+            // A label that stands for nothing is not what its name spells (`C1`, `S2`).
+            if atom.compound.is_some() {
+                let known = atomic_weight(&atom.element).is_some();
+                let name = if known { format!("[{}]", atom.element) } else { atom.element.clone() };
+                add(&mut counts, name, times)?;
+                continue;
+            }
             match MolecularFormula::of_label(&atom.element) {
                 Ok(label) => {
                     for (el, n) in label.counts {
@@ -325,6 +334,7 @@ impl PolymerFormula {
     /// brackets whose count is not a number (its formula is then [`MolecularFormula::of`]'s,
     /// a numbered unit written out).
     pub fn of(mol: &Molecule) -> Option<Self> {
+        let mol = &*mol.resolve_compounds().molecule;
         let units: Vec<_> =
             mol.brackets().filter(|b| b.usage.is_polymer_unit() && b.repeat_count().is_none()).collect();
         if units.is_empty() {

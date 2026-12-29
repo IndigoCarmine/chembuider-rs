@@ -279,13 +279,15 @@ impl Molecule {
     }
 
     /// A copy of the atoms `atoms` and the bonds among them: one structure on its own, to take
-    /// its formula from.
+    /// its formula from. A label is in it as one, with what it stands for.
     pub fn substructure(&self, atoms: &[u32]) -> Molecule {
         let keep: HashSet<u32> = atoms.iter().copied().collect();
         let mut m = Molecule::default();
         m.atoms = self.atoms.iter().filter(|a| keep.contains(&a.id)).cloned().collect();
         m.bonds = self.bonds.iter().filter(|b| keep.contains(&b.begin) && keep.contains(&b.end)).cloned().collect();
-        m.next_id = m.atoms.iter().map(|a| a.id).chain(m.bonds.iter().map(|b| b.id)).max().map_or(1, |x| x + 1);
+        m.compounds = self.compounds_labelled(&m.atoms);
+        let ids = m.atoms.iter().map(|a| a.id).chain(m.bonds.iter().map(|b| b.id));
+        m.next_id = ids.chain(m.compounds.iter().map(|c| c.id)).max().map_or(1, |x| x + 1);
         m
     }
 }

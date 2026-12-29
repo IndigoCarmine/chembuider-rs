@@ -435,11 +435,14 @@ fn default_charge(choice: &AdductChoice, presets: &[Adduct], custom_charge: i32)
 }
 
 /// What the panel analyses: the whole drawing, or — with atoms selected — every connected
-/// structure that has a selected atom.
+/// structure that has a selected atom. The label of a compound is its structure.
 pub fn analysis_target(mol: &Molecule, selection: &HashSet<u32>) -> Molecule {
+    let resolved = mol.resolve_compounds();
     if selection.is_empty() {
-        return mol.clone();
+        return resolved.molecule.into_owned();
     }
+    let selection = &resolved.atoms_of(selection);
+    let mol = &*resolved.molecule;
     let mut keep: HashSet<u32> = selection.iter().copied().filter(|id| mol.atom_by_id(*id).is_some()).collect();
     let mut stack: Vec<u32> = keep.iter().copied().collect();
     while let Some(id) = stack.pop() {

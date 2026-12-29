@@ -16,6 +16,7 @@ pub(crate) mod cdx_table;
 #[cfg(test)]
 mod chemdraw_look_tests;
 pub mod cleanup;
+pub mod compound;
 pub mod curly;
 pub mod depict;
 pub mod depth;
@@ -48,6 +49,7 @@ use std::collections::BTreeSet;
 
 pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
 pub use cdx_shape::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, ShapeHandle, ShapeKind, SymbolKind};
+pub use compound::{Compound, CompoundNotice, Resolved};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
 pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
 pub use on_arrow::{ArrowSide, OnArrow};
@@ -248,6 +250,10 @@ pub struct Atom {
     /// of the formula face); read back from a face, font or size that covers the whole label.
     #[serde(default, skip_serializing_if = "LabelStyle::is_plain")]
     pub label_style: LabelStyle,
+    /// The compound the atom is a label of ([`compound`]), by its id: it stands for that structure,
+    /// and [`element`](Self::element) is its name, whatever that would read as by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compound: Option<u32>,
 }
 
 /// The style of an atom's whole label ([`Atom::label_style`]). Every field defaults when
@@ -394,6 +400,8 @@ pub struct Molecule {
     pub layouts: Vec<LayoutFrame>,
     /// What is placed over and under the arrows ([`on_arrow`]).
     pub(crate) on_arrows: Vec<OnArrow>,
+    /// The structures that have a name, and what the labels among the atoms stand for ([`compound`]).
+    pub(crate) compounds: Vec<Compound>,
     next_id: u32,
     /// The atoms a ring press drew and could not give a partner (phenalene's odd carbon), which
     /// the next ring may pair up ([`rekekulize`](Self::rekekulize)). Kept here so undo and redo
@@ -432,6 +440,8 @@ struct MoleculeData {
     layouts: Vec<LayoutFrame>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "on_arrow::read_on_arrows")]
     on_arrows: Vec<OnArrow>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "compound::read_compounds")]
+    compounds: Vec<Compound>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -450,10 +460,12 @@ impl From<MoleculeData> for Molecule {
             .chain(d.bonds.iter().map(|b| b.id))
             .chain(d.objects.iter().map(PageObject::id))
             .chain(d.layouts.iter().map(|f| f.id))
+            .chain(d.compounds.iter().map(|c| c.id))
             .max();
         let mut mol = Self {
             layouts: d.layouts,
             on_arrows: d.on_arrows,
+            compounds: d.compounds,
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
@@ -467,6 +479,7 @@ impl From<MoleculeData> for Molecule {
         };
         mol.check_layouts();
         mol.check_on_arrows();
+        mol.check_compounds();
         mol
     }
 }
@@ -475,6 +488,7 @@ impl From<Molecule> for MoleculeData {
     fn from(mut m: Molecule) -> Self {
         m.check_layouts();
         m.check_on_arrows();
+        m.check_compounds();
         let (mut objects, mut shapes) = (Vec::with_capacity(m.objects.len()), Vec::new());
         for (at, object) in m.objects.into_iter().enumerate() {
             match object {
@@ -487,6 +501,7 @@ impl From<Molecule> for MoleculeData {
         Self {
             layouts: m.layouts,
             on_arrows: m.on_arrows,
+            compounds: m.compounds,
             name: m.name,
             atoms: m.atoms,
             bonds: m.bonds,
@@ -524,6 +539,7 @@ impl Default for Molecule {
             objects: Vec::new(),
             layouts: Vec::new(),
             on_arrows: Vec::new(),
+            compounds: Vec::new(),
             next_id: 1,
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
@@ -552,6 +568,7 @@ impl Molecule {
             color: None,
             shadow: None,
             label_style: LabelStyle::default(),
+            compound: None,
         });
         id
     }
@@ -571,6 +588,7 @@ impl Molecule {
             color: None,
             shadow: None,
             label_style: LabelStyle::default(),
+            compound: None,
         });
         id
     }

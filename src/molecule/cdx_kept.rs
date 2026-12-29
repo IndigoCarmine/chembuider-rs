@@ -310,6 +310,14 @@ impl Kept {
         self.0.as_ref()?.atoms.get(&atom)
     }
 
+    /// Whether the same is kept of `node` as `other` keeps of `theirs`, but for where it was.
+    pub(crate) fn same_node(&self, node: u32, other: &Kept, theirs: u32) -> bool {
+        fn kept(k: &Kept, node: u32) -> (&[(u16, Bytes)], &[KeptObject]) {
+            k.node(node).map_or((&[], &[]), |n| (&n.props, &n.tags))
+        }
+        kept(self, node) == kept(other, theirs)
+    }
+
     pub(crate) fn bond(&self, bond: u32) -> Option<&KeptBond> {
         self.0.as_ref()?.bonds.get(&bond)
     }

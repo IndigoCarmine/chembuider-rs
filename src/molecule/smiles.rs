@@ -31,8 +31,15 @@ const TRAVERSAL_BUDGET: usize = 200_000;
 /// 2D coordinates, which [`cleanup`](super::cleanup) moves freely (it could flip a cis double
 /// bond); stereo a clean-up can silently invert is worse than none. Enantiomers and E/Z
 /// isomers give the same string.
+///
+/// The label of a compound is written as its structure.
 pub fn to_smiles(mol: &Molecule) -> String {
-    generate(mol).smiles
+    let mut mol = mol.resolve_compounds().molecule;
+    // A label that stands for nothing is not what its name spells.
+    if mol.atoms.iter().any(|a| a.compound.is_some()) {
+        mol.to_mut().atoms.iter_mut().filter(|a| a.compound.is_some()).for_each(|a| a.element = "?".into());
+    }
+    generate(&mol).smiles
 }
 
 /// [`to_smiles`] plus the search statistics the tests assert on.
