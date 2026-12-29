@@ -1451,12 +1451,19 @@ fn try_press(editor: &mut ChemStructEditor, press: impl FnOnce(&mut ChemStructEd
 ///
 /// That is the hotspot itself where it can, and it is still a repeat: the press only left the
 /// hotspot there, so the next one is not the user pointing at that atom ([`Aim`]).
+///
+/// With the pointer resting on the canvas the atom to go on from is marked, for any key to act on
+/// ([`Onward`](super::Onward)): then the mark and the hotspot are moved to where the ring goes.
 fn aim_ring_repeat(editor: &mut ChemStructEditor, outcome: KeyOutcome, key: &str) {
-    let (KeyOutcome::RingDrawn(ring), Some(from)) = (outcome, editor.hotspot_atom) else {
+    let (KeyOutcome::RingDrawn(ring), Some(mut from)) = (outcome, editor.hotspot_atom) else {
         return;
     };
     let next =
         std::iter::once(from).chain(ring.iter().rev().copied()).find(|&id| would_draw_ring_at_atom(editor, id, key));
+    if let (Some(atom), true) = (next, editor.onward.is_some()) {
+        editor.go_on_from(atom);
+        from = atom;
+    }
     editor.ring_repeat = next.map(|atom| super::RingRepeat { key: key.to_string(), from, atom });
 }
 

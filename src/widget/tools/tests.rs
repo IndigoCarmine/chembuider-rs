@@ -5,7 +5,7 @@
 use super::Gesture;
 use crate::molecule::{ArrowKind, BondOrder, BondStereo};
 use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers, run_ui};
-use crate::widget::{ChemStructEditor, Tool};
+use crate::widget::{ChemStructEditor, Tool, interact};
 
 const ALL_TOOLS: [Tool; 6] =
     [Tool::Select, Tool::Bond, Tool::Eraser, Tool::Arrow(ArrowKind::Reaction), Tool::Text, Tool::Rotate3D];
@@ -676,6 +676,73 @@ fn a_ring_key_repeats_with_the_pointer_still() {
         assert_eq!(drawn[0], drawn[1], "{k}");
         assert!(drawn[0].atoms.len() > 12, "{k}: {} atoms", drawn[0].atoms.len());
     }
+}
+
+/// The atom marked after a ring key is the one the next key acts on, whichever that is: the ring key
+/// again, another ring key, or an atom key. On every atom of several structures, each ring key after
+/// each.
+#[test]
+fn a_ring_key_marks_the_atom_the_next_key_acts_on() {
+    const RINGS: [&str; 7] = ["a", "v", "4", "5", "6", "7", "8"];
+    let mut wrong = Vec::new();
+    let mut moved_on = 0;
+    for base in [&[][..], &["a"], &["7", "5"]] {
+        let drawn = {
+            let (ctx, mut editor) = (egui::Context::default(), ChemStructEditor::default());
+            editor.hotspot_atom = Some(editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0));
+            frame(&ctx, &mut editor, Vec::new());
+            base.iter().for_each(|k| key(&ctx, &mut editor, k));
+            editor.molecule
+        };
+        // Two of a benzene's atoms are all there are.
+        for on in drawn.atoms.iter().take(if base == ["a"] { 2 } else { usize::MAX }) {
+            for first in RINGS {
+                for second in RINGS {
+                    let ctx = egui::Context::default();
+                    let mut editor = ChemStructEditor { molecule: drawn.clone(), ..Default::default() };
+                    let at = editor.mol_to_screen(on.pos, mid());
+                    point(&ctx, &mut editor, at);
+                    assert_eq!(editor.hovered_atom, Some(on.id));
+                    for (n, k) in [first, first, second].into_iter().enumerate() {
+                        let what = format!("{base:?}, atom {}, {first} {first} {second}: press {}", on.id, n + 1);
+                        let marked = editor.hovered_atom.expect("an atom is marked");
+                        let before = editor.molecule.clone();
+                        key(&ctx, &mut editor, k);
+                        // The same key on the marked atom alone, as pointed at or as gone on to.
+                        let here = [interact::Aim::User, interact::Aim::Repeat].map(|aim| {
+                            let mut alone = ChemStructEditor { molecule: before.clone(), ..Default::default() };
+                            let target = alone.keyboard_target();
+                            interact::press_on_atom(&mut alone, marked, k, target, aim);
+                            alone.molecule
+                        });
+                        if !here.contains(&editor.molecule) {
+                            wrong.push(what.clone());
+                            break;
+                        }
+                        let mark = editor.hovered_atom.expect("an atom is marked");
+                        moved_on += usize::from(mark != marked);
+                        if editor.ring_repeat.is_some() {
+                            assert_eq!(editor.hotspot_atom, Some(mark), "{what}: the arrows go from there too");
+                        }
+                        // Any other key: a carbon hangs on it, a charge is on it.
+                        let mut alone = ChemStructEditor { molecule: editor.molecule.clone(), ..Default::default() };
+                        let target = alone.keyboard_target();
+                        interact::press_on_atom(&mut alone, mark, "+", target, interact::Aim::User);
+                        key(&ctx, &mut editor, "+");
+                        assert_eq!(editor.molecule, alone.molecule, "{what}, +");
+                        key(&ctx, &mut editor, "Ctrl+Z");
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} are drawn away from the marked atom, as {:?}",
+        wrong.len(),
+        &wrong[..3.min(wrong.len())]
+    );
+    assert!(moved_on > 300, "{moved_on}");
 }
 
 /// With several atoms selected a key acts on all of them again, as it did.

@@ -137,7 +137,8 @@ Over a bond, a key that has a meaning on bonds acts on the bond (`w` wedge, `h` 
 Keys typed one after the other build on: a fragment can have a second attachment position
 (`next_attach_idx` in its JSON, optional), and after a key has drawn it the next one acts there,
 ahead of the atom under the pointer, until the pointer moves. Chains, `e` and rings have one: with
-the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone.
+the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone. After a ring
+it is the atom where the same ring key again finds room; it is marked, and every key acts on it.
 
 Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
 does a double-click with the Select tool; `edit_conditions()` for a host's menu). They are ordinary
