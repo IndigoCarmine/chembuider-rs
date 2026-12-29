@@ -104,7 +104,14 @@ fn text_cell(text: &str, origin: Origin) -> Cell {
 /// The 11 cells of one *Reactants* column, in [`REACTANT_ROWS`] order.
 pub fn reactant_cells(r: &ReactantAnalysis) -> Vec<Cell> {
     vec![
-        Cell { text: r.formula.rich_styled(SpanStyle { bold: true, ..Default::default() }), unit: String::new() },
+        match &r.label {
+            // A name is no formula, and does not look like one.
+            Some(name) => text_cell(name, Origin::Computed),
+            None => Cell {
+                text: r.formula.rich_styled(SpanStyle { bold: true, ..Default::default() }),
+                unit: String::new(),
+            },
+        },
         cell(r.mw.map(Quantity::computed), format_number),
         // A declared limiting reagent is the user's entry; one the fallback picked is computed.
         match r.limiting_origin {

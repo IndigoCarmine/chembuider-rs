@@ -381,10 +381,15 @@ fn table_unchanged(mol: &Molecule, table: &ReactionTable, read: &ReactionTable) 
     let same = |a: &[super::TableEntry], b: &[super::TableEntry]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_quantities(y))
     };
-    if !same(&table.reactants, &read.reactants) || !same(&table.products, &read.products) {
+    if !same(&table.products, &read.products) {
         return false;
     }
     let state = super::reaction_table::TableState::of(mol, table);
+    // With columns of what is written, what the file has of them is typed or written.
+    let reactants = if state.written.is_empty() { table.reactants.clone() } else { state.shown_entries() };
+    if !same(&reactants, &read.reactants) {
+        return false;
+    }
     let (reactants, products) = state.formulas();
     let shown = |entries: &[super::TableEntry]| {
         entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>()

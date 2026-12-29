@@ -161,6 +161,7 @@ pub(crate) fn read_grid(grid: &CdxObject) -> Option<ReactionTable> {
         arrow: None,
         reactants: Vec::new(),
         products: Vec::new(),
+        written: None,
         source: Some(grid.id),
     };
     for component in grid.children.iter().filter(|c| c.tag == OBJ_SG_COMPONENT) {

@@ -155,9 +155,21 @@ impl TableEntry {
     }
 }
 
+/// What the user entered for a substance written over or under the arrow, as [`TableEntry`] is for a
+/// structure.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WrittenEntry {
+    /// The substance's name as it was written: what the values stay with when the text is written
+    /// differently ([`identity`](crate::reaction::conditions::identity)).
+    pub name: String,
+    /// The typed values; what the text says itself is read from it each time.
+    pub entry: TableEntry,
+}
+
 /// A stoichiometry table (ChemDraw's "Reaction Analysis" grid) for the reaction of one arrow:
-/// a *Reactants* and a *Products* block, one column per structure. The columns' structures are
-/// worked out from the drawing every time
+/// a *Reactants* and a *Products* block, one column per structure, and one per substance written over
+/// or under the arrow. The columns are worked out from the drawing every time
 /// ([`Molecule::reaction_table_columns`](super::Molecule::reaction_table_columns)); only the
 /// entered quantities are stored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -173,6 +185,10 @@ pub struct ReactionTable {
     pub reactants: Vec<TableEntry>,
     #[serde(default)]
     pub products: Vec<TableEntry>,
+    /// The entries of the substances the texts over and under the arrow name, which are columns after
+    /// the reactants'. `None` for a table made before there were such columns: it has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<Vec<WrittenEntry>>,
     /// The id of the ChemDraw stoichiometry grid this was read from; see [`PageArrow::source`].
     #[serde(default)]
     pub source: Option<u32>,

@@ -2,14 +2,18 @@
 //! stoichiometry computed for them.
 //!
 //! Columns are found from the drawing: structures before the arrow (and reagents over or under
-//! it) are reactants, those after it products. The table stores only the entered values
-//! ([`TableEntry`]), each tied to its structure by one atom; the numbers come from
-//! [`reaction::stoich`](crate::reaction::stoich), as in the reaction-scheme figure.
+//! it) are reactants, those after it products. After the reactants come the substances that the texts
+//! over and under the arrow name ([`read_conditions`]); a table made before there were such columns
+//! ([`ReactionTable::written`] is `None`) stays without them. The table stores only the entered values
+//! ([`TableEntry`]), each tied to its structure by one atom, or to what is written by its name; the
+//! numbers come from [`reaction::stoich`](crate::reaction::stoich), as in the reaction-scheme figure.
 
 use std::collections::{HashMap, HashSet};
 
 use super::Molecule;
-use super::page::{ArrowKind, PageArrow, PageObject, ReactionTable, TableEntry};
+use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
+use super::reaction_cleanup::{Bounds, caption_of, riding_on};
+use crate::reaction::conditions::{WrittenReagent, identity, plain_text, read_conditions};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -21,10 +25,13 @@ pub(super) const SIDE_REACH: f32 = 1.5;
 const REAGENT_REACH: f32 = 3.0;
 /// Gap between a reaction and a table inserted under it.
 const INSERT_GAP: f32 = 1.5;
-/// A caption's line spacing and the depth below its last baseline, in molecule units (generous
-/// for the editor's label sizes).
-const CAPTION_LINE: f32 = 0.5;
+/// A caption's line spacing and the depth below its last baseline, in molecule units (of 10 pt text).
+const CAPTION_LINE: f32 = 1.2;
 const CAPTION_DESCENT: f32 = 0.2;
+/// How high its letters are.
+const CAPTION_ASCENT: f32 = 0.75;
+/// How far a structure reaches past the middles of its atoms: half a letter's width and height.
+const LABEL_REACH: [f32; 2] = [0.4, 0.4];
 
 /// The structures a table's columns stand for, each as its atom ids (sorted), in column order.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -66,6 +73,28 @@ pub fn structures(mol: &Molecule) -> Vec<Vec<u32>> {
 /// The atom a column is tied to: the structure's first atom that is not a group's hydrogen.
 fn anchor_of(mol: &Molecule, atoms: &[u32]) -> Option<u32> {
     atoms.iter().copied().find(|&id| mol.atom_by_id(id).is_some_and(|a| !a.group_h)).or_else(|| atoms.first().copied())
+}
+
+/// The structures of a reaction, by where they are.
+#[derive(Default)]
+struct Sides {
+    before: Vec<Vec<u32>>,
+    /// Over or under the arrow.
+    on: Vec<Vec<u32>>,
+    after: Vec<Vec<u32>>,
+}
+
+/// About the room a page text takes, in molecule units.
+fn text_bounds(text: &PageText) -> Bounds {
+    let width = super::cdx_page::text_width(text);
+    let left = match text.align {
+        TextAlign::Left => text.pos[0],
+        TextAlign::Center => text.pos[0] - width / 2.0,
+        TextAlign::Right => text.pos[0] - width,
+    };
+    let lines = text.text.split('\n').count() as f32;
+    let bottom = text.pos[1] + (lines - 1.0) * CAPTION_LINE + CAPTION_DESCENT;
+    Bounds { min: [left, text.pos[1] - CAPTION_ASCENT], max: [left + width, bottom] }
 }
 
 /// A structure measured in an arrow's frame: `t` along the arrow from its tail, `s` across it.
@@ -154,13 +183,19 @@ impl Molecule {
     /// ([`OnArrow`](super::OnArrow)) is over or under that one, however far out, and of no other. With
     /// no arrow, every structure is a reactant.
     pub fn reaction_sides(&self, arrow: Option<&PageArrow>) -> TableColumns {
+        let Sides { before: mut reactants, on, after: products } = self.sides(arrow);
+        reactants.extend(on);
+        TableColumns { reactants, products }
+    }
+
+    fn sides(&self, arrow: Option<&PageArrow>) -> Sides {
         let all = structures(self);
         let pos = |id: u32| self.atom_by_id(id).map(|a| a.pos).unwrap_or_default();
         let Some((arrow, (u, n, len))) = arrow.and_then(|a| Some((a, frame(a)?))) else {
             let mut reactants = all;
             let left = |s: &Vec<u32>| s.iter().map(|&id| pos(id)[0]).fold(f32::INFINITY, f32::min);
             reactants.sort_by(|a, b| left(a).total_cmp(&left(b)));
-            return TableColumns { reactants, products: Vec::new() };
+            return Sides { before: reactants, ..Sides::default() };
         };
         // Other arrows' midpoints in this arrow's frame: what blocks the view along the line.
         let others: Vec<(f32, f32)> = self
@@ -199,9 +234,44 @@ impl Molecule {
             v.sort_by(|a, b| a.0.total_cmp(&b.0));
             v.into_iter().map(|(_, s)| s).collect::<Vec<_>>()
         };
-        let mut reactants = sorted(before);
-        reactants.extend(sorted(over));
-        TableColumns { reactants, products: sorted(after) }
+        Sides { before: sorted(before), on: sorted(over), after: sorted(after) }
+    }
+
+    /// The substances the texts over and under `arrow` name, those above first. A text placed on an
+    /// arrow is of that one and no other; one that only lies there is the arrow's as a structure is. The
+    /// caption of a structure is neither.
+    pub fn written_reagents(&self, arrow: &PageArrow) -> Vec<WrittenReagent> {
+        let on = |id: u32| self.on_arrows.iter().find(|on| on.what.objects.contains(&id));
+        let mut structures: Option<Vec<Bounds>> = None;
+        let mut texts: Vec<&PageText> = self
+            .objects
+            .iter()
+            .filter_map(PageObject::as_text)
+            .filter(|text| !text.is_blank())
+            .filter(|text| match on(text.id) {
+                Some(on) => on.arrow == arrow.id && on.what.atoms.is_empty(),
+                None => {
+                    let own = text_bounds(text);
+                    let Some(off) = riding_on(arrow, &own) else { return false };
+                    // Between two rows it is of the arrow it is nearer to.
+                    let nearer = |a: &PageArrow| riding_on(a, &own).is_some_and(|o| o.abs() < off.abs());
+                    if self.arrows().any(nearer) {
+                        return false;
+                    }
+                    let structures = structures.get_or_insert_with(|| {
+                        let points = |s: Vec<u32>| s.into_iter().filter_map(|id| self.atom_by_id(id)).map(|a| a.pos);
+                        let [dx, dy] = LABEL_REACH;
+                        let room =
+                            |b: Bounds| Bounds::new([b.min[0] - dx, b.min[1] - dy], [b.max[0] + dx, b.max[1] + dy]);
+                        self.structures().into_iter().filter_map(|s| Bounds::around(points(s)).map(room)).collect()
+                    });
+                    !structures.iter().any(|s| caption_of(s, &own))
+                }
+            })
+            .collect();
+        texts.sort_by(|a, b| a.pos[1].total_cmp(&b.pos[1]).then(a.pos[0].total_cmp(&b.pos[0])));
+        let texts: Vec<String> = texts.into_iter().map(plain_text).collect();
+        read_conditions(&texts.join("\n"))
     }
 
     pub fn reaction_table_columns(&self, table: &ReactionTable) -> TableColumns {
@@ -248,33 +318,128 @@ pub fn match_entries(mol: &Molecule, entries: &[TableEntry], structures: &[Vec<u
     out.into_iter().map(|e| e.expect("filled above")).collect()
 }
 
+/// `entries` matched to the substances written: each takes the next entry of its name, whichever of its
+/// names that is, else a blank one.
+fn match_written(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<TableEntry> {
+    let mut used = vec![false; entries.len()];
+    let mut take = |w: &WrittenReagent| {
+        let own = |(i, e): (usize, &WrittenEntry)| !used[i] && identity(&e.name) == identity(&w.name);
+        let i = entries.iter().enumerate().position(own)?;
+        used[i] = true;
+        Some(entries[i].entry.clone())
+    };
+    written.iter().map(|w| take(w).unwrap_or_default()).collect()
+}
+
+/// What was typed for each of the substances written, by its name.
+fn written_entries(written: &[WrittenReagent], entries: &[TableEntry]) -> Vec<WrittenEntry> {
+    let entry = |(w, e): (&WrittenReagent, &TableEntry)| WrittenEntry { name: w.name.clone(), entry: e.clone() };
+    written.iter().zip(entries).map(entry).collect()
+}
+
+/// Give the reactant columns of a grid read from a file that stand for no structure to the substances
+/// written over and under the arrow, by the formula they showed: so a table keeps them, and what was
+/// typed for them, through a file that has the drawing only.
+pub(crate) fn adopt_written(mol: &mut Molecule) {
+    for i in 0..mol.objects.len() {
+        let PageObject::Table(table) = &mol.objects[i] else { continue };
+        let free = |e: &TableEntry| e.atom.is_none() && e.formula.is_some();
+        if table.written.is_some() || !table.reactants.iter().any(free) {
+            continue;
+        }
+        let Some(written) = mol.reaction_table_arrow(table).map(|a| mol.written_reagents(a)) else { continue };
+        let mut table = table.clone();
+        let mut found = false;
+        let mut typed = Vec::new();
+        for w in &written {
+            let shown = w.formula.as_ref().map_or(w.name.clone(), |f| f.plain());
+            let at = table.reactants.iter().position(|e| free(e) && e.formula.as_ref() == Some(&shown));
+            let mut entry = at.map(|at| table.reactants.remove(at)).unwrap_or_default();
+            found |= at.is_some();
+            entry.formula = None;
+            entry.fragment = None;
+            // What the text says was not typed.
+            for (value, said) in [
+                (&mut entry.equivalents, w.amounts.equivalents),
+                (&mut entry.sample_mass, w.amounts.sample_mass),
+                (&mut entry.percent_weight, w.amounts.percent_weight),
+                (&mut entry.molarity, w.amounts.molarity),
+                (&mut entry.volume, w.amounts.volume),
+            ] {
+                let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
+                *value = value.filter(|v| !said.is_some_and(|s| near(*v, s)));
+            }
+            typed.push(entry);
+        }
+        if found {
+            table.written = Some(written_entries(&written, &typed));
+            mol.objects[i] = PageObject::Table(table);
+        }
+    }
+}
+
+/// A column of the analysis with the values of `e`.
+fn reactant(molecule: Molecule, e: &TableEntry) -> Reactant {
+    Reactant {
+        limiting: e.limiting,
+        equivalents: e.equivalents,
+        sample_mass: e.sample_mass.map(Mass::grams),
+        percent_weight: e.percent_weight,
+        molarity: e.molarity,
+        density: e.density,
+        volume: e.volume,
+        ..Reactant::new(molecule)
+    }
+}
+
 /// A table resolved against the drawing: its columns' structures and entries, and the
 /// stoichiometry they make.
 #[derive(Debug, Clone)]
 pub struct TableState {
     pub columns: TableColumns,
+    /// The substances written over and under the arrow: the reactant columns after those of
+    /// [`columns`](Self::columns).
+    pub written: Vec<WrittenReagent>,
+    /// What was typed, for each reactant column.
     pub reactants: Vec<TableEntry>,
     pub products: Vec<TableEntry>,
+    /// What was typed and, for what is written, what the text says where nothing was.
     pub analysis: Analysis,
 }
 
 impl TableState {
     pub fn of(mol: &Molecule, table: &ReactionTable) -> Self {
-        let columns = mol.reaction_table_columns(table);
-        let reactants = match_entries(mol, &table.reactants, &columns.reactants);
+        let arrow = mol.reaction_table_arrow(table);
+        let Sides { before, on, after } = mol.sides(arrow);
+        let main = before.len();
+        let columns = TableColumns { reactants: before.into_iter().chain(on).collect(), products: after };
+        let mut reactants = match_entries(mol, &table.reactants, &columns.reactants);
         let products = match_entries(mol, &table.products, &columns.products);
         let mut analysis = Analysis::new();
-        for (atoms, e) in columns.reactants.iter().zip(&reactants) {
-            let mut r = Reactant::new(mol.substructure(atoms));
-            r.limiting = e.limiting;
-            r.equivalents = e.equivalents;
-            r.sample_mass = e.sample_mass.map(Mass::grams);
-            r.percent_weight = e.percent_weight;
-            r.molarity = e.molarity;
-            r.density = e.density;
-            r.volume = e.volume;
+        for (k, (atoms, e)) in columns.reactants.iter().zip(&reactants).enumerate() {
+            let mut r = reactant(mol.substructure(atoms), e);
+            r.reagent = table.written.is_some() && k >= main;
             analysis.add_reactant(r);
         }
+        let written = match (&table.written, arrow) {
+            (Some(_), Some(arrow)) => mol.written_reagents(arrow),
+            _ => Vec::new(),
+        };
+        let typed = match_written(table.written.as_deref().unwrap_or_default(), &written);
+        for (w, e) in written.iter().zip(&typed) {
+            let mut r = reactant(Molecule::default(), e);
+            r.name = Some(w.name.clone());
+            r.text_formula = Some(w.formula.clone().unwrap_or_default());
+            r.reagent = true;
+            // What is typed goes before what is written.
+            r.equivalents = r.equivalents.or(w.amounts.equivalents);
+            r.sample_mass = r.sample_mass.or(w.amounts.sample_mass.map(Mass::grams));
+            r.percent_weight = r.percent_weight.or(w.amounts.percent_weight);
+            r.molarity = r.molarity.or(w.amounts.molarity);
+            r.volume = r.volume.or(w.amounts.volume);
+            analysis.add_reactant(r);
+        }
+        reactants.extend(typed);
         for (atoms, e) in columns.products.iter().zip(&products) {
             let mut p = Product::new(mol.substructure(atoms));
             p.equivalents = e.equivalents;
@@ -283,7 +448,7 @@ impl TableState {
             p.purity = e.purity;
             analysis.add_product(p);
         }
-        Self { columns, reactants, products, analysis }
+        Self { columns, written, reactants, products, analysis }
     }
 
     /// The two blocks of cells, *Reactants* then *Products* — both always, as ChemDraw draws
@@ -306,16 +471,41 @@ impl TableState {
         ]
     }
 
-    /// The entries as they stand after the analysis was edited.
-    fn entries_from_analysis(&mut self) {
-        for (e, r) in self.reactants.iter_mut().zip(&self.analysis.reactants) {
+    /// The quantities each reactant column shows as entered, typed or written.
+    pub(crate) fn shown_entries(&self) -> Vec<TableEntry> {
+        let entry = |r: &Reactant| TableEntry {
+            limiting: r.limiting,
+            equivalents: r.equivalents,
+            sample_mass: r.sample_mass.map(Mass::as_grams),
+            percent_weight: r.percent_weight,
+            molarity: r.molarity,
+            density: r.density,
+            volume: r.volume,
+            ..TableEntry::default()
+        };
+        self.analysis.reactants.iter().map(entry).collect()
+    }
+
+    /// The entries as they stand after `cell` of the analysis was edited.
+    fn entries_from_analysis(&mut self, cell: CellRef) {
+        let structures = self.columns.reactants.len();
+        for (k, (e, r)) in self.reactants.iter_mut().zip(&self.analysis.reactants).enumerate() {
             e.limiting = r.limiting;
-            e.equivalents = r.equivalents;
-            e.sample_mass = r.sample_mass.map(Mass::as_grams);
-            e.percent_weight = r.percent_weight;
-            e.molarity = r.molarity;
-            e.density = r.density;
-            e.volume = r.volume;
+            // Of what is written only the value typed is an entry: the others still go by the text.
+            let field = |row: Field| {
+                k < structures || (cell.block == BlockKind::Reactants && cell.column == k && cell.field() == Some(row))
+            };
+            let put = |to: &mut Option<f64>, row: Field, value: Option<f64>| {
+                if field(row) {
+                    *to = value;
+                }
+            };
+            put(&mut e.equivalents, Field::Equivalents, r.equivalents);
+            put(&mut e.sample_mass, Field::SampleMass, r.sample_mass.map(Mass::as_grams));
+            put(&mut e.percent_weight, Field::PercentWeight, r.percent_weight);
+            put(&mut e.molarity, Field::Molarity, r.molarity);
+            put(&mut e.density, Field::Density, r.density);
+            put(&mut e.volume, Field::Volume, r.volume);
         }
         for (e, p) in self.products.iter_mut().zip(&self.analysis.products) {
             e.equivalents = p.equivalents;
@@ -325,10 +515,16 @@ impl TableState {
         }
     }
 
-    /// Each column's formula as plain text (`C13H12OS`), reactants then products.
+    /// Each column's formula as plain text (`C13H12OS`), reactants then products; of a written reagent
+    /// with none, its name.
     pub fn formulas(&self) -> (Vec<String>, Vec<String>) {
+        let formula = |r: &Reactant| {
+            let formula = r.formula();
+            let name = r.name.clone().filter(|_| r.reagent && r.text_formula.is_some() && formula.is_empty());
+            name.unwrap_or_else(|| formula.plain())
+        };
         (
-            self.analysis.reactants.iter().map(|r| r.formula().plain()).collect(),
+            self.analysis.reactants.iter().map(formula).collect(),
             self.analysis.products.iter().map(|p| crate::reaction::MolecularFormula::of(&p.molecule).plain()).collect(),
         )
     }
@@ -391,20 +587,24 @@ pub fn edit_cell(
             }
         }
     }
-    state.entries_from_analysis();
-    Ok(Some(ReactionTable { reactants: state.reactants, products: state.products, ..table.clone() }))
+    state.entries_from_analysis(cell);
+    let typed = state.reactants.split_off(state.columns.reactants.len());
+    let written = table.written.as_ref().map(|_| written_entries(&state.written, &typed));
+    Ok(Some(ReactionTable { reactants: state.reactants, products: state.products, written, ..table.clone() }))
 }
 
 /// A new table for the reaction of `arrow` (else the first reaction arrow, else every
 /// structure), placed a bond length below the reaction and its captions. The first reactant is
-/// limiting, as in ChemDraw. `None` when there is no structure to tabulate.
+/// limiting, as in ChemDraw, but nothing over or under the arrow is. `None` when there is no structure to tabulate.
 pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
     let arrow = arrow
         .and_then(|id| mol.object_by_id(id))
         .and_then(PageObject::as_arrow)
         .or_else(|| mol.arrows().find(|a| a.kind == ArrowKind::Reaction))
         .or_else(|| mol.arrows().next());
-    let columns = mol.reaction_sides(arrow);
+    let Sides { before, on, after } = mol.sides(arrow);
+    let main = before.len();
+    let columns = TableColumns { reactants: before.into_iter().chain(on).collect(), products: after };
     if columns.reactants.is_empty() && columns.products.is_empty() {
         return None;
     }
@@ -431,9 +631,11 @@ pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
         }
     }
     let mut reactants = match_entries(mol, &[], &columns.reactants);
-    if let Some(first) = reactants.first_mut() {
-        first.limiting = true;
+    if main > 0 {
+        reactants[0].limiting = true;
     }
+    let written = arrow.map(|a| mol.written_reagents(a)).unwrap_or_default();
+    let blank = vec![TableEntry::default(); written.len()];
     let products = match_entries(mol, &[], &columns.products);
     Some(ReactionTable {
         id: 0,
@@ -441,6 +643,7 @@ pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
         arrow: arrow.map(|a| a.id),
         reactants,
         products,
+        written: Some(written_entries(&written, &blank)),
         source: None,
     })
 }
@@ -561,5 +764,208 @@ mod tests {
     #[test]
     fn no_structures_no_table() {
         assert!(new_table(&Molecule::default(), None).is_none());
+    }
+
+    use crate::molecule::{ArrowSide, LayoutCell, OnArrow};
+
+    /// Row `row` of the reactants, cell for cell.
+    fn row(m: &Molecule, t: &ReactionTable, row: usize) -> Vec<String> {
+        TableState::of(m, t).blocks()[0].columns.iter().map(|c| c[row].plain()).collect()
+    }
+    const FORMULA: usize = 0;
+    const MW: usize = 1;
+    const LIMITING: usize = 2;
+    const EQ: usize = 3;
+    const SAMPLE: usize = 4;
+    const VOLUME: usize = 8;
+    const MOLES: usize = 9;
+
+    fn cell(column: usize, row: usize) -> CellRef {
+        CellRef::new(BlockKind::Reactants, column, row)
+    }
+
+    fn put(m: &mut Molecule, arrow: u32, side: ArrowSide, text: &str) -> u32 {
+        let y = if side == ArrowSide::Above { -40.0 } else { 40.0 };
+        let id = m.add_text([9.0, y], text);
+        let what = LayoutCell { atoms: Vec::new(), objects: vec![id] };
+        m.on_arrows.push(OnArrow { arrow, side, what, ..OnArrow::default() });
+        id
+    }
+
+    fn write(m: &mut Molecule, id: u32, text: &str) {
+        let Some(PageObject::Text(t)) = m.object_by_id_mut(id) else { unreachable!() };
+        t.text = text.into();
+    }
+
+    #[test]
+    fn what_is_written_on_the_arrow_is_in_the_table() {
+        let (mut m, arrow) = scheme();
+        put(&mut m, arrow, ArrowSide::Below, "Foo (0.1 eq), reflux, 2 h");
+        put(&mut m, arrow, ArrowSide::Above, "K_2CO_3 (2.0 eq), Pd(PPh_3)_4\nEtOH (5 mL)");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        // The drawn ones first, the methane over the arrow last of them; then above, then below.
+        assert_eq!(row(&m, &t, FORMULA), ["C2H6", "C3H8", "C", "CK2O3", "C72H60P4Pd", "C2H6O", "Foo"]);
+        assert_eq!(row(&m, &t, MW)[3..], ["138.20", "1155.59", "46.07", ""]);
+        assert_eq!(row(&m, &t, LIMITING), ["Yes", "No", "No", "No", "No", "No", "No"]);
+        assert_eq!(row(&m, &t, EQ)[3..], ["2.00", "", "", "0.10"]);
+        assert_eq!(row(&m, &t, VOLUME)[5], "5.00mL");
+        // 1 g of ethane; a solvent without equivalents is not one equivalent.
+        t = edit_cell(&m, &t, cell(0, SAMPLE), "1 g").unwrap().unwrap();
+        assert_eq!(row(&m, &t, MOLES), ["33.26mmol", "33.26mmol", "33.26mmol", "66.51mmol", "", "", "3.33mmol"]);
+        assert_eq!(row(&m, &t, SAMPLE)[3..], ["9.19g", "", "", ""]);
+        let written = t.written.as_ref().unwrap();
+        assert!(written.iter().all(|w| w.entry == TableEntry::default()), "nothing was typed: {written:?}");
+        // The products, and what the reaction is for everything else, are as they were.
+        let state = TableState::of(&m, &t);
+        assert_eq!(state.blocks()[1].columns[0][5].plain(), "33.26mmol");
+        assert_eq!(state.columns, m.reaction_sides(m.object_by_id(arrow).and_then(PageObject::as_arrow)));
+    }
+
+    #[test]
+    fn what_is_typed_stays_with_its_substance() {
+        let (mut m, arrow) = scheme();
+        let text = put(&mut m, arrow, ArrowSide::Above, "K2CO3 (2 eq), EtOH, reflux");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        t = edit_cell(&m, &t, cell(3, EQ), "3").unwrap().unwrap();
+        t = edit_cell(&m, &t, cell(4, VOLUME), "7 mL").unwrap().unwrap();
+        // Typed goes before written, and passes through a change of the text, of its order, of the name.
+        assert_eq!(row(&m, &t, EQ)[3], "3.00");
+        write(&mut m, text, "NaH (1.5 eq); ethanol\nK2CO3 (4 eq)");
+        assert_eq!(row(&m, &t, FORMULA)[3..], ["HNa", "C2H6O", "CK2O3"]);
+        assert_eq!(row(&m, &t, EQ)[3..], ["1.50", "", "3.00"]);
+        assert_eq!(row(&m, &t, VOLUME)[3..], ["", "7.00mL", ""]);
+        // One value typed does not make the others of the column typed: they go by the text still.
+        t = edit_cell(&m, &t, cell(3, SAMPLE), "1 g").unwrap().unwrap();
+        write(&mut m, text, "NaH (60%), EtOH, K2CO3");
+        assert_eq!(row(&m, &t, 5)[3], "60.00%");
+        write(&mut m, text, "NaH (55%), EtOH, K2CO3");
+        assert_eq!(row(&m, &t, 5)[3], "55.00%");
+        // Emptied, the cell is the text's again.
+        write(&mut m, text, "K2CO3 (4 eq)");
+        t = edit_cell(&m, &t, cell(3, EQ), "").unwrap().unwrap();
+        assert_eq!(row(&m, &t, EQ)[3], "4.00");
+        // The same value as the text's, typed, is typed.
+        t = edit_cell(&m, &t, cell(3, EQ), "4").unwrap().unwrap();
+        write(&mut m, text, "K2CO3 (5 eq)");
+        assert_eq!(row(&m, &t, EQ)[3], "4.00");
+        // Off the arrow it is no column.
+        m.on_arrows.clear();
+        assert_eq!(row(&m, &t, FORMULA), ["C2H6", "C3H8", "C"]);
+    }
+
+    #[test]
+    fn nothing_on_the_arrow_is_limiting_until_it_is_said_to_be() {
+        let mut m = Molecule::default();
+        chain(&mut m, [9.0, -1.0], 1);
+        let arrow = m.add_arrow([7.0, 0.0], [11.0, 0.0], ArrowKind::Reaction);
+        chain(&mut m, [13.0, 0.0], 4);
+        put(&mut m, arrow, ArrowSide::Above, "NaH (1 g)");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        assert_eq!(row(&m, &t, LIMITING), ["No", "No"]);
+        t = edit_cell(&m, &t, cell(0, SAMPLE), "1 g").unwrap().unwrap();
+        assert_eq!(row(&m, &t, LIMITING), ["No", "No"]);
+        // A reactant drawn later, weighed out, is.
+        chain(&mut m, [0.0, 0.0], 2);
+        t = edit_cell(&m, &t, cell(0, SAMPLE), "1 g").unwrap().unwrap();
+        assert_eq!(row(&m, &t, LIMITING), ["Yes", "No", "No"]);
+        t = edit_cell(&m, &t, cell(2, LIMITING), "").unwrap().unwrap();
+        assert_eq!(row(&m, &t, LIMITING), ["No", "No", "Yes"]);
+        assert_eq!(row(&m, &t, EQ)[2], "1.00");
+    }
+
+    #[test]
+    fn a_table_of_before_stays_as_it_was() {
+        let (mut m, arrow) = scheme();
+        put(&mut m, arrow, ArrowSide::Above, "K2CO3, EtOH");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        t.written = None;
+        let json = serde_json::to_string(&t).unwrap();
+        assert!(!json.contains("written"), "{json}");
+        let read: ReactionTable = serde_json::from_str(&json).unwrap();
+        assert_eq!(read, t);
+        assert_eq!(row(&m, &read, FORMULA), ["C2H6", "C3H8", "C"]);
+        // Edited, it is still.
+        let edited = edit_cell(&m, &read, cell(2, SAMPLE), "1 g").unwrap().unwrap();
+        assert_eq!(edited.written, None);
+        assert_eq!(row(&m, &edited, FORMULA).len(), 3);
+    }
+
+    /// Texts that only lie there: the arrow's as a structure is, but for a caption, one of another
+    /// arrow, and one on the shaft or far off.
+    #[test]
+    fn a_text_that_lies_over_the_arrow_counts_and_a_caption_does_not() {
+        let (mut m, arrow) = scheme();
+        let of = |m: &Molecule, id: u32| {
+            let arrow = m.object_by_id(id).and_then(PageObject::as_arrow).unwrap();
+            m.written_reagents(arrow).into_iter().map(|w| w.name).collect::<Vec<_>>()
+        };
+        m.add_text([7.5, 1.0], "NaH, DMF");
+        m.add_text([0.0, 1.0], "KOH");
+        m.add_text([8.7, 9.0], "LiOH");
+        assert_eq!(of(&m, arrow), ["NaH", "DMF"]);
+        // A second row close below takes what is nearer to it.
+        let second = m.add_arrow([7.0, 3.5], [11.0, 3.5], ArrowKind::Reaction);
+        m.add_text([7.5, 3.0], "MeI");
+        assert_eq!(of(&m, arrow), ["NaH", "DMF"]);
+        assert_eq!(of(&m, second), ["MeI"]);
+        // Under a structure that is under the arrow: its number.
+        let (mut m, arrow) = scheme();
+        chain(&mut m, [9.0, 2.0], 1);
+        m.add_text([8.5, 3.2], "3a");
+        assert_eq!(of(&m, arrow), [""; 0]);
+    }
+
+    /// The caption of a structure placed on the arrow is not a condition.
+    #[test]
+    fn the_caption_of_what_is_placed_is_not_read() {
+        let (mut m, arrow) = scheme();
+        let methane = m.atoms[5].id;
+        let caption = m.add_text([9.0, -0.5], "cat. A");
+        let what = LayoutCell { atoms: vec![methane], objects: vec![caption] };
+        m.on_arrows.push(OnArrow { arrow, what, ..OnArrow::default() });
+        let t = new_table(&m, Some(arrow)).unwrap();
+        assert_eq!(row(&m, &t, FORMULA), ["C2H6", "C3H8", "C"]);
+    }
+
+    /// Through JSON as it is; through a plain ChemDraw file, which has no links, by the formulas.
+    #[test]
+    fn it_goes_through_files() {
+        use crate::molecule::cdx::{molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
+        let (mut m, arrow) = scheme();
+        m.add_text([6.5, 1.0], "K2CO3 (2 eq)\nFooCat, EtOH");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        t = edit_cell(&m, &t, cell(3, EQ), "3").unwrap().unwrap();
+        t = edit_cell(&m, &t, cell(5, VOLUME), "7 mL").unwrap().unwrap();
+        let shown = TableState::of(&m, &t).blocks().map(|b| b.columns);
+        m.push_object(PageObject::Table(t.clone()));
+        let table = |m: &Molecule| m.objects.iter().find_map(PageObject::as_table).unwrap().clone();
+
+        let json: Molecule = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(table(&json).written, t.written);
+        let cdx = molecule_to_cdx_document(&m);
+        for read in [read_cdx(&cdx).unwrap(), read_cdxml(&molecule_to_cdxml(&m)).unwrap()] {
+            let again = table(&read.molecule);
+            assert_eq!(again.written, t.written);
+            assert_eq!(TableState::of(&read.molecule, &again).blocks().map(|b| b.columns), shown);
+        }
+        // Old: no columns of it, and none come from the file.
+        let old = m.objects.iter_mut().find_map(|o| if let PageObject::Table(t) = o { Some(t) } else { None });
+        old.unwrap().written = None;
+        assert_eq!(table(&read_cdx(&molecule_to_cdx_document(&m)).unwrap().molecule).written, None);
+    }
+
+    /// Copied with the reaction, it is the table of the copy.
+    #[test]
+    fn it_is_copied() {
+        let (mut m, arrow) = scheme();
+        let text = put(&mut m, arrow, ArrowSide::Above, "K2CO3, EtOH");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        t = edit_cell(&m, &t, cell(3, EQ), "3").unwrap().unwrap();
+        m.push_object(PageObject::Table(t));
+        let mut all = Molecule::default();
+        all.insert(&m, [0.0, 0.0]);
+        let copy = all.objects.iter().find_map(PageObject::as_table).unwrap();
+        assert_eq!(row(&all, copy, EQ)[3..], ["3.00", ""]);
+        assert!(all.object_by_id(text).is_some());
     }
 }

@@ -1393,6 +1393,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
+    super::reaction_table::adopt_written(&mut molecule);
     look.finish(&mut molecule);
     let other_objects = cdx_shape::read(doc, &taken, &colors, &mut molecule);
     Some(CdxImport { molecule, other_objects })

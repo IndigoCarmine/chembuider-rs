@@ -51,7 +51,9 @@ pub use cdx_shape::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, Shape
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
 pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
 pub use on_arrow::{ArrowSide, OnArrow};
-pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
+pub use page::{
+    ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry,
+};
 pub use straighten::Straighten;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
