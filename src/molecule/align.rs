@@ -16,7 +16,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::reaction_cleanup::{Bounds, Extents, across, caption_of, riding_on};
-use super::reaction_table::TableColumns;
+use super::reaction_table::{SIDE_REACH, TableColumns};
 use super::{Molecule, PageObject, depict};
 
 /// A part in common of fewer atoms than this turns nothing: two atoms fix a direction, but any two
@@ -543,8 +543,9 @@ impl Molecule {
     }
 
     /// Lay the structures of the reactions of `arrows` alike ([`align_reactions`](Self::align_reactions))
-    /// and then move apart what has come to overlap, along the page and no more than it takes: the
-    /// arrow stays, and what is beyond gives way. `None` when no arrow has structures on both sides.
+    /// and then move apart what has come to overlap, along the arrow and no more than it takes: the
+    /// arrow stays, and what is beyond gives way. Each stays near enough to the arrow's line to be read
+    /// as part of its reaction. `None` when no arrow has structures on both sides.
     pub(crate) fn align_and_part(
         &mut self,
         arrows: &[u32],
@@ -564,6 +565,12 @@ impl Molecule {
         let before = measure(self);
         let blocks = self.blocks(&before);
         let laid = self.align_reactions(&arrows, Some(&before), |_, _| {});
+        for (s, d) in self.back_on_line(&arrows, &was) {
+            match blocks.iter().find(|b| b.arrow.is_none() && b.atoms.contains(&s[0])) {
+                Some(block) => self.move_block(block, d),
+                None => self.translate_atoms(&s, d),
+            }
+        }
         let after = measure(self);
         // What was turned, by its block; a structure over an arrow is kept off it.
         let mut stirred = vec![false; blocks.len()];
@@ -583,6 +590,29 @@ impl Molecule {
             }
         }
         Some(laid)
+    }
+
+    /// How far to move the structures of the reactions of `arrows` that a turn has taken so far off the
+    /// arrow's line, since `was`, that they are not read as part of it any more: across the line, to
+    /// where their near side was.
+    pub(crate) fn back_on_line(&self, arrows: &[u32], was: &Molecule) -> Vec<(Vec<u32>, [f32; 2])> {
+        let mut moves: Vec<(Vec<u32>, [f32; 2])> = Vec::new();
+        for arrow in arrows.iter().filter_map(|&id| self.object_by_id(id)?.as_arrow()) {
+            let sides = was.reaction_sides(Some(arrow));
+            for s in sides.reactants.into_iter().chain(sides.products) {
+                if moves.iter().any(|m| m.0 == s) {
+                    continue;
+                }
+                let (Some(then), Some(now)) = (was.off_line(arrow, &s), self.off_line(arrow, &s)) else { continue };
+                // Not to the very edge.
+                let most = then.reach - 0.1;
+                if now.off.abs() > most.max(then.off.abs()) {
+                    let by = now.off.signum() * (now.off.abs() - then.off.abs().min(most));
+                    moves.push((s, now.normal.map(|n| -n * by)));
+                }
+            }
+        }
+        moves
     }
 
     /// What moves as one: an arrow with what is on it, a structure with its captions, a text.
@@ -647,8 +677,16 @@ impl Molecule {
         }
     }
 
-    /// Move the blocks to the right (`way` 1) or left (−1) of `anchor` off each other where one that
-    /// is `stirred` has come to overlap another, nearest first; one moved can push the next.
+    fn move_block(&mut self, block: &Block, d: [f32; 2]) {
+        self.translate_atoms(&block.atoms, d);
+        for o in self.objects.iter_mut().filter(|o| block.objects.contains(&o.id())) {
+            o.translate(d);
+        }
+    }
+
+    /// Move the blocks beyond the head (`way` 1) or the tail (−1) of the arrow of `anchor` off each
+    /// other where one that is `stirred` has come to overlap another, or to lie alongside the arrow:
+    /// away along the arrow's line, so that they stay on it, nearest first; one moved can push the next.
     fn push_apart(
         &mut self,
         blocks: &[Block],
@@ -659,32 +697,60 @@ impl Molecule {
     ) {
         /// The clear space left between two.
         const GAP: f32 = 0.4;
-        let Some(start) = rooms[anchor] else { return };
-        let near = |b: &Bounds| if way > 0.0 { b.min[0] } else { -b.max[0] };
-        let far = |b: &Bounds| if way > 0.0 { b.max[0] } else { -b.min[0] };
-        let beyond = |b: &Bounds| (b.center()[0] - start.center()[0]) * way > 0.0;
+        let (Some(start), Some(arrow)) = (rooms[anchor], &blocks[anchor].arrow) else { return };
+        let d = [arrow.head[0] - arrow.tail[0], arrow.head[1] - arrow.tail[1]];
+        let length = d[0].hypot(d[1]);
+        if length < 1e-6 {
+            return;
+        }
+        let u = d.map(|d| d / length * way);
+        // The side of a box that comes first on the way, or last.
+        let end = |b: &Bounds, k: usize, last: bool| if (u[k] > 0.0) == last { b.max[k] } else { b.min[k] };
+        let near = |b: &Bounds| end(b, 0, false) * u[0] + end(b, 1, false) * u[1];
+        let (from, middle) = (start.center(), |b: &Bounds| b.center());
+        let beyond = |b: &Bounds| (middle(b)[0] - from[0]) * u[0] + (middle(b)[1] - from[1]) * u[1] > 0.0;
+        // The way runs more along the page's one axis; clear on the other two may be as close as they are.
+        let (main, cross) = if u[0].abs() >= u[1].abs() { (0, 1) } else { (1, 0) };
+        // What is read as part of the reaction is not to lie alongside the arrow either.
+        let mut beside = start;
+        beside.min[cross] = beside.min[cross].min(arrow.tail[cross].min(arrow.head[cross]) - SIDE_REACH);
+        beside.max[cross] = beside.max[cross].max(arrow.tail[cross].max(arrow.head[cross]) + SIDE_REACH);
         let mut order: Vec<usize> =
             (0..blocks.len()).filter(|&n| n != anchor && rooms[n].as_ref().is_some_and(beyond)).collect();
         order.sort_by(|&a, &b| near(&rooms[a].unwrap()).total_cmp(&near(&rooms[b].unwrap())));
         let mut placed = vec![anchor];
         for n in order {
-            let mut room = rooms[n].unwrap();
+            let room = rooms[n].unwrap();
             let mut by = 0.0_f32;
-            for &p in &placed {
-                let other = rooms[p].unwrap();
-                let level = room.min[1] < other.max[1] && other.min[1] < room.max[1];
-                let short = far(&other) + GAP - near(&room);
-                // Only what overlaps, or all but touches.
-                if level && (stirred[n] || stirred[p] || by > 0.0) && short > by && short > GAP / 2.0 {
-                    by = short;
+            // One that is pushed off the last can come to lie on another placed before.
+            for _ in 0..=placed.len() {
+                let was = by;
+                for &p in &placed {
+                    if !(stirred[n] || stirred[p] || by > 0.0) {
+                        continue;
+                    }
+                    let other = if p == anchor { beside } else { rooms[p].unwrap() };
+                    let now = room.translate(u.map(|u| u * by));
+                    let level = now.min[cross] < other.max[cross] && other.min[cross] < now.max[cross];
+                    // How far to go to be past the other on an axis, with the space between.
+                    let past = |k: usize, gap: f32| {
+                        let short = (end(&other, k, true) - end(&now, k, false)) * u[k].signum() + gap;
+                        (short, if u[k].abs() > 1e-3 { short / u[k].abs() } else { f32::INFINITY })
+                    };
+                    let (short, along) = past(main, GAP);
+                    // Only what overlaps, or all but touches.
+                    if level && short > if by > 0.0 { 1e-3 } else { GAP / 2.0 } {
+                        by += along.min(past(cross, GAP).1);
+                    }
+                }
+                if by == was {
+                    break;
                 }
             }
+            let mut room = room;
             if by > 0.0 {
-                let d = [by * way, 0.0];
-                self.translate_atoms(&blocks[n].atoms, d);
-                for o in self.objects.iter_mut().filter(|o| blocks[n].objects.contains(&o.id())) {
-                    o.translate(d);
-                }
+                let d = u.map(|u| u * by);
+                self.move_block(&blocks[n], d);
                 room = room.translate(d);
                 stirred[n] = true;
             }

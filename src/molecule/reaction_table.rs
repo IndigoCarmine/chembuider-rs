@@ -16,7 +16,7 @@ use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock,
 
 /// How far (molecule units) a structure may sit off the arrow's line and still be one of its
 /// reactants or products: the line has to pass through the structure, give or take a bond.
-const SIDE_REACH: f32 = 1.5;
+pub(super) const SIDE_REACH: f32 = 1.5;
 /// How far a reagent drawn over or under the arrow may be from its shaft.
 const REAGENT_REACH: f32 = 3.0;
 /// Gap between a reaction and a table inserted under it.
@@ -93,7 +93,42 @@ fn along(arrow: &PageArrow, u: [f32; 2], n: [f32; 2], p: [f32; 2]) -> (f32, f32)
     (r[0] * u[0] + r[1] * u[1], r[0] * n[0] + r[1] * n[1])
 }
 
+/// How far a structure is from an arrow's line.
+pub(super) struct OffLine {
+    /// Of its near side, positive on the side of `normal`; 0 where the line crosses it.
+    pub(super) off: f32,
+    pub(super) normal: [f32; 2],
+    /// How far it may be to be read as part of the arrow's reaction ([`Molecule::reaction_sides`]).
+    pub(super) reach: f32,
+}
+
 impl Molecule {
+    /// How far the structure `atoms` is from the line of `arrow`. `None` for an arrow of no length.
+    pub(super) fn off_line(&self, arrow: &PageArrow, atoms: &[u32]) -> Option<OffLine> {
+        let (u, normal, len) = frame(arrow)?;
+        let p = self.placement(arrow, u, normal, atoms);
+        let off = if p.off_line() == 0.0 {
+            0.0
+        } else if p.s_min.abs() < p.s_max.abs() {
+            p.s_min
+        } else {
+            p.s_max
+        };
+        let reach = if (0.0..=len).contains(&p.t_center) { REAGENT_REACH } else { SIDE_REACH };
+        Some(OffLine { off, normal, reach })
+    }
+
+    fn placement(&self, arrow: &PageArrow, u: [f32; 2], n: [f32; 2], atoms: &[u32]) -> Placement {
+        let (mut t_sum, mut s_min, mut s_max) = (0.0, f32::INFINITY, f32::NEG_INFINITY);
+        for &id in atoms {
+            let (t, across) = along(arrow, u, n, self.atom_by_id(id).map(|a| a.pos).unwrap_or_default());
+            t_sum += t;
+            s_min = s_min.min(across);
+            s_max = s_max.max(across);
+        }
+        Placement { t_center: t_sum / atoms.len().max(1) as f32, s_min, s_max }
+    }
+
     fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
         self.objects.iter().filter_map(PageObject::as_arrow)
     }
@@ -140,14 +175,7 @@ impl Molecule {
         let mut over: Vec<(f32, Vec<u32>)> = Vec::new();
         let mut after: Vec<(f32, Vec<u32>)> = Vec::new();
         for s in all {
-            let (mut t_sum, mut s_min, mut s_max) = (0.0, f32::INFINITY, f32::NEG_INFINITY);
-            for &id in &s {
-                let (t, across) = along(arrow, u, n, pos(id));
-                t_sum += t;
-                s_min = s_min.min(across);
-                s_max = s_max.max(across);
-            }
-            let p = Placement { t_center: t_sum / s.len().max(1) as f32, s_min, s_max };
+            let p = self.placement(arrow, u, n, &s);
             if p.t_center < 0.0 {
                 if p.off_line() <= SIDE_REACH && !blocked(p.t_center, 0.0) {
                     before.push((p.t_center, s));

@@ -1615,7 +1615,7 @@ impl ChemStructEditor {
     /// Lay the structures of the reactions drawn alike, as one undo step: the product is turned until
     /// the part it has in common with the first reactant that is found in it lies as in that, then each
     /// other reactant as its part of the product does ([`Molecule::align_reaction`]). Nothing is redrawn
-    /// or mirrored; what would overlap after is moved apart along the page.
+    /// or mirrored; what would overlap after is moved apart along the arrow.
     ///
     /// It is for the reaction and equilibrium arrows selected, or all when none is. `None` when there
     /// is no such arrow with structures on both sides.

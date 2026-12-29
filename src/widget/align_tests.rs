@@ -1,6 +1,8 @@
 //! The structures of a reaction laid alike ([`Molecule::align_reaction`]).
 
 use super::ChemStructEditor;
+use super::layout::Ruler;
+use crate::molecule::reaction_cleanup::Bounds;
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, Molecule, PageObject, Straighten};
 use std::collections::HashMap;
 
@@ -201,6 +203,122 @@ fn what_would_overlap_is_moved_apart() {
     assert!(!overlaps(&p));
     align(&mut p.editor);
     assert!(!overlaps(&p));
+}
+
+/// A zigzag chain of `n` carbons along the page, with an oxygen at its end.
+fn chain(n: usize) -> Sketch {
+    let mut s = Sketch::default().atom("0", "C", [0.0, 0.0]);
+    for k in 1..n {
+        let element = if k + 1 == n { "O" } else { "C" };
+        s = s.on(&format!("{}", k - 1), &format!("{k}"), element, if k % 2 == 1 { -30.0 } else { 30.0 }, Single);
+    }
+    s
+}
+
+/// Put `sketch` on the page turned by so many degrees, its box's `corner` (0 to 1 each way) at `at`.
+fn put(p: &mut Page, sketch: &Sketch, degrees: f32, corner: [f32; 2], at: [f32; 2]) {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let turned = sketch.mol.atoms.iter().map(|a| [a.pos[0] * cos - a.pos[1] * sin, a.pos[0] * sin + a.pos[1] * cos]);
+    let turned: Vec<[f32; 2]> = turned.collect();
+    let from = [0, 1].map(|k| {
+        let (lo, hi) = turned.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[k]), hi.max(p[k])));
+        lo + (hi - lo) * corner[k]
+    });
+    let mol = &mut p.editor.molecule;
+    let ids: HashMap<u32, u32> = (sketch.mol.atoms.iter().zip(&turned))
+        .map(|(a, q)| (a.id, mol.add_atom(a.element.clone(), [0, 1].map(|k| q[k] - from[k] + at[k]), 0)))
+        .collect();
+    for b in &sketch.mol.bonds {
+        mol.add_bond(ids[&b.begin], ids[&b.end], b.order.clone());
+    }
+    p.ids.push(sketch.ids.iter().map(|(name, id)| (name.clone(), ids[id])).collect());
+}
+
+/// The boxes of the structures and the arrows as drawn.
+fn rooms(p: &Page) -> Vec<Bounds> {
+    let mol = &p.editor.molecule;
+    let measured = Ruler::new(&p.editor.config.style).measure(mol);
+    let atoms = |ids: &HashMap<String, u32>| {
+        let points = Bounds::around(ids.values().map(|id| mol.atom_by_id(*id).unwrap().pos)).unwrap();
+        ids.values().filter_map(|id| measured.atoms.get(id).copied()).fold(points, Bounds::union)
+    };
+    let arrows = mol.objects.iter().filter(|o| o.as_arrow().is_some()).map(|o| measured.objects[&o.id()]);
+    p.ids.iter().map(atoms).chain(arrows).collect()
+}
+
+fn first_overlap(p: &Page) -> Option<(usize, usize)> {
+    let rooms = rooms(p);
+    let pairs = (0..rooms.len()).flat_map(|i| (0..i).map(move |j| (j, i)));
+    pairs.into_iter().find(|&(i, j)| rooms[i].overlaps(&rooms[j]))
+}
+
+/// With an arrow down the page, or at any slant, what gives way does so along the arrow: it is still
+/// beyond the arrow's end, on nothing else, and read as part of the reaction.
+#[test]
+fn what_gives_way_stays_in_the_reaction() {
+    let sides = |p: &Page| {
+        let mol = &p.editor.molecule;
+        mol.reaction_sides(mol.objects.iter().find_map(PageObject::as_arrow))
+    };
+    let check = |mut p: Page, what: &str| {
+        let was = sides(&p);
+        if (was.reactants.len(), was.products.len()) != (p.ids.len() - 1, 1) || first_overlap(&p).is_some() {
+            return false;
+        }
+        let aligned = p.editor.align_reactions().unwrap();
+        assert_eq!(aligned.unlike, 0, "{what}");
+        assert_eq!(first_overlap(&p), None, "{what}: {:?}", rooms(&p));
+        let is = sides(&p);
+        let same = |a: &[Vec<u32>], b: &[Vec<u32>]| a.len() == b.len() && a.iter().all(|s| b.contains(s));
+        assert!(same(&is.reactants, &was.reactants) && is.products == was.products, "{what}: {was:?} {is:?}");
+        let once = p.editor.molecule.clone();
+        let again = p.editor.align_reactions().unwrap();
+        assert_eq!((again, &p.editor.molecule), (super::Aligned { changed: false, ..aligned }, &once), "{what}");
+        aligned.changed
+    };
+    let empty = || Page { editor: ChemStructEditor::default(), ids: Vec::new() };
+    // As found: upright, a downward arrow, and level with its left end just right of the arrow.
+    for n in [6, 8, 10] {
+        let mut p = empty();
+        put(&mut p, &chain(n), 90.0, [0.5, 1.0], [0.0, -0.8]);
+        p.editor.molecule.add_arrow([0.0, 0.0], [0.0, 4.0], ArrowKind::Reaction);
+        put(&mut p, &chain(n), 0.0, [0.0, 0.0], [0.2, 4.8]);
+        assert!(check(p, &format!("{n} atoms")));
+    }
+    let reagent = Sketch::default().atom("B", "B", [0.0, 0.0]).on("B", "F1", "F", 0.0, Single);
+    let reagent = reagent.on("B", "F2", "F", 120.0, Single).on("B", "F3", "F", 240.0, Single);
+    let mut seen = 0;
+    for slant in (0..360).step_by(15) {
+        let (sin, cos) = (slant as f32).to_radians().sin_cos();
+        let on = |t: f32, s: f32| [t * cos - s * sin, t * sin + s * cos];
+        for (first, second) in [(0.0, 90.0), (90.0, 0.0), (30.0, 170.0), (-80.0, 45.0)] {
+            for aside in [-1.0, 0.0, 1.0] {
+                for more in [false, true] {
+                    let mut p = empty();
+                    // The nearest place clear of the arrow, on its line or to a side of it.
+                    let away = |p: &mut Page, sketch: &Sketch, degrees: f32, way: f32| {
+                        let end = if way > 0.0 { 4.0 } else { 0.0 };
+                        for k in 0.. {
+                            put(p, sketch, degrees, [0.5; 2], on(end + way * (0.5 + 0.25 * k as f32), aside));
+                            if first_overlap(p).is_none() {
+                                return;
+                            }
+                            let ids: Vec<u32> = p.ids.pop().unwrap().into_values().collect();
+                            ids.into_iter().for_each(|id| p.editor.molecule.remove_atom(id));
+                        }
+                    };
+                    p.editor.molecule.add_arrow([0.0, 0.0], on(4.0, 0.0), ArrowKind::Reaction);
+                    away(&mut p, &chain(7), first, -1.0);
+                    if more {
+                        away(&mut p, &reagent, 20.0, -1.0);
+                    }
+                    away(&mut p, &chain(7), second, 1.0);
+                    seen += usize::from(check(p, &format!("{slant}, {first}, {second}, {aside}, {more}")));
+                }
+            }
+        }
+    }
+    assert!(seen > 400, "{seen}");
 }
 
 /// Acetic acid + ethanol: each oxygen by what it is, and the ethanol in what is left.
