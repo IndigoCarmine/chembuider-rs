@@ -387,14 +387,16 @@ fn table_unchanged(mol: &Molecule, table: &ReactionTable, read: &ReactionTable) 
     let state = super::reaction_table::TableState::of(mol, table);
     // With columns of what is written, what the file has of them is typed or written.
     let reactants = if state.written.is_empty() { table.reactants.clone() } else { state.shown_entries() };
-    if !same(&reactants, &read.reactants) {
+    let read_reactants: Vec<super::TableEntry> =
+        read.reactants.iter().chain(read.written.iter().flatten().map(|w| &w.entry)).cloned().collect();
+    if !same(&reactants, &read_reactants) {
         return false;
     }
     let (reactants, products) = state.formulas();
     let shown = |entries: &[super::TableEntry]| {
         entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>()
     };
-    reactants == shown(&read.reactants) && products == shown(&read.products)
+    reactants == shown(&read_reactants) && products == shown(&read.products)
 }
 
 fn point_3d_value(p: (f64, f64)) -> Vec<u8> {

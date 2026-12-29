@@ -13,7 +13,8 @@ use std::collections::{HashMap, HashSet};
 use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
-use crate::reaction::conditions::{WrittenReagent, identity, plain_text, read_conditions};
+use crate::reaction::MolecularFormula;
+use crate::reaction::conditions::{WrittenReagent, identity, is_list, plain_text, read_conditions};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -239,10 +240,11 @@ impl Molecule {
 
     /// The substances the texts over and under `arrow` name, those above first. A text placed on an
     /// arrow is of that one and no other; one that only lies there is the arrow's as a structure is. The
-    /// caption of a structure is neither.
+    /// caption of a structure is neither; but between a structure over the arrow and the shaft a list of
+    /// conditions ([`is_list`](crate::reaction::conditions::is_list)) is no caption.
     pub fn written_reagents(&self, arrow: &PageArrow) -> Vec<WrittenReagent> {
         let on = |id: u32| self.on_arrows.iter().find(|on| on.what.objects.contains(&id));
-        let mut structures: Option<Vec<Bounds>> = None;
+        let mut structures: Option<Vec<(Bounds, Vec<u32>)>> = None;
         let mut texts: Vec<&PageText> = self
             .objects
             .iter()
@@ -263,9 +265,13 @@ impl Molecule {
                         let [dx, dy] = LABEL_REACH;
                         let room =
                             |b: Bounds| Bounds::new([b.min[0] - dx, b.min[1] - dy], [b.max[0] + dx, b.max[1] + dy]);
-                        self.structures().into_iter().filter_map(|s| Bounds::around(points(s)).map(room)).collect()
+                        let bounds = |s: Vec<u32>| Some((room(Bounds::around(points(s.clone()))?), s));
+                        self.structures().into_iter().filter_map(bounds).collect()
                     });
-                    !structures.iter().any(|s| caption_of(s, &own))
+                    structures.iter().filter(|(bounds, _)| caption_of(bounds, &own)).all(|(bounds, atoms)| {
+                        let further = riding_on(arrow, bounds).is_some_and(|s| s * off > 0.0 && s.abs() > off.abs());
+                        further && is_list(&plain_text(text), &MolecularFormula::of(&self.substructure(atoms)))
+                    })
                 }
             })
             .collect();
@@ -337,44 +343,36 @@ fn written_entries(written: &[WrittenReagent], entries: &[TableEntry]) -> Vec<Wr
     written.iter().zip(entries).map(entry).collect()
 }
 
-/// Give the reactant columns of a grid read from a file that stand for no structure to the substances
-/// written over and under the arrow, by the formula they showed: so a table keeps them, and what was
-/// typed for them, through a file that has the drawing only.
+/// Of the columns a file's grid says are of what is written at the arrow
+/// ([`ReactionTable::written`]), take what the text says itself: that was not typed. The grid has no other
+/// sign of which those are, and a column is never taken for one by what it shows.
 pub(crate) fn adopt_written(mol: &mut Molecule) {
     for i in 0..mol.objects.len() {
         let PageObject::Table(table) = &mol.objects[i] else { continue };
-        let free = |e: &TableEntry| e.atom.is_none() && e.formula.is_some();
-        if table.written.is_some() || !table.reactants.iter().any(free) {
-            continue;
-        }
-        let Some(written) = mol.reaction_table_arrow(table).map(|a| mol.written_reagents(a)) else { continue };
-        let mut table = table.clone();
-        let mut found = false;
-        let mut typed = Vec::new();
-        for w in &written {
-            let shown = w.formula.as_ref().map_or(w.name.clone(), |f| f.plain());
-            let at = table.reactants.iter().position(|e| free(e) && e.formula.as_ref() == Some(&shown));
-            let mut entry = at.map(|at| table.reactants.remove(at)).unwrap_or_default();
-            found |= at.is_some();
+        let Some(entries) = &table.written else { continue };
+        let written = mol.reaction_table_arrow(table).map(|a| mol.written_reagents(a)).unwrap_or_default();
+        let mut entries = entries.clone();
+        let mut used = vec![false; written.len()];
+        for WrittenEntry { name, entry } in &mut entries {
             entry.formula = None;
             entry.fragment = None;
-            // What the text says was not typed.
+            let own = |(k, w): (usize, &WrittenReagent)| !used[k] && identity(&w.name) == identity(name);
+            let Some(k) = written.iter().enumerate().position(own) else { continue };
+            used[k] = true;
+            let said = written[k].amounts;
             for (value, said) in [
-                (&mut entry.equivalents, w.amounts.equivalents),
-                (&mut entry.sample_mass, w.amounts.sample_mass),
-                (&mut entry.percent_weight, w.amounts.percent_weight),
-                (&mut entry.molarity, w.amounts.molarity),
-                (&mut entry.volume, w.amounts.volume),
+                (&mut entry.equivalents, said.equivalents),
+                (&mut entry.sample_mass, said.sample_mass),
+                (&mut entry.percent_weight, said.percent_weight),
+                (&mut entry.molarity, said.molarity),
+                (&mut entry.volume, said.volume),
             ] {
                 let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
                 *value = value.filter(|v| !said.is_some_and(|s| near(*v, s)));
             }
-            typed.push(entry);
         }
-        if found {
-            table.written = Some(written_entries(&written, &typed));
-            mol.objects[i] = PageObject::Table(table);
-        }
+        let PageObject::Table(table) = &mut mol.objects[i] else { continue };
+        table.written = Some(entries);
     }
 }
 
@@ -915,6 +913,38 @@ mod tests {
         assert_eq!(of(&m, arrow), [""; 0]);
     }
 
+    /// Between a reagent drawn over the arrow and the shaft stand its name, its number or the conditions.
+    #[test]
+    fn a_list_under_what_is_drawn_over_the_arrow_is_no_caption() {
+        let read = |text: &str| {
+            let (mut m, arrow) = scheme();
+            chain(&mut m, [8.4, -3.3], 2);
+            m.atoms.retain(|a| a.pos != [9.0, -1.0]);
+            let id = m.add_text([9.0, -1.9], text);
+            if let Some(PageObject::Text(t)) = m.object_by_id_mut(id) {
+                t.align = TextAlign::Center;
+            }
+            let arrow = m.object_by_id(arrow).and_then(PageObject::as_arrow).unwrap();
+            m.written_reagents(arrow).into_iter().map(|w| w.name).collect::<Vec<_>>()
+        };
+        assert_eq!(read("K2CO3, DMF, 80 °C"), ["K2CO3", "DMF"]);
+        assert_eq!(read("K2CO3, 80 °C"), ["K2CO3"]);
+        assert_eq!(read("NaH\nDMF"), ["NaH", "DMF"]);
+        for caption in [
+            "2a",
+            "2a (1.2 eq)",
+            "2a, 95%",
+            "NaH",
+            "NaH (1.2 eq)",
+            "NaH, 1.2 eq",
+            "ethane, DMF",
+            "C2H6, THF, rt",
+            "80 °C, 2 h",
+        ] {
+            assert_eq!(read(caption), [""; 0], "{caption}");
+        }
+    }
+
     /// The caption of a structure placed on the arrow is not a condition.
     #[test]
     fn the_caption_of_what_is_placed_is_not_read() {
@@ -927,7 +957,7 @@ mod tests {
         assert_eq!(row(&m, &t, FORMULA), ["C2H6", "C3H8", "C"]);
     }
 
-    /// Through JSON as it is; through a plain ChemDraw file, which has no links, by the formulas.
+    /// Through JSON as it is; through a plain ChemDraw file by the marks of its columns.
     #[test]
     fn it_goes_through_files() {
         use crate::molecule::cdx::{molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
@@ -952,6 +982,76 @@ mod tests {
         let old = m.objects.iter_mut().find_map(|o| if let PageObject::Table(t) = o { Some(t) } else { None });
         old.unwrap().written = None;
         assert_eq!(table(&read_cdx(&molecule_to_cdx_document(&m)).unwrap().molecule).written, None);
+    }
+
+    /// A column of a file is of what is written only if the file says so: not because its formula is that of
+    /// something written, or its structure is not to be found.
+    #[test]
+    fn a_table_of_a_file_keeps_its_columns() {
+        use crate::molecule::cdx::{molecule_to_cdx_document, read_cdx};
+        use crate::molecule::cdx_codec::{self, CdxObject};
+        let written_doc = |m: &Molecule| cdx_codec::parse(&molecule_to_cdx_document(m)).unwrap();
+        let read_doc = |doc: &CdxObject| read_cdx(&cdx_codec::write(doc)).unwrap().molecule;
+        use crate::molecule::cdx_table::{OBJ_SG_COMPONENT, OBJ_STOICHIOMETRY_GRID};
+        const REFERENCE: u16 = 0x1208;
+        fn components(o: &mut CdxObject, change: &dyn Fn(&mut CdxObject)) {
+            if o.tag == OBJ_SG_COMPONENT {
+                change(o);
+            }
+            o.children.iter_mut().for_each(|c| components(c, change));
+        }
+        let table = |m: &Molecule| m.objects.iter().find_map(PageObject::as_table).unwrap().clone();
+
+        // K2CO3 drawn and written, in a table of before, with a value typed for the one drawn.
+        let mut m = Molecule::default();
+        chain(&mut m, [0.0, 0.0], 2);
+        m.add_atom("K2CO3".into(), [9.0, -1.5], 0);
+        let arrow = m.add_arrow([7.0, 0.0], [11.0, 0.0], ArrowKind::Reaction);
+        chain(&mut m, [13.0, 0.0], 4);
+        m.add_text([5.5, 1.0], "K2CO3 (5 eq), DMF");
+        let mut t = new_table(&m, Some(arrow)).unwrap();
+        t = edit_cell(&m, &t, cell(1, EQ), "2").unwrap().unwrap();
+        let both = t.clone();
+        t.written = None;
+        let mut old = m.clone();
+        old.push_object(PageObject::Table(t));
+        let lost = |o: &mut CdxObject| o.props.retain(|(tag, _)| *tag != REFERENCE);
+        for change in [&(|_: &mut CdxObject| {}) as &dyn Fn(&mut CdxObject), &lost] {
+            let mut doc = written_doc(&old);
+            components(&mut doc, change);
+            let read = read_doc(&doc);
+            let t = table(&read);
+            assert_eq!(t.written, None);
+            assert_eq!(row(&read, &t, FORMULA), ["C2H6", "CK2O3"]);
+            assert_eq!(row(&read, &t, EQ), ["1.00", "2.00"]);
+        }
+        // Its structure deleted, the column is gone and not the text's.
+        let mut gone = old.clone();
+        let label = gone.atoms.iter().find(|a| a.element == "K2CO3").unwrap().id;
+        let mut doc = written_doc(&gone);
+        gone.atoms.retain(|a| a.id != label);
+        fn grid(o: &mut CdxObject) -> Option<&mut CdxObject> {
+            if o.tag == OBJ_STOICHIOMETRY_GRID { Some(o) } else { o.children.iter_mut().find_map(grid) }
+        }
+        let mut doc_without = written_doc(&gone);
+        *grid(&mut doc_without).unwrap() = grid(&mut doc).unwrap().clone();
+        assert_eq!(table(&read_doc(&doc_without)).written, None);
+
+        // In a table with both, each keeps its own, with the links lost, too.
+        let mut new = m.clone();
+        let t = edit_cell(&m, &both, cell(3, VOLUME), "7 mL").unwrap().unwrap();
+        new.push_object(PageObject::Table(t.clone()));
+        let mut doc = written_doc(&new);
+        components(&mut doc, &lost);
+        let read = read_doc(&doc);
+        assert_eq!(table(&read).written, t.written);
+        assert_eq!(row(&read, &table(&read), EQ), ["1.00", "2.00", "5.00", ""]);
+        // Another program took the marks away: a table without what is written, the drawn ones as they were.
+        let mut doc = written_doc(&new);
+        components(&mut doc, &|o| o.children.retain(|c| c.tag != 0x8011));
+        let read = read_doc(&doc);
+        assert_eq!(table(&read).written, None);
+        assert_eq!(row(&read, &table(&read), EQ), ["1.00", "2.00"]);
     }
 
     /// Copied with the reaction, it is the table of the copy.

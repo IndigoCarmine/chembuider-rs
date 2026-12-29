@@ -1260,7 +1260,7 @@ pub fn remove_document_tag(doc: &mut CdxObject, name: &str) -> Option<String> {
 
 /// `text` as a document tag stores it: printable ASCII other than `%` as it is, every other
 /// byte of its UTF-8 as `%XX`.
-fn encode_tag_text(text: &str) -> String {
+pub(super) fn encode_tag_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for &b in text.as_bytes() {
         if (0x20..0x7F).contains(&b) && b != b'%' {
@@ -1274,7 +1274,7 @@ fn encode_tag_text(text: &str) -> String {
 
 /// The text [`encode_tag_text`] stored as `stored`. A character that is not part of a `%XX`
 /// stands for itself, so a tag ChemDraw wrote (Latin-1 text) reads as its text.
-fn decode_tag_text(stored: &str) -> String {
+pub(super) fn decode_tag_text(stored: &str) -> String {
     let mut bytes = Vec::with_capacity(stored.len());
     let mut chars = stored.chars();
     while let Some(c) = chars.next() {

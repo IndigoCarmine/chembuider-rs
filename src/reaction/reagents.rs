@@ -3,7 +3,8 @@
 //! Only what cannot be read as a formula, or would be read as a wrong one, has to be here: an
 //! abbreviation with a drawn fragment (`DMF`, `THF`) spells the *substituent* in a label, a hydrogen
 //! short of the substance, and `NFSI` or `DBN` read as elements. The rest of what is written over an
-//! arrow goes through [`MolecularFormula::of_label`].
+//! arrow goes through `written_formula.rs`, which has the groups and ligands.
+//! `reagents_sweep.txt` has the masses of many more names than are here, to check the two against.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -87,6 +88,7 @@ r C2HF3O2 TFA|trifluoroacetic acid|CF3COOH|CF3CO2H|トリフルオロ酢酸
 r CH2O2 HCO2H|HCOOH|formic acid|ギ酸|甲酸
 d HCl HCl|hydrochloric acid|hydrogen chloride|塩酸|塩化水素|盐酸
 d HBr HBr|hydrobromic acid|hydrogen bromide
+d HI HI|hydroiodic acid|hydriodic acid|hydrogen iodide|ヨウ化水素酸|ヨウ化水素
 d HF HF|hydrofluoric acid|hydrogen fluoride
 d H2SO4 H2SO4|sulfuric acid|sulphuric acid|硫酸|濃硫酸
 d HNO3 HNO3|nitric acid|硝酸
@@ -106,8 +108,10 @@ d H5NO NH4OH|ammonium hydroxide|アンモニア水
 r H4N2 N2H4|hydrazine|ヒドラジン
 d H3NO NH2OH|hydroxylamine
 r C6H15N Et3N|NEt3|TEA|triethylamine|トリエチルアミン|三乙胺
+r C6H18F3N Et3N·3HF|NEt3·3HF|Et3N(HF)3|NEt3(HF)3|triethylamine trihydrofluoride
+r C5H13NO2 DMF-DMA|DMF·DMA|DMFDMA|N,N-dimethylformamide dimethyl acetal
 r C8H19N DIPEA|DIEA|iPr2NEt|i-Pr2NEt|iPr2EtN|EtNiPr2|Hünig's base|Hunig's base|diisopropylethylamine|N,N-diisopropylethylamine
-r C6H15N iPr2NH|i-Pr2NH|diisopropylamine
+r C6H15N iPr2NH|i-Pr2NH|HNiPr2|HN(iPr)2|diisopropylamine
 r C4H11N Et2NH|diethylamine
 r C9H16N2 DBU
 r C7H12N2 DBN
@@ -131,7 +135,7 @@ r C6H19NSi2 HMDS|hexamethyldisilazane
 r C4H9Li nBuLi|n-BuLi|BuLi|n-butyllithium|butyllithium|n-ブチルリチウム
 r C4H9Li sBuLi|s-BuLi|sec-BuLi|sec-butyllithium
 r C4H9Li tBuLi|t-BuLi|tert-BuLi|tert-butyllithium
-r C4H9KO KOtBu|KOt-Bu|KO-t-Bu|tBuOK|t-BuOK|potassium tert-butoxide|カリウムtert-ブトキシド
+r C4H9KO KOtBu|KOt-Bu|KO-t-Bu|tBuOK|t-BuOK|KTB|potassium tert-butoxide|カリウムtert-ブトキシド
 r C4H9NaO NaOtBu|NaOt-Bu|NaO-t-Bu|tBuONa|t-BuONa|sodium tert-butoxide
 r C4H9LiO LiOtBu|LiOt-Bu|LiO-t-Bu|tBuOLi|t-BuOLi|lithium tert-butoxide
 r CH3NaO NaOMe|MeONa|sodium methoxide|ナトリウムメトキシド
@@ -172,7 +176,7 @@ r Na2O3S2 Na2S2O3|sodium thiosulfate|チオ硫酸ナトリウム
 r Na2O3S Na2SO3|sodium sulfite
 r HNaO3S NaHSO3|sodium bisulfite
 r CuI CuI|copper iodide|copper(I) iodide|cuprous iodide|ヨウ化銅
-r FeCl3 FeCl3|iron(III) chloride|ferric chloride|塩化鉄
+r FeCl3 FeCl3|iron(III) chloride|ferric chloride|塩化鉄(III)
 r AlCl3 AlCl3|aluminum chloride|aluminium chloride|塩化アルミニウム
 r ZnCl2 ZnCl2|zinc chloride|塩化亜鉛
 r C4H10BF3O BF3·OEt2|BF3·Et2O|BF3-OEt2|BF3-Et2O|BF3OEt2|BF3.OEt2|BF3.Et2O|boron trifluoride etherate
@@ -211,7 +215,7 @@ d H2O2 H2O2|hydrogen peroxide|過酸化水素|過酸化水素水
 d C4H10O2 TBHP|tBuOOH|t-BuOOH|tert-butyl hydroperoxide
 r C14H10O4 BPO|benzoyl peroxide|dibenzoyl peroxide
 d ClNaO NaOCl|sodium hypochlorite|bleach
-r C7H5ClO3 mCPBA|m-CPBA|MCPBA|3-chloroperbenzoic acid
+d C7H5ClO3 mCPBA|m-CPBA|MCPBA|3-chloroperbenzoic acid
 r C13H13IO8 DMP|Dess-Martin periodinane|dess-martin periodinane
 r C7H5IO4 IBX|2-iodoxybenzoic acid
 r C5H6ClCrNO3 PCC|pyridinium chlorochromate
@@ -237,10 +241,10 @@ r INaO4 NaIO4|sodium periodate
 r C13H22N2 DCC|dicyclohexylcarbodiimide|N,N'-dicyclohexylcarbodiimide
 r C7H14N2 DIC|diisopropylcarbodiimide|N,N'-diisopropylcarbodiimide
 r C8H17N3 EDC|EDCI|WSC
-r C8H18ClN3 EDC·HCl|EDCI·HCl|EDC.HCl|EDC-HCl|EDCl·HCl|WSC·HCl|WSCI·HCl
+r C8H18ClN3 EDC·HCl|EDCI·HCl|EDC.HCl|EDC-HCl|EDCl·HCl|WSC·HCl|WSCI·HCl|EDC HCl|EDCI HCl|EDC hydrochloride
 r C7H6N4O CDI|1,1'-carbonyldiimidazole|carbonyldiimidazole
-r C6H5N3O HOBt|1-hydroxybenzotriazole
-r C5H4N4O HOAt
+r C6H5N3O HOBt|HOBT|1-hydroxybenzotriazole
+r C5H4N4O HOAt|HOAT
 r C10H15F6N6OP HATU
 r C11H16F6N5OP HBTU
 r C11H16BF4N5O TBTU
@@ -258,12 +262,17 @@ r CH3I MeI|CH3I|methyl iodide|iodomethane|ヨウ化メチル
 r C7H7Br BnBr|benzyl bromide|臭化ベンジル
 r C7H7Cl BnCl|benzyl chloride|塩化ベンジル
 r C3H5Br allyl bromide|3-bromopropene|臭化アリル
+d C2H4O3 AcOOH|CH3CO3H|peracetic acid|peroxyacetic acid|過酢酸
+r C4H2O3 maleic anhydride|無水マレイン酸
+r C8H4O3 phthalic anhydride|無水フタル酸
+r C4H4O3 succinic anhydride|無水コハク酸
+r C4F6O3 TFAA|(CF3CO)2O|trifluoroacetic anhydride|無水トリフルオロ酢酸
 r C4H6O3 Ac2O|acetic anhydride|無水酢酸|醋酐
 r C2H3ClO AcCl|acetyl chloride|塩化アセチル
 r C7H5ClO BzCl|benzoyl chloride|塩化ベンゾイル
 r CH3ClO2S MsCl|methanesulfonyl chloride|mesyl chloride
 r C7H7ClO2S TsCl|p-TsCl|tosyl chloride|p-toluenesulfonyl chloride
-r C2F6O5S2 Tf2O|triflic anhydride|trifluoromethanesulfonic anhydride
+r C2F6O5S2 Tf2O|triflic anhydride|無水トリフル酸|trifluoromethanesulfonic anhydride
 r C3H9ClSi TMSCl|TMS-Cl|chlorotrimethylsilane|trimethylsilyl chloride
 r C6H15ClSi TBSCl|TBS-Cl|TBDMSCl|TBDMS-Cl|tert-butyldimethylsilyl chloride
 r C16H19ClSi TBDPSCl|TBDPS-Cl
@@ -279,7 +288,7 @@ r C15H11ClO2 FmocCl|Fmoc-Cl
 r C2H5ClO MOMCl|MOM-Cl|chloromethyl methyl ether
 r C8H9ClO PMBCl|PMB-Cl
 r C5H8O DHP|3,4-dihydro-2H-pyran|dihydropyran
-r CH2O HCHO|formaldehyde|formalin|ホルムアルデヒド
+d CH2O HCHO|formaldehyde|formalin|ホルムアルデヒド
 r C12H24B2O4 B2pin2|B2Pin2|B2(pin)2|(Bpin)2|bis(pinacolato)diboron
 r C6H13BO2 HBpin|HBPin|pinacolborane
 r C18H15P PPh3|Ph3P|triphenylphosphine|トリフェニルホスフィン|三苯基膦
