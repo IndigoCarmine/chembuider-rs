@@ -3,6 +3,11 @@ use crate::molecule::smiles::{read, to_smiles};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, BracketUsage};
 use crate::reaction::MolecularFormula;
 
+thread_local! {
+    /// How often a structure was looked up for its name or its label.
+    pub(crate) static STRUCTURES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn put(m: &mut Molecule, smiles: &str, at: [f32; 2]) -> Vec<u32> {
     let drawn = read::parse_laid_out(smiles).unwrap().mol;
     let new = m.insert(&drawn, at);
@@ -780,4 +785,120 @@ fn many_labels_cost() {
         let before = m.clone();
         timed("after an edit", &mut || _ = m.update_compounds(&before));
     }
+}
+
+/// Values typed for `1` stay with the structure, whatever it and others are called since.
+#[test]
+fn typed_values_follow_the_compound_through_names() {
+    use crate::molecule::reaction_table::{TableState, edit_cell, new_table};
+    use crate::reaction::{BlockKind, CellRef, REACTANT_ROWS};
+    let mut m = Molecule::default();
+    let arrow = m.add_arrow([0.0, 0.0], [20.0, 0.0], ArrowKind::Reaction);
+    put(&mut m, "CBr", [-4.0, 0.0]);
+    let smiles = ["CC", "CCC", "CCCC", "CCCCC"];
+    let ids: Vec<u32> =
+        smiles.iter().zip(1..).map(|(s, k)| named(&mut m, s, &k.to_string(), [k as f32 * 12.0, -30.0]).1).collect();
+    let text = m.add_text([0.5, -1.0], "1 (1.1 eq), 2 (1.2 eq), 3, K2CO3 (2 eq)");
+    m.add_text([0.5, 1.4], "4 in THF, rt, 12 h");
+    let mut table = new_table(&m, Some(arrow)).unwrap();
+    let row = REACTANT_ROWS.iter().position(|r| *r == "Sample Mass").unwrap();
+    let formulas = ["C2H6", "C3H8", "C4H10", "C5H12"];
+    let mass_of = |m: &Molecule, table: &crate::molecule::ReactionTable, formula: &str| {
+        let state = TableState::of(m, table);
+        let k = state.formulas().0.iter().position(|f| f == formula)?;
+        state.reactants[k].sample_mass.map(|g| (g * 1000.0).round() as u32)
+    };
+    for (k, formula) in formulas.iter().enumerate() {
+        let column = TableState::of(&m, &table).formulas().0.iter().position(|f| f == formula).unwrap();
+        let cell = CellRef::new(BlockKind::Reactants, column, row);
+        table = edit_cell(&m, &table, cell, &format!("{} mg", 10 * (k + 1))).unwrap().unwrap();
+    }
+    m.push_object(PageObject::Table(table));
+    // Names that are numbers, times, elements, reagents and what is in a longer name; and back and forth.
+    let pool = ["1", "2", "3", "4", "9", "2a", "3h", "C", "Pd", "S2", "rac-4", "12", "A"];
+    let mut seed = 7u32;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) as usize % n
+    };
+    let mut refused = 0;
+    for step in 0..400 {
+        let (id, name) = (ids[random(4)], pool[random(pool.len())]);
+        let caption = m.compound_by_id(id).unwrap().caption.unwrap();
+        let told = edit(&mut m, |m| {
+            if let Some(PageObject::Text(t)) = m.object_by_id_mut(caption) {
+                t.text = name.into();
+            }
+        })
+        .unwrap();
+        if told.iter().any(|n| matches!(n, CompoundNotice::NotInText { .. })) {
+            refused += 1;
+            break;
+        }
+        if step % 40 == 0 {
+            use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+            m = saved(&m);
+            let read = read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule;
+            let table = read.objects.iter().find_map(PageObject::as_table).unwrap();
+            for (k, formula) in formulas.iter().enumerate() {
+                assert_eq!(mass_of(&read, table, formula), Some(10 * (k as u32 + 1)), "{formula} from the file");
+            }
+        }
+        let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
+        for (k, formula) in formulas.iter().enumerate() {
+            let text = &m.object_by_id(text).unwrap().as_text().unwrap().text;
+            assert_eq!(mass_of(&m, table, formula), Some(10 * (k as u32 + 1)), "step {step}: {formula} in {text:?}");
+        }
+    }
+    assert_eq!(refused, 0, "every one of these can be written there");
+}
+
+/// What a name cannot be written as is told, and the text and the values stay.
+#[test]
+fn a_name_that_cannot_be_written_in_a_text_is_told() {
+    let (mut m, _, _, text) = text_over_arrow("1, 3 h, K2CO3");
+    let caption = m.compounds[0].caption.unwrap();
+    let call = |m: &mut Molecule, name: &str| {
+        edit(m, |m| match m.object_by_id_mut(caption) {
+            Some(PageObject::Text(t)) => t.text = name.into(),
+            _ => unreachable!(),
+        })
+        .unwrap()
+    };
+    let reads = |m: &Molecule| m.object_by_id(text).unwrap().as_text().unwrap().text.clone();
+    assert_eq!(call(&mut m, "2a"), []);
+    assert_eq!(reads(&m), "2a, 3 h, K2CO3");
+    edit(&mut m, |m| match m.object_by_id_mut(text) {
+        Some(PageObject::Text(t)) => t.text = "2a 3 h, K2CO3".into(),
+        _ => unreachable!(),
+    })
+    .unwrap();
+    assert_eq!(call(&mut m, "3h"), [CompoundNotice::NotInText { old: "2a".into(), new: "3h".into() }]);
+    assert_eq!(reads(&m), "2a 3 h, K2CO3");
+}
+
+/// A pasted table goes on by the compounds that came with it.
+#[test]
+fn values_of_a_pasted_table_go_with_its_compounds() {
+    use crate::molecule::reaction_table::{TableState, edit_cell, new_table};
+    use crate::reaction::{BlockKind, CellRef, REACTANT_ROWS};
+    let row = REACTANT_ROWS.iter().position(|r| *r == "Sample Mass").unwrap();
+    let (mut m, _, arrow, text) = text_over_arrow("1 (1.2 eq)");
+    let table = new_table(&m, Some(arrow)).unwrap();
+    let table = edit_cell(&m, &table, CellRef::new(BlockKind::Reactants, 1, row), "50 mg").unwrap().unwrap();
+    let table = m.push_object(PageObject::Table(table));
+    let part = m.part(&HashSet::new(), &[arrow, text, table].into());
+    // Where 1 is another, and the copy of the compound gets a key of its own.
+    let (mut other, _, _, _) = text_over_arrow("1 (3 eq)");
+    let source = other.compounds[0].source[2];
+    other.atom_by_id_mut(source).unwrap().element = "N".into();
+    other.compounds[0].key = m.compounds[0].key.clone();
+    let before = other.clone();
+    other.compounds[0].source.clear();
+    other.compounds[0].snapshot = before.compound_structure(before.compounds[0].id);
+    let new = other.insert(&part, [0.0, 30.0]);
+    let table = other.object_by_id(new.objects[&table]).unwrap().as_table().unwrap();
+    let state = TableState::of(&other, table);
+    assert_eq!(state.written[0].formula.as_ref().unwrap().plain(), "C2H6O");
+    assert_eq!(state.reactants.last().unwrap().sample_mass, Some(0.05));
 }

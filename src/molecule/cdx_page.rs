@@ -392,6 +392,13 @@ fn table_unchanged(mol: &Molecule, table: &ReactionTable, read: &ReactionTable) 
     if !same(&reactants, &read_reactants) {
         return false;
     }
+    // Which of them were typed, too.
+    let columns = state.written.iter().zip(&state.reactants[state.columns.reactants.len()..]);
+    let keys = mol.written_keys(&state.written);
+    let tags = columns.zip(&keys).map(|((w, e), key)| super::reaction_table::written_tag(&w.name, e, key.as_deref()));
+    if !tags.eq(read.written.iter().flatten().map(|w| w.name.clone())) {
+        return false;
+    }
     let (reactants, products) = state.formulas();
     let shown = |entries: &[super::TableEntry]| {
         entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>()

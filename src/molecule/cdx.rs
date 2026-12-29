@@ -1460,9 +1460,10 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
-    super::reaction_table::adopt_written(&mut molecule);
     more.look.finish(&mut molecule);
     more.compounds.finish(&mut molecule, pages(), &atoms_of, &object_of);
+    // What the text says is read with the drawing's names.
+    super::reaction_table::adopt_written(&mut molecule);
     let other_objects = cdx_shape::read(doc, &taken, &colors, &mut molecule);
     Some(CdxImport { molecule, other_objects })
 }

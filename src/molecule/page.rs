@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::bracket::Bracket;
 use super::cdx_shape::object::PageShape;
 use super::curly::{CurlyArrow, CurlyEnd};
+use crate::reaction::conditions::Amounts;
 use crate::widget::rich_text::RichText;
 
 /// What an arrow means, which decides how it is drawn and written to ChemDraw.
@@ -165,6 +166,17 @@ pub struct WrittenEntry {
     pub name: String,
     /// The typed values; what the text says itself is read from it each time.
     pub entry: TableEntry,
+    /// What the text said of it then: which of two of the same name this one is.
+    #[serde(skip_serializing_if = "is_blank")]
+    pub said: Amounts,
+    /// The key of the compound of the drawing that it is ([`Compound::key`](super::Compound::key)): the values
+    /// are that one's then, whatever it is called.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compound: Option<String>,
+}
+
+fn is_blank(said: &Amounts) -> bool {
+    *said == Amounts::default()
 }
 
 /// A stoichiometry table (ChemDraw's "Reaction Analysis" grid) for the reaction of one arrow:

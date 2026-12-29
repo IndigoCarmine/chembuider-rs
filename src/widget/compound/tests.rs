@@ -386,31 +386,49 @@ fn a_label_goes_on_an_arrow() {
     assert_eq!(b.e.molecule.on_arrow(arrow).next().unwrap().what.atoms.len(), 3);
 }
 
+/// 40 names, labels, arrows with texts and tables, or as many structures in the place of the labels.
+fn crowded(names: bool) -> Bench {
+    let mut b = Bench { ctx: egui::Context::default(), e: ChemStructEditor::default() };
+    for k in 0..40 {
+        let y = k as f32 * 12.0;
+        let atoms = b.put("CC(=O)Nc1ccccc1", [-30.0, y]);
+        if names {
+            let place = b.e.molecule.caption_place(atoms[0]);
+            let name = format!("{}", k + 1);
+            let caption = b.e.molecule.add_text(place, name.clone());
+            let (id, _) = b.e.molecule.name_compound(atoms[0], &name, Some(caption)).unwrap();
+            b.e.molecule.add_compound_label(id, [-8.0, y]).unwrap();
+        } else {
+            b.put("CC(=O)Nc1ccccc1", [-8.0, y]);
+        }
+        let arrow = b.e.molecule.add_arrow([0.0, y], [10.0, y], ArrowKind::Reaction);
+        b.e.molecule.add_text([0.5, y - 0.6], format!("{} (1.2 eq), K2CO3", (k + 7) % 40 + 1));
+        b.put("CC=O", [14.0, y]);
+        let table = crate::molecule::reaction_table::new_table(&b.e.molecule, Some(arrow)).unwrap();
+        b.e.molecule.push_object(PageObject::Table(table));
+    }
+    b
+}
+
+/// A table asks for the structures of its own names alone: not of all there are.
+#[test]
+fn a_frame_looks_up_few_structures() {
+    use crate::molecule::compound::tests::STRUCTURES;
+    let mut b = crowded(true);
+    (0..5).for_each(|_| b.frame(vec![]));
+    STRUCTURES.set(0);
+    b.frame(vec![]);
+    let looked_up = STRUCTURES.get();
+    assert!((40..=40 * 8).contains(&looked_up), "{looked_up}");
+}
+
 /// What a frame costs in which nothing happens, with 40 names, labels, arrows and tables, and with as many
 /// structures in their place: `cargo test --release --lib idle_frames -- --ignored --nocapture`.
 #[test]
 #[ignore = "it measures"]
 fn idle_frames() {
     let of = |names: bool| {
-        let mut b = Bench { ctx: egui::Context::default(), e: ChemStructEditor::default() };
-        for k in 0..40 {
-            let y = k as f32 * 12.0;
-            let atoms = b.put("CC(=O)Nc1ccccc1", [-30.0, y]);
-            if names {
-                let place = b.e.molecule.caption_place(atoms[0]);
-                let name = format!("{}", k + 1);
-                let caption = b.e.molecule.add_text(place, name.clone());
-                let (id, _) = b.e.molecule.name_compound(atoms[0], &name, Some(caption)).unwrap();
-                b.e.molecule.add_compound_label(id, [-8.0, y]).unwrap();
-            } else {
-                b.put("CC(=O)Nc1ccccc1", [-8.0, y]);
-            }
-            let arrow = b.e.molecule.add_arrow([0.0, y], [10.0, y], ArrowKind::Reaction);
-            b.e.molecule.add_text([0.5, y - 0.6], format!("{} (1.2 eq), K2CO3", (k + 7) % 40 + 1));
-            b.put("CC=O", [14.0, y]);
-            let table = crate::molecule::reaction_table::new_table(&b.e.molecule, Some(arrow)).unwrap();
-            b.e.molecule.push_object(PageObject::Table(table));
-        }
+        let mut b = crowded(names);
         (0..5).for_each(|_| b.frame(vec![]));
         let start = std::time::Instant::now();
         (0..20).for_each(|_| b.frame(vec![]));

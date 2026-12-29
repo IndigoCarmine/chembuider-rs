@@ -1,4 +1,5 @@
 use super::*;
+use crate::widget::rich_text::RichText;
 
 /// Each substance as `name=formula`, `?` for none, and its amounts.
 fn read(text: &str) -> Vec<String> {
@@ -737,6 +738,7 @@ const NAME_ONLY: &[&str] = &[
     "BTMG",
     "TMG",
     "DTBP",
+    "DMP",
     "pinBH",
     "BCF",
     "NaBArF",
@@ -827,6 +829,284 @@ fn no_reagent_has_a_wrong_formula() {
     assert_eq!(without, NAME_ONLY);
 }
 
+/// Conditions and what is to be read of them, written down before the reader of the amounts was: `text => name
+/// amounts; name amounts`, `!` where a content is stated that cannot be used, so that no mass follows.
+const AMOUNTS: &str = include_str!("conditions_amounts.txt");
+
+#[test]
+fn amounts_are_right_or_blank() {
+    let mut wrong = Vec::new();
+    let mut lines = 0;
+    for line in AMOUNTS.lines().filter(|l| !l.starts_with('#')) {
+        let (text, meant) = line.split_once(" =>").expect(line);
+        let text = text.replace("\\n", "\n");
+        let one = |r: &WrittenReagent| {
+            let a = r.amounts;
+            let mut s = r.name.clone();
+            let fields = [
+                (a.equivalents, "eq"),
+                (a.sample_mass, "g"),
+                (a.percent_weight, "%"),
+                (a.molarity, "M"),
+                (a.volume, "mL"),
+            ];
+            for (value, unit) in fields {
+                if let Some(v) = value {
+                    s.push_str(&format!(" {}{unit}", (v * 1e6).round() / 1e6));
+                }
+            }
+            s + if r.unclear { " !" } else { "" }
+        };
+        let read = read_conditions(&text).iter().map(one).collect::<Vec<_>>().join("; ");
+        if read != meant.trim() {
+            wrong.push(format!("{text:?}\n   gives {read}\n   not   {}", meant.trim()));
+        }
+        lines += 1;
+    }
+    assert!(wrong.is_empty(), "{} of {lines}\n{}", wrong.len(), wrong.join("\n"));
+    assert!(lines >= 400, "{lines}");
+}
+
+/// Every order of `items`.
+fn orders(items: &[String]) -> Vec<Vec<String>> {
+    if items.is_empty() {
+        return vec![Vec::new()];
+    }
+    let mut all = Vec::new();
+    for k in 0..items.len() {
+        let mut rest = items.to_vec();
+        let first = rest.remove(k);
+        for mut order in orders(&rest) {
+            order.insert(0, first.clone());
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// Whatever is said of a substance in whatever order: each value is the one written, of the one it is written
+/// of, or blank. And no content is passed over without a word.
+#[test]
+fn no_order_of_amounts_gives_another_value() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Content {
+        None,
+        Molar(f64),
+        Percent(f64),
+        /// Not to be entered, whatever it is of.
+        Unusable,
+    }
+    let contents = [
+        ("", Content::None),
+        ("2.5 M", Content::Molar(2.5)),
+        ("0.1 M", Content::Molar(0.1)),
+        ("4 N", Content::Molar(4.0)),
+        ("60%", Content::Percent(60.0)),
+        ("50 wt%", Content::Percent(50.0)),
+        ("≤77%", Content::Unusable),
+        ("70-75%", Content::Unusable),
+        ("30% w/v", Content::Unusable),
+        ("10 vol%", Content::Unusable),
+        ("1-2 M", Content::Unusable),
+        ("1,125 M", Content::Unusable),
+    ];
+    let names = [
+        "nBuLi", "HCl", "NaH", "NaOH", "K2CO3", "TBAF", "mCPBA", "T3P", "Et3N", "PhCF3", "Pd(OAc)2", "TFA", "H2SO4",
+        "H2O2", "MeNH2", "FooCat",
+    ];
+    let solvents = ["", "hexanes", "THF", "H2O", "mineral oil", "DMF", "EtOAc", "dioxane"];
+    let amounts = [("1.1 eq", 0), ("120 mg", 1), ("5 mL", 2)];
+    // All of them take minutes without optimization; then every so many is read.
+    let step = if cfg!(debug_assertions) { 131 } else { 1 };
+    let mut wrong = Vec::new();
+    let mut read = 0;
+    for name in names {
+        for (content, meant) in contents {
+            for solvent in solvents {
+                for chosen in 0..8usize {
+                    let amounts: Vec<(&str, usize)> =
+                        amounts.iter().copied().filter(|(_, k)| chosen & (1 << k) != 0).collect();
+                    let mut plain: Vec<String> = amounts.iter().map(|(a, _)| a.to_string()).collect();
+                    let amounts_alone = plain.clone();
+                    let within = if solvent.is_empty() { String::new() } else { format!(" in {solvent}") };
+                    let mut dissolved = plain.clone();
+                    if !content.is_empty() {
+                        plain.push(content.to_string());
+                        dissolved.push(format!("{content}{within}"));
+                    }
+                    let mut texts = Vec::new();
+                    let bracket = |order: &[String]| {
+                        if order.is_empty() { String::new() } else { format!(" ({})", order.join(", ")) }
+                    };
+                    for order in orders(&dissolved) {
+                        texts.push(format!("{name}{}", bracket(&order)));
+                        texts.push(format!("{name}{}", order.iter().map(|o| format!(" ({o})")).collect::<String>()));
+                        texts.push(format!("{name}, {}", order.join(", ")));
+                        texts.push(format!("{name} {}", order.join(" ")));
+                        texts.push(format!("{} {name}", order.join(" ")));
+                    }
+                    for order in orders(&plain) {
+                        texts.push(format!("{name}{within}{}", bracket(&order)));
+                        for k in 0..=order.len() {
+                            texts.push(format!("{name}{}{within}{}", bracket(&order[..k]), bracket(&order[k..])));
+                            texts.push(format!("{} {name}{within}{}", order[..k].join(" "), bracket(&order[k..])));
+                            texts.push(format!("{} {name}/{solvent}{}", order[..k].join(" "), bracket(&order[k..])));
+                        }
+                    }
+                    for order in orders(&amounts_alone) {
+                        texts.push(format!("{content} {name}{within}{}", bracket(&order)));
+                    }
+                    texts.sort();
+                    texts.dedup();
+                    for text in texts {
+                        for text in [text.clone(), format!("{text}, DMA, 80 °C, 95%"), format!("DMA, {text}, rt")] {
+                            read += 1;
+                            if read % step != 0 {
+                                continue;
+                            }
+                            let is = |v: Option<f64>, meant: Option<f64>| {
+                                v.is_none_or(|v| meant.is_some_and(|m| (v - m).abs() < 1e-9))
+                            };
+                            let has = |k: usize, v: f64| (chosen & (1 << k) != 0).then_some(v);
+                            for r in read_conditions(&text) {
+                                let a = r.amounts;
+                                let right = if r.name == name {
+                                    let (molar, percent) = match meant {
+                                        Content::Molar(m) => (Some(m), None),
+                                        Content::Percent(p) => (None, Some(p)),
+                                        _ => (None, None),
+                                    };
+                                    // Said, and not entered: no mass may follow. But one of what is no solution,
+                                    // or a weak one, is the reaction's.
+                                    let solution = ["nBuLi", "HCl", "NaOH", "TBAF", "H2SO4", "H2O2", "MeNH2"];
+                                    let weak = matches!(meant, Content::Molar(m) if m < 0.5);
+                                    let reaction = content.ends_with(['M', 'N']) && (weak || !solution.contains(&name));
+                                    let passed_over = meant != Content::None
+                                        && !reaction
+                                        && a.molarity.is_none()
+                                        && a.percent_weight.is_none()
+                                        && (a.equivalents.is_some() || a.sample_mass.is_some())
+                                        && r.formula.is_some()
+                                        && !r.unclear;
+                                    // A percentage in an item of its own at the end is a yield.
+                                    let end = text.split(", DMA").next().unwrap_or(&text).trim_end_matches(", rt");
+                                    let may_be_yield = end.ends_with(&format!(", {content}")) && content.contains('%');
+                                    is(a.equivalents, has(0, 1.1))
+                                        && is(a.sample_mass, has(1, 0.12))
+                                        && is(a.volume, has(2, 5.0))
+                                        && is(a.molarity, molar)
+                                        && is(a.percent_weight, percent)
+                                        && (!passed_over || may_be_yield)
+                                } else if r.name == solvent {
+                                    is(a.volume, has(2, 5.0)) && Amounts { volume: None, ..a } == Amounts::default()
+                                } else {
+                                    a == Amounts::default() || r.formula.is_none()
+                                };
+                                if !right {
+                                    wrong.push(format!("{text:?}: {r:?}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {read}\n{}", wrong.len(), wrong[..wrong.len().min(30)].join("\n"));
+}
+
+/// Several substances, each with numbers no other has, put together in many ways: a number is of the one it
+/// was written with, or nowhere.
+#[test]
+fn no_amount_goes_to_another_substance() {
+    let names = [
+        "K2CO3", "nBuLi", "NaH", "HCl", "Et3N", "MeI", "Pd(OAc)2", "FooCat", "DMF", "THF", "H2O", "MeOH", "AcOH", "2a",
+        "PhCF3", "NaOH",
+    ];
+    // The same every time.
+    let mut state = 7u32;
+    let mut any = |n: usize| {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (state >> 16) as usize % n
+    };
+    let mut wrong = Vec::new();
+    let all = if cfg!(debug_assertions) { 12_000 } else { 1_000_000 };
+    for _ in 0..all {
+        let mut chosen: Vec<&str> = Vec::new();
+        while chosen.len() < 2 + any(3) {
+            let name = names[any(names.len())];
+            if !chosen.contains(&name) {
+                chosen.push(name);
+            }
+        }
+        let mut text = String::new();
+        // For each name its equivalents, g, %, M and mL.
+        let mut meant: Vec<(&str, [f64; 5])> = Vec::new();
+        for (k, name) in chosen.iter().enumerate() {
+            let n = (k + 1) as f64;
+            let (eq, mg, percent, molar, ml) = (n + 0.1, 100.0 * n + 7.0, 10.0 * n + 3.0, n + 0.25, 2.0 * n + 0.5);
+            meant.push((name, [eq, mg / 1000.0, percent, molar, ml]));
+            let solvent = ["hexanes", "dioxane", "toluene", "DCM"][any(4)];
+            let mut said: Vec<String> = Vec::new();
+            for _ in 0..any(4) {
+                said.push(match any(8) {
+                    0 | 1 => format!("{eq} eq"),
+                    2 => format!("{mg} mg"),
+                    3 => format!("{percent}%"),
+                    4 => format!("{molar} M"),
+                    5 => format!("{molar} M in {solvent}"),
+                    6 => format!("{percent} wt% in {solvent}"),
+                    _ => format!("{ml} mL"),
+                });
+            }
+            let list = said.join([", ", "; ", " "][any(3)]);
+            // Before a name a list is parted by nothing, and a name is not run into what stands before it.
+            let run_in = text.ends_with([' ', '/']) && !text.ends_with(", ") && !text.ends_with("; ");
+            let bare = text.ends_with(") ") || text.ends_with(")/") || text.ends_with(" in ");
+            let style = if run_in && bare { any(2) } else { any(7) };
+            text += &match style {
+                _ if said.is_empty() => name.to_string(),
+                0 | 1 => format!("{name} ({list})"),
+                2 => format!("{} {name}", said.join(" ")),
+                3 => format!("{name} {list}"),
+                4 => format!("{name}, {}", said.join(", ")),
+                5 => format!("{name} in {solvent} ({list})"),
+                _ => format!("{} {name} ({})", said[0], said[1..].join(", ")),
+            };
+            if k + 1 < chosen.len() {
+                let separators = [", ", ", ", "; ", "\n", " + ", " and ", ", 80 °C, ", ", then ", "/", " ", " in "];
+                // What a thing is in has its amounts read as the thing's, if it is a solvent.
+                let next = chosen[k + 1];
+                let solvent = ["DMF", "THF", "H2O", "MeOH", "AcOH"].contains(&next);
+                let bracket = text.ends_with(')');
+                text += separators[any(if !bracket {
+                    8
+                } else if solvent {
+                    10
+                } else {
+                    11
+                })];
+            }
+        }
+        for r in read_conditions(&text) {
+            let a = r.amounts;
+            let own = meant.iter().find(|(name, _)| *name == r.name).map(|(_, own)| *own);
+            let own = own.unwrap_or([f64::NAN; 5]);
+            let read = [a.equivalents, a.sample_mass, a.percent_weight, a.molarity, a.volume];
+            // Of the whole text it may be an unknown name, which is no other substance's.
+            let unknown = r.formula.is_none() && !names.contains(&r.name.as_str());
+            let right = read.iter().zip(own).all(|(v, own)| v.is_none_or(|v| (v - own).abs() < 1e-9));
+            // The volume in the bracket behind "in water" may be the water's.
+            let volume = a.volume.is_some() && Amounts { volume: None, ..a } == Amounts::default();
+            let of_solvent = volume && ["hexanes", "dioxane", "toluene", "DCM"].contains(&r.name.as_str());
+            if !(right || of_solvent || unknown) {
+                wrong.push(format!("{text:?}: {} {a:?}", r.name));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {all}\n{}", wrong.len(), wrong[..wrong.len().min(60)].join("\n"));
+}
+
 /// The compounds of a drawing: a number, some that could be a time or a mass, and some that are formulas.
 fn drawn_names() -> Vec<Named> {
     let formula = MolecularFormula::parse("C9H10O").unwrap();
@@ -863,6 +1143,26 @@ fn the_names_of_the_drawing_go_before_all_else() {
         ("C1 (2 eq)", &["C1"], &[]),
         ("S2", &["S2"], &[]),
         ("rac\u{2212}4 (1 eq)", &["rac-4"], &[]),
+        // Behind anything else, with the space there is there.
+        ("K2CO3, 1", &["1"], &["K2CO3"]),
+        ("NaH; 1", &["1"], &["NaH"]),
+        ("rt, 1", &["1"], &[]),
+        ("H2, Pd/C, 12", &["12"], &["H2", "Pd/C"]),
+        ("NaH\n1", &["1"], &["NaH"]),
+        // In brackets, and joined to others.
+        ("(1)", &["1"], &[]),
+        ("(1) (1.2 eq)", &["1"], &[]),
+        ("1 and 2a", &["1", "2a"], &[]),
+        ("1 and 12", &["1", "12"], &[]),
+        ("1 in THF", &["1"], &["THF"]),
+        ("1 + NaH", &["1"], &["NaH"]),
+        ("NaH and 1", &["1"], &["NaH"]),
+        ("1 and K2CO3", &["1"], &["K2CO3"]),
+        ("cat. 2a", &["2a"], &[]),
+        // What is a number beside a condition is not known to be the compound, and is there.
+        ("1 reflux", &[], &["1"]),
+        ("1 and 3 h", &[], &["1"]),
+        ("rt 1", &[], &["1"]),
         ("(S)-5 (1 eq)", &["(S)-5"], &[]),
     ] {
         let read = own_and_others(text);
@@ -901,7 +1201,6 @@ fn what_only_looks_like_a_name_of_the_drawing_is_none() {
         "SC1",
         "2aa",
         "1·HCl",
-        "1 and K2CO3",
         "1) K2CO3 2) THF",
         "C1-symmetric ligand",
     ] {
@@ -910,20 +1209,96 @@ fn what_only_looks_like_a_name_of_the_drawing_is_none() {
     }
 }
 
+/// The amounts of a compound of the drawing are read as those of anything else: right, or blank.
 #[test]
-fn a_name_is_written_anew_where_it_is_one() {
-    for (text, old, new, want) in [
-        (
-            "1 (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h",
-            "1",
-            "2a",
-            Some("2a (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h"),
-        ),
-        ("**1** (1 eq)\nK_2CO_3", "1", "7", Some("**7** (1 eq)\nK_2CO_3")),
-        ("3h (1 eq), 3h reflux", "3h", "3i", Some("3i (1 eq), 3h reflux")),
-        ("rt, 1 h", "1", "2", None),
-        ("K_2CO_3", "2", "3", None),
+fn a_name_has_its_amounts_as_any_substance_has() {
+    let names = [Named::new(1, "2a", MolecularFormula::parse("C9H10O").unwrap())];
+    let plain = [Named::new(1, "Q9z", MolecularFormula::parse("C9H10O").unwrap())];
+    for item in AMOUNTS.lines().filter(|l| l.starts_with("Et3N") || l.starts_with("MeI")) {
+        let text = item.split(" =>").next().unwrap().replace("\\n", "\n");
+        let first = if text.starts_with("Et3N") { "Et3N" } else { "MeI" };
+        let with = |name: &str, names: &[Named]| {
+            let read = read_conditions_with(&text.replacen(first, name, 1), names);
+            read.into_iter().map(|r| (r.compound, r.formula, r.amounts, r.unclear)).collect::<Vec<_>>()
+        };
+        assert_eq!(with("2a", &names), with("Q9z", &plain), "{text}");
+    }
+    let one = |text: &str| {
+        let read = read_conditions_with(text, &names);
+        let own = read.iter().find(|r| r.compound.is_some()).expect(text);
+        (own.amounts.equivalents, own.amounts.sample_mass, own.amounts.molarity)
+    };
+    assert_eq!(one("2a (1.2 eq, 50 mg)"), (Some(1.2), Some(0.05), None));
+    assert_eq!(one("1.2 eq 2a"), (Some(1.2), None, None));
+    assert_eq!(one("2a (2-3 eq)"), (None, None, None));
+    assert_eq!(one("2a, 1.2 eq"), (Some(1.2), None, None));
+    assert_eq!(one("2a in THF (0.1 M)").2, None);
+}
+
+/// Names that are also numbers, elements, times and letters change nothing of what is read, but where the name
+/// stands alone.
+#[test]
+fn names_do_not_change_what_else_is_read() {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let names: Vec<Named> =
+        ["1", "2a", "C", "Pd", "A", "3h"].iter().zip(1..).map(|(n, id)| Named::new(id, n, formula.clone())).collect();
+    let (mut same, mut own) = (0, Vec::new());
+    let words = |text: &str| -> Vec<String> {
+        text.split(|c: char| c.is_whitespace() || ",;、()".contains(c)).map(String::from).collect()
+    };
+    for line in AMOUNTS.lines().filter(|l| !l.starts_with('#')) {
+        let text = line.split(" =>").next().unwrap().replace("\\n", "\n");
+        let (with, without) = (read_conditions_with(&text, &names), read_conditions(&text));
+        if with == without {
+            same += 1;
+            continue;
+        }
+        // Only a name by itself is the drawing's.
+        assert!(words(&text).iter().any(|w| ["1", "2a", "C", "Pd", "A", "3h"].contains(&w.as_str())), "{text:?}");
+        assert!(with.iter().any(|r| r.compound.is_some()), "{text:?}: {with:?}");
+        own.push(text);
+    }
+    eprintln!("{same} the same, with a name: {own:#?}");
+    assert!(own.len() <= 12, "{own:#?}");
+}
+
+#[test]
+fn what_is_known_as_a_whole_is_no_place_for_a_name() {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let names: Vec<Named> = ["C", "Pd", "Al2O3", "Cu", "I", "THF"]
+        .iter()
+        .zip(1..)
+        .map(|(n, id)| Named::new(id, n, formula.clone()))
+        .collect();
+    for text in
+        ["Pd/C", "H2, Pd/C (10 wt%)", "10% Pd/C", "Pd/C, H2, MeOH", "Pd on C", "Rh/Al2O3", "BH3·THF", "Pd(OAc)2", "CuI"]
+    {
+        assert_eq!(read_conditions_with(text, &names), read_conditions(text), "{text}");
+    }
+    for text in ["C (1 eq)", "Pd, THF"] {
+        assert!(read_conditions_with(text, &names)[0].compound.is_some(), "{text}");
+    }
+}
+
+#[test]
+fn names_are_written_anew_where_they_stand() {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    for (markup, old, new, want) in [
+        ("2a in THF", "2a", "4", "4 in THF"),
+        ("NaH and 2a", "2a", "4", "NaH and 4"),
+        ("THF/2a", "2a", "5b", "THF/5b"),
+        ("K2CO3, 2a", "2a", "4", "K2CO3, 4"),
+        ("rac\u{2212}4 (1 eq)", "rac-4", "5", "5 (1 eq)"),
+        ("**2**a (1 eq), //rt//", "2a", "7", "**7** (1 eq), //rt//"),
+        ("**2a** (1 eq)", "2a", "x_1", "**x\\_1** (1 eq)"),
+        ("1 (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h", "1", "2a", "2a (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h"),
+        ("80 \u{2103}, 2a\nK_2CO_3, 2a", "2a", "3", "80 \u{2103}, 3\nK_2CO_3, 3"),
+        ("(1)", "1", "2", "(2)"),
+        ("Pd/C, C", "C", "D", "Pd/C, D"),
     ] {
-        assert_eq!(renamed(text, old, new).as_deref(), want, "{text}");
+        let names = [Named::new(1, old, formula.clone())];
+        let plain: Vec<String> = markup.split('\n').map(|l| RichText::parse(l).chars().collect()).collect();
+        let spans: Vec<_> = mentions(&plain.join("\n"), &names).into_iter().map(|(_, span)| span).collect();
+        assert_eq!(rewritten(markup, &spans, new), want, "{markup}");
     }
 }
