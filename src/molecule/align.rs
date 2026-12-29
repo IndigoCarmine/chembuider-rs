@@ -1,5 +1,6 @@
 //! The structures of a reaction turned to lie alike: the product as the first reactant does, and
-//! every further reactant as its part of the product then does.
+//! every further reactant as its part of the product then does. A reactant that is not found in the
+//! product (a catalyst drawn first) is passed over: the first that is found is the one gone by.
 //!
 //! **What corresponds** is the largest connected part two structures have in common
 //! ([`common_part`]), since a reactant is seldom whole in its product: a leaving group goes, a bond
@@ -7,13 +8,15 @@
 //! No atom of a product is taken for two reactants.
 //!
 //! **How they are turned**: by the angle that brings the common part nearest to the one it is to lie
-//! like, by least squares, about the structure's own middle ([`fit`]). Nothing is mirrored. Only
-//! positions change.
+//! like, by least squares, about the structure's own middle ([`fit`]). Nothing is mirrored: what is
+//! drawn as the mirror image, or in another shape, is told apart from what lies alike
+//! ([`Laid::unlike`]). Only positions change.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::reaction_cleanup::{Bounds, Extents, across, caption_of, riding_on};
+use super::reaction_table::TableColumns;
 use super::{Molecule, PageObject, depict};
 
 /// A part in common of fewer atoms than this turns nothing: two atoms fix a direction, but any two
@@ -24,6 +27,9 @@ const LEAST_ATOMS: usize = 3;
 const MOST_STEPS: usize = 6_000_000;
 /// How far (radians) a structure may lie off and be left as it is: less than anyone sees.
 const TINY: f32 = 1e-4;
+/// How far apart (root mean square, a third of a bond) corresponding atoms are at most in structures
+/// that lie alike: more than two drawings of one shape differ, less than a mirror image does.
+const ALIKE: f32 = 0.5;
 /// How many bonds from an atom its surroundings are compared to.
 const REACH: usize = 4;
 
@@ -320,6 +326,32 @@ struct Match {
     pairs: Vec<(u32, u32)>,
 }
 
+/// The reactant a product is laid like, the product, and what the two have in common.
+struct Reference {
+    reactant: usize,
+    product: usize,
+    /// Pairs of the reactant's atom and the product's.
+    found: Match,
+    /// Where the reactant and the products were when it was found.
+    places: Vec<[f32; 2]>,
+}
+
+/// What came of laying structures alike.
+#[derive(Debug, Default)]
+pub(crate) struct Laid {
+    /// The structures laid by another, turned or found to lie so, as far as a turn can do it.
+    pub(crate) structures: Vec<Vec<u32>>,
+    /// How many of them do not lie alike for all that: drawn as the mirror image, or in another shape.
+    pub(crate) unlike: usize,
+}
+
+impl Laid {
+    fn add(&mut self, structure: &[u32], alike: bool) {
+        self.structures.push(structure.to_vec());
+        self.unlike += usize::from(!alike);
+    }
+}
+
 impl Molecule {
     /// What `structure` and `like` have in common, but for the atoms `taken` of `like` and enough to
     /// go by: three atoms, and half of the smaller of the two.
@@ -332,14 +364,20 @@ impl Molecule {
     }
 
     /// Turn `structure` so that its atoms `pairs.0` lie as `pairs.1` do. A turn that would hardly
-    /// make them more alike, as where one is the mirror image of the other, is not made.
-    fn turn_like(&mut self, structure: &[u32], pairs: impl Iterator<Item = (u32, u32)>, extents: Option<&Extents>) {
+    /// make them more alike, as where one is the mirror image of the other, is not made. Returns
+    /// whether they lie alike then.
+    fn turn_like(
+        &mut self,
+        structure: &[u32],
+        pairs: impl Iterator<Item = (u32, u32)>,
+        extents: Option<&Extents>,
+    ) -> bool {
         let at = |id: u32| self.atom_by_id(id).map(|a| a.pos);
         let places: Vec<_> = pairs.filter_map(|(a, b)| Some((at(a)?, at(b)?))).collect();
         let fit = fit(&places);
         let agrees = fit.after < 0.25 || fit.after < 0.7 * fit.before;
         if fit.angle.abs() < TINY || !agrees {
-            return;
+            return fit.before <= ALIKE;
         }
         let (along, captions) = match extents {
             Some(extents) => (self.turns_with(structure), self.captions(structure, extents)),
@@ -354,6 +392,7 @@ impl Molecule {
                 o.translate([0.0, down]);
             }
         }
+        fit.after <= ALIKE
     }
 
     /// How far down the page a structure reaches.
@@ -374,15 +413,32 @@ impl Molecule {
         under.map(PageObject::id).collect()
     }
 
+    /// The first of `reactants` that is found in a product, and the product that has most in common
+    /// with it, the first of equal ones.
+    fn reference(&self, reactants: &[Vec<u32>], products: &[Vec<u32>]) -> Option<Reference> {
+        let none = HashSet::new();
+        reactants.iter().enumerate().find_map(|(reactant, r)| {
+            let shared = products.iter().enumerate().filter_map(|(n, p)| Some((n, self.shared(r, p, &none)?)));
+            let (product, found) = shared.min_by_key(|(n, m)| (std::cmp::Reverse(m.pairs.len()), *n))?;
+            Some(Reference { reactant, product, found, places: self.places(r, products) })
+        })
+    }
+
+    /// Where the atoms of `structure` and `others` are.
+    fn places(&self, structure: &[u32], others: &[Vec<u32>]) -> Vec<[f32; 2]> {
+        let atoms = structure.iter().chain(others.iter().flatten());
+        atoms.filter_map(|&id| self.atom_by_id(id)).map(|a| a.pos).collect()
+    }
+
     /// Turn the structures of one reaction to lie alike (see the [module docs](self)): the product
-    /// that has most in common with the first reactant as that lies, then the other reactants as
-    /// their parts of it do, and the other products as the reactant they have most in common with. The
-    /// first reactant is not turned, nor is any structure with an atom in `fixed`; one that shares too
-    /// little with the others is left as it is.
+    /// that has most in common with the first reactant that is found in one, as that lies, then the
+    /// other reactants as their parts of it do, and the other products as the reactant they have most
+    /// in common with. That first reactant is not turned, nor is any structure with an atom in
+    /// `fixed`; one that shares too little with the others is left as it is.
     ///
     /// With `extents`, the drawing as measured, what is on a structure turns along, and the texts under
     /// one stay as far below it. Returns the
-    /// structures that lie by another now, turned or found to lie so.
+    /// structures that are laid by another now, turned or found to lie so.
     pub fn align_reaction(
         &mut self,
         reactants: &[Vec<u32>],
@@ -390,27 +446,36 @@ impl Molecule {
         fixed: &HashSet<u32>,
         extents: Option<&Extents>,
     ) -> Vec<Vec<u32>> {
-        let mut aligned: Vec<Vec<u32>> = Vec::new();
-        let Some((first, others)) = reactants.split_first() else { return aligned };
+        let Some(reference) = self.reference(reactants, products) else { return Vec::new() };
+        self.lay_by(reference, reactants, products, fixed, extents).structures
+    }
+
+    /// [`align_reaction`](Self::align_reaction) by `reference`.
+    fn lay_by(
+        &mut self,
+        reference: Reference,
+        reactants: &[Vec<u32>],
+        products: &[Vec<u32>],
+        fixed: &HashSet<u32>,
+        extents: Option<&Extents>,
+    ) -> Laid {
+        let mut laid = Laid::default();
         let is_fixed = |s: &[u32]| s.iter().any(|a| fixed.contains(a));
         let none = HashSet::new();
-        // The product that is most like the first reactant, the first of equal ones.
-        let mut matches: Vec<(usize, Match)> =
-            products.iter().enumerate().filter_map(|(n, p)| Some((n, self.shared(first, p, &none)?))).collect();
-        matches.sort_by_key(|(n, m)| (std::cmp::Reverse(m.pairs.len()), *n));
-        let Some((main, by_first)) = matches.into_iter().next() else { return aligned };
+        let Reference { reactant: first, product: main, found: by_first, .. } = reference;
         let product = &products[main];
         if !is_fixed(product) {
-            self.turn_like(product, by_first.pairs.iter().map(|&(r, p)| (p, r)), extents);
-            aligned.push(product.clone());
+            let alike = self.turn_like(product, by_first.pairs.iter().map(|&(r, p)| (p, r)), extents);
+            laid.add(product, alike);
         }
         let mut taken: HashSet<u32> = by_first.pairs.iter().map(|p| p.1).collect();
-        for reactant in others {
+        // Those before it are in no product.
+        for reactant in &reactants[first + 1..] {
             let Some(found) = self.shared(reactant, product, &taken) else { continue };
             taken.extend(found.pairs.iter().map(|p| p.1));
             if !is_fixed(reactant) {
-                self.turn_like(reactant, found.pairs.iter().copied(), extents);
-                aligned.push(reactant.clone());
+                let alike = self.turn_like(reactant, found.pairs.iter().copied(), extents);
+                laid.add(reactant, alike);
             }
         }
         for (n, other) in products.iter().enumerate() {
@@ -421,57 +486,70 @@ impl Molecule {
             // The first of the largest.
             let most = shared.iter().map(|m| m.pairs.len()).max();
             if let Some(found) = shared.into_iter().find(|m| Some(m.pairs.len()) == most) {
-                self.turn_like(other, found.pairs.iter().copied(), extents);
-                aligned.push(other.clone());
+                let alike = self.turn_like(other, found.pairs.iter().copied(), extents);
+                laid.add(other, alike);
             }
         }
-        aligned
+        laid
     }
 
     /// [`align_reaction`](Self::align_reaction) for the reactions of `arrows` (reaction and
     /// equilibrium arrows; what is after the head is the product), step by step: what one step has
     /// turned, or gone by, the next leaves.
     ///
-    /// `settle` is given the first reactant of each chain of steps before anything is laid like it.
+    /// `settle` is given the reactant that each chain of steps goes by before anything is laid like it.
     pub(crate) fn align_reactions(
         &mut self,
         arrows: &[u32],
         extents: Option<&Extents>,
         mut settle: impl FnMut(&mut Molecule, &[u32]),
-    ) -> Vec<Vec<u32>> {
+    ) -> Laid {
         let sides = |id: &u32| {
             let sides = self.reaction_sides(Some(self.object_by_id(*id)?.as_arrow()?));
-            (!sides.reactants.is_empty() && !sides.products.is_empty()).then_some(sides)
+            let reference = self.reference(&sides.reactants, &sides.products);
+            (!sides.reactants.is_empty() && !sides.products.is_empty()).then_some((sides, reference))
         };
         let mut steps: Vec<_> = arrows.iter().filter_map(sides).collect();
         let mut fixed: HashSet<u32> = HashSet::new();
-        let mut aligned = Vec::new();
+        let mut laid = Laid::default();
+        /// The reactant a step goes by.
+        fn first<'a>((sides, reference): &'a (TableColumns, Option<Reference>)) -> &'a Vec<u32> {
+            &sides.reactants[reference.as_ref().map_or(0, |r| r.reactant)]
+        }
         while !steps.is_empty() {
             // One whose first reactant no other step still to come makes.
-            let made = |s: &Vec<u32>| steps.iter().any(|step| step.products.contains(s));
-            let n = steps.iter().position(|step| !made(&step.reactants[0])).unwrap_or(0);
+            let made = |s: &Vec<u32>| steps.iter().any(|(step, _)| step.products.contains(s));
+            let n = steps.iter().position(|step| !made(first(step))).unwrap_or(0);
             let step = steps.remove(n);
-            let first = &step.reactants[0];
+            let first = first(&step);
             if !first.iter().any(|a| fixed.contains(a)) {
                 settle(self, first);
                 fixed.extend(first);
             }
-            let done = self.align_reaction(&step.reactants, &step.products, &fixed, extents);
-            fixed.extend(done.iter().flatten());
-            aligned.extend(done);
+            let (TableColumns { reactants, products }, Some(mut reference)) = step else { continue };
+            // Of atoms that could be either of two, those that lie nearer: as they lie now.
+            if reference.places != self.places(&reactants[reference.reactant], &products) {
+                match self.reference(&reactants[reference.reactant..], &products) {
+                    Some(now) => reference = Reference { reactant: reference.reactant + now.reactant, ..now },
+                    None => continue,
+                }
+            }
+            let done = self.lay_by(reference, &reactants, &products, &fixed, extents);
+            fixed.extend(done.structures.iter().flatten());
+            laid.structures.extend(done.structures);
+            laid.unlike += done.unlike;
         }
-        aligned
+        laid
     }
 
     /// Lay the structures of the reactions of `arrows` alike ([`align_reactions`](Self::align_reactions))
     /// and then move apart what has come to overlap, along the page and no more than it takes: the
-    /// arrow stays, and what is beyond gives way. Returns the structures that lie by another now, or
-    /// `None` when no arrow has structures on both sides.
+    /// arrow stays, and what is beyond gives way. `None` when no arrow has structures on both sides.
     pub(crate) fn align_and_part(
         &mut self,
         arrows: &[u32],
         mut measure: impl FnMut(&Molecule) -> Extents,
-    ) -> Option<Vec<Vec<u32>>> {
+    ) -> Option<Laid> {
         let has_both = |id: &&u32| {
             self.object_by_id(**id).and_then(PageObject::as_arrow).is_some_and(|a| {
                 let sides = self.reaction_sides(Some(a));
@@ -485,7 +563,7 @@ impl Molecule {
         let was = self.clone();
         let before = measure(self);
         let blocks = self.blocks(&before);
-        let aligned = self.align_reactions(&arrows, Some(&before), |_, _| {});
+        let laid = self.align_reactions(&arrows, Some(&before), |_, _| {});
         let after = measure(self);
         // What was turned, by its block; a structure over an arrow is kept off it.
         let mut stirred = vec![false; blocks.len()];
@@ -504,7 +582,7 @@ impl Molecule {
                 self.push_apart(&blocks, &mut rooms, &mut stirred, anchor, way);
             }
         }
-        Some(aligned)
+        Some(laid)
     }
 
     /// What moves as one: an arrow with what is on it, a structure with its captions, a text.

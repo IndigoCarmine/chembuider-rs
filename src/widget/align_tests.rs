@@ -129,6 +129,14 @@ impl Page {
     }
 }
 
+/// [`ChemStructEditor::align_reactions`]: how many lie alike now, and whether anything moved. For
+/// reactions with nothing drawn mirrored.
+fn align(editor: &mut ChemStructEditor) -> Option<(usize, bool)> {
+    let aligned = editor.align_reactions()?;
+    assert_eq!(aligned.unlike, 0, "{aligned:?}");
+    Some((aligned.alike, aligned.changed))
+}
+
 const RING_A: [&str; 8] = ["a0", "a1", "a2", "a3", "a4", "a5", "O", "Me"];
 
 /// Like [`Page::apart`] for a ring whose upper and lower side cannot be told apart.
@@ -143,7 +151,7 @@ fn a_coupling_is_laid_alike() {
         let mut p =
             page(vec![vec![(bromoanisole(), 0.0), (boronic_acid(), second)], vec![(methoxybiphenyl(), product)]]);
         let before = p.editor.molecule.clone();
-        assert_eq!(p.editor.align_reactions(), Some((2, true)));
+        assert_eq!(align(&mut p.editor), Some((2, true)));
         assert!(p.apart(0, 2, &RING_A) < 0.01, "{product}: {}", p.apart(0, 2, &RING_A));
         assert!(ring_apart(&p, 1, 2) < 0.01, "{second}, {product}");
         for name in ["Br", "O", "a1"] {
@@ -158,7 +166,7 @@ fn a_coupling_is_laid_alike() {
         assert_eq!(p.editor.molecule.objects, before.objects, "and the arrow");
         assert_eq!(p.editor.undo_stack.len(), 1);
         let once = p.editor.molecule.clone();
-        assert_eq!(p.editor.align_reactions(), Some((2, false)), "{second}, {product}");
+        assert_eq!(align(&mut p.editor), Some((2, false)), "{second}, {product}");
         assert_eq!(p.editor.molecule, once);
         assert!(p.editor.undo());
         assert_eq!(p.editor.molecule, before);
@@ -191,7 +199,7 @@ fn overlaps(p: &Page) -> bool {
 fn what_would_overlap_is_moved_apart() {
     let mut p = page(vec![vec![(bromoanisole(), 0.0), (boronic_acid(), 90.0)], vec![(methoxybiphenyl(), 90.0)]]);
     assert!(!overlaps(&p));
-    p.editor.align_reactions();
+    align(&mut p.editor);
     assert!(!overlaps(&p));
 }
 
@@ -207,7 +215,7 @@ fn an_ester_is_laid_alike() {
     let ester = ester.on("O", "C3", "C", -30.0, Single).on("C3", "C4", "C", 30.0, Single);
     let mut p = page(vec![vec![(acid, 15.0), (ethanol, 100.0)], vec![(ester, -70.0)]]);
     // The oxygen goes with one of them; two atoms of the ethanol are left, which is too few.
-    assert_eq!(p.editor.align_reactions(), Some((1, true)));
+    assert_eq!(align(&mut p.editor), Some((1, true)));
     assert!(p.apart(0, 2, &["C1", "C2", "=O", "O"]) < 0.01);
 }
 
@@ -231,7 +239,7 @@ fn a_ring_closure_is_laid_alike() {
     for (second, product) in [(0.0, 40.0), (50.0, -160.0)] {
         let urea = Sketch { mol: urea.mol.clone(), ids: urea.ids.clone() };
         let mut p = page(vec![vec![(aminobenzoic_acid(), 0.0), (urea, second)], vec![(quinazolinedione(), product)]]);
-        assert_eq!(p.editor.align_reactions(), Some((2, true)));
+        assert_eq!(align(&mut p.editor), Some((2, true)));
         // The acid has one nitrogen of the ring closed; the other, the carbon and its oxygen are the
         // urea's.
         assert!(p.apart(1, 2, &["C2", "O2"]) < 0.01);
@@ -252,7 +260,7 @@ fn a_reagent_is_left_alone() {
         vec![(methoxybiphenyl(), 50.0)],
     ]);
     let before = p.editor.molecule.clone();
-    assert_eq!(p.editor.align_reactions(), Some((2, true)));
+    assert_eq!(align(&mut p.editor), Some((2, true)));
     let shape = |m: &Molecule| {
         let [a, b] = ["N", "C4"].map(|n| m.atom_by_id(p.ids[2][n]).unwrap().pos);
         [a[0] - b[0], a[1] - b[1]]
@@ -267,7 +275,7 @@ fn two_equal_reactants_take_the_two_halves() {
     let half = |r: &str| Sketch::default().ring(r, [0.0, 0.0]).on(&format!("{r}0"), "I", "I", 0.0, Single);
     let product = Sketch::default().ring("a", [0.0, 0.0]).ring("b", [4.5, 0.0]).bond("a0", "b3", Single);
     let mut p = page(vec![vec![(half("a"), 0.0), (half("b"), 33.0)], vec![(product, 70.0)]]);
-    assert_eq!(p.editor.align_reactions(), Some((2, true)));
+    assert_eq!(align(&mut p.editor), Some((2, true)));
     let slant = |s: usize, a: &str, b: &str| {
         let (p, q) = (p.pos(s, a), p.pos(s, b));
         (q[1] - p[1]).atan2(q[0] - p[0]).to_degrees().rem_euclid(60.0)
@@ -276,7 +284,7 @@ fn two_equal_reactants_take_the_two_halves() {
         assert!(!(0.1..=59.9).contains(&angle), "{what}: {angle}");
     }
     let once = p.editor.molecule.clone();
-    assert_eq!(p.editor.align_reactions(), Some((2, false)));
+    assert_eq!(align(&mut p.editor), Some((2, false)));
     assert_eq!(p.editor.molecule, once);
 }
 
@@ -289,7 +297,7 @@ fn steps_are_gone_through_one_by_one() {
         vec![(phenol().on("O", "Me", "C", 120.0, Single), 80.0)],
         vec![(bromoanisole(), -110.0)],
     ]);
-    assert_eq!(p.editor.align_reactions(), Some((2, true)));
+    assert_eq!(align(&mut p.editor), Some((2, true)));
     assert!(p.apart(0, 1, &["a0", "a3", "O"]) < 0.01);
     assert!(p.apart(1, 2, &["a0", "a3", "O", "Me"]) < 0.01);
     // By a selected arrow, that step alone.
@@ -297,7 +305,7 @@ fn steps_are_gone_through_one_by_one() {
     let second = p.editor.molecule.objects.iter().filter_map(PageObject::as_arrow).nth(1).unwrap().id;
     let was = p.apart(0, 1, &["a0", "a3", "O"]);
     p.editor.selected_objects.insert(second);
-    assert_eq!(p.editor.align_reactions(), Some((1, true)));
+    assert_eq!(align(&mut p.editor), Some((1, true)));
     assert!((p.apart(0, 1, &["a0", "a3", "O"]) - was).abs() < 1e-3);
     assert!(p.apart(1, 2, &["a0", "a3", "O"]) < 0.01);
 }
@@ -320,7 +328,7 @@ fn configurations_are_kept() {
     };
     let before = (name(&p), p.editor.molecule.bonds.clone());
     assert!(before.0.contains("(2"), "{}", before.0);
-    p.editor.align_reactions();
+    align(&mut p.editor);
     assert!(p.apart(0, 1, &["C1", "C2", "C3", "C4"]) < 0.01);
     assert_eq!((name(&p), p.editor.molecule.bonds.clone()), before);
 }
@@ -338,6 +346,79 @@ fn a_mirror_image_is_turned_only_if_that_helps() {
     let before = p.apart(0, 1, &names);
     p.editor.align_reactions();
     assert!(p.apart(0, 1, &names) <= before + 1e-3);
+}
+
+/// What is drawn as the mirror image, at whatever angle, is said to be: it is not alike, and is not
+/// called so the second time either. With another reactant that does lie alike, both are said.
+#[test]
+fn a_mirror_image_is_told_from_what_lies_alike() {
+    let mirrored = |sketch: Sketch| {
+        let mut sketch = sketch;
+        sketch.mol.atoms.iter_mut().for_each(|a| a.pos[1] = -a.pos[1]);
+        sketch
+    };
+    for degrees in (0..360).step_by(15) {
+        for structure in [aminobenzoic_acid, quinazolinedione] {
+            let mut p = page(vec![vec![(structure(), 0.0)], vec![(mirrored(structure()), degrees as f32)]]);
+            for press in 1..=2 {
+                let aligned = p.editor.align_reactions().unwrap();
+                assert_eq!((aligned.alike, aligned.unlike), (0, 1), "{degrees}, press {press}");
+                assert!(!aligned.changed || press == 1, "{degrees}");
+            }
+            // One not mirrored is alike at any angle.
+            let mut p = page(vec![vec![(structure(), 0.0)], vec![(structure(), degrees as f32)]]);
+            assert_eq!(align(&mut p.editor), Some((1, degrees != 0)));
+        }
+    }
+    let mut p = page(vec![
+        vec![(aminobenzoic_acid(), 0.0)],
+        vec![(aminobenzoic_acid(), 50.0)],
+        vec![(mirrored(aminobenzoic_acid()), 0.0)],
+    ]);
+    let aligned = p.editor.align_reactions().unwrap();
+    assert_eq!((aligned.alike, aligned.unlike, aligned.changed), (1, 1, true));
+}
+
+fn triethylamine() -> Sketch {
+    let base = Sketch::default().atom("N", "N", [0.0, 0.0]);
+    let base = base.on("N", "C1", "C", 20.0, Single).on("C1", "C2", "C", 80.0, Single);
+    let base = base.on("N", "C3", "C", 140.0, Single).on("C3", "C4", "C", 200.0, Single);
+    base.on("N", "C5", "C", 260.0, Single).on("C5", "C6", "C", 320.0, Single)
+}
+
+/// A base or a catalyst drawn first is no reference: the first reactant that is in the product is, in
+/// the clean-up as well. The one drawn first is not turned.
+#[test]
+fn what_is_not_in_the_product_is_no_reference() {
+    let catalyst = || Sketch::default().atom("Pd", "Pd(PPh_3)_4", [0.0, 0.0]);
+    for before in 1..=2 {
+        for clean_up in [false, true] {
+            let mut left = vec![(triethylamine(), 40.0), (catalyst(), 0.0)];
+            left.truncate(before);
+            left.extend([(bromoanisole(), 0.0), (boronic_acid(), 77.0)]);
+            let mut p = page(vec![left, vec![(methoxybiphenyl(), -48.0)]]);
+            let (reference, product) = (before, before + 2);
+            let slant = |p: &Page, s: usize, a: &str, b: &str| {
+                let (a, b) = (p.pos(s, a), p.pos(s, b));
+                (b[1] - a[1]).atan2(b[0] - a[0])
+            };
+            let was = [slant(&p, 0, "N", "C1"), slant(&p, reference, "Br", "O")];
+            let once = |p: &mut Page| {
+                if clean_up { p.editor.cleanup_reaction() } else { p.editor.align_reactions().unwrap().changed }
+            };
+            assert!(once(&mut p));
+            assert!(p.apart(reference, product, &RING_A) < 0.1, "{before}, {clean_up}");
+            assert!(ring_apart(&p, reference + 1, product) < 0.1, "{before}, {clean_up}");
+            if clean_up {
+                let (a, b) = (p.pos(reference, "Br"), p.pos(reference, "a0"));
+                assert!((a[1] - b[1]).abs() < 1e-3, "the reference is put straight");
+            } else {
+                let is = [slant(&p, 0, "N", "C1"), slant(&p, reference, "Br", "O")];
+                assert!(was.iter().zip(is).all(|(a, b)| (a - b).abs() < 1e-3), "{before}: {was:?} {is:?}");
+                assert!(!once(&mut p), "{before}: a second time");
+            }
+        }
+    }
 }
 
 /// The reaction clean-up does the same to what it redraws, the first reactant straight by the rule
@@ -368,9 +449,9 @@ fn the_reaction_clean_up_lays_alike() {
 #[test]
 fn without_a_reaction_there_is_nothing_to_lay() {
     let mut p = page(vec![vec![(bromoanisole(), 0.0), (boronic_acid(), 10.0)]]);
-    assert_eq!(p.editor.align_reactions(), None);
+    assert_eq!(align(&mut p.editor), None);
     p.editor.molecule.add_arrow([90.0, 0.0], [94.0, 0.0], ArrowKind::Reaction);
-    assert_eq!(p.editor.align_reactions(), None, "nothing after its head");
+    assert_eq!(align(&mut p.editor), None, "nothing after its head");
     assert!(p.editor.undo_stack.is_empty());
 }
 
@@ -406,7 +487,7 @@ fn a_large_structure_is_searched_for_a_bounded_time() {
     assert!(atoms > 150);
     let mut p = page(vec![vec![(a, 0.0)], vec![(b, 25.0)]]);
     let begun = std::time::Instant::now();
-    assert_eq!(p.editor.align_reactions(), Some((1, true)));
+    assert_eq!(align(&mut p.editor), Some((1, true)));
     println!("{atoms} atoms each: {:?}", begun.elapsed());
     assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());
 }

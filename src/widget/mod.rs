@@ -662,6 +662,18 @@ impl Default for ChemStructEditor {
     }
 }
 
+/// What [`ChemStructEditor::align_reactions`] has done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Aligned {
+    /// How many structures lie as another of their reaction does now.
+    pub alike: usize,
+    /// How many have their counterpart but do not lie as it does whichever way they are turned: they
+    /// are drawn as its mirror image, or in another shape.
+    pub unlike: usize,
+    /// Whether anything was turned or moved.
+    pub changed: bool,
+}
+
 /// Where the keyboard is aiming: [`hotspot_atom`](ChemStructEditor::hotspot_atom) and
 /// [`hotspot_bond`](ChemStructEditor::hotspot_bond).
 #[derive(Debug, Clone, Default)]
@@ -1601,14 +1613,13 @@ impl ChemStructEditor {
     }
 
     /// Lay the structures of the reactions drawn alike, as one undo step: the product is turned until
-    /// the part it has in common with the first reactant lies as in that, then each other reactant as
-    /// its part of the product does ([`Molecule::align_reaction`]). Nothing is redrawn; what would
-    /// overlap after is moved apart along the page.
+    /// the part it has in common with the first reactant that is found in it lies as in that, then each
+    /// other reactant as its part of the product does ([`Molecule::align_reaction`]). Nothing is redrawn
+    /// or mirrored; what would overlap after is moved apart along the page.
     ///
-    /// It is for the reaction and equilibrium arrows selected, or all when none is. Returns how many
-    /// structures lie by another now, and whether any was turned for it; `None` when there is no such
-    /// arrow with structures on both sides.
-    pub fn align_reactions(&mut self) -> Option<(usize, bool)> {
+    /// It is for the reaction and equilibrium arrows selected, or all when none is. `None` when there
+    /// is no such arrow with structures on both sides.
+    pub fn align_reactions(&mut self) -> Option<Aligned> {
         let arrows = self.molecule.objects.iter().filter(|o| o.as_arrow().is_some()).map(PageObject::id);
         let arrows: Vec<u32> = arrows.collect();
         let mut chosen = arrows.clone();
@@ -1617,13 +1628,13 @@ impl ChemStructEditor {
         let mut ruler = layout::Ruler::new(&self.config.style);
         let mut turned = self.molecule.clone();
         let of = if chosen.is_empty() { &arrows } else { &chosen };
-        let aligned = turned.align_and_part(of, |mol| ruler.measure(mol))?;
+        let laid = turned.align_and_part(of, |mol| ruler.measure(mol))?;
         let changed = turned != self.molecule;
         if changed {
             self.push_undo();
             self.molecule = turned;
         }
-        Some((aligned.len(), changed))
+        Some(Aligned { alike: laid.structures.len() - laid.unlike, unlike: laid.unlike, changed })
     }
 
     /// Replace the engine that [`toggle_cleanup`](Self::toggle_cleanup) starts runs from.

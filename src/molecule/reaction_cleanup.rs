@@ -361,8 +361,8 @@ impl Molecule {
 
     /// [`cleanup_reaction_scheme`](Self::cleanup_reaction_scheme), the structures turned once they
     /// are redrawn, before the room they take is measured. With `align` those of each reaction are
-    /// laid alike ([`align_reaction`](Self::align_reaction)); the first reactant, and what has no
-    /// counterpart, is turned as `straighten` says.
+    /// laid alike ([`align_reaction`](Self::align_reaction)); the reactant that is gone by, and what
+    /// has no counterpart, is turned as `straighten` says.
     pub fn cleanup_reaction_scheme_turned(
         &mut self,
         straighten: Straighten,
@@ -440,11 +440,11 @@ impl Molecule {
         let mut settled: HashSet<u32> = HashSet::new();
         if align {
             let ids: Vec<u32> = arrows.iter().map(|&i| self.objects[i].id()).collect();
-            let aligned = self.align_reactions(&ids, None, |mol, first| {
+            let laid = self.align_reactions(&ids, None, |mol, first| {
                 put_straight(mol, first);
                 settled.extend(first);
             });
-            settled.extend(aligned.iter().flatten());
+            settled.extend(laid.structures.iter().flatten());
         }
         for (group, was) in groups.iter().zip(middles) {
             if !settled.contains(&group[0]) {
