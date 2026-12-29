@@ -1460,7 +1460,6 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
-    cdx_page::link_told_arrows(&mut molecule, pages());
     more.look.finish(&mut molecule);
     more.compounds.finish(&mut molecule, pages(), &atoms_of, &object_of);
     // What the text says is read with the drawing's names.

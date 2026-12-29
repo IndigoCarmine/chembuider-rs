@@ -31,9 +31,9 @@ use std::collections::HashMap;
 
 use super::Molecule;
 use super::cdx::{self, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE};
-use super::cdx_appearance::{is_tag_named, object_tag, tag_named, tag_text};
+use super::cdx_appearance::{object_tag, tag_named, tag_text};
 use super::cdx_codec::CdxObject;
-use super::page::{PageArrow, ReactionTable, TableEntry, WrittenEntry};
+use super::page::{ReactionTable, TableEntry, WrittenEntry};
 use super::reaction_table::{TableState, written_tag};
 use crate::reaction::stoich::{AnalysisResult, Formatted, Quantity, format_moles, format_number, format_percent};
 use crate::reaction::table::Cell;
@@ -49,10 +49,6 @@ const OBJ_OBJECT_TAG: u16 = 0x8011;
 
 /// The tag of a column that stands for what is written at the arrow; its value is [`written_tag`]'s.
 const WRITTEN_TAG: &str = "ChemBuilder/WrittenReagent";
-
-/// The tag of a grid's first header, where another arrow than its own is the nearest: from the grid's corner
-/// to the tail and to the head of its arrow.
-const ARROW_TAG: &str = "ChemBuilder/TableArrow";
 
 const PROP_NAME: u16 = 0x0008;
 const PROP_IGNORE_WARNINGS: u16 = 0x000F;
@@ -809,44 +805,6 @@ pub(crate) fn grid_object(
         grid.children.push(o);
     }
     grid
-}
-
-fn first_header(grid: &CdxObject) -> Option<usize> {
-    grid.children.iter().position(|c| c.tag == OBJ_SG_COMPONENT && flag(c, PROP_COMPONENT_IS_HEADER))
-}
-
-/// Have `grid` say which arrow `table` is of, where a reader would take it for that of another.
-pub(crate) fn tell_arrow(grid: &mut CdxObject, mol: &Molecule, table: &ReactionTable, next: &mut u32) {
-    let Some(header) = first_header(grid) else { return };
-    let header = &mut grid.children[header];
-    header.children.retain(|c| !is_tag_named(c, ARROW_TAG));
-    let nearest = mol.reaction_table_arrow(&ReactionTable { arrow: None, ..table.clone() });
-    let Some(own) = mol.reaction_table_arrow(table).filter(|own| nearest.is_none_or(|n| n.id != own.id)) else {
-        return;
-    };
-    let ends = [own.tail, own.head].map(|p| format!("{} {}", p[0] - table.pos[0], p[1] - table.pos[1]));
-    *next += 1;
-    header.children.push(object_tag(*next, ARROW_TAG, Some(&ends.join(" "))));
-}
-
-/// The arrow of `mol` that the grid `grid`, read as `table`, says it is of.
-pub(crate) fn told_arrow(grid: &CdxObject, table: &ReactionTable, mol: &Molecule) -> Option<u32> {
-    /// How far off what is written may be, in both files' rounding.
-    const NEAR: f32 = 0.02;
-    let told = tag_named(&grid.children[first_header(grid)?], ARROW_TAG).and_then(tag_text)?;
-    let told: Vec<f32> = told
-        .split_whitespace()
-        .take(5)
-        .map(|v| v.parse().ok().filter(|v: &f32| v.is_finite()))
-        .collect::<Option<_>>()?;
-    let [tail_x, tail_y, head_x, head_y] = told[..] else { return None };
-    let off = |a: &PageArrow| {
-        let [x, y] = table.pos;
-        let ends = [a.tail[0] - x - tail_x, a.tail[1] - y - tail_y, a.head[0] - x - head_x, a.head[1] - y - head_y];
-        ends.into_iter().map(f32::abs).fold(0.0, f32::max)
-    };
-    let nearest = mol.arrows().map(|a| (off(a), a.id)).min_by(|a, b| a.0.total_cmp(&b.0))?;
-    (nearest.0 <= NEAR).then_some(nearest.1)
 }
 
 /// Move a grid (its corner and the text of every datum) by `delta` (CDX units). The hidden

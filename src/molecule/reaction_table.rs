@@ -161,7 +161,7 @@ impl Molecule {
         Placement { t_center: t_sum / atoms.len().max(1) as f32, s_min, s_max }
     }
 
-    pub(super) fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
+    fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
         self.objects.iter().filter_map(PageObject::as_arrow)
     }
 
@@ -1422,43 +1422,5 @@ mod tests {
         let copy = all.objects.iter().find_map(PageObject::as_table).unwrap();
         assert_eq!(row(&all, copy, EQ)[3..], ["3.00", ""]);
         assert!(all.object_by_id(text).is_some());
-    }
-
-    /// A table that lies by another arrow than its own is of its own still in the files, and has its columns.
-    #[test]
-    fn a_table_far_from_its_arrow_keeps_its_columns_in_a_file() {
-        use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
-        let mut m = Molecule::default();
-        let own = m.add_arrow([0.0, 0.0], [14.0, 0.0], ArrowKind::Reaction);
-        m.add_arrow([0.0, 20.0], [14.0, 20.0], ArrowKind::Reaction);
-        m.add_text([0.5, -1.0], "K2CO3 (2 eq)");
-        let near = m.add_atom("C".into(), [-3.0, 0.0], 0);
-        let mut table = new_table(&m, Some(own)).unwrap();
-        m.push_object(PageObject::Table(table.clone()));
-        m.remove_atom(near);
-        let names = |m: &Molecule| {
-            let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
-            TableState::of(m, table).written.into_iter().map(|w| w.name).collect::<Vec<_>>()
-        };
-        let tagged = |m: &Molecule| molecule_to_cdxml(m).contains("ChemBuilder/TableArrow");
-        assert!(!tagged(&m), "where the nearest is its own nothing is said");
-        let file = molecule_to_cdx_document(&m);
-        table.pos[1] += 25.0;
-        for o in &mut m.objects {
-            if let PageObject::Table(t) = o {
-                t.pos = table.pos;
-            }
-        }
-        assert!(tagged(&m));
-        let merged = merge_into_cdx(&file, &m);
-        let read = read_cdx(&merged).unwrap().molecule;
-        for (how, read) in [
-            ("written", read_cdx(&molecule_to_cdx_document(&m)).unwrap().molecule),
-            ("CDXML", read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule),
-            ("written into another", read.clone()),
-            ("written again", read_cdx(&merge_into_cdx(&merged, &read)).unwrap().molecule),
-        ] {
-            assert_eq!(names(&read), ["K2CO3"], "{how}");
-        }
     }
 }
