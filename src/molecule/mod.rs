@@ -6,6 +6,7 @@ pub(crate) mod cdx_appearance;
 pub(crate) mod cdx_bracket;
 pub mod cdx_codec;
 pub(crate) mod cdx_colors;
+pub(crate) mod cdx_compound;
 pub(crate) mod cdx_curly;
 pub(crate) mod cdx_fonts;
 pub(crate) mod cdx_kept;

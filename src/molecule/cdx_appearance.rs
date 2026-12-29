@@ -112,7 +112,7 @@ fn without_known_version(value: &str) -> Option<String> {
 
 /// The text of `obj`'s object tag named `name` without its version word
 /// ([`without_known_version`]), if it has such a tag holding text of a version this reads.
-fn tag_value(obj: &CdxObject, name: &str) -> Option<String> {
+pub(crate) fn tag_value(obj: &CdxObject, name: &str) -> Option<String> {
     without_known_version(&tag_text(tag_named(obj, name)?)?)
 }
 

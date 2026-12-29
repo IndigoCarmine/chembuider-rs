@@ -200,6 +200,14 @@ fn foot(points: impl Iterator<Item = [f32; 2]>) -> Option<[f32; 2]> {
     Bounds::around(points).map(|b| [(b.min[0] + b.max[0]) * 0.5, b.max[1]])
 }
 
+/// What a ChemDraw document says of a compound.
+pub(super) enum Found {
+    /// A structure with a name, by one of its atoms, and the text bound to it.
+    Source { atom: u32, key: String, name: String, caption: Option<u32> },
+    /// A label: the key and the name it is tagged with, what it reads, and the structure inside it.
+    Label { atom: u32, tag: Option<(String, String)>, text: Option<String>, inside: Option<Arc<Molecule>> },
+}
+
 impl Molecule {
     pub fn compounds(&self) -> &[Compound] {
         &self.compounds
@@ -259,6 +267,12 @@ impl Molecule {
         let compound = self.compound_by_id(id)?;
         let source = self.compound_source(compound);
         if source.is_empty() { compound.snapshot.clone() } else { Some(Arc::new(self.structure_alone(&source))) }
+    }
+
+    /// The structure that atom `label` stands for; an empty drawing when it stands for none.
+    pub fn structure_of(&self, label: u32) -> Molecule {
+        let compound = self.compound_of_label(label).map(|c| c.id);
+        compound.and_then(|id| self.compound_structure(id)).map(Arc::unwrap_or_clone).unwrap_or_default()
     }
 
     /// The structure made of `atoms` with all that is chemistry about it: its brackets and what is
@@ -702,6 +716,77 @@ impl Molecule {
         let left: HashSet<u32> = compounds.iter().map(|c| c.id).collect();
         self.atoms.iter_mut().for_each(|a| a.compound = a.compound.filter(|id| left.contains(id)));
         self.compounds = compounds;
+    }
+
+    /// Make compounds of what was `found` of them in a ChemDraw document this drawing was read from, the
+    /// structures first.
+    pub(super) fn adopt_compounds(&mut self, found: Vec<Found>) {
+        // By key: the compound, and what its labels read when it was written.
+        let mut by_key: HashMap<String, (u32, String)> = HashMap::new();
+        for found in found {
+            match found {
+                Found::Source { atom, key, name, caption } => {
+                    if by_key.contains_key(&key) || self.compound_with(atom).is_some() {
+                        continue;
+                    }
+                    let text = |id: u32| self.object_by_id(id).and_then(PageObject::as_text).and_then(caption_name);
+                    let caption = caption.filter(|&id| text(id).is_some()).or_else(|| self.name_under(atom, &name));
+                    let now = caption.and_then(text).unwrap_or_else(|| name.clone());
+                    let id = self.alloc_id();
+                    let key_now = if is_key(&key) { key.clone() } else { new_key(self) };
+                    let mut c = Compound { id, key: key_now, name: now, caption, source: vec![atom], snapshot: None };
+                    c.source = self.compound_source(&c);
+                    self.compounds.push(c);
+                    by_key.insert(key, (id, name));
+                }
+                Found::Label { atom, tag, text, inside } => {
+                    if self.is_bonded(atom) {
+                        continue;
+                    }
+                    // What was typed over it in ChemDraw is another label.
+                    let tag = tag.filter(|(_, name)| text.as_ref().is_none_or(|text| text == name));
+                    let of_key = tag.as_ref().and_then(|(key, _)| by_key.get(key)).map(|(id, _)| *id);
+                    let linked = of_key.filter(|&id| self.compound_by_id(id).is_some_and(|c| self.is_linked(c)));
+                    let same = |c: &Compound| {
+                        let there = self.compound_structure(c.id);
+                        there.zip(inside.as_ref()).is_some_and(|(a, b)| same_drawing(&a, b))
+                    };
+                    let known = linked.or_else(|| {
+                        let by_key = of_key.filter(|&id| self.compound_by_id(id).is_some_and(same));
+                        by_key.or_else(|| {
+                            let name = text.as_deref()?;
+                            self.compounds.iter().find(|c| c.name == name && same(c)).map(|c| c.id)
+                        })
+                    });
+                    let id = match (known, inside, text.or_else(|| Some(tag.as_ref()?.1.clone()))) {
+                        (Some(id), ..) => id,
+                        (None, Some(inside), Some(name)) => {
+                            let id = self.alloc_id();
+                            let key = tag.map(|(key, _)| key).filter(|k| is_key(k) && !by_key.contains_key(k));
+                            let key = key.unwrap_or_else(|| new_key(self));
+                            by_key.insert(key.clone(), (id, name.clone()));
+                            let snapshot = Some(inside);
+                            let c = Compound { id, key, name, caption: None, source: Vec::new(), snapshot };
+                            self.compounds.push(c);
+                            id
+                        }
+                        _ => continue,
+                    };
+                    self.make_compound_label(atom, id);
+                }
+            }
+        }
+        self.check_compounds();
+    }
+
+    /// The text right under the structure that `atom` is in, when it reads `name`.
+    fn name_under(&self, atom: u32, name: &str) -> Option<u32> {
+        let at = self.caption_place(atom);
+        let taken = |t: &PageText| self.compounds.iter().any(|c| c.caption == Some(t.id));
+        let texts = self.objects.iter().filter_map(PageObject::as_text);
+        let texts = texts.filter(|t| caption_name(t).as_deref() == Some(name) && !taken(t));
+        let near = texts.map(|t| ((t.pos[0] - at[0]).hypot(t.pos[1] - at[1]), t.id));
+        near.filter(|(far, _)| *far <= 2.0 * CAPTION_DROP).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
     }
 
     /// Take in the compounds of `other`, whose atoms and objects were put in as `atoms` and `objects`
