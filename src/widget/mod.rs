@@ -2298,6 +2298,53 @@ impl ChemStructEditor {
         }
     }
 
+    /// The cell that Tab goes to from `cell` of table `id`, or with `back` Shift+Tab: the next one
+    /// that is typed into, along the row to the next structure, then in the next row, then in the
+    /// next block, as the table was painted last. Computed cells and `Limiting?` are passed over.
+    fn next_table_cell(
+        &self,
+        id: u32,
+        cell: crate::reaction::edit::CellRef,
+        back: bool,
+    ) -> Option<crate::reaction::edit::CellRef> {
+        use crate::molecule::reaction_table::{CellAction, cell_action};
+        let Some(PageObject::Table(table)) = self.molecule.object_by_id(id) else { return None };
+        let place =
+            |c: &crate::reaction::edit::CellRef| (c.block == crate::reaction::BlockKind::Products, c.row, c.column);
+        let from = place(&cell);
+        let typed =
+            |c: &crate::reaction::edit::CellRef| matches!(cell_action(&self.molecule, table, *c), CellAction::Type(_));
+        let cells = self.last_table_cells.get(&id)?.iter().map(|(c, _)| *c).filter(typed);
+        if back {
+            cells.filter(|c| place(c) < from).max_by_key(place)
+        } else {
+            cells.filter(|c| place(c) > from).min_by_key(place)
+        }
+    }
+
+    /// Close the table cell box as Enter does and open the next cell's ([`Self::next_table_cell`]).
+    /// A box left as it was opened writes nothing, and a value that does not read stays in its
+    /// box. Returns whether the molecule changed.
+    fn go_to_next_cell(&mut self, back: bool) -> bool {
+        use crate::molecule::reaction_table::{CellAction, cell_action};
+        let Some(edit) = self.table_edit.clone() else { return false };
+        let next = self.next_table_cell(edit.id, edit.cell, back);
+        let untouched = matches!(self.molecule.object_by_id(edit.id), Some(PageObject::Table(table))
+            if cell_action(&self.molecule, table, edit.cell) == CellAction::Type(edit.text.clone()));
+        let changed = if untouched {
+            self.table_edit = None;
+            false
+        } else {
+            self.commit_table_edit()
+        };
+        if self.table_edit.is_none()
+            && let Some(next) = next
+        {
+            self.edit_table_cell(edit.id, next);
+        }
+        changed
+    }
+
     /// The value cell of table `id` under screen point `screen`, as painted last frame.
     pub fn table_cell_at(&self, id: u32, screen: egui::Pos2) -> Option<crate::reaction::edit::CellRef> {
         self.last_table_cells.get(&id)?.iter().find(|(_, r)| r.contains(screen)).map(|(c, _)| *c)
@@ -2850,8 +2897,9 @@ impl ChemStructEditor {
     }
 
     /// Show the box of the table cell being typed into, over that cell; Enter commits (unless
-    /// the value does not read), Escape cancels, a click elsewhere commits. Returns whether a
-    /// commit changed the molecule.
+    /// the value does not read), Escape cancels, a click elsewhere commits, and Tab commits and goes
+    /// on to the next cell ([`Self::go_to_next_cell`]). Returns whether a commit changed the
+    /// molecule.
     fn show_table_edit(&mut self, ui: &mut egui::Ui) -> bool {
         let Some(edit) = self.table_edit.as_ref() else { return false };
         let cell_rect = self
@@ -2872,6 +2920,7 @@ impl ChemStructEditor {
             let family = fonts::table_font().map_or_else(fonts::drawing_family, |f| f.family(&fonts::drawing_family()));
             (egui::pos2(rect.right() - width, rect.top()), egui::Align::Max, family)
         };
+        let tab = if egui::Popup::is_any_open(ui.ctx()) { None } else { self.take_tab(ui) };
         let Some(edit) = self.table_edit.as_mut() else { return false };
         let area = egui::Area::new(egui::Id::unique("chembuilder_table_cell_edit"))
             .fixed_pos(at)
@@ -2881,6 +2930,8 @@ impl ChemStructEditor {
                     .desired_width(width)
                     .align(egui::Align2([align, egui::Align::Min]))
                     .font(egui::FontId::new(size, family))
+                    // Tab is the box's: it takes the keyboard to no other widget.
+                    .lock_focus(true)
                     .show(ui)
                     .response;
                 if let Some(error) = &edit.error {
@@ -2904,6 +2955,17 @@ impl ChemStructEditor {
                 self.table_edit = None;
             }
             if self.table_edit.is_none() {
+                response.surrender_focus();
+            }
+            changed
+        } else if let Some(back) = tab {
+            // Shown in the next frame, where the table then has the cell.
+            let changed = self.go_to_next_cell(back);
+            if self.table_edit.as_ref().is_some_and(|e| e.error.is_none()) {
+                // Another cell's text in the same box: the cursor as in one just opened.
+                egui::TextEdit::store_state(ui.ctx(), response.id, egui::text_edit::TextEditState::default());
+                ui.ctx().request_repaint();
+            } else if self.table_edit.is_none() {
                 response.surrender_focus();
             }
             changed

@@ -366,6 +366,95 @@ fn a_reaction_table_is_inserted_edited_moved_and_deleted() {
     assert_eq!(table(&d).reactants[0].sample_mass, Some(0.3));
 }
 
+/// [`reaction`] with a second reactant (methanol), its table, and the table's id.
+fn two_reactants(d: &mut Driver) -> u32 {
+    d.editor.config.style.label_size = 6.0;
+    reaction(d);
+    let m = &mut d.editor.molecule;
+    let c = m.add_atom("C".into(), [-8.5, -3.0], 0);
+    let o = m.add_atom("O".into(), [-7.0, -3.0], 0);
+    m.add_bond(c, o, BondOrder::Single);
+    let id = d.editor.insert_reaction_table().expect("there is a reaction");
+    d.frame(Vec::new());
+    id
+}
+
+/// Tab goes through the cells that are typed into, along the rows, from the reactants to the
+/// products, and out after the last; Shift+Tab the other way. Passing through changes nothing.
+#[test]
+fn tab_goes_through_the_cells_of_a_table() {
+    use crate::reaction::edit::CellRef;
+    use crate::reaction::{BlockKind::*, PRODUCT_ROWS, REACTANT_ROWS};
+    let mut d = Driver::new(Tool::Select);
+    let id = two_reactants(&mut d);
+    let row = |rows: &[&str], name: &str| rows.iter().position(|r| *r == name).unwrap();
+    let mut meant: Vec<CellRef> = Vec::new();
+    for name in ["Equivalents", "Sample Mass", "%Weight", "Molarity", "Density", "Volume"] {
+        meant.extend([0, 1].map(|c| CellRef::new(Reactants, c, row(&REACTANT_ROWS, name))));
+    }
+    for name in ["Equivalents", "%Completion", "Measured Mass", "Purity"] {
+        meant.push(CellRef::new(Products, 0, row(&PRODUCT_ROWS, name)));
+    }
+    // Values that computed cells show, which are not to become entered ones.
+    let sample = CellRef::new(Reactants, 0, row(&REACTANT_ROWS, "Sample Mass"));
+    d.editor.edit_table_cell(id, sample);
+    d.editor.table_edit.as_mut().unwrap().text = "1.23456789 g".into();
+    assert!(d.editor.commit_table_edit());
+    let (before, steps) = (d.editor.molecule.clone(), d.editor.undo_stack.len());
+
+    for (key, cells) in [(false, meant.clone()), (true, meant.iter().rev().copied().collect())] {
+        d.editor.edit_table_cell(id, cells[0]);
+        for (n, cell) in cells.iter().enumerate() {
+            d.frame(Vec::new());
+            assert_eq!(d.editor.table_edit.as_ref().map(|e| e.cell), Some(*cell), "number {n}, back: {key}");
+            let field = d.ctx.memory(|m| m.focused());
+            assert!(field.is_some() && d.ctx.text_edit_focused(), "number {n} has the keyboard");
+            let held = egui::Modifiers { shift: key, ..Default::default() };
+            d.key(egui::Key::Tab, held);
+        }
+        assert!(d.editor.table_edit.is_none(), "out at the end");
+        assert_eq!(d.editor.molecule, before);
+        assert_eq!(d.editor.undo_stack.len(), steps);
+    }
+}
+
+/// Each value is written as Tab leaves it, a step each; the next box is over its cell in the table
+/// as that then is. One that does not read stays.
+#[test]
+fn tab_writes_the_cell_it_leaves() {
+    use crate::reaction::BlockKind;
+    use crate::reaction::edit::CellRef;
+    let mut d = Driver::new(Tool::Select);
+    let id = two_reactants(&mut d);
+    let mass = |c| CellRef::new(BlockKind::Reactants, c, 4);
+    let steps = d.editor.undo_stack.len();
+    d.editor.edit_table_cell(id, mass(0));
+    d.frame(Vec::new());
+    let narrow = cell_center(&d, id, mass(1));
+    d.type_text("123456.789 g");
+    d.key(egui::Key::Tab, Default::default());
+    assert_eq!(d.editor.table_edit.as_ref().map(|e| (e.cell, e.text.as_str())), Some((mass(1), "")));
+    assert_eq!(table(&d).reactants[0].sample_mass, Some(123456.789));
+    d.frame(Vec::new());
+    let cell = d.editor.last_table_cells[&id].iter().find(|(c, _)| *c == mass(1)).unwrap().1;
+    assert!((cell.center().x - narrow.x).abs() > 1.0, "the first column is wider now");
+    let area = d.ctx.memory(|m| m.area_rect(egui::Id::unique("chembuilder_table_cell_edit"))).expect("shown");
+    assert!(area.contains(cell.center()), "{area:?} over {cell:?}");
+
+    d.type_text("abc");
+    d.key(egui::Key::Tab, Default::default());
+    let edit = d.editor.table_edit.clone().expect("it stays");
+    assert_eq!((edit.cell, edit.text.as_str(), edit.error.is_some()), (mass(1), "abc", true));
+    d.editor.table_edit.as_mut().unwrap().text = "2 g".into();
+    d.key(egui::Key::Tab, egui::Modifiers::SHIFT);
+    assert_eq!(d.editor.table_edit.as_ref().map(|e| e.cell), Some(mass(0)));
+    d.key(egui::Key::Escape, Default::default());
+    assert_eq!(table(&d).reactants[1].sample_mass, Some(2.0));
+    assert_eq!(d.editor.undo_stack.len(), steps + 2);
+    assert!(d.editor.undo());
+    assert_eq!((table(&d).reactants[0].sample_mass, table(&d).reactants[1].sample_mass), (Some(123456.789), None));
+}
+
 #[test]
 fn the_tables_limiting_cell_toggles() {
     use crate::reaction::BlockKind;
