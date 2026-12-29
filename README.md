@@ -27,7 +27,12 @@ for a complete one.
 - **Edit gestures** — lasso / `Ctrl`-drag rectangle / double-click selection, drag (or `Shift`-drag from anywhere) to move, `Alt`-drag to rotate,
   drag onto an atom to bond, `Delete` to remove.
 - **2D clean-up** — force-directed layout relaxation that runs on a background thread (never
-  freezes the UI) and can be cancelled.
+  freezes the UI) and can be cancelled. Each structure is then turned so that the bond that was
+  nearest to level is exactly level (`ChemStructEditor::straighten`: or upright, or not at all); one
+  bond selected is that bond instead.
+- **Reactions laid alike** — the product is turned until its part in common with the first reactant
+  found in it lies as that does, and the other reactants as their parts of it (`align_reactions()`, and
+  part of the reaction clean-up). Nothing is mirrored; what is drawn as the mirror image is reported.
 - **Valence hints** — over-bonded atoms are flagged with a red dashed circle.
 - **Export** — Tripos **MOL2** via `molecule::mol2::to_mol2_string`, and canonical **SMILES**
   via `molecule::smiles::to_smiles` (Kekulé, deterministic, no stereochemistry).
@@ -84,7 +89,7 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 | Tool | Actions |
 | --- | --- |
 | **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · `Ctrl`+`A` (`⌘`+`A` on macOS) for everything · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move, or `Shift`-drag (in any tool but Arrow and Curly arrow) to move the selection from wherever the drag starts · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
-| **Bond** | Click an atom to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
+| **Bond** | Click an atom of another element than the chosen one to make it that element, or one of the same element to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it; drag to remove everything the pointer passes over |
 | **Shape** | Drag or click to draw what no other tool does: resonance, retrosynthesis and other arrows, chemical symbols (a click on an atom puts a lone pair beside it), shapes, orbitals, TLC plates · drag the handles of a selected one to reshape it (see `ShapeKind` and `PageShape`) |
 
@@ -128,6 +133,26 @@ clean-up where it is. See
 
 Over a bond, a key that has a meaning on bonds acts on the bond (`w` wedge, `h` hashed wedge, `b` bold,
 `d` dashed; a wedge is narrow at the atom nearer the pointer) even where it also names an element.
+
+Keys typed one after the other build on: a fragment can have a second attachment position
+(`next_attach_idx` in its JSON, optional), and after a key has drawn it the next one acts there,
+ahead of the atom under the pointer, until the pointer moves. Chains, `e` and rings have one: with
+the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone. After a ring
+it is the atom where the same ring key again finds room; it is marked, and every key acts on it.
+
+Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
+does a double-click with the Select tool; `edit_conditions_from_menu()` for a host's menu). They are ordinary
+texts, placed on the arrow as below, and clear of a structure drawn there; the ones an arrow has are
+opened again.
+
+Any text, structure or symbol can be placed over or under a straight arrow: let it go there in a drag
+(where it will be is shown), or call `place_on_arrow(ArrowSide::Above)` for the selection. It is centred on
+the shaft and its box is `arrow_gap` points (5) clear of it, several on one side one further out than the
+other; a gap less than the arrow's head reaches out is counted from the head for what would touch that. It
+stays so when the arrow is moved, turned or made longer, when it changes itself and when things are cleaned
+up, until it is dragged away or `take_off_arrow()` is called. In a layout frame it is part of the arrow's
+cell: the row leaves room for it. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
+ChemDraw files have the positions only.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule

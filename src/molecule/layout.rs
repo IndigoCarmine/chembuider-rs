@@ -2,7 +2,7 @@
 //! evenly, and stays, so that they are laid out again when they change.
 //!
 //! A frame ([`LayoutFrame`]) holds cells, in order. A cell is one connected structure with the
-//! captions right under it, or a text, an arrow (with the texts riding on it) or a table on its
+//! captions right under it, or a text, an arrow (with the texts riding on it, and what is placed on it) or a table on its
 //! own; brackets and curly arrows go with the atoms they stand on.
 //!
 //! | | what is laid out |
@@ -596,10 +596,12 @@ impl Molecule {
         let nowhere = Bounds::new([0.0; 2], [0.0; 2]);
         let positions: Vec<[f32; 2]> = self.drawn_atoms(&cell.atoms).map(|a| a.pos).collect();
         let Some(skeleton) = Bounds::around(positions.iter().copied()) else {
-            // An arrow is lined up by itself, with the texts on it around it.
-            let arrows =
-                cell.objects.iter().filter(|&&id| self.object_by_id(id).is_some_and(|o| o.as_arrow().is_some()));
-            let outer = objects().reduce(Bounds::union).unwrap_or(nowhere);
+            // An arrow is lined up by itself, with what is on it around it.
+            let arrows = cell.objects.iter().filter(|&&id| {
+                self.object_by_id(id).is_some_and(|o| o.as_arrow().is_some()) || self.on_arrow(id).next().is_some()
+            });
+            let placed = cell.objects.iter().filter_map(|&id| self.on_arrow_box(id, extents));
+            let outer = objects().chain(placed).reduce(Bounds::union).unwrap_or(nowhere);
             let body = arrows.filter_map(|&id| of_object(id)).reduce(Bounds::union).unwrap_or(outer);
             return CellBox { outer, body, anchor: body.center() };
         };
@@ -617,8 +619,12 @@ impl Molecule {
         frame.cells.iter().map(|c| (!c.is_empty()).then(|| self.cell_box(c, extents))).collect()
     }
 
-    /// Move everything in `cell` by `d`.
+    /// Move everything in `cell` by `d`, with what is on an arrow in it.
     pub(crate) fn translate_cell(&mut self, cell: &LayoutCell, d: [f32; 2]) {
+        for id in &cell.objects {
+            let on: Vec<LayoutCell> = self.on_arrow(*id).map(|on| on.what.clone()).collect();
+            on.iter().for_each(|what| self.translate_cell(what, d));
+        }
         self.translate_atoms(&cell.atoms, d);
         let atoms: HashSet<u32> = cell.atoms.iter().copied().collect();
         // The free end of a curly arrow from one of the atoms goes with it.
@@ -653,7 +659,8 @@ impl Molecule {
     /// where theirs is. They leave the frames they were in. The new frame's id, or `None` when
     /// there is nothing to put in it. Nothing moves yet.
     ///
-    /// A text riding on an arrow (reaction conditions) goes in the arrow's cell.
+    /// A text riding on an arrow (reaction conditions) goes in the arrow's cell. What is placed on an
+    /// arrow is its arrow's, and goes in none.
     pub(crate) fn add_layout_of(
         &mut self,
         kind: LayoutKind,
@@ -663,7 +670,8 @@ impl Molecule {
     ) -> Option<u32> {
         let mut cells: Vec<LayoutCell> = Vec::new();
         let mut bodies: Vec<(Option<usize>, Bounds)> = Vec::new();
-        for structure in self.structures() {
+        let (placed_atoms, placed) = self.all_on_arrows();
+        for structure in self.structures().into_iter().filter(|s| !placed_atoms.contains(&s[0])) {
             let chosen = structure.iter().any(|a| atoms.contains(a));
             let cell = LayoutCell { atoms: structure, objects: Vec::new() };
             bodies.push((chosen.then_some(cells.len()), self.cell_box(&cell, extents).body));
@@ -673,7 +681,8 @@ impl Molecule {
         }
         // Everything but the texts first, so the arrows are there for the texts on them.
         let (texts, others): (Vec<_>, Vec<_>) =
-            self.objects.iter().filter(|o| self.stands_alone(o)).partition(|o| o.as_text().is_some());
+            (self.objects.iter().filter(|o| self.stands_alone(o) && !placed.contains(&o.id())))
+                .partition(|o| o.as_text().is_some());
         let mut arrows = Vec::new();
         for o in others.into_iter().filter(|o| objects.contains(&o.id())) {
             arrows.extend(o.as_arrow().map(|a| (cells.len(), a)));
@@ -714,7 +723,8 @@ impl Molecule {
         let atoms: HashSet<u32> =
             self.structures().into_iter().filter(|s| s.iter().any(|a| listed.contains(a))).flatten().collect();
         let objects = self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.iter().copied());
-        (atoms, objects.chain(fresh.iter().copied()).collect())
+        let (placed_atoms, placed) = self.all_on_arrows();
+        (atoms.into_iter().chain(placed_atoms).collect(), objects.chain(fresh.iter().copied()).chain(placed).collect())
     }
 
     /// Bring the cells up to date with the drawing: atoms drawn onto a structure join its cell; a
@@ -789,7 +799,8 @@ impl Molecule {
             }
         }
 
-        let held: HashSet<u32> = layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
+        let mut held: HashSet<u32> = layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
+        held.extend(self.all_on_arrows().1);
         for &id in fresh.iter().filter(|id| !held.contains(id)) {
             if self.object_by_id(id).is_none_or(|o| o.as_text().is_none()) {
                 continue;
@@ -817,7 +828,7 @@ impl Molecule {
         self.layouts = layouts;
     }
 
-    /// Have what hangs on the structures of the frames follow those moved since `before` by
+    /// Have what hangs on the structures of the frames, and on those placed on arrows, follow those moved since `before` by
     /// themselves (pushed by the arrow keys, turned, cleaned up): their captions, the free ends of
     /// their curly arrows, and the texts on an arrow. What was moved too, or by itself, stays where
     /// it was put.
@@ -835,7 +846,8 @@ impl Molecule {
             o.and_then(PageObject::as_arrow).map(|a| [0, 1].map(|k| (a.tail[k] + a.head[k]) * 0.5))
         };
         let mut moves: HashMap<u32, [f32; 2]> = HashMap::new();
-        for cell in before.layouts.iter().flat_map(|f| &f.cells) {
+        let on_arrows = before.on_arrows.iter().map(|on| &on.what);
+        for cell in before.layouts.iter().flat_map(|f| &f.cells).chain(on_arrows) {
             let both: Vec<_> = self.drawn_atoms(&cell.atoms).filter_map(|a| Some((*was.get(&a.id)?, a.pos))).collect();
             let ends = if cell.atoms.is_empty() {
                 let of = |&o: &u32| Some((middle(before.object_by_id(o))?, middle(self.object_by_id(o))?));
@@ -945,7 +957,8 @@ impl Molecule {
         let was: HashMap<u32, [f32; 2]> = before.atoms.iter().map(|a| (a.id, a.pos)).collect();
         let is: HashMap<u32, [f32; 2]> = self.atoms.iter().map(|a| (a.id, a.pos)).collect();
         let mut back: HashMap<u32, [f32; 2]> = HashMap::new();
-        for cell in self.layouts.iter().flat_map(|f| &f.cells) {
+        let on_arrows = self.on_arrows.iter().map(|on| &on.what);
+        for cell in self.layouts.iter().flat_map(|f| &f.cells).chain(on_arrows) {
             let old: Option<Vec<_>> = cell
                 .atoms
                 .iter()

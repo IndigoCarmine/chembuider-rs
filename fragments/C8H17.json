@@ -103,5 +103,6 @@
       "order": "Single"
     }
   ],
-  "attach_idx": 0
+  "attach_idx": 0,
+  "next_attach_idx": 7
 }

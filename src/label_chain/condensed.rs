@@ -741,7 +741,7 @@ impl Layout<'_> {
                 }
             }
         }
-        Some(Fragment { name: String::new(), atoms: self.atoms, bonds: self.bonds, attach_idx })
+        Some(Fragment { name: String::new(), atoms: self.atoms, bonds: self.bonds, attach_idx, next_attach_idx: None })
     }
 
     /// Atoms in the subtree of node `at`.

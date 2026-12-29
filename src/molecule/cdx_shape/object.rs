@@ -784,6 +784,11 @@ impl PageShape {
         what(&self.inner.object)
     }
 
+    /// Whether it is one of the things put at an atom: a symbol, or an orbital.
+    pub(crate) fn is_symbol_or_orbital(&self) -> bool {
+        matches!(self.what(), Some(What::Symbol | What::Orbital))
+    }
+
     /// Which arrow it is, for an arrow with a head.
     pub fn arrow_shape(&self) -> Option<ArrowShape> {
         let o = &self.inner.object;

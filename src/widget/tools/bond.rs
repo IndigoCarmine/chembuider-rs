@@ -1,5 +1,6 @@
-//! The Bond tool: draws. A click grows a bond from an atom, retypes a bond with the chosen
-//! order and style, or puts a new atom on empty canvas; a drag from an atom draws a bond to
+//! The Bond tool: draws. A click makes an atom the chosen element, or grows a bond from one that is
+//! that element already; it retypes a bond with the chosen order and style, and puts a new atom on
+//! empty canvas. A drag from an atom draws a bond to
 //! wherever it is let go. Everything else is the default.
 
 use super::{Cx, Gesture, Hit, ToolBehavior, default};
@@ -17,7 +18,15 @@ impl ToolBehavior for Bond {
 
     fn on_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, hit: Hit) {
         match hit {
-            Hit::Atom(atom) => interact::grow_bond(editor, atom, cx.center),
+            Hit::Atom(atom) => {
+                // A label (`NO_2`, `Ph`) is no element, so it differs from every one.
+                let chosen = editor.current_element.clone();
+                if editor.molecule.atom_by_id(atom).is_some_and(|a| a.element != chosen) {
+                    interact::replace_element(editor, atom, &chosen);
+                } else {
+                    interact::grow_bond(editor, atom, cx.center);
+                }
+            }
             Hit::Bond(bond) => {
                 // With a wedge (or another stereo style) chosen, a single bond becomes that
                 // style, its narrow end at the atom nearer the click.
@@ -33,7 +42,7 @@ impl ToolBehavior for Bond {
         }
     }
 
-    /// Quick clicks on an atom grow one bond each, as single clicks do; a text or table is
+    /// Quick clicks on an atom do what as many single clicks do; a text or table is
     /// edited, as by default.
     fn on_double_click(&self, editor: &mut ChemStructEditor, cx: &Cx, at: egui::Pos2, hit: Hit) {
         match hit {

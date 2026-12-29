@@ -2,7 +2,9 @@
 //!
 //! The arrows stay where they are. Every structure is redrawn by [`cleanup_2d`] on its own, then
 //! everything on a reaction line is centred on the arrows' height and spaced evenly, keeping its
-//! left-to-right order. A stretch that cannot be laid out without going over an arrow is left
+//! left-to-right order. Past a slanted arrow the line is level too, unless that takes what is on it so
+//! far off the arrow's own that it is not read as part of its reaction: then it runs as the arrow does.
+//! A stretch that cannot be laid out without going over an arrow is left
 //! exactly as drawn (see [`arrange_reaction`]). What rides on an arrow stays with it; a caption
 //! under a structure goes with the structure.
 //!
@@ -14,20 +16,24 @@ use std::collections::{HashMap, HashSet};
 use super::Molecule;
 use super::cleanup::cleanup_2d;
 use super::page::{PageArrow, PageObject};
-use super::reaction_table::structures;
+use super::reaction_table::{TableColumns, structures};
+use super::straighten::{Straighten, plan_turns};
 use crate::widget::DEFAULT_BOND_LENGTH;
 
 /// Arrows across the page whose shafts are at most this far apart in height (molecule units,
 /// half a bond) are on one reaction line: drawn level, give or take a slip of the hand. See
 /// [`arrange_reaction`].
 const LINE_TOLERANCE: f32 = DEFAULT_BOND_LENGTH * 0.5;
+/// An arrow that runs down or up by no more than this for every unit across the page counts as level:
+/// within the width of a page its line stays as near to a level one as a structure has to be.
+const LEVEL: f32 = 0.01;
 /// The smallest gap left between neighbours outside the arrows.
 const MIN_GAP: f32 = 0.75;
 /// The gap used when a line has nothing to measure it from (an arrow alone with one item).
 const DEFAULT_GAP: f32 = 1.0;
 /// How far from its shaft a text or structure may be and still ride on the arrow (as for the
 /// reagents of a reaction table).
-const REAGENT_REACH: f32 = 3.0;
+pub(crate) const REAGENT_REACH: f32 = 3.0;
 /// How far under a structure a text may start and still be its caption.
 pub(super) const CAPTION_REACH: f32 = 1.5;
 
@@ -131,8 +137,35 @@ pub fn arrange_reaction(items: &[LineItem]) -> Vec<[f32; 2]> {
 /// over an item left as drawn where it really is ([`LineItem::drawn`]). With no line, each item
 /// stays where it is unless that is over an obstacle or another item: then it is left as drawn.
 pub fn plan_reaction(items: &[LineItem], obstacles: &[Bounds]) -> Vec<Option<[f32; 2]>> {
+    plan(items, obstacles, &Slants::default())
+}
+
+/// The line of an arrow that is not level.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slant {
+    /// How far down it runs for every unit to the right.
+    down: f32,
+    /// Where across the page the middle of the shaft is.
+    middle: f32,
+}
+
+/// What a slanted arrow asks of [`plan`]: a level line past it soon runs too far off its own.
+#[derive(Clone, Debug, Default)]
+struct Slants {
+    /// By arrow, for those whose line is followed.
+    followed: HashMap<usize, Slant>,
+    /// By item: the arrow it is on the line of, whichever is nearest in height.
+    of: HashMap<usize, usize>,
+    /// Items that are on no line and stay where they are, being by a steep arrow.
+    apart: HashSet<usize>,
+    /// Items whose stretch is left as drawn.
+    left: HashSet<usize>,
+}
+
+/// [`plan_reaction`], with some lines along their slanted arrows.
+fn plan(items: &[LineItem], obstacles: &[Bounds], slants: &Slants) -> Vec<Option<[f32; 2]>> {
     let mut lines = reaction_lines(items);
-    let stretches: Vec<Stretch> = if lines.is_empty() {
+    let mut stretches: Vec<Stretch> = if lines.is_empty() {
         // No line: each item stays where it is (upper, then left ones first) unless that puts
         // it in the way, as below.
         let mut order: Vec<usize> = (0..items.len()).collect();
@@ -145,15 +178,22 @@ pub fn plan_reaction(items: &[LineItem], obstacles: &[Bounds]) -> Vec<Option<[f3
         // Upper lines first: where two lines' stretches collide, the upper one is laid out.
         lines.sort_by(|a, b| items[a[0]].center_y.total_cmp(&items[b[0]].center_y));
         let mut rows = lines.clone();
-        for i in (0..items.len()).filter(|&i| !items[i].arrow) {
+        for i in (0..items.len()).filter(|i| !items[*i].arrow && !slants.apart.contains(i)) {
             let off = |l: usize| {
                 lines[l].iter().map(|&a| (items[i].center_y - items[a].center_y).abs()).fold(f32::INFINITY, f32::min)
             };
-            let nearest = (0..lines.len()).min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap_or(0);
+            let own = slants.of.get(&i).and_then(|arrow| lines.iter().position(|l| l.contains(arrow)));
+            let nearest =
+                own.unwrap_or_else(|| (0..lines.len()).min_by(|&a, &b| off(a).total_cmp(&off(b))).unwrap_or(0));
             rows[nearest].push(i);
         }
-        rows.into_iter().flat_map(|row| arrange_line(items, row)).collect()
+        let alone = (0..items.len()).filter(|i| slants.apart.contains(i));
+        let alone = alone.map(|i| Stretch { items: vec![i], moves: Some(vec![[0.0; 2]]) });
+        rows.into_iter().flat_map(|row| arrange_line(items, row, &slants.followed)).chain(alone).collect()
     };
+    for stretch in stretches.iter_mut().filter(|s| s.items.iter().any(|i| slants.left.contains(i))) {
+        stretch.moves = None;
+    }
 
     // A stretch is laid out unless one of its items would overlap an obstacle, an item left as
     // drawn, or an item of an earlier stretch laid out. Giving way can put a later stretch's
@@ -229,7 +269,7 @@ struct Stretch {
 
 /// Lay out one reaction line, stretch by stretch: `row` holds its arrows and items. Whether a
 /// stretch so laid out keeps clear of the rest of the drawing is [`plan_reaction`]'s to say.
-fn arrange_line(items: &[LineItem], mut row: Vec<usize>) -> Vec<Stretch> {
+fn arrange_line(items: &[LineItem], mut row: Vec<usize>, slants: &HashMap<usize, Slant>) -> Vec<Stretch> {
     row.sort_by(|&a, &b| items[a].bounds.center()[0].total_cmp(&items[b].bounds.center()[0]));
     let at = |k: usize| &items[row[k]];
     let gaps: Vec<f32> = (1..row.len()).map(|k| at(k).bounds.min[0] - at(k - 1).bounds.max[0]).collect();
@@ -243,9 +283,12 @@ fn arrange_line(items: &[LineItem], mut row: Vec<usize>) -> Vec<Stretch> {
     // The stretch `ks` placed at `lefts` (`None`: no room) on the shaft of arrow `shaft`.
     let mut settle = |ks: std::ops::Range<usize>, shaft: usize, lefts: Option<Vec<f32>>| {
         let y = at(shaft).center_y;
-        let moves = lefts.map(|lefts| {
-            ks.clone().zip(lefts).map(|(k, left)| [left - at(k).bounds.min[0], y - at(k).center_y]).collect()
-        });
+        let slant = slants.get(&row[shaft]).copied().unwrap_or_default();
+        let to = |(k, left): (usize, f32)| {
+            let middle = left + at(k).bounds.width() * 0.5;
+            [left - at(k).bounds.min[0], y + slant.down * (middle - slant.middle) - at(k).center_y]
+        };
+        let moves = lefts.map(|lefts| ks.clone().zip(lefts).map(to).collect());
         stretches.push(Stretch { items: ks.map(|k| row[k]).collect(), moves });
     };
     // Lefts laid out from `left` rightward with `gap` for the items `ks`.
@@ -297,7 +340,7 @@ fn arrow_frame(a: &PageArrow) -> Option<([f32; 2], [f32; 2], f32)> {
 
 /// `b` in `arrow`'s frame: how far its middle is along the shaft from the tail, and the range
 /// it covers across the shaft's line (toward the normal `n`). `None` for an arrow of no length.
-fn across(arrow: &PageArrow, b: &Bounds) -> Option<(f32, f32, f32)> {
+pub(crate) fn across(arrow: &PageArrow, b: &Bounds) -> Option<(f32, f32, f32)> {
     let (u, n, _) = arrow_frame(arrow)?;
     let project = |p: [f32; 2], axis: [f32; 2]| (p[0] - arrow.tail[0]) * axis[0] + (p[1] - arrow.tail[1]) * axis[1];
     let corners = [b.min, [b.max[0], b.min[1]], b.max, [b.min[0], b.max[1]]];
@@ -325,7 +368,7 @@ pub(crate) fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
 }
 
 /// Whether `caption` starts just under `structure` and is centred within its width.
-fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
+pub(crate) fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
     let x = caption.center()[0];
     let drop = caption.min[1] - structure.max[1];
     x >= structure.min[0] && x <= structure.max[0] && (-0.1..=CAPTION_REACH).contains(&drop)
@@ -338,6 +381,8 @@ enum Role {
     Free,
     /// Rides on arrow `objects[i]`: stays with it.
     OnArrow(usize),
+    /// Placed on an arrow ([`OnArrow`](super::OnArrow)): goes where that says.
+    Placed,
     /// The caption of structure `i`: goes with it.
     Caption(usize),
 }
@@ -354,7 +399,20 @@ impl Molecule {
     /// A stretch [`plan_reaction`] cannot lay out is put back exactly as drawn.
     ///
     /// Returns `false`, changing nothing, when the page has no arrow to line things up on.
-    pub fn cleanup_reaction_scheme(&mut self, mut measure: impl FnMut(&Molecule) -> Extents) -> bool {
+    pub fn cleanup_reaction_scheme(&mut self, measure: impl FnMut(&Molecule) -> Extents) -> bool {
+        self.cleanup_reaction_scheme_turned(Straighten::Off, false, measure)
+    }
+
+    /// [`cleanup_reaction_scheme`](Self::cleanup_reaction_scheme), the structures turned once they
+    /// are redrawn, before the room they take is measured. With `align` those of each reaction are
+    /// laid alike ([`align_reaction`](Self::align_reaction)); the reactant that is gone by, and what
+    /// has no counterpart, is turned as `straighten` says.
+    pub fn cleanup_reaction_scheme_turned(
+        &mut self,
+        straighten: Straighten,
+        align: bool,
+        mut measure: impl FnMut(&Molecule) -> Extents,
+    ) -> bool {
         let arrows: Vec<usize> =
             (0..self.objects.len()).filter(|&i| self.objects[i].as_arrow().and_then(arrow_frame).is_some()).collect();
         if arrows.is_empty() {
@@ -362,6 +420,7 @@ impl Molecule {
         }
         let groups = structures(self);
         let texts: Vec<usize> = (0..self.objects.len()).filter(|&i| self.objects[i].as_text().is_some()).collect();
+        let drawn = self.clone();
         // The drawing as it is, for what ends up left as drawn.
         let drawn_atoms: HashMap<u32, ([f32; 2], Option<f32>)> =
             self.atoms.iter().map(|a| (a.id, (a.pos, a.z))).collect();
@@ -374,13 +433,24 @@ impl Molecule {
         let on_arrow = |b: &Bounds| {
             arrows.iter().copied().find_map(|i| riding_on(self.objects[i].as_arrow()?, b).map(|near| (i, near)))
         };
-        let structure_roles: Vec<(Role, f32)> = boxes_before
+        // What is placed on an arrow is on that one, wherever it is drawn.
+        let (placed_atoms, placed_objects) = self.all_on_arrows();
+        let structure_roles: Vec<(Role, f32)> = groups
             .iter()
-            .map(|b| on_arrow(b).map_or((Role::Free, 0.0), |(i, near)| (Role::OnArrow(i), near)))
+            .zip(&boxes_before)
+            .map(|(group, b)| match on_arrow(b) {
+                _ if placed_atoms.contains(&group[0]) => (Role::Placed, 0.0),
+                Some((i, near)) => (Role::OnArrow(i), near),
+                None => (Role::Free, 0.0),
+            })
             .collect();
-        let text_roles: Vec<Role> = drawn_text_boxes
+        let text_roles: Vec<Role> = texts
             .iter()
-            .map(|b| {
+            .zip(&drawn_text_boxes)
+            .map(|(&t, b)| {
+                if placed_objects.contains(&self.objects[t].id()) {
+                    return Role::Placed;
+                }
                 if let Some((i, _)) = on_arrow(b) {
                     return Role::OnArrow(i);
                 }
@@ -395,6 +465,7 @@ impl Molecule {
             .collect();
 
         // Each structure redrawn on its own, kept centred where it was.
+        let turns = plan_turns(self, &groups, straighten);
         for group in &groups {
             let mut redrawn = self.substructure(group);
             cleanup_2d(&mut redrawn);
@@ -409,6 +480,43 @@ impl Molecule {
                     // Laid out flat anew: a depth from a 3D turn no longer fits it.
                     atom.z = None;
                 }
+            }
+        }
+
+        // Turned about their middles, which are then back where they were.
+        let put_straight = |mol: &mut Molecule, group: &[u32]| {
+            if let Some(turn) = turns.iter().find(|t| t.is_of(group)) {
+                turn.apply(mol);
+            }
+        };
+        let middle = |mol: &Molecule, group: &[u32]| {
+            Bounds::around(group.iter().filter_map(|&id| mol.atom_by_id(id)).map(|a| a.pos)).map(|b| b.center())
+        };
+        let middles: Vec<_> = groups.iter().map(|g| middle(self, g)).collect();
+        let mut settled: HashSet<u32> = HashSet::new();
+        if align {
+            let ids: Vec<u32> = arrows.iter().map(|&i| self.objects[i].id()).collect();
+            let laid = self.align_reactions(&ids, None, |mol, first| {
+                put_straight(mol, first);
+                settled.extend(first);
+            });
+            settled.extend(laid.structures.iter().flatten());
+        }
+        for (group, was) in groups.iter().zip(middles) {
+            if !settled.contains(&group[0]) {
+                put_straight(self, group);
+            }
+            if let (Some(was), Some(now)) = (was, middle(self, group)) {
+                self.translate_atoms(group, [was[0] - now[0], was[1] - now[1]]);
+            }
+        }
+
+        // With no line to be put on, one that a turn has taken off its arrow's goes back to it.
+        let steep = |a: &PageArrow| (a.head[0] - a.tail[0]).abs() < (a.head[1] - a.tail[1]).abs();
+        if arrows.iter().filter_map(|&i| self.objects[i].as_arrow()).all(steep) {
+            let ids: Vec<u32> = arrows.iter().map(|&i| self.objects[i].id()).collect();
+            for (group, d) in self.back_on_line(&ids, &drawn) {
+                self.translate_atoms(&group, d);
             }
         }
 
@@ -427,6 +535,11 @@ impl Molecule {
             self.translate_atoms(group, d);
             structure_boxes[s] = structure_boxes[s].translate(d);
         }
+        // What is placed on an arrow has its room, clear of what lies there as it is now.
+        let after = if self.place_on_arrows(&mut measure) { measure(self) } else { after };
+        for (b, group) in structure_boxes.iter_mut().zip(&groups) {
+            *b = self.structure_bounds(group, &after);
+        }
         // A caption keeps its distance under its structure's (new) bottom.
         let mut text_boxes: Vec<Bounds> = texts.iter().map(|&i| self.object_bounds(i, &after)).collect();
         for t in 0..texts.len() {
@@ -438,7 +551,8 @@ impl Molecule {
 
         // The lines: arrows (with what rides on them), structures (with their captions), texts.
         enum Member {
-            Arrow,
+            /// `objects[i]`.
+            Arrow(usize),
             Structure(usize),
             Text(usize),
         }
@@ -458,13 +572,16 @@ impl Molecule {
                     bounds = bounds.union(*b);
                 }
             }
+            if let Some(b) = self.on_arrow_box(a.id, &after) {
+                bounds = bounds.union(b);
+            }
             // Only an arrow running across the page makes a reaction line; one running up or
             // down is an obstacle.
-            if (a.head[0] - a.tail[0]).abs() < (a.head[1] - a.tail[1]).abs() {
+            if steep(a) {
                 obstacles.push(bounds);
                 continue;
             }
-            members.push(Member::Arrow);
+            members.push(Member::Arrow(i));
             items.push(LineItem { bounds, drawn: bounds, center_y: (a.tail[1] + a.head[1]) * 0.5, arrow: true });
         }
         for (s, b) in structure_boxes.iter().enumerate() {
@@ -488,29 +605,125 @@ impl Molecule {
 
         // Laid out on the cleaned-up structures, since their size sets the spacing; a stretch
         // that cannot be laid out is put back as drawn rather than left half done.
-        let moves = plan_reaction(&items, &obstacles);
-        for (member, d) in members.iter().zip(moves) {
-            match (member, d) {
-                (Member::Arrow, _) => {}
-                (&Member::Structure(s), Some(d)) => {
-                    self.translate_atoms(&groups[s], d);
-                    for t in (0..texts.len()).filter(|&t| text_roles[t] == Role::Caption(s)) {
-                        self.objects[texts[t]].translate(d);
-                    }
-                }
-                (&Member::Structure(s), None) => {
-                    for atom in self.atoms.iter_mut().filter(|a| groups[s].contains(&a.id)) {
-                        if let Some(&(p, z)) = drawn_atoms.get(&atom.id) {
-                            atom.pos = p;
-                            atom.z = z;
+        let lay_out = |mol: &mut Molecule, moves: &[Option<[f32; 2]>]| {
+            for (member, &d) in members.iter().zip(moves) {
+                match (member, d) {
+                    (Member::Arrow(_), _) => {}
+                    (&Member::Structure(s), Some(d)) => {
+                        mol.translate_atoms(&groups[s], d);
+                        for t in (0..texts.len()).filter(|&t| text_roles[t] == Role::Caption(s)) {
+                            mol.objects[texts[t]].translate(d);
                         }
                     }
-                    for t in (0..texts.len()).filter(|&t| text_roles[t] == Role::Caption(s)) {
-                        self.objects[texts[t]] = drawn_texts[t].clone();
+                    (&Member::Structure(s), None) => {
+                        for atom in mol.atoms.iter_mut().filter(|a| groups[s].contains(&a.id)) {
+                            if let Some(&(p, z)) = drawn_atoms.get(&atom.id) {
+                                atom.pos = p;
+                                atom.z = z;
+                            }
+                        }
+                        for t in (0..texts.len()).filter(|&t| text_roles[t] == Role::Caption(s)) {
+                            mol.objects[texts[t]] = drawn_texts[t].clone();
+                        }
+                    }
+                    (&Member::Text(t), Some(d)) => mol.objects[texts[t]].translate(d),
+                    (&Member::Text(t), None) => mol.objects[texts[t]] = drawn_texts[t].clone(),
+                }
+            }
+        };
+
+        // On a level line, what a slanted arrow is far from is not read as part of its reaction any
+        // more. Then its line is followed instead. If that will not do either, as with another arrow of
+        // another slant after it, the stretch is left as drawn. What is by a steep arrow, far from any
+        // line, stays where it is.
+        let slant = |a: &PageArrow| Slant {
+            down: (a.head[1] - a.tail[1]) / (a.head[0] - a.tail[0]),
+            middle: (a.head[0] + a.tail[0]) * 0.5,
+        };
+        let item_of = |arrow: usize| members.iter().position(|m| matches!(m, Member::Arrow(i) if *i == arrow));
+        // Each with its item, and how it runs, if it is on a line.
+        let slanted: Vec<(Option<(usize, Slant)>, u32)> = (arrows.iter())
+            .filter_map(|&i| Some((i, self.objects[i].as_arrow()?)))
+            .filter(|(_, a)| steep(a) || slant(a).down.abs() > LEVEL)
+            .map(|(i, a)| (item_of(i).map(|k| (k, slant(a))), a.id))
+            .collect();
+        let sides = |mol: &Molecule, id: u32| mol.reaction_sides(mol.object_by_id(id).and_then(PageObject::as_arrow));
+        let read: Vec<TableColumns> = slanted.iter().map(|&(_, id)| sides(&drawn, id)).collect();
+        // The items of the structures that arrow `n` of `slanted` has lost in `mol`.
+        let lost = |mol: &Molecule, n: usize| -> Vec<usize> {
+            let now = sides(mol, slanted[n].1);
+            let gone = |member: &Member| {
+                let Member::Structure(s) = member else { return false };
+                let is_in = |side: &[Vec<u32>]| side.contains(&groups[*s]);
+                (is_in(&read[n].reactants) && !is_in(&now.reactants))
+                    || (is_in(&read[n].products) && !is_in(&now.products))
+            };
+            (0..members.len()).filter(|&k| gone(&members[k])).collect()
+        };
+        let mut slants = Slants::default();
+        // A layout frame has the say over where its arrow and what is in line with it are. What is in none
+        // is not put among them.
+        let framed: HashSet<u32> = self
+            .layouts
+            .iter()
+            .flat_map(|f| &f.cells)
+            .flat_map(|c| c.atoms.iter().chain(&c.objects))
+            .copied()
+            .collect();
+        let id_of = |member: &Member| match *member {
+            Member::Arrow(i) => self.objects[i].id(),
+            Member::Structure(s) => groups[s][0],
+            Member::Text(t) => self.objects[texts[t]].id(),
+        };
+        for (k, item) in items.iter().enumerate().filter(|(k, i)| !i.arrow && !framed.contains(&id_of(&members[*k]))) {
+            let lines = (0..items.len()).filter(|&a| items[a].arrow);
+            let off = |a: usize| (items[a].center_y - item.center_y).abs();
+            let nearest = lines.min_by(|&a, &b| off(a).total_cmp(&off(b)));
+            if nearest.is_some_and(|a| framed.contains(&id_of(&members[a]))) {
+                slants.apart.insert(k);
+            }
+        }
+        loop {
+            let moves = plan(&items, &obstacles, &slants);
+            let mut laid_out = self.clone();
+            lay_out(&mut laid_out, &moves);
+            let mut changed = false;
+            for n in 0..slanted.len() {
+                let mut lost = lost(&laid_out, n);
+                if slanted[n].0.is_none() {
+                    lost.retain(|&k| moves[k].is_some_and(|d| d[1].abs() > REAGENT_REACH || slants.apart.contains(&k)));
+                    for &item in &lost {
+                        changed |= slants.apart.insert(item);
                     }
                 }
-                (&Member::Text(t), Some(d)) => self.objects[texts[t]].translate(d),
-                (&Member::Text(t), None) => self.objects[texts[t]] = drawn_texts[t].clone(),
+                if lost.is_empty() {
+                    continue;
+                }
+                // The arrows of one line are followed together.
+                let own = slanted[n].0.map(|(k, _)| k);
+                let line = reaction_lines(&items).into_iter().find(|l| own.is_some_and(|k| l.contains(&k)));
+                for (m, (k, slant)) in slanted.iter().enumerate().filter_map(|(m, a)| Some((m, a.0?))) {
+                    let with = line.as_ref().is_some_and(|l| l.contains(&k));
+                    if !with || slants.followed.insert(k, slant).is_some() {
+                        continue;
+                    }
+                    changed = true;
+                    for (item, member) in members.iter().enumerate() {
+                        let Member::Structure(s) = member else { continue };
+                        if read[m].reactants.contains(&groups[*s]) || read[m].products.contains(&groups[*s]) {
+                            slants.of.entry(item).or_insert(k);
+                        }
+                    }
+                }
+                if !changed {
+                    for item in lost {
+                        changed |= slants.left.insert(item);
+                    }
+                }
+            }
+            if !changed {
+                *self = laid_out;
+                break;
             }
         }
         true

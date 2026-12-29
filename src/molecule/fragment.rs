@@ -23,6 +23,11 @@ pub struct Fragment {
     pub atoms: Vec<FragAtom>,
     pub bonds: Vec<FragBond>,
     pub attach_idx: usize,
+    /// The second attachment position: the atom the next key acts on once a key has drawn this
+    /// fragment, so that keys typed one after the other build on (see [`Fragment::next_attach`]).
+    /// Absent, the keys go on acting where they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attach_idx: Option<usize>,
 }
 
 /// Parametric fragments built in code (n-gons, chains). Every named group (OH, Boc, …) lives
@@ -36,7 +41,7 @@ impl Fragment {
         let positions = ring_positions(n);
         let atoms = positions.iter().map(|&pos| FragAtom { element: "C".into(), pos, charge: 0 }).collect();
         let bonds = (0..n).map(|k| FragBond { begin: k, end: (k + 1) % n, order: BondOrder::Single }).collect();
-        Fragment { name: format!("ring{n}"), atoms, bonds, attach_idx: 0 }
+        Fragment { name: format!("ring{n}"), atoms, bonds, attach_idx: 0, next_attach_idx: Some(n - 1) }
     }
 
     /// Benzene with alternating single/double bonds.
@@ -51,7 +56,7 @@ impl Fragment {
                 order: if k % 2 == 0 { BondOrder::Single } else { BondOrder::Double },
             })
             .collect();
-        Fragment { name: "benzene".into(), atoms, bonds, attach_idx: 0 }
+        Fragment { name: "benzene".into(), atoms, bonds, attach_idx: 0, next_attach_idx: Some(n - 1) }
     }
 
     /// Linear chain of `n` carbons, spaced by
@@ -62,7 +67,7 @@ impl Fragment {
         let l = crate::widget::DEFAULT_BOND_LENGTH;
         let atoms = (0..=n).map(|i| FragAtom { element: "C".into(), pos: [i as f32 * l, 0.0], charge: 0 }).collect();
         let bonds = (0..n).map(|i| FragBond { begin: i, end: i + 1, order: BondOrder::Single }).collect();
-        Fragment { name: format!("chain{n}"), atoms, bonds, attach_idx: 0 }
+        Fragment { name: format!("chain{n}"), atoms, bonds, attach_idx: 0, next_attach_idx: Some(n) }
     }
 
     /// Zigzag chain of `n` carbons (alternating ±60° from main axis), at
@@ -81,7 +86,7 @@ impl Fragment {
             atoms.push(FragAtom { element: "C".into(), pos: [x, y], charge: 0 });
         }
         let bonds = (0..n).map(|i| FragBond { begin: i, end: i + 1, order: BondOrder::Single }).collect();
-        Fragment { name: format!("zigzag{n}"), atoms, bonds, attach_idx: 0 }
+        Fragment { name: format!("zigzag{n}"), atoms, bonds, attach_idx: 0, next_attach_idx: Some(n) }
     }
 }
 
@@ -113,6 +118,13 @@ impl Fragment {
             }
         }
         Ok(())
+    }
+
+    /// The second attachment position ([`next_attach_idx`](Self::next_attach_idx)), if it is one of
+    /// the atoms. An index that is not is as good as none, unlike a wrong
+    /// [`attach_idx`](Self::attach_idx), which makes the fragment unusable.
+    pub fn next_attach(&self) -> Option<usize> {
+        self.next_attach_idx.filter(|&i| i < self.atoms.len())
     }
 
     /// Check that the user-supplied `name` is safe as `fragments/<name>.json` on every platform,
@@ -190,7 +202,8 @@ impl Fragment {
 
     /// Rebuild a fragment from a molecule (e.g. after `cleanup_2d`), taking each atom's element,
     /// position and charge and re-indexing bond endpoints by atom order. `attach_idx` is carried
-    /// over unchanged, so pass the same value used to build the molecule.
+    /// over unchanged, so pass the same value used to build the molecule; the fragment has no
+    /// second attachment position until [`next_attach_idx`](Self::next_attach_idx) is set.
     pub fn from_molecule(mol: &Molecule, attach_idx: usize) -> Self {
         let index_of: std::collections::HashMap<u32, usize> =
             mol.atoms.iter().enumerate().map(|(i, a)| (a.id, i)).collect();
@@ -203,7 +216,7 @@ impl Fragment {
                 Some(FragBond { begin: *index_of.get(&b.begin)?, end: *index_of.get(&b.end)?, order: b.order.clone() })
             })
             .collect();
-        Fragment { name: mol.name.clone(), atoms, bonds, attach_idx }
+        Fragment { name: mol.name.clone(), atoms, bonds, attach_idx, next_attach_idx: None }
     }
 }
 
@@ -325,6 +338,21 @@ mod tests {
             assert!(Fragment::from_json(&text).is_err(), "{what}");
         }
         assert!(Fragment::from_json(&two_atom_json(1, 0, 1)).is_ok());
+    }
+
+    /// A file with no second attachment position reads as having none and is written as it was; one
+    /// with it comes back with it; one that points at no atom is as good as none.
+    #[test]
+    fn the_second_attachment_position_is_optional_in_json() {
+        let old = Fragment::from_json(&two_atom_json(0, 0, 1)).unwrap();
+        assert_eq!((old.next_attach_idx, old.next_attach()), (None, None));
+        assert!(!old.to_json().unwrap().contains("next_attach_idx"));
+
+        for (index, meant) in [(1, Some(1)), (7, None)] {
+            let written = Fragment { next_attach_idx: Some(index), ..old.clone() }.to_json().unwrap();
+            let read = Fragment::from_json(&written).unwrap();
+            assert_eq!((read.next_attach_idx, read.next_attach()), (Some(index), meant));
+        }
     }
 
     #[test]

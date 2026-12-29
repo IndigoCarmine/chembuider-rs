@@ -3,6 +3,7 @@ pub mod analysis;
 mod appearance_tests;
 pub mod bond_menu;
 pub(crate) mod chemdraw_look;
+mod conditions;
 #[cfg(test)]
 mod curly_tests;
 pub mod draw;
@@ -20,6 +21,7 @@ mod keyboard_tests;
 mod lasso_fill_tests;
 pub(crate) mod layout;
 mod line_style;
+pub mod on_arrow;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]
@@ -33,13 +35,20 @@ pub(crate) mod tools;
 pub mod view;
 
 #[cfg(test)]
+mod align_tests;
+#[cfg(test)]
+mod on_arrow_tests;
+#[cfg(test)]
 mod ring_fusion_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod straighten_tests;
 
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
 use crate::i18n::{self, Msg};
 use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
+use crate::molecule::straighten::{Turn, plan_turn_of_bond, plan_turns};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
 use serde::{Deserialize, Serialize};
@@ -426,6 +435,9 @@ pub struct ChemStructEditor {
     /// Set while the next press of a ring key would go on from where a ring left off.
     ring_repeat: Option<RingRepeat>,
 
+    /// Set while the keys build on what the last one drew, though the pointer rests elsewhere.
+    onward: Option<Onward>,
+
     /// Loaded keyboard/fragment configuration (from JSON).
     pub config: Config,
 
@@ -470,6 +482,8 @@ pub struct ChemStructEditor {
     settled: Option<layout::Settled>,
     /// What the last undo step took from the history, while its frames may still undo it.
     given_up: Option<layout::GivenUp>,
+    /// Something was put on an arrow since the drawing was last laid out.
+    unplaced: bool,
     /// The visual centroids of what is in its layout frames.
     ink: layout::InkCache,
 
@@ -499,9 +513,21 @@ pub struct ChemStructEditor {
     /// Where the pointer was over the canvas (screen coordinates) at the end of the last frame:
     /// where it still was when this frame's first events came in.
     pointer_screen: Option<egui::Pos2>,
+    /// Where the pointer is taken to be over the canvas now ([`Self::hover_at`]): for a key, where
+    /// it was at the press.
+    hover_screen: Option<egui::Pos2>,
 
     /// Active background cleanup computation, if any (None when idle).
     pub cleanup_job: Option<crate::molecule::cleanup::CleanupJob>,
+    /// How the structures being cleaned up are turned, and the page objects that turn along.
+    cleanup_turns: Vec<(crate::molecule::straighten::Turn, Vec<u32>)>,
+    /// Which bond of each structure a clean-up leaves exactly level or upright. One bond selected
+    /// alone is that bond instead (see [`toggle_cleanup`](Self::toggle_cleanup)).
+    pub straighten: crate::molecule::Straighten,
+
+    /// How far off the shaft what is placed over or under an arrow from now on is, in points
+    /// ([`place_on_arrow`](Self::place_on_arrow), [`set_arrow_gap`](Self::set_arrow_gap)).
+    pub arrow_gap: f32,
 
     /// Starts the runs behind [`toggle_cleanup`](Self::toggle_cleanup); the built-in cleanup
     /// unless replaced with [`set_cleanup_engine`](Self::set_cleanup_engine).
@@ -550,6 +576,9 @@ pub struct ChemStructEditor {
     /// The page text being typed, while the text box is open. Keyboard input goes to it.
     pub text_edit: Option<TextEditState>,
 
+    /// Set while [`text_edit`](Self::text_edit) is the box of an arrow's conditions.
+    conditions: Option<conditions::Conditions>,
+
     /// A reaction-table cell being typed into, while its box is open.
     pub table_edit: Option<TableCellEdit>,
 
@@ -593,6 +622,7 @@ impl Default for ChemStructEditor {
             hotspot_atom: None,
             hotspot_bond: None,
             ring_repeat: None,
+            onward: None,
             config: Config::default(),
             label_edit: None,
             unexpanded_label: None,
@@ -603,6 +633,7 @@ impl Default for ChemStructEditor {
             edits: 0,
             settled: None,
             given_up: None,
+            unplaced: false,
             ink: Default::default(),
             layout_selection: None,
             layout_clicked: None,
@@ -612,7 +643,11 @@ impl Default for ChemStructEditor {
             last_mouse_mol: [0.0; 2],
             pointer_active: false,
             pointer_screen: None,
+            hover_screen: None,
             cleanup_job: None,
+            cleanup_turns: Vec::new(),
+            straighten: Default::default(),
+            arrow_gap: crate::molecule::on_arrow::DEFAULT_ARROW_GAP,
             cleanup_engine: Box::new(crate::molecule::cleanup::DefaultCleanupEngine),
             #[cfg(windows)]
             last_v_down: false,
@@ -627,6 +662,7 @@ impl Default for ChemStructEditor {
             selected_objects: HashSet::new(),
             hovered_object: None,
             text_edit: None,
+            conditions: None,
             table_edit: None,
             last_object_rects: std::collections::HashMap::new(),
             last_table_cells: std::collections::HashMap::new(),
@@ -637,6 +673,18 @@ impl Default for ChemStructEditor {
     }
 }
 
+/// What [`ChemStructEditor::align_reactions`] has done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Aligned {
+    /// How many structures lie as another of their reaction does now.
+    pub alike: usize,
+    /// How many have their counterpart but do not lie as it does whichever way they are turned: they
+    /// are drawn as its mirror image, or in another shape.
+    pub unlike: usize,
+    /// Whether anything was turned or moved.
+    pub changed: bool,
+}
+
 /// Where the keyboard is aiming: [`hotspot_atom`](ChemStructEditor::hotspot_atom) and
 /// [`hotspot_bond`](ChemStructEditor::hotspot_bond).
 #[derive(Debug, Clone, Default)]
@@ -644,6 +692,26 @@ pub(crate) struct KeyboardTarget {
     atom: Option<u32>,
     bond: Option<u32>,
     ring_repeat: Option<RingRepeat>,
+    onward: Option<Onward>,
+}
+
+/// The atom the keys act on ahead of the one under the pointer: the second attachment position of
+/// what the last key drew ([`Fragment::next_attach_idx`](crate::molecule::fragment::Fragment)).
+///
+/// It holds while the pointer rests where it was at that press, give or take a hand's tremble
+/// ([`Onward::STILL`]). While it does it *is* [`ChemStructEditor::hovered_atom`], so all that
+/// asks what is pointed at, the marks on the canvas included, sees the atom the next key acts on.
+#[derive(Debug, Clone)]
+pub(crate) struct Onward {
+    atom: u32,
+    /// Where the pointer was at the press (screen).
+    at: egui::Pos2,
+}
+
+impl Onward {
+    /// How far (points) the pointer may stray and still count as resting: as far as egui lets it
+    /// go during a click.
+    const STILL: f32 = 6.0;
 }
 
 /// Where pressing a ring key again goes on from: the hotspot the ring left, or if that has no room
@@ -690,14 +758,19 @@ impl ChemStructEditor {
             }
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
             let redo = (std::mem::take(&mut self.redo_stack), std::mem::take(&mut self.redo_targets));
-            // Only the frames can undo the step again.
+            // Only the frames, and what is placed on arrows, can undo the step again.
             let steps = self.undo_stack.len();
-            self.given_up = (!self.molecule.layouts.is_empty()).then_some(layout::GivenUp { steps, oldest, redo });
+            self.given_up = self.lays_out().then_some(layout::GivenUp { steps, oldest, redo });
         }
     }
 
     pub(crate) fn keyboard_target(&self) -> KeyboardTarget {
-        KeyboardTarget { atom: self.hotspot_atom, bond: self.hotspot_bond, ring_repeat: self.ring_repeat.clone() }
+        KeyboardTarget {
+            atom: self.hotspot_atom,
+            bond: self.hotspot_bond,
+            ring_repeat: self.ring_repeat.clone(),
+            onward: self.onward.clone(),
+        }
     }
 
     /// Aim the keyboard at `target`, or at as much of it as the drawing still has.
@@ -705,6 +778,30 @@ impl ChemStructEditor {
         self.hotspot_atom = target.atom.filter(|&id| self.molecule.atom_by_id(id).is_some());
         self.hotspot_bond = target.bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         self.ring_repeat = target.ring_repeat;
+        self.onward = target.onward;
+    }
+
+    /// Let the keys go on from `atom`, the second attachment position of what one has just drawn:
+    /// the hotspot moves there, and with a pointer over the canvas so does what it points at,
+    /// until it moves.
+    pub(crate) fn go_on_from(&mut self, atom: u32) {
+        self.hotspot_atom = Some(atom);
+        self.onward = self.hover_screen.map(|at| Onward { atom, at });
+    }
+
+    /// The atom held under a pointer at `at` by [`Self::go_on_from`], if any.
+    pub(crate) fn onward_atom(&self, at: Option<egui::Pos2>) -> Option<u32> {
+        let held = self.onward.as_ref()?;
+        let still = at?.distance(held.at) <= Onward::STILL;
+        (still && self.molecule.atom_by_id(held.atom).is_some()).then_some(held.atom)
+    }
+
+    /// Let the keys act on the atom under the pointer again, though it has not moved since one
+    /// drew something with a second attachment position
+    /// ([`Fragment::next_attach_idx`](crate::molecule::fragment::Fragment)). For a host that
+    /// presses keys on the user's behalf, for a tool of its own.
+    pub fn aim_at_pointer(&mut self) {
+        self.onward = None;
     }
 
     /// Put the drawing back to before the last undo step without undoing it, for a host that makes
@@ -1086,7 +1183,7 @@ impl ChemStructEditor {
             })
             .collect();
 
-        let def = FragmentDef { name: name.to_string(), atoms, bonds, attach_idx };
+        let def = FragmentDef { name: name.to_string(), atoms, bonds, attach_idx, next_attach_idx: None };
 
         std::fs::create_dir_all("fragments").map_err(|e| e.to_string())?;
         let path = format!("fragments/{}.json", name);
@@ -1406,6 +1503,12 @@ impl ChemStructEditor {
     /// ([`CleanupEngine::start_partial`](crate::molecule::cleanup::CleanupEngine::start_partial)).
     /// With nothing or everything selected, the whole drawing is cleaned up.
     ///
+    /// Each structure cleaned up as a whole is then turned about its middle so that one bond is
+    /// exactly level: the one that was nearest to it before ([`straighten`](Self::straighten) has the
+    /// other choices). With one bond selected and nothing else, or just its two atoms, the
+    /// structure it is in is cleaned up as a whole, and that bond made level or upright, whichever
+    /// it was nearer to. A selection that is part of a structure is not turned.
+    ///
     /// Stopping only asks the run to stop: the next [`poll_cleanup`](Self::poll_cleanup) still
     /// copies in its last positions. To drop a run without it writing anything more, use
     /// [`cancel_cleanup`](Self::cancel_cleanup).
@@ -1417,6 +1520,7 @@ impl ChemStructEditor {
                     return;
                 }
                 self.push_undo();
+                let one_bond = self.lone_selected_bond();
                 let movable: HashSet<u32> = self
                     .selected_atoms
                     .iter()
@@ -1432,6 +1536,20 @@ impl ChemStructEditor {
                     )
                     .filter(|&id| self.molecule.atom_by_id(id).is_some())
                     .collect();
+                let turn = one_bond.and_then(|id| plan_turn_of_bond(&self.molecule, id));
+                // One bond is of its whole structure.
+                let movable = turn.as_ref().map_or(movable, |t| t.atoms().iter().copied().collect());
+                let turns = turn.map_or_else(
+                    || {
+                        let all = movable.is_empty();
+                        let mut structures = self.molecule.structures();
+                        structures.retain(|s| all || s.iter().all(|a| movable.contains(a)));
+                        plan_turns(&self.molecule, &structures, self.straighten)
+                    },
+                    |turn| vec![turn],
+                );
+                let with = |t: &Turn| self.molecule.turns_with(t.atoms());
+                self.cleanup_turns = turns.into_iter().map(|t| (t.clone(), with(&t))).collect();
                 let whole = movable.is_empty() || movable.len() == self.molecule.atoms.len();
                 self.cleanup_job = Some(if whole {
                     self.cleanup_engine.start(&self.molecule)
@@ -1439,6 +1557,21 @@ impl ChemStructEditor {
                     self.cleanup_engine.start_partial(&self.molecule, &movable)
                 });
             }
+        }
+    }
+
+    /// The bond that is all there is in the selection: itself, or as its two atoms.
+    fn lone_selected_bond(&self) -> Option<u32> {
+        let mut bonds = self.selected_bonds.iter().copied();
+        let (bond, more) = (bonds.next(), bonds.next());
+        let atoms: Vec<u32> = self.selected_atoms.iter().copied().collect();
+        match (bond, atoms[..].as_ref()) {
+            (Some(bond), []) if more.is_none() => Some(bond),
+            (bond, &[a, b]) if more.is_none() => {
+                let between = self.molecule.bond_between(a, b)?.id;
+                bond.is_none_or(|bond| bond == between).then_some(between)
+            }
+            _ => None,
         }
     }
 
@@ -1453,6 +1586,7 @@ impl ChemStructEditor {
     /// cancel at its next chunk boundary and joining could freeze the UI for a second or more.
     pub fn cancel_cleanup(&mut self) -> bool {
         let Some(job) = self.cleanup_job.take() else { return false };
+        self.cleanup_turns.clear();
         job.cancel();
         if job.is_done() {
             job.join();
@@ -1461,7 +1595,9 @@ impl ChemStructEditor {
     }
 
     /// Clean up the reaction scheme on the page (Ctrl+Shift+K): every arrow stays where it is,
-    /// each structure is redrawn by the 2-D cleanup, and the structures, `+` signs and other
+    /// each structure is redrawn by the 2-D cleanup and turned: the first reactant as
+    /// [`straighten`](Self::straighten) says, the product and the other reactants to lie like it
+    /// ([`align_reactions`](Self::align_reactions)). The structures, `+` signs and other
     /// text are centred on the arrows' height and spaced evenly in their left-to-right order.
     /// Conditions over and under an arrow stay with it; a caption under a structure goes with
     /// it. See [`Molecule::cleanup_reaction_scheme`].
@@ -1478,13 +1614,38 @@ impl ChemStructEditor {
         self.cancel_cleanup();
         let mut ruler = layout::Ruler::new(&self.config.style);
         let mut cleaned = self.molecule.clone();
-        let changed = cleaned.cleanup_reaction_scheme(|mol| ruler.measure(mol));
+        let changed = cleaned.cleanup_reaction_scheme_turned(self.straighten, true, |mol| ruler.measure(mol));
         if !changed || cleaned == self.molecule {
             return false;
         }
         self.push_undo();
         self.molecule = cleaned;
         true
+    }
+
+    /// Lay the structures of the reactions drawn alike, as one undo step: the product is turned until
+    /// the part it has in common with the first reactant that is found in it lies as in that, then each
+    /// other reactant as its part of the product does ([`Molecule::align_reaction`]). Nothing is redrawn
+    /// or mirrored; what would overlap after is moved apart along the arrow.
+    ///
+    /// It is for the reaction and equilibrium arrows selected, or all when none is. `None` when there
+    /// is no such arrow with structures on both sides.
+    pub fn align_reactions(&mut self) -> Option<Aligned> {
+        let arrows = self.molecule.objects.iter().filter(|o| o.as_arrow().is_some()).map(PageObject::id);
+        let arrows: Vec<u32> = arrows.collect();
+        let mut chosen = arrows.clone();
+        chosen.retain(|id| self.selected_objects.contains(id));
+        self.cancel_cleanup();
+        let mut ruler = layout::Ruler::new(&self.config.style);
+        let mut turned = self.molecule.clone();
+        let of = if chosen.is_empty() { &arrows } else { &chosen };
+        let laid = turned.align_and_part(of, |mol| ruler.measure(mol))?;
+        let changed = turned != self.molecule;
+        if changed {
+            self.push_undo();
+            self.molecule = turned;
+        }
+        Some(Aligned { alike: laid.structures.len() - laid.unlike, unlike: laid.unlike, changed })
     }
 
     /// Replace the engine that [`toggle_cleanup`](Self::toggle_cleanup) starts runs from.
@@ -1502,8 +1663,16 @@ impl ChemStructEditor {
         // calls would end the cleanup on the preview read just before its final positions.
         let done = job.is_done();
         self.molecule.lay_out_flat(job.latest());
+        // Turned all along, so that it does not swing round at the end, nor is left aslant when it is
+        // stopped half way.
+        let turned: Vec<_> = self.cleanup_turns.iter().map(|(turn, _)| turn.apply(&mut self.molecule)).collect();
         if done {
             self.cleanup_job.take().unwrap().join();
+            for ((_, along), turned) in std::mem::take(&mut self.cleanup_turns).iter().zip(turned) {
+                if let Some((pivot, angle)) = turned {
+                    self.molecule.turn_objects(along, pivot, angle);
+                }
+            }
             false
         } else {
             true
@@ -1838,6 +2007,7 @@ impl ChemStructEditor {
     /// Open the text box on page text `id` (as a double-click or the Text tool does). False
     /// when there is no such text.
     pub fn edit_text(&mut self, id: u32) -> bool {
+        self.conditions = None;
         match self.molecule.object_by_id(id) {
             Some(PageObject::Text(t)) => {
                 self.text_edit = Some(TextEditState {
@@ -2115,7 +2285,9 @@ impl ChemStructEditor {
     /// Close the text box, keeping what was typed: a new text is added, an edited one changed,
     /// and one left blank removed, each as one undo step. Returns whether the molecule changed.
     pub fn commit_text_edit(&mut self) -> bool {
+        self.follow_conditions();
         let Some(edit) = self.text_edit.take() else { return false };
+        let conditions = self.conditions.take();
         let text = edit.text.trim_end().to_string();
         let blank = text.trim().is_empty();
         match edit.id {
@@ -2140,12 +2312,16 @@ impl ChemStructEditor {
                     self.selected_objects.remove(&id);
                     true
                 } else if current.text != text || current.align != edit.align {
+                    let was = PageObject::Text(current.clone());
                     self.push_undo();
                     if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                         t.text = text;
                         if t.align != edit.align {
                             (t.align, t.pos) = (edit.align, edit.pos);
                         }
+                    }
+                    if let Some(conditions) = conditions {
+                        self.keep_off_arrow(conditions, id, &was);
                     }
                     true
                 } else {
@@ -2158,6 +2334,9 @@ impl ChemStructEditor {
                 let id = self.molecule.add_text(edit.pos, self.styled_new_text(&text));
                 if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                     t.align = edit.align;
+                }
+                if let Some(of) = conditions {
+                    self.put_conditions(of, id);
                 }
                 true
             }
@@ -2227,6 +2406,53 @@ impl ChemStructEditor {
                 false
             }
         }
+    }
+
+    /// The cell that Tab goes to from `cell` of table `id`, or with `back` Shift+Tab: the next one
+    /// that is typed into, along the row to the next structure, then in the next row, then in the
+    /// next block, as the table was painted last. Computed cells and `Limiting?` are passed over.
+    fn next_table_cell(
+        &self,
+        id: u32,
+        cell: crate::reaction::edit::CellRef,
+        back: bool,
+    ) -> Option<crate::reaction::edit::CellRef> {
+        use crate::molecule::reaction_table::{CellAction, cell_action};
+        let Some(PageObject::Table(table)) = self.molecule.object_by_id(id) else { return None };
+        let place =
+            |c: &crate::reaction::edit::CellRef| (c.block == crate::reaction::BlockKind::Products, c.row, c.column);
+        let from = place(&cell);
+        let typed =
+            |c: &crate::reaction::edit::CellRef| matches!(cell_action(&self.molecule, table, *c), CellAction::Type(_));
+        let cells = self.last_table_cells.get(&id)?.iter().map(|(c, _)| *c).filter(typed);
+        if back {
+            cells.filter(|c| place(c) < from).max_by_key(place)
+        } else {
+            cells.filter(|c| place(c) > from).min_by_key(place)
+        }
+    }
+
+    /// Close the table cell box as Enter does and open the next cell's ([`Self::next_table_cell`]).
+    /// A box left as it was opened writes nothing, and a value that does not read stays in its
+    /// box. Returns whether the molecule changed.
+    fn go_to_next_cell(&mut self, back: bool) -> bool {
+        use crate::molecule::reaction_table::{CellAction, cell_action};
+        let Some(edit) = self.table_edit.clone() else { return false };
+        let next = self.next_table_cell(edit.id, edit.cell, back);
+        let untouched = matches!(self.molecule.object_by_id(edit.id), Some(PageObject::Table(table))
+            if cell_action(&self.molecule, table, edit.cell) == CellAction::Type(edit.text.clone()));
+        let changed = if untouched {
+            self.table_edit = None;
+            false
+        } else {
+            self.commit_table_edit()
+        };
+        if self.table_edit.is_none()
+            && let Some(next) = next
+        {
+            self.edit_table_cell(edit.id, next);
+        }
+        changed
     }
 
     /// The value cell of table `id` under screen point `screen`, as painted last frame.
@@ -2612,12 +2838,25 @@ impl ChemStructEditor {
     /// Enter (commit), Escape (cancel) or a click elsewhere (commit). Returns whether a commit
     /// changed the molecule.
     fn show_text_edit(&mut self, ui: &mut egui::Ui, center: egui::Pos2) -> bool {
-        let Some(edit) = self.text_edit.as_ref() else { return false };
+        let Some(edit) = self.text_edit.as_ref() else {
+            self.conditions = None;
+            return false;
+        };
         // An edited text that undo or a host removed has nothing left to edit.
         if edit.id.is_some_and(|id| self.molecule.object_by_id(id).is_none()) {
             self.text_edit = None;
+            self.conditions = None;
             return false;
         }
+        // egui lays a new box out before it takes any input: what is typed already waits a frame.
+        if let Some(conditions) = self.conditions.as_mut().filter(|c| !c.shown) {
+            conditions.shown = true;
+            self.hold_keys(ui, 0);
+        }
+        // Over and under an arrow Tab goes from one box to the other.
+        let popup = egui::Popup::is_any_open(ui.ctx());
+        let tab = if self.conditions.is_some() && !popup { self.take_tab(ui) } else { None };
+        let Some(edit) = self.text_edit.as_ref() else { return false };
         let size = self.config.style.label_size * self.zoom;
         let anchor = self.mol_to_screen(edit.pos, center);
         let width = (size * 12.0).max(120.0);
@@ -2656,6 +2895,7 @@ impl ChemStructEditor {
         }
         let before = edit.text.clone();
         let symbol = edit.symbol;
+        let keeps_tab = self.conditions.is_some();
         let area =
             egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
                 let output = egui::TextEdit::multiline(&mut edit.text)
@@ -2665,6 +2905,7 @@ impl ChemStructEditor {
                     .desired_rows(rows)
                     .font(egui::FontId::new(size, fonts::drawing_family()))
                     .hint_text("H_2O, 25 \u{b0}C")
+                    .lock_focus(keeps_tab)
                     .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
                     .show(ui);
                 if let Some(range) = output.cursor_range {
@@ -2683,7 +2924,6 @@ impl ChemStructEditor {
         let response = area.inner;
         // While a popup is open (a host's font list, with its search box) it has the keyboard,
         // and its Enter and Escape are its own.
-        let popup = egui::Popup::is_any_open(ui.ctx());
         if !popup {
             response.request_focus();
         }
@@ -2702,19 +2942,74 @@ impl ChemStructEditor {
                 .is_some_and(|p| !area.response.rect.contains(p) && !keep.iter().any(|r| r.contains(p)));
         if escape {
             self.text_edit = None;
+            self.conditions = None;
             response.surrender_focus();
             false
         } else if enter || clicked_elsewhere {
             response.surrender_focus();
             self.commit_text_edit()
+        } else if let Some(back) = tab {
+            let changed = self.next_conditions(back);
+            if let Some(next) = &mut self.text_edit {
+                // The same box, for another text: the cursor goes to its end.
+                let end = next.text.chars().count();
+                next.pending_selection = Some(end..end);
+                ui.ctx().request_repaint();
+            } else {
+                response.surrender_focus();
+            }
+            changed
         } else {
+            if self.text_edit.as_ref().is_some_and(|e| e.text != before) {
+                self.follow_conditions();
+            }
             false
         }
     }
 
+    /// The first Tab of this frame, for a box that Tab goes on from: `Some(true)` with Shift. What
+    /// is typed after it is for the box that opens next, which gets it in the next frame
+    /// ([`carried_keys`](Self::carried_keys)).
+    fn take_tab(&mut self, ui: &egui::Ui) -> Option<bool> {
+        let tab = |e: &egui::Event| match e {
+            egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } => {
+                (!m.any() || m.shift_only()).then_some(m.shift)
+            }
+            _ => None,
+        };
+        let (at, back) = ui.ctx().input_mut(|i| {
+            let at = i.events.iter().position(|e| tab(e).is_some())?;
+            Some((at, tab(&i.events.remove(at))?))
+        })?;
+        self.hold_keys(ui, at);
+        Some(back)
+    }
+
+    /// Take what this frame's events from `from` on type, for the next frame to have first
+    /// ([`carried_keys`](Self::carried_keys)).
+    fn hold_keys(&mut self, ui: &egui::Ui, from: usize) {
+        let mut held = Vec::new();
+        ui.ctx().input_mut(|i| {
+            let mut k = 0;
+            i.events.retain(|e| {
+                let take = k >= from && matches!(e, egui::Event::Key { .. } | egui::Event::Text(_));
+                k += 1;
+                if take {
+                    held.push(e.clone());
+                }
+                !take
+            });
+        });
+        if !held.is_empty() {
+            self.carried_keys.splice(0..0, held);
+            ui.ctx().request_repaint();
+        }
+    }
+
     /// Show the box of the table cell being typed into, over that cell; Enter commits (unless
-    /// the value does not read), Escape cancels, a click elsewhere commits. Returns whether a
-    /// commit changed the molecule.
+    /// the value does not read), Escape cancels, a click elsewhere commits, and Tab commits and goes
+    /// on to the next cell ([`Self::go_to_next_cell`]). Returns whether a commit changed the
+    /// molecule.
     fn show_table_edit(&mut self, ui: &mut egui::Ui) -> bool {
         let Some(edit) = self.table_edit.as_ref() else { return false };
         let cell_rect = self
@@ -2735,6 +3030,7 @@ impl ChemStructEditor {
             let family = fonts::table_font().map_or_else(fonts::drawing_family, |f| f.family(&fonts::drawing_family()));
             (egui::pos2(rect.right() - width, rect.top()), egui::Align::Max, family)
         };
+        let tab = if egui::Popup::is_any_open(ui.ctx()) { None } else { self.take_tab(ui) };
         let Some(edit) = self.table_edit.as_mut() else { return false };
         let area = egui::Area::new(egui::Id::unique("chembuilder_table_cell_edit"))
             .fixed_pos(at)
@@ -2744,6 +3040,8 @@ impl ChemStructEditor {
                     .desired_width(width)
                     .align(egui::Align2([align, egui::Align::Min]))
                     .font(egui::FontId::new(size, family))
+                    // Tab is the box's: it takes the keyboard to no other widget.
+                    .lock_focus(true)
                     .show(ui)
                     .response;
                 if let Some(error) = &edit.error {
@@ -2770,6 +3068,17 @@ impl ChemStructEditor {
                 response.surrender_focus();
             }
             changed
+        } else if let Some(back) = tab {
+            // Shown in the next frame, where the table then has the cell.
+            let changed = self.go_to_next_cell(back);
+            if self.table_edit.as_ref().is_some_and(|e| e.error.is_none()) {
+                // Another cell's text in the same box: the cursor as in one just opened.
+                egui::TextEdit::store_state(ui.ctx(), response.id, egui::text_edit::TextEditState::default());
+                ui.ctx().request_repaint();
+            } else if self.table_edit.is_none() {
+                response.surrender_focus();
+            }
+            changed
         } else {
             false
         }
@@ -2779,6 +3088,7 @@ impl ChemStructEditor {
     /// coordinates over the canvas, or for no pointer.
     pub(crate) fn hover_at(&mut self, mouse_pos: Option<egui::Pos2>, center: egui::Pos2) {
         self.pointer_active = mouse_pos.is_some();
+        self.hover_screen = mouse_pos;
         if let Some(mouse_pos) = mouse_pos {
             self.last_mouse_mol = self.screen_to_mol(mouse_pos, center);
             self.hovered_atom = self.hit_test_atom(mouse_pos, center);
@@ -2793,6 +3103,12 @@ impl ChemStructEditor {
             };
         } else {
             self.hovered_atom = None;
+            self.hovered_bond = None;
+            self.hovered_object = None;
+        }
+        // The keys build on what the last one drew until the pointer moves.
+        if let Some(atom) = self.onward_atom(mouse_pos) {
+            self.hovered_atom = Some(atom);
             self.hovered_bond = None;
             self.hovered_object = None;
         }
@@ -2909,6 +3225,10 @@ impl ChemStructEditor {
         // `hover_pos()` is None in keyboard-only use. Never substitute a position for it: the
         // editor would hover whatever is drawn there and route keys to it.
         let mouse_pos = response.hover_pos().filter(|p| rect.contains(*p));
+        // A press of a button is on what is there.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.onward = None;
+        }
         self.hover_at(mouse_pos, center);
         // Selected objects that undo, redo or deletion removed are no longer selected.
         if !self.selected_objects.is_empty() {
@@ -2968,6 +3288,10 @@ impl ChemStructEditor {
         let own_undo = self.text_edit.is_some() || self.table_edit.is_some() || self.rotate_edit.is_some();
         let did_undo = undo_pressed && !own_undo && self.undo();
         let did_redo = redo_pressed && !own_undo && self.redo();
+        if did_undo || did_redo {
+            // The keys are aimed as they were then, ahead of the pointer or not.
+            self.hover_at(mouse_pos, center);
+        }
 
         // Copy/paste only act on the canvas when no text field has focus.
         let editing_text = text_input;
@@ -3194,6 +3518,10 @@ impl ChemStructEditor {
         let laid_out = self.update_layouts();
         // Next frame's keys start out from here (see `interact::hover_at_key`).
         self.pointer_screen = mouse_pos;
+        // The pointer has moved, or left: it points for itself again, also once it is back.
+        if self.onward_atom(mouse_pos).is_none() {
+            self.onward = None;
+        }
 
         // A drag with another button than the tools' (`PrimaryDrag`) pans, whatever the tool,
         // after the tool handler so the tool sees this frame's pre-pan view.

@@ -258,6 +258,12 @@ impl FragmentEditorApp {
             .expect("resolved attach id exists in the molecule");
 
         let mut frag = Fragment::from_molecule(&self.editor.molecule, attach_idx);
+        // The second attachment position is not shown here: it stays that of the file written over,
+        // while that has as many atoms.
+        frag.next_attach_idx = Fragment::load(format!("fragments/{name}.json"))
+            .ok()
+            .filter(|old| old.atoms.len() == frag.atoms.len())
+            .and_then(|old| old.next_attach());
         frag.name = name.clone();
         // Attach atom at the origin, as in the other fragments/ files (cosmetic).
         let base = frag.atoms[attach_idx].pos;

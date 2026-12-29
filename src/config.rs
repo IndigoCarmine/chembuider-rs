@@ -79,6 +79,10 @@ pub struct FragmentDef {
     pub atoms: Vec<FragAtomDef>,
     pub bonds: Vec<FragBondDef>,
     pub attach_idx: usize,
+    /// The second attachment position, where the next key goes on
+    /// ([`Fragment::next_attach_idx`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_attach_idx: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +111,7 @@ impl FragmentDef {
                 .collect(),
             bonds: self.bonds.iter().map(|b| FragBond { begin: b.begin, end: b.end, order: b.order.clone() }).collect(),
             attach_idx: self.attach_idx,
+            next_attach_idx: self.next_attach_idx,
         }
     }
 
@@ -862,6 +867,7 @@ mod tests {
             atoms: vec![atom("C", 0.0), atom("O", 1.5)],
             bonds: vec![FragBondDef { begin, end, order: BondOrder::Single }],
             attach_idx,
+            next_attach_idx: None,
         }
     }
 
