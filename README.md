@@ -168,8 +168,10 @@ before it, those drawn over or under it, and what the texts there name. `K2CO3 (
 dioxane/H2O (4:1), 80 °C` gives four, with their equivalents; the temperature is none
 (`reaction::conditions` has the rules, `reaction::reagents` the names). The columns follow the text; what is
 typed in the table goes before it and stays with its substance. A name that is not known is a column
-with that name and no mass. Nothing on the arrow is limiting unless it is chosen. Tables of files written
-before this are left without the text's columns (`ReactionTable::written`).
+with that name and no mass. So is one that can be read in two ways (`PtBu2Me`), and an amount is entered only
+where it is clear of what it is: not a yield, a range, or one behind a temperature. Nothing on the arrow is limiting unless it is chosen. Tables of files written
+before this are left without the text's columns (`ReactionTable::written`). In a ChemDraw file a tag on the
+column says that it is of the text; a grid without such tags keeps the columns it has.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule

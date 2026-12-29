@@ -21,6 +21,9 @@
 //! italic for an entered value, the unit a 7.5 pt run after the number. The block titles,
 //! frames and rules are not in the file: ChemDraw draws them.
 //!
+//! A column of a substance that a text at the arrow names has no fragment, as one whose structure is gone.
+//! What tells them apart is an `objecttag` of our own in the component, [`WRITTEN_TAG`], with the name.
+//!
 //! Reading takes the entered quantities (and each column's fragment and shown formula);
 //! everything else is recomputed.
 
@@ -28,8 +31,9 @@ use std::collections::HashMap;
 
 use super::Molecule;
 use super::cdx::{self, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT, PROP_UTF8_TEXT, PT, SCALE};
+use super::cdx_appearance::{object_tag, tag_named, tag_text};
 use super::cdx_codec::CdxObject;
-use super::page::{ReactionTable, TableEntry};
+use super::page::{ReactionTable, TableEntry, WrittenEntry};
 use super::reaction_table::TableState;
 use crate::reaction::stoich::{AnalysisResult, Formatted, Quantity, format_moles, format_number, format_percent};
 use crate::reaction::table::Cell;
@@ -42,6 +46,9 @@ pub(crate) const OBJ_STOICHIOMETRY_GRID: u16 = 0x8022;
 pub(crate) const OBJ_SG_COMPONENT: u16 = 0x8023;
 pub(crate) const OBJ_SG_DATUM: u16 = 0x8024;
 const OBJ_OBJECT_TAG: u16 = 0x8011;
+
+/// The tag of a column that stands for what is written at the arrow; its value is the name.
+const WRITTEN_TAG: &str = "ChemBuilder/WrittenReagent";
 
 const PROP_NAME: u16 = 0x0008;
 const PROP_IGNORE_WARNINGS: u16 = 0x000F;
@@ -197,7 +204,10 @@ pub(crate) fn read_grid(grid: &CdxObject) -> Option<ReactionTable> {
                 _ => {}
             }
         }
-        if flag(component, PROP_COMPONENT_IS_REACTANT) {
+        let written = tag_named(component, WRITTEN_TAG).and_then(tag_text).map(|name| cdx::decode_tag_text(&name));
+        if let Some(name) = written {
+            table.written.get_or_insert_default().push(WrittenEntry { name, entry });
+        } else if flag(component, PROP_COMPONENT_IS_REACTANT) {
             table.reactants.push(entry);
         } else {
             table.products.push(entry);
@@ -705,18 +715,21 @@ pub(crate) fn grid_object(
         reactant: bool,
         header: bool,
         fragment: Option<u32>,
+        /// The name of what is written, and no structure.
+        written: Option<String>,
         data: Vec<Datum>,
     }
-    let mut components = vec![
-        Component { reactant: true, header: true, fragment: None, data: header_data(&REACTANT_PROPS) },
-        Component { reactant: false, header: true, fragment: None, data: header_data(&PRODUCT_PROPS) },
-    ];
+    let header =
+        |reactant: bool, data: Vec<Datum>| Component { reactant, header: true, fragment: None, written: None, data };
+    let mut components = vec![header(true, header_data(&REACTANT_PROPS)), header(false, header_data(&PRODUCT_PROPS))];
+    let structures = state.columns.reactants.len();
     let fragment = |atom: Option<u32>| atom.and_then(|a| fragment_of.get(&a).copied());
     for (k, cells) in reactant_block.columns.iter().enumerate() {
         components.push(Component {
             reactant: true,
             header: false,
             fragment: fragment(state.reactants[k].atom),
+            written: k.checked_sub(structures).and_then(|k| state.written.get(k)).map(|w| w.name.clone()),
             data: column_data(&REACTANT_PROPS, &reactant_formulas[k], cells, &reactant_values[k], limit_moles),
         });
     }
@@ -725,6 +738,7 @@ pub(crate) fn grid_object(
             reactant: false,
             header: false,
             fragment: fragment(state.products[k].atom),
+            written: None,
             data: column_data(&PRODUCT_PROPS, &product_formulas[k], cells, &product_values[k], limit_moles),
         });
     }
@@ -779,6 +793,10 @@ pub(crate) fn grid_object(
                 Some((left[k] + pad, baseline))
             };
             o.children.push(datum_object(d, component_id, place, next));
+        }
+        if let Some(name) = &c.written {
+            *next += 1;
+            o.children.push(object_tag(*next, WRITTEN_TAG, Some(&cdx::encode_tag_text(name))));
         }
         grid.children.push(o);
     }

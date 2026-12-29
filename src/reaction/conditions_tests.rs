@@ -362,3 +362,467 @@ fn whatever_is_typed_is_read_to_its_end() {
         }
     }
 }
+
+// --- What a wrong mass came of ---
+
+#[test]
+fn a_bracket_behind_a_name_is_part_of_it() {
+    check(&[
+        ("Fe(acac)3", &["Fe(acac)3=C15H21FeO6"]),
+        ("Fe(CO)5", &["Fe(CO)5=C5FeO5"]),
+        ("Fe(NO3)3·9H2O", &["Fe(NO3)3·9H2O=FeH18N3O18"]),
+        ("Fe(OTf)3", &["Fe(OTf)3=C3F9FeO9S3"]),
+        ("Fe(OAc)2", &["Fe(OAc)2=C4H6FeO4"]),
+        ("Zn(OTf)2", &["Zn(OTf)2=C2F6O6S2Zn"]),
+        ("Zn(OAc)2·2H2O", &["Zn(OAc)2·2H2O=C4H10O6Zn"]),
+        ("Zn(CN)2 (0.6 eq)", &["Zn(CN)2=C2N2Zn 0.6eq"]),
+        ("Zn(NTf2)2", &["Zn(NTf2)2=C4F12N2O8S4Zn"]),
+        ("Mg(ClO4)2", &["Mg(ClO4)2=Cl2MgO8"]),
+        ("Mg(OMe)2", &["Mg(OMe)2=C2H6MgO2"]),
+        ("CO(NH2)2", &["CO(NH2)2=CH4N2O"]),
+        ("Et3N(HF)3", &["Et3N(HF)3=C6H18F3N"]),
+        ("S(TMS)2", &["S(TMS)2=C6H18SSi2"]),
+        // Amounts in the bracket are still amounts, and another name for it another name.
+        ("Fe(5 eq), Zn(powder)", &["Fe=Fe 5eq", "Zn=Zn"]),
+        ("Et3N (TEA)", &["Et3N=C6H15N"]),
+        // Another substance is not dropped.
+        ("Pd(OAc)2 (dppf)", &["Pd(OAc)2 (dppf)=?"]),
+        ("K2CO3 (1.5, 2.0 eq)", &["K2CO3 (1.5, 2.0 eq)=?"]),
+    ]);
+}
+
+#[test]
+fn calcium_and_indium_are_no_words() {
+    check(&[
+        ("Ca(OH)2", &["Ca(OH)2=CaH2O2"]),
+        ("Ca(OAc)2", &["Ca(OAc)2=C4H6CaO4"]),
+        ("Ca(OTf)2", &["Ca(OTf)2=C2CaF6O6S2"]),
+        ("Ca(NO3)2·4H2O", &["Ca(NO3)2·4H2O=CaH8N2O10"]),
+        ("In(OTf)3", &["In(OTf)3=C3F9InO9S3"]),
+        ("Er(OTf)3", &["Er(OTf)3=C3ErF9O9S3"]),
+        ("Ca, NH3", &["Ca=Ca", "NH3=H3N"]),
+        ("In, NH4Cl", &["In=In", "NH4Cl=ClH4N"]),
+        ("In (3 eq), NH4Cl", &["In=In 3eq", "NH4Cl=ClH4N"]),
+        ("K2CO3 (ca. 2 eq)", &["K2CO3=CK2O3 2eq"]),
+        ("K2CO3, ca. 2 eq", &["K2CO3=CK2O3 2eq"]),
+        ("K2CO3 (Ca. 2 eq)", &["K2CO3=CK2O3 2eq"]),
+        ("nBuLi (2.5 M in hexanes)", &["nBuLi=C4H9Li 2.5M"]),
+        ("K2CO3 in DMF", &["K2CO3=CK2O3", "DMF=C3H7NO"]),
+        ("reflux(12 h)", &[]),
+    ]);
+}
+
+#[test]
+fn ligands_are_not_read_as_elements() {
+    check(&[
+        ("[Ir(COD)Cl]2 (2 mol%)", &["[Ir(COD)Cl]2=C16H24Cl2Ir2 0.02eq"]),
+        ("[Rh(COD)Cl]2", &["[Rh(COD)Cl]2=C16H24Cl2Rh2"]),
+        ("Rh(COD)2BF4", &["Rh(COD)2BF4=C16H24BF4Rh"]),
+        ("[Ir(COD)(OMe)]2", &["[Ir(COD)(OMe)]2=C18H30Ir2O2"]),
+        ("Pt(COD)Cl2", &["Pt(COD)Cl2=C8H12Cl2Pt"]),
+        ("PdCl2(COD)", &["PdCl2(COD)=C8H12Cl2Pd"]),
+        ("Pd(DPPF)Cl2", &["Pd(DPPF)Cl2=C34H28Cl2FeP2Pd"]),
+        ("PdCl2(DPPF)", &["PdCl2(DPPF)=C34H28Cl2FeP2Pd"]),
+        ("Pd(PtBu3)2", &["Pd(PtBu3)2=C24H54P2Pd"]),
+        ("HPtBu3BF4", &["HPtBu3BF4=C12H28BF4P"]),
+        ("[HPtBu3]BF4", &["[HPtBu3]BF4=C12H28BF4P"]),
+        // Platinum or phosphorus: not said.
+        ("PtBu2Me", &["PtBu2Me=?"]),
+        ("PtBu2Cl", &["PtBu2Cl=?"]),
+        ("PhPtBu2", &["PhPtBu2=?"]),
+        ("IPr", &["IPr=C27H36N2"]),
+        ("IPr·HCl", &["IPr·HCl=C27H37ClN2"]),
+        ("SIPr·HCl", &["SIPr·HCl=C27H39ClN2"]),
+        ("IPrCuCl", &["IPrCuCl=C27H36ClCuN2"]),
+        ("IPrAuCl", &["IPrAuCl=C27H36AuClN2"]),
+        ("Pd(IPr)Cl2", &["Pd(IPr)Cl2=C27H36Cl2N2Pd"]),
+        ("ICy", &["ICy=C15H24N2"]),
+        ("Pd(II)", &["Pd(II)=?"]),
+        ("Pd(0), Cu(I), Fe(III)", &["Pd(0)=?", "Cu(I)=?", "Fe(III)=?"]),
+        ("13CO2", &["13CO2=?"]),
+        ("1O2", &["1O2=?"]),
+        ("[Pd] (5 mol%)", &["[Pd]=? 0.05eq"]),
+        ("PdII, FeIII", &["PdII=?", "FeIII=?"]),
+        ("CoPcF16", &["CoPcF16=?"]),
+        ("scCO2, SCCO2", &["scCO2=?", "SCCO2=?"]),
+        // The same traps under other names.
+        ("Pd(NHC)Cl2", &["Pd(NHC)Cl2=?"]),
+        ("(PNP)RuCl2", &["(PNP)RuCl2=?"]),
+        ("PyBrOP", &["PyBrOP=?"]),
+        ("MoOPH", &["MoOPH=?"]),
+        ("HNiPr2", &["HNiPr2=C6H15N"]),
+        ("Pr(OTf)3", &["Pr(OTf)3=?"]),
+        ("PrCl3", &["PrCl3=?"]),
+        ("PrNH2", &["PrNH2=C3H9N"]),
+        ("SnBu4", &["SnBu4=C16H36Sn"]),
+        // A ligand is whole, not a hydrogen short as the group of a label is.
+        ("ZnCl2(THF)2", &["ZnCl2(THF)2=C8H16Cl2O2Zn"]),
+        ("CrCl3(THF)3", &["CrCl3(THF)3=C12H24Cl3CrO3"]),
+        ("PdCl2(PhCN)2", &["PdCl2(PhCN)2=C14H10Cl2N2Pd"]),
+        // Typed wrongly: cobalt with a large O, a one for an l.
+        ("CO(OAc)2", &["CO(OAc)2=?"]),
+        ("AlC13", &["AlC13=?"]),
+        ("MgBr", &["MgBr=?"]),
+        // Deuterium where it is one.
+        ("CD3I, LiAlD4, D2SO4", &["CD3I=CD3I", "LiAlD4=AlD4Li", "D2SO4=D2O4S"]),
+        ("CDCl3", &["CDCl3=CCl3D"]),
+        ("MeOD", &["MeOD=?"]),
+        ("LiDBB", &["LiDBB=?"]),
+    ]);
+}
+
+#[test]
+fn a_yield_is_no_content() {
+    check(&[
+        ("NaOH, rt, 95%", &["NaOH=HNaO"]),
+        ("NaOH, 95% yield", &["NaOH=HNaO"]),
+        ("NaOH, 99% ee", &["NaOH=HNaO"]),
+        ("NaOH, 95%", &["NaOH=HNaO"]),
+        ("NaOH\n95%", &["NaOH=HNaO"]),
+        ("HCl, reflux, 90%", &["HCl=ClH"]),
+        ("HCl reflux 90%", &["HCl=ClH"]),
+        ("AcOH, H2O2, 80 °C, 24 h, 70%", &["AcOH=C2H4O2", "H2O2=H2O2"]),
+        ("NaOH (95% yield)", &["NaOH=HNaO"]),
+        ("NaOH 95% ee", &["NaOH=HNaO"]),
+        ("NaOH, 95% over 2 steps", &["NaOH=HNaO"]),
+        ("NaOH, 95% (2 steps)", &["NaOH=HNaO"]),
+        ("NaOH (50%), rt, 95%", &["NaOH=HNaO 50%"]),
+        ("80 °C, 30% H2O2", &["H2O2=H2O2 30%"]),
+    ]);
+}
+
+#[test]
+fn numbers_are_read_whole_or_not_at_all() {
+    check(&[
+        ("K2CO3 (.5 eq)", &["K2CO3=CK2O3 0.5eq"]),
+        ("K2CO3 (.05 eq)", &["K2CO3=CK2O3 0.05eq"]),
+        (".5 eq K2CO3", &["K2CO3=CK2O3 0.5eq"]),
+        ("DMF (.5 mL)", &["DMF=C3H7NO 0.5mL"]),
+        ("DMF, .5 mL", &["DMF=C3H7NO 0.5mL"]),
+        ("K2CO3 (2 x 1.5 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (1.5 eq x 2)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (>2 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (≥ 2 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (1/2 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 1/2 eq", &["K2CO3=CK2O3"]),
+        ("K2CO3 (½ eq)", &["K2CO3=CK2O3 0.5eq"]),
+        ("K2CO3 (2 eq + 1 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (2 + 1 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (2 eq, then 1 eq)", &["K2CO3=CK2O3"]),
+        ("K2CO3 (2 eq to 3 eq)", &["K2CO3=CK2O3"]),
+        ("DMF (5 mL/min)", &["DMF=C3H7NO"]),
+        ("K2CO3 (~2 eq)", &["K2CO3=CK2O3 2eq"]),
+        ("K2CO3 (2当量以上)", &["K2CO3=CK2O3"]),
+    ]);
+}
+
+#[test]
+fn an_amount_is_of_what_it_stands_behind() {
+    check(&[
+        ("DMF, K2CO3 (2 eq), 80 °C, 0.1 M", &["DMF=C3H7NO", "K2CO3=CK2O3 2eq"]),
+        ("K2CO3, 80 °C, 10 mL", &["K2CO3=CK2O3"]),
+        ("K2CO3, 10 mL", &["K2CO3=CK2O3"]),
+        ("DMF, HATU, 0.1 M", &["DMF=C3H7NO", "HATU=C10H15F6N6OP"]),
+        ("K2CO3 80 °C 5 g", &["K2CO3=CK2O3"]),
+        ("Et3N, 2 mL", &["Et3N=C6H15N 2mL"]),
+        ("K2CO3, 276 mg, 2.0 mmol, 2 eq", &["K2CO3=CK2O3 2eq 0.276g"]),
+        ("Pd/C, H2, 5 g", &["Pd/C=?", "H2=H2"]),
+        ("K2CO3, DMF, 5 g scale", &["K2CO3=CK2O3", "DMF=C3H7NO"]),
+        // A compound of the scheme between them.
+        ("K2CO3, 2, 1.2 eq", &["K2CO3=CK2O3", "2=? 1.2eq"]),
+        ("THF, cat. (5 mol%)", &["THF=C4H8O", "cat.=? 0.05eq"]),
+        // Behind what a solution is in, they are of the solution.
+        ("2.5 M nBuLi in hexanes (1.1 eq)", &["nBuLi=C4H9Li 1.1eq 2.5M"]),
+        ("4 M HCl in 1,4-dioxane (5 mL)", &["HCl=ClH 4M 5mL"]),
+        ("nBuLi, 2.5 M in hexanes, 1.1 eq", &["nBuLi=C4H9Li", "hexanes=C6H14"]),
+        ("33% HBr in AcOH", &["HBr=BrH 33%", "AcOH=C2H4O2"]),
+        ("NaOMe (30% in MeOH)", &["NaOMe=CH3NaO 30%"]),
+        ("KOtBu (1 M/THF)", &["KOtBu=C4H9KO 1M"]),
+        // The commas forgotten.
+        ("K2CO3 (2 eq) DMF (5 mL) 80 °C", &["K2CO3=CK2O3 2eq", "DMF=C3H7NO 5mL"]),
+        ("Pd(OAc)2 (5 mol%) Ni(dppp)Cl2 (1 eq)", &["Pd(OAc)2=C4H6O4Pd 0.05eq", "Ni(dppp)Cl2=C27H26Cl2NiP2 1eq"]),
+        ("CuBr SMe2", &["CuBr SMe2=?"]),
+        ("AcOH-H2O (4:1)", &["AcOH=C2H4O2", "H2O=H2O"]),
+        ("H2O (2 drops)", &["H2O=H2O"]),
+        // Used twice, in amounts that say different things.
+        ("K2CO3 (2 eq), K2CO3 (1 g)", &["K2CO3=CK2O3 2eq", "K2CO3=CK2O3 1g"]),
+    ]);
+}
+
+#[test]
+fn numbered_compounds_have_a_column_with_their_amount() {
+    check(&[
+        ("2 (1.2 eq)", &["2=? 1.2eq"]),
+        ("3 (1.5 equiv), K2CO3", &["3=? 1.5eq", "K2CO3=CK2O3"]),
+        ("2d (1.2 eq)", &["2d=? 1.2eq"]),
+        ("3h (1 eq), DMF, 3 h", &["3h=? 1eq", "DMF=C3H7NO"]),
+        ("1 (1 eq) + 2 (1.2 eq)", &["1=? 1eq", "2=? 1.2eq"]),
+        ("K2CO3, 3h (1 eq)", &["K2CO3=CK2O3", "3h=? 1eq"]),
+        ("2a, 2b", &["2a=?", "2b=?"]),
+        ("compound 2 (1.2 eq)", &["compound 2=? 1.2eq"]),
+        ("3 h", &[]),
+        ("3h", &[]),
+        ("2 (1 atm)", &[]),
+        ("(1)", &[]),
+    ]);
+}
+
+#[test]
+fn hydrates_with_a_space() {
+    let blue = "CuH10O9S";
+    for name in [
+        "CuSO4 5H2O",
+        "CuSO4 · 5H2O",
+        "CuSO4·5 H2O",
+        "CuSO4*5H2O",
+        "CuSO4 pentahydrate",
+        "CuSO4・5H2O",
+        "CuSO4 · 5 H2O",
+    ] {
+        let read = read_conditions(&format!("{name} (5 mol%), DMF"));
+        assert_eq!(read.len(), 2, "{name}: {read:?}");
+        assert_eq!(read[0].formula.as_ref().map(MolecularFormula::plain).as_deref(), Some(blue), "{name}");
+        assert_eq!(read[0].amounts.equivalents, Some(0.05), "{name}");
+    }
+    check(&[
+        ("FeCl3 6H2O", &["FeCl3 6H2O=Cl3FeH12O6"]),
+        ("LiOH · H2O", &["LiOH·H2O=H3LiO2"]),
+        ("TsOH monohydrate", &["TsOH monohydrate=C7H10O4S"]),
+        // With water, or its hydrate: not said.
+        ("LiOH H2O", &["LiOH H2O=?"]),
+        ("LiOH-H2O", &["LiOH-H2O=?"]),
+        // No whole number of waters.
+        ("CaSO4·0.5H2O", &["CaSO4·0.5H2O=?"]),
+        ("CaSO4·½H2O", &["CaSO4·½H2O=?"]),
+        ("RuCl3·xH2O", &["RuCl3·xH2O=?"]),
+        ("K3PO4·nH2O", &["K3PO4·nH2O=?"]),
+        ("Cp*2ZrCl2", &["Cp*2ZrCl2=C20H30Cl2Zr"]),
+    ]);
+}
+
+#[test]
+fn amounts_in_a_mixture() {
+    check(&[
+        ("4N HCl/dioxane", &["HCl=ClH 4M", "dioxane=C4H8O2"]),
+        ("4 M HCl/EtOAc", &["HCl=ClH 4M", "EtOAc=C4H8O2"]),
+        ("HCl/dioxane (4 M)", &["HCl=ClH 4M", "dioxane=C4H8O2"]),
+        ("7N NH3/MeOH", &["NH3=H3N 7M", "MeOH=CH4O"]),
+        ("2 M K2CO3/DME", &["K2CO3=CK2O3 2M", "DME=C4H10O2"]),
+        ("dioxane (4 mL)/H2O (1 mL)", &["dioxane=C4H8O2 4mL", "H2O=H2O 1mL"]),
+        ("NaI (0.1 eq)/K2CO3 (2 eq)", &["NaI=INa 0.1eq", "K2CO3=CK2O3 2eq"]),
+        ("Pd(OAc)2/PPh3 (5 mol%/10 mol%)", &["Pd(OAc)2=C4H6O4Pd 0.05eq", "PPh3=C18H15P 0.1eq"]),
+        ("NaI/K2CO3 (0.1/2 eq)", &["NaI=INa 0.1eq", "K2CO3=CK2O3 2eq"]),
+        ("CuI/phen (10 mol%)", &["CuI=CuI", "phen=C12H8N2"]),
+        ("Pd(OAc)2/PPh3 (1:2, 5 mol%)", &["Pd(OAc)2=C4H6O4Pd", "PPh3=C18H15P"]),
+        // How concentrated the reaction is.
+        ("K2CO3/DMF (0.1 M)", &["K2CO3=CK2O3", "DMF=C3H7NO"]),
+        // Two protons: normal is not molar.
+        ("2 N H2SO4/dioxane", &["H2SO4=H2O4S", "dioxane=C4H8O2"]),
+        ("HBr/AcOH (33%)", &["HBr=BrH 33%", "AcOH=C2H4O2"]),
+        ("K2CO3 (2 eq)/DMF", &["K2CO3=CK2O3 2eq", "DMF=C3H7NO"]),
+        ("TFA:DCM 1:4", &["TFA=C2HF3O2", "DCM=CH2Cl2"]),
+        ("TFA–CH2Cl2 (1:1)", &["TFA=C2HF3O2", "CH2Cl2=CH2Cl2"]),
+        ("DMF/H2O 9/1", &["DMF=C3H7NO", "H2O=H2O"]),
+        ("DMF/H2O 9/1, 80 °C", &["DMF=C3H7NO", "H2O=H2O"]),
+        // The part that is not known is there by its name.
+        ("FooCat/DMF", &["FooCat=?", "DMF=C3H7NO"]),
+        ("Zn/Cu", &["Zn/Cu=?"]),
+        ("Zn(Hg), HCl", &["Zn(Hg)=?", "HCl=ClH"]),
+        ("Ca/NH3", &["Ca=Ca", "NH3=H3N"]),
+        ("1,4-dioxane–H2O (4:1)", &["1,4-dioxane=C4H8O2", "H2O=H2O"]),
+        ("DMF-DMA", &["DMF-DMA=C5H13NO2"]),
+        // A salt or two substances.
+        ("Et3N HCl", &["Et3N HCl=?"]),
+        ("EDC HCl", &["EDC HCl=C8H18ClN3"]),
+        ("Pd/BaSO4", &["Pd/BaSO4=?"]),
+    ]);
+}
+
+#[test]
+fn a_percentage_of_what_is_sold_diluted() {
+    check(&[
+        ("mCPBA (77%), CH2Cl2", &["mCPBA=C7H5ClO3 77%", "CH2Cl2=CH2Cl2"]),
+        ("37% formalin", &["formalin=CH2O 37%"]),
+        ("HI (57%)", &["HI=HI 57%"]),
+        ("57% HI aq.", &["HI=HI 57%"]),
+        ("37% HCHO aq", &["HCHO=CH2O 37%"]),
+    ]);
+}
+
+#[test]
+fn japanese_forms() {
+    check(&[
+        ("脱水THF", &["THF=C4H8O"]),
+        ("乾燥THF、室温", &["THF=C4H8O"]),
+        ("飽和炭酸水素ナトリウム水溶液", &["炭酸水素ナトリウム=CHNaO3"]),
+        ("水酸化ナトリウム水溶液", &["水酸化ナトリウム=HNaO"]),
+        ("10%水酸化ナトリウム水溶液", &["水酸化ナトリウム=HNaO 10%"]),
+        ("1N塩酸", &["塩酸=ClH 1M"]),
+        ("無水マレイン酸", &["無水マレイン酸=C4H2O3"]),
+        ("無水フタル酸", &["無水フタル酸=C8H4O3"]),
+        ("無水コハク酸", &["無水コハク酸=C4H4O3"]),
+        ("無水なんとか酸", &["無水なんとか酸=?"]),
+        ("無水酢酸", &["無水酢酸=C4H6O3"]),
+        ("無水硫酸ナトリウム", &["硫酸ナトリウム=Na2O4S"]),
+        // Iron(II) or iron(III).
+        ("塩化鉄", &["塩化鉄=?"]),
+    ]);
+}
+
+#[test]
+fn more_conditions_are_no_substances() {
+    for text in [
+        "pH 7",
+        "pH 7.4",
+        "pH = 7",
+        "pH 6-8",
+        "脱気",
+        "超音波照射",
+        "光照射",
+        "三日",
+        "三日間",
+        "warm to rt",
+        "high vacuum",
+        "80 degrees",
+        "d.r. 10:1",
+        "dr 10:1",
+        "95% over 2 steps",
+        "over 2 steps",
+        "open to air",
+        "Dean-Stark",
+        "Dean–Stark trap",
+        "freeze-pump-thaw",
+        "neat",
+        "bulk",
+        "gram scale",
+    ] {
+        assert_eq!(read(text), Vec::<String>::new(), "{text:?}");
+        assert_eq!(read(&format!("DMF, {text}")), ["DMF=C3H7NO"], "{text:?}");
+    }
+}
+
+#[test]
+fn an_ion_is_no_atom() {
+    check(&[
+        ("OH-", &["OH-=?"]),
+        ("Cl-", &["Cl-=?"]),
+        ("Na+", &["Na+=?"]),
+        ("CO32-", &["CO32-=?"]),
+        ("Fe3+", &["Fe3+=?"]),
+    ]);
+}
+
+/// The time is about that of the length, whatever is left open.
+#[test]
+fn a_long_text_is_read_soon() {
+    for text in
+        ["(".repeat(20_000), "K2CO3 (".repeat(4_000), "((2 eq".repeat(3_000), "1,".repeat(20_000), "[(".repeat(9_000)]
+    {
+        let from = std::time::Instant::now();
+        read_conditions(&text);
+        assert!(from.elapsed().as_secs_f32() < 5.0, "{}…: {:?}", &text[..6], from.elapsed());
+    }
+}
+
+/// Reagents, solvents, ligands and complexes as they are written, with molar masses computed from their
+/// structures with another program (RDKit). A name that shows no formula is well; one that shows a wrong one
+/// makes a chemist weigh out the wrong amount.
+const SWEEP: &str = include_str!("reagents_sweep.txt");
+
+/// Of the names of the sweep, these are shown without a formula.
+const NAME_ONLY: &[&str] = &[
+    "PyBrOP",
+    "TBD",
+    "MTBD",
+    "BTMG",
+    "TMG",
+    "DTBP",
+    "pinBH",
+    "BCF",
+    "NaBArF",
+    "TTMSS",
+    "LiTMP",
+    "AllylBr",
+    "Ph2POH",
+    "ADDP",
+    "TEBAC",
+    "MeOD",
+    "13CO2",
+    "13CH3I",
+    "15NH3",
+    "H218O",
+    "DAST",
+    "BSA",
+    "BINOL",
+    "BHT",
+    "BOC-ON",
+    "BocON",
+    "BOP",
+    "DMPU",
+    "CSI",
+    "DBDMH",
+    "NHPI",
+    "TIPS",
+    "SDS",
+    "TPP",
+    "BOPCl",
+    "BOP-Cl",
+    "scCO2",
+    "SCCO2",
+    "SF4",
+    "SF6",
+    "PtBu2Me",
+    "MePtBu2",
+    "PtBu2Cl",
+    "ClPtBu2",
+    "PhPtBu2",
+    "PtBu2Ph",
+    "Pr(OTf)3",
+    "PrCl3",
+    "AgTFA",
+    "fac-Ir(ppy)3",
+    "CuTC",
+    "IPrHCl",
+    "Pd(NHC)Cl2",
+];
+
+#[test]
+fn no_reagent_has_a_wrong_formula() {
+    let mut wrong = Vec::new();
+    let mut without = Vec::new();
+    for line in SWEEP.lines() {
+        let (name, mass) = line.split_once('\t').expect(line);
+        let mass: f64 = mass.parse().expect(line);
+        // The masses of the elements have two or three decimals here.
+        let near = |f: &MolecularFormula| f.weight().is_some_and(|w| (w - mass).abs() < 0.04 + mass * 5e-5);
+        for (text, amount, others) in [
+            (name.to_string(), None, 0),
+            (format!("{name} (5 mol%)"), Some(0.05), 0),
+            (format!("{name} (1.5 eq), DMF, 80 °C, 95%"), Some(1.5), 1),
+            (format!("10 mol% {name}, rt"), Some(0.1), 0),
+            (format!("DMF, 12 h, {name}, 2 equiv, reflux"), Some(2.0), 1),
+        ] {
+            let read = read_conditions(&text);
+            let own: Vec<_> = read.iter().filter(|r| others == 0 || r.name != "DMF").collect();
+            let [one] = own[..] else {
+                wrong.push(format!("{text:?}: {read:?}"));
+                continue;
+            };
+            let amounts = Amounts { equivalents: amount, ..Amounts::default() };
+            if one.formula.as_ref().is_some_and(|f| !near(f)) || one.amounts != amounts || read.len() != others + 1 {
+                wrong.push(format!("{text:?} ({mass}): {read:?}"));
+            }
+            if one.formula.is_none() && !without.contains(&name) {
+                without.push(name);
+            }
+        }
+        // In a mixture, too, each part is itself or has no formula.
+        for r in read_conditions(&format!("{name}/toluene (1.2 eq)")) {
+            if r.name != "toluene" && r.formula.as_ref().is_some_and(|f| !near(f)) {
+                wrong.push(format!("{name}/toluene ({mass}): {r:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
+    assert_eq!(without, NAME_ONLY);
+}

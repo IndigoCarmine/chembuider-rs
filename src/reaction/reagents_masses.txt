@@ -270,3 +270,11 @@ RhCl(PPh3)3 925.24
 Grubbs I 822.97
 Grubbs II 848.98
 Hoveyda-Grubbs II 626.63
+HI 127.91
+AcOOH 76.05
+maleic anhydride 98.06
+phthalic anhydride 148.12
+succinic anhydride 100.07
+TFAA 210.03
+Et3N·3HF 161.21
+DMF-DMA 119.16
