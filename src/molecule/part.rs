@@ -4,7 +4,7 @@
 
 use super::curly::{self, CurlyEnd};
 use super::page::PageObject;
-use super::{Atom, Bond, LayoutCell, LayoutFrame, Molecule, cdx_look};
+use super::{Atom, Bond, LayoutCell, LayoutFrame, Molecule, OnArrow, cdx_look};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -21,7 +21,7 @@ impl Molecule {
     /// The part of the drawing made of `atoms`, with the bonds, ring fills, brackets and curly
     /// arrows that stand on them alone, and the page objects `objects`. Ids stay as they are. A
     /// part of a structure keeps the shadow the structure casts. A layout frame is in the part with
-    /// everything it lays out.
+    /// everything it lays out, and what is on an arrow stays on it when both are in the part.
     pub fn part(&self, atoms: &HashSet<u32>, objects: &HashSet<u32>) -> Molecule {
         let mut part = self.clone();
         part.shapes = None;
@@ -58,6 +58,11 @@ impl Molecule {
         part.layouts.retain(|f| {
             let mut cells = f.cells.iter();
             cells.all(|c| c.atoms.iter().all(|a| atoms.contains(a)) && c.objects.iter().all(|o| kept.contains(o)))
+        });
+        part.on_arrows.retain(|on| {
+            let what = &on.what;
+            let whole = what.atoms.iter().all(|a| atoms.contains(a)) && what.objects.iter().all(|o| kept.contains(o));
+            kept.contains(&on.arrow) && whole
         });
         let bonds: HashSet<u32> = part.bonds.iter().map(|b| b.id).collect();
         part.chemdraw.retain(&atoms, &bonds);
@@ -216,8 +221,16 @@ impl Molecule {
             objects.insert(old, self.push_object(object));
         }
 
+        let of = |ids: &[u32], new: &HashMap<u32, u32>| ids.iter().filter_map(|id| new.get(id).copied()).collect();
+        for on in &other.on_arrows {
+            let what = LayoutCell { atoms: of(&on.what.atoms, &atoms), objects: of(&on.what.objects, &objects) };
+            if let Some(&arrow) = objects.get(&on.arrow)
+                && !what.is_empty()
+            {
+                self.on_arrows.push(OnArrow { arrow, what, ..on.clone() });
+            }
+        }
         for frame in &other.layouts {
-            let of = |ids: &[u32], new: &HashMap<u32, u32>| ids.iter().filter_map(|id| new.get(id).copied()).collect();
             let cells = frame
                 .cells
                 .iter()

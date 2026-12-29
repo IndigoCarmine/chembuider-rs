@@ -150,8 +150,9 @@ impl Molecule {
     }
 
     /// Reactants (before the tail, or over/under the shaft) and products (after the head) of
-    /// `arrow`, each side reaching only to the next arrow on the same line. With no arrow,
-    /// every structure is a reactant.
+    /// `arrow`, each side reaching only to the next arrow on the same line. What is placed on an arrow
+    /// ([`OnArrow`](super::OnArrow)) is over or under that one, however far out, and of no other. With
+    /// no arrow, every structure is a reactant.
     pub fn reaction_sides(&self, arrow: Option<&PageArrow>) -> TableColumns {
         let all = structures(self);
         let pos = |id: u32| self.atom_by_id(id).map(|a| a.pos).unwrap_or_default();
@@ -174,9 +175,15 @@ impl Molecule {
         let mut before: Vec<(f32, Vec<u32>)> = Vec::new();
         let mut over: Vec<(f32, Vec<u32>)> = Vec::new();
         let mut after: Vec<(f32, Vec<u32>)> = Vec::new();
+        let placed: HashMap<u32, u32> =
+            self.on_arrows.iter().flat_map(|on| on.what.atoms.iter().map(|&a| (a, on.arrow))).collect();
         for s in all {
             let p = self.placement(arrow, u, n, &s);
-            if p.t_center < 0.0 {
+            if let Some(on) = placed.get(&s[0]) {
+                if *on == arrow.id {
+                    over.push((p.t_center, s));
+                }
+            } else if p.t_center < 0.0 {
                 if p.off_line() <= SIDE_REACH && !blocked(p.t_center, 0.0) {
                     before.push((p.t_center, s));
                 }

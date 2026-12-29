@@ -30,6 +30,7 @@ pub(crate) mod lookup;
 pub mod mol2;
 #[cfg(windows)]
 pub mod ole;
+pub mod on_arrow;
 pub mod page;
 pub mod part;
 pub mod reaction_cleanup;
@@ -49,6 +50,7 @@ pub use bracket::{Bracket, BracketShape, BracketUsage, RepeatPattern};
 pub use cdx_shape::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, ShapeHandle, ShapeKind, SymbolKind};
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
 pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
+pub use on_arrow::{ArrowSide, OnArrow};
 pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
 pub use straighten::Straighten;
 
@@ -388,6 +390,8 @@ pub struct Molecule {
     /// The frames that lay structures out in rows, columns and grids ([`layout`]); their ids come
     /// from the same allocator too. Shown by the editor alone, and in no picture.
     pub layouts: Vec<LayoutFrame>,
+    /// What is placed over and under the arrows ([`on_arrow`]).
+    pub(crate) on_arrows: Vec<OnArrow>,
     next_id: u32,
     /// The atoms a ring press drew and could not give a partner (phenalene's odd carbon), which
     /// the next ring may pair up ([`rekekulize`](Self::rekekulize)). Kept here so undo and redo
@@ -424,6 +428,8 @@ struct MoleculeData {
     shapes: Vec<(usize, PageShape)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "layout::read_layouts")]
     layouts: Vec<LayoutFrame>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "on_arrow::read_on_arrows")]
+    on_arrows: Vec<OnArrow>,
     #[serde(default, skip_serializing_if = "cdx_kept::Kept::is_empty")]
     chemdraw: cdx_kept::Kept,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -445,6 +451,7 @@ impl From<MoleculeData> for Molecule {
             .max();
         let mut mol = Self {
             layouts: d.layouts,
+            on_arrows: d.on_arrows,
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
@@ -457,6 +464,7 @@ impl From<MoleculeData> for Molecule {
             shapes: None,
         };
         mol.check_layouts();
+        mol.check_on_arrows();
         mol
     }
 }
@@ -464,6 +472,7 @@ impl From<MoleculeData> for Molecule {
 impl From<Molecule> for MoleculeData {
     fn from(mut m: Molecule) -> Self {
         m.check_layouts();
+        m.check_on_arrows();
         let (mut objects, mut shapes) = (Vec::with_capacity(m.objects.len()), Vec::new());
         for (at, object) in m.objects.into_iter().enumerate() {
             match object {
@@ -475,6 +484,7 @@ impl From<Molecule> for MoleculeData {
         let look = look_of(m.look.map(|l| std::sync::Arc::unwrap_or_clone(l.0)), &m.atoms, &m.bonds);
         Self {
             layouts: m.layouts,
+            on_arrows: m.on_arrows,
             name: m.name,
             atoms: m.atoms,
             bonds: m.bonds,
@@ -511,6 +521,7 @@ impl Default for Molecule {
             ring_fills: Vec::new(),
             objects: Vec::new(),
             layouts: Vec::new(),
+            on_arrows: Vec::new(),
             next_id: 1,
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
@@ -662,6 +673,7 @@ impl Molecule {
             self.push_object(shape.clone());
         }
         self.check_layouts();
+        self.check_on_arrows();
     }
 
     /// Show the charges `read` shows as symbols ([`take_shapes_of`](Self::take_shapes_of)); the

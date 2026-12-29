@@ -18,11 +18,13 @@
 //! **Other moves** (the arrow keys, a turn, a cleanup) take nothing out of a frame: a structure
 //! goes back to its place, what hangs on it with it ([`Molecule::captions_follow`]).
 
+use super::on_arrow::ArrowDrop;
 use super::{ChemStructEditor, KeyboardTarget, SCALE_FACTOR, fonts, interact, scene, tools};
 use crate::config::StyleConfig;
 use crate::molecule::layout::{CellBox, DropMark, GridPlace, drop_place, is_caption};
+use crate::molecule::on_arrow::{off, out, straight};
 use crate::molecule::reaction_cleanup::{Bounds, Extents, riding_on};
-use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageObject};
+use crate::molecule::{LayoutCell, LayoutFrame, LayoutKind, Molecule, PageArrow, PageObject};
 use crate::render::egui::ink::ink_centroid;
 use crate::render::{DisplayList, RenderOpts};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -232,7 +234,8 @@ impl ChemStructEditor {
     /// [`show`](Self::show) does this. A host calls it after a change of its own that it goes on
     /// from before the next frame.
     pub fn update_layouts(&mut self) -> bool {
-        if self.molecule.layouts.is_empty() {
+        if !self.lays_out() {
+            self.unplaced = false;
             self.settled = None;
             self.ink = InkCache::default();
             return false;
@@ -243,7 +246,7 @@ impl ChemStructEditor {
             || self.table_edit.is_some()
             || self.is_cleaning();
         if busy {
-            return false;
+            return self.follow_arrow_end();
         }
         let edited = match &mut self.settled {
             Some(settled) if settled.molecule == self.molecule => {
@@ -253,7 +256,7 @@ impl ChemStructEditor {
             Some(settled) => settled.edits != self.edits && !self.undo_stack.is_empty(),
             None => false,
         };
-        if !edited {
+        if !std::mem::take(&mut self.unplaced) && !edited {
             if self.settled.as_ref().is_none_or(|s| s.molecule != self.molecule) {
                 self.settle();
             }
@@ -271,6 +274,8 @@ impl ChemStructEditor {
             self.molecule.carry_layouts(&before);
             self.lay_out(&fresh);
             self.molecule.snap_layouts_to(&before);
+        } else {
+            self.lay_out(&HashSet::new());
         }
         // An edit the frames undo (a structure dragged back to its place) is no step.
         if self.undo_stack.back() == Some(&self.molecule) {
@@ -298,11 +303,13 @@ impl ChemStructEditor {
         (self.redo_stack, self.redo_targets) = redo;
     }
 
-    /// Bring every frame's cells up to date (see [`Molecule::refresh_layouts`] for `fresh`) and
-    /// lay them out.
-    fn lay_out(&mut self, fresh: &HashSet<u32>) {
+    /// Bring every frame's cells, and what is placed on the arrows, up to date (see
+    /// [`Molecule::refresh_layouts`] for `fresh`) and lay them out.
+    pub(super) fn lay_out(&mut self, fresh: &HashSet<u32>) {
         let mut ruler = Ruler::new(&self.config.style);
         let mol = &mut self.molecule;
+        mol.refresh_on_arrows();
+        mol.place_on_arrows(&mut |mol| ruler.measure(mol));
         let extents = ruler.measure_laid_out(mol, fresh);
         mol.refresh_layouts(fresh, &extents);
         let ink = &mut self.ink;
@@ -314,11 +321,8 @@ impl ChemStructEditor {
 
     /// Take the drawing as it is as laid out.
     pub(super) fn settle(&mut self) {
-        self.settled = (!self.molecule.layouts.is_empty()).then(|| Settled {
-            molecule: self.molecule.clone(),
-            edits: self.edits,
-            boxes: None,
-        });
+        self.settled =
+            self.lays_out().then(|| Settled { molecule: self.molecule.clone(), edits: self.edits, boxes: None });
     }
 
     fn keep_boxes(&mut self, boxes: Vec<Vec<Option<CellBox>>>) {
@@ -364,7 +368,18 @@ impl ChemStructEditor {
         atoms.extend(brackets.flat_map(|b| b.atoms.iter().copied()));
         let extents = Ruler::new(&self.config.style).measure(&self.molecule);
         let before = self.molecule.clone();
-        let id = self.molecule.add_layout_of(kind, &atoms, &self.selected_objects, &extents)?;
+        // A structure drawn over an arrow is no neighbour of it.
+        let arrows = self.molecule.objects.iter().filter(|o| self.selected_objects.contains(&o.id()));
+        let arrows: Vec<(u32, PageArrow)> = arrows.filter_map(|o| Some((o.id(), straight(o)?))).collect();
+        for (arrow, shaft) in arrows {
+            for (side, what) in self.molecule.lying_on(&shaft, &extents) {
+                self.molecule.put_on_arrow(arrow, side, self.arrow_gap, usize::MAX, vec![what]);
+            }
+        }
+        let Some(id) = self.molecule.add_layout_of(kind, &atoms, &self.selected_objects, &extents) else {
+            self.molecule = before;
+            return None;
+        };
         self.lay_out(&HashSet::new());
         self.record_layout_step(before);
         self.select_layout(id);
@@ -435,7 +450,7 @@ impl ChemStructEditor {
 
     /// Record `before`, the drawing before a change to its frames that has laid them out, as an
     /// undo step.
-    fn record_layout_step(&mut self, before: Molecule) {
+    pub(super) fn record_layout_step(&mut self, before: Molecule) {
         let after = std::mem::replace(&mut self.molecule, before);
         self.push_undo();
         self.molecule = after;
@@ -489,6 +504,7 @@ impl ChemStructEditor {
         match self.cell_drag()?.drop.as_ref()? {
             Drop::Place { line, .. } | Drop::Caption { line, .. } => line.map(DropMark::Line),
             Drop::Grid { mark, .. } => Some(*mark),
+            Drop::OnArrow(drop) => Some(DropMark::Slot(drop.room)),
             Drop::Back { .. } => None,
         }
     }
@@ -505,10 +521,12 @@ enum Drop {
     Back { frame: u32 },
     /// Under the structure that has `atom`, as its caption.
     Caption { atom: u32, line: Option<[[f32; 2]; 2]> },
+    /// Over or under an arrow.
+    OnArrow(ArrowDrop),
 }
 
-/// What a drag does to the frames, beside moving things: worked out when it starts, for a drag of
-/// atoms or page objects in a drawing with frames.
+/// What a drag does to the frames, and to what is placed on arrows, beside moving things: worked out
+/// when it starts, for a drag of atoms or page objects in a drawing with a frame or an arrow.
 #[derive(Debug, Clone)]
 pub(crate) struct CellDrag {
     /// What is moved whole and goes in or out of frames, a cell each, with its box when the drag
@@ -524,17 +542,19 @@ pub(crate) struct CellDrag {
     carried: HashSet<u32>,
     /// How far it has been dragged.
     moved: [f32; 2],
+    /// The boxes on the page when it began.
+    extents: Extents,
     drop: Option<Drop>,
 }
 
 impl CellDrag {
-    /// The part in the frames of the drag `gesture`, which is about to start; `None` when it has
-    /// none.
+    /// The part in the frames and on the arrows of the drag `gesture`, which is about to start; `None`
+    /// when it has none.
     pub(crate) fn start(editor: &ChemStructEditor, gesture: &tools::Gesture, center: egui::Pos2) -> Option<Self> {
         use interact::ObjectDrag;
         use tools::Gesture;
         let mol = &editor.molecule;
-        if mol.layouts.is_empty() {
+        if mol.layouts.is_empty() && !mol.objects.iter().any(|o| straight(o).is_some()) {
             return None;
         }
         let selection = || (editor.selected_atoms.clone(), editor.selected_objects.clone());
@@ -563,13 +583,33 @@ impl CellDrag {
             behind: Vec::new(),
             carried: HashSet::new(),
             moved: [0.0; 2],
+            extents: Extents::default(),
             drop: None,
         };
         let whole = |ids: &[u32]| mol.drawn_atoms(ids).all(|a| atoms.contains(&a.id));
 
+        // What is on an arrow goes along with it, and is off it when dragged away by itself.
+        let mut held: HashSet<u32> = HashSet::new();
+        for on in &mol.on_arrows {
+            let what = &on.what;
+            let along = objects.contains(&on.arrow);
+            let dragged = if what.atoms.is_empty() {
+                what.objects.iter().any(|o| objects.contains(o))
+            } else {
+                whole(&what.atoms)
+            };
+            if along || dragged {
+                drag.riders.atoms.extend(what.atoms.iter().filter(|a| !atoms.contains(a)));
+                drag.riders.objects.extend(what.objects.iter().filter(|o| !objects.contains(o)));
+            }
+            held.extend(what.atoms.iter().chain(&what.objects));
+            if dragged && !along {
+                drag.units.push((what.clone(), mol.cell_box(what, &extents).body));
+            }
+        }
+
         // The cells dragged whole: by their structure, an arrow (its texts come along), or all
         // the texts there are.
-        let mut held: HashSet<u32> = HashSet::new();
         for frame in &mol.layouts {
             let dragged: Vec<bool> = frame
                 .cells
@@ -612,7 +652,7 @@ impl CellDrag {
             mol.cell_box(&own, &extents).outer
         };
         for structure in mol.structures() {
-            if structure.iter().any(|a| in_frames.contains(a)) || !whole(&structure) {
+            if structure.iter().any(|a| in_frames.contains(a) || held.contains(a)) || !whole(&structure) {
                 continue;
             }
             drag.riders.atoms.extend(structure.iter().filter(|a| !atoms.contains(a)));
@@ -647,6 +687,7 @@ impl CellDrag {
                 drag.units.push((LayoutCell { atoms: Vec::new(), objects: vec![o.id()] }, box_of(o.id())));
             }
         }
+        drag.extents = extents;
         (!drag.units.is_empty() || !drag.riders.is_empty()).then_some(drag)
     }
 
@@ -671,6 +712,14 @@ impl CellDrag {
     fn find_drop(&self, editor: &ChemStructEditor, pointer: egui::Pos2, center: egui::Pos2) -> Option<Drop> {
         let mol = &editor.molecule;
         let at = self.units.iter().map(|(_, b)| *b).reduce(Bounds::union)?.translate(self.moved);
+        let last = match &self.drop {
+            Some(Drop::OnArrow(last)) => Some(last),
+            _ => None,
+        };
+        let units: Vec<_> = self.units.iter().map(|(unit, b)| (unit.clone(), b.translate(self.moved))).collect();
+        if let Some(drop) = ArrowDrop::find(editor, &units, &self.extents, last) {
+            return Some(Drop::OnArrow(drop));
+        }
         let boxes = editor.settled.as_ref()?.boxes.as_ref()?;
         let frames = || mol.layouts.iter().filter_map(|f| Some((f, boxes.iter().find(|b| b.id == f.id)?)));
         if let [(unit, _)] = &self.units[..]
@@ -753,13 +802,16 @@ impl CellDrag {
             cell.objects.retain(|o| !objects.contains(o));
         };
         mol.layouts.iter_mut().filter(|f| Some(f.id) != grid).for_each(|f| f.change_cells(leave));
-        if let Some(Drop::Place { frame, .. } | Drop::Grid { frame, .. }) = drop {
-            for &(unit, text) in &self.behind {
-                if let Some(o) = mol.object_by_id_mut(text) {
-                    o.translate(self.moved);
-                }
-                self.units[unit].0.objects.push(text);
+        mol.take_off_arrows(&atoms, &objects);
+        if let Some(Drop::OnArrow(ArrowDrop { arrow, side, .. })) = &drop {
+            self.bring_captions(mol);
+            if let Some(shaft) = mol.object_by_id(*arrow).and_then(straight) {
+                let n = out(&shaft, *side);
+                self.units.sort_by(|a, b| off(&shaft, n, a.1.center()).total_cmp(&off(&shaft, n, b.1.center())));
             }
+        }
+        if let Some(Drop::Place { frame, .. } | Drop::Grid { frame, .. }) = drop {
+            self.bring_captions(mol);
             let along = mol.layout_by_id(frame).map_or(0, LayoutFrame::along);
             self.units.sort_by(|a, b| a.1.center()[along].total_cmp(&b.1.center()[along]));
         }
@@ -781,9 +833,24 @@ impl CellDrag {
                     cell.objects.extend(self.units.into_iter().flat_map(|(unit, _)| unit.objects));
                 }
             }
+            Some(Drop::OnArrow(ArrowDrop { arrow, side, at, .. })) => {
+                let what = self.units.into_iter().map(|(cell, _)| cell).collect();
+                mol.put_on_arrow(arrow, side, editor.arrow_gap, at, what);
+                editor.unplaced = true;
+            }
             Some(Drop::Back { .. }) | None => {}
         }
-        mol.layouts.retain(|f| !f.cells.is_empty());
+        editor.molecule.layouts.retain(|f| !f.cells.is_empty());
+    }
+
+    /// Have the captions of what is put somewhere come along, as part of it.
+    fn bring_captions(&mut self, mol: &mut Molecule) {
+        for (unit, text) in std::mem::take(&mut self.behind) {
+            if let Some(o) = mol.object_by_id_mut(text) {
+                o.translate(self.moved);
+            }
+            self.units[unit].0.objects.push(text);
+        }
     }
 }
 

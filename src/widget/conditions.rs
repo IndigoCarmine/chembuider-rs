@@ -2,63 +2,26 @@
 //!
 //! The backtick with the pointer over a straight arrow, or a double-click on one, opens the text box
 //! above it ([`ChemStructEditor::edit_conditions_of`]); Tab goes on to the one below. What is
-//! typed is an ordinary page text, centred on the arrow. Which text is an arrow's is read as
-//! everywhere else ([`riding_on`]), or a little more freely ([`ChemStructEditor::text_beside`]): one
-//! that is there already is opened instead of a second.
+//! typed is an ordinary page text, placed on the arrow ([`crate::molecule::on_arrow`]). A text that is
+//! there already is opened instead of a second: one so placed, or else one that lies there, which is
+//! read as everywhere else ([`riding_on`]) or a little more freely ([`ChemStructEditor::text_beside`]).
 
 use super::layout::Ruler;
 use super::{ChemStructEditor, TextEditState};
+use crate::molecule::on_arrow::{direction, length, off, out, straight};
 use crate::molecule::reaction_cleanup::{Bounds, REAGENT_REACH, across, riding_on};
-use crate::molecule::{ArrowKind, ArrowLine, ArrowShape, Molecule, PageArrow, PageObject, TextAlign};
+use crate::molecule::{ArrowSide as Side, LayoutCell, Molecule, PageArrow, PageObject, TextAlign};
 
-/// The clear space between an arrow and its conditions (molecule units; a bond is 1.5).
-const CLEAR: f32 = 0.15;
 /// How far off the shaft the middle of a text is at least to be over or under it, not on it.
 const MIDDLE: f32 = 0.1;
 
 /// Which conditions the open text box ([`ChemStructEditor::text_edit`]) is for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Conditions {
-    arrow: u32,
+    pub(super) arrow: u32,
     pub(super) side: Side,
     /// The box has been shown, and has the keyboard.
     pub(super) shown: bool,
-}
-
-/// A side of an arrow. Of one that runs straight up or down, `Above` is the left.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Side {
-    Above,
-    Below,
-}
-
-/// The straight arrow `object` is, as a plain one from its tail to its head: a reaction or
-/// equilibrium arrow, or one of the other kinds (retrosynthesis, crossed out, …) but the arc.
-fn straight(object: &PageObject) -> Option<PageArrow> {
-    let arrow = match object {
-        PageObject::Arrow(a) => a.clone(),
-        PageObject::Shape(s) if s.arrow_shape().is_some_and(|shape| shape != ArrowShape::Arc) => {
-            PageArrow { line: ArrowLine::default(), ..s.to_arrow(ArrowKind::Reaction)? }
-        }
-        _ => return None,
-    };
-    (direction(&arrow).is_some()).then_some(arrow)
-}
-
-/// The arrow's direction, as a unit vector.
-fn direction(a: &PageArrow) -> Option<[f32; 2]> {
-    let d = [a.head[0] - a.tail[0], a.head[1] - a.tail[1]];
-    let length = d[0].hypot(d[1]);
-    (length > 1e-6).then(|| d.map(|x| x / length))
-}
-
-/// The unit vector out of `arrow` towards `side`.
-fn out(arrow: &PageArrow, side: Side) -> [f32; 2] {
-    let [x, y] = direction(arrow).unwrap_or([1.0, 0.0]);
-    let n = [y, -x];
-    // Up the page, or to the left where it is neither.
-    let up = if n[1].abs() > 1e-3 { n[1] < 0.0 } else { n[0] < 0.0 };
-    if up == (side == Side::Above) { n } else { n.map(|v| -v) }
 }
 
 /// How far `arrow`'s text with the box `b` has its middle out on `side`; `None` where it is not one
@@ -66,12 +29,10 @@ fn out(arrow: &PageArrow, side: Side) -> [f32; 2] {
 fn beside(arrow: &PageArrow, b: &Bounds, side: Side) -> Option<f32> {
     let to_side = out(arrow, side);
     let (along, _, _) = across(arrow, b)?;
-    let length = (arrow.head[0] - arrow.tail[0]).hypot(arrow.head[1] - arrow.tail[1]);
-    let from = [b.center()[0] - arrow.tail[0], b.center()[1] - arrow.tail[1]];
-    let far = from[0] * to_side[0] + from[1] * to_side[1];
+    let far = off(arrow, to_side, b.center());
     // A line's box is higher than its letters, and one put close by hand may reach over the
     // shaft: it is the arrow's all the same if its middle is on this side.
-    let close = far > MIDDLE && far <= REAGENT_REACH && (0.0..=length).contains(&along);
+    let close = far > MIDDLE && far <= REAGENT_REACH && (0.0..=length(arrow)).contains(&along);
     (close || (far > 0.0 && riding_on(arrow, b).is_some())).then_some(far)
 }
 
@@ -105,43 +66,12 @@ fn gap(b: &Bounds, p: [f32; 2], q: [f32; 2]) -> f32 {
     corners.into_iter().map(to_line).fold(to_box(p).min(to_box(q)), f32::min)
 }
 
-/// The drawing of `object` alone.
-fn alone(object: PageObject) -> Molecule {
-    let mut mol = Molecule::default();
-    mol.objects.push(object);
-    mol
-}
-
 impl Ruler<'_> {
     /// The box of `object` drawn alone, `None` where nothing of it shows.
     fn object_box(&mut self, object: PageObject) -> Option<Bounds> {
         let id = object.id();
-        self.measure(&alone(object)).objects.remove(&id)
-    }
-
-    /// How far `object`, which is `arrow`, reaches out of its shaft's line, its head included.
-    fn half_width(&mut self, object: &PageObject, arrow: &PageArrow) -> f32 {
-        let mut level = object.clone();
-        let [x, y] = direction(arrow).unwrap_or([1.0, 0.0]);
-        match &mut level {
-            PageObject::Arrow(a) => {
-                let length = (a.head[0] - a.tail[0]).hypot(a.head[1] - a.tail[1]);
-                a.head = [a.tail[0] + length, a.tail[1]];
-            }
-            PageObject::Shape(s) => s.rotate_about(arrow.tail, -y.atan2(x)),
-            _ => return 0.0,
-        }
-        let middle = arrow.tail[1];
-        self.object_box(level).map_or(0.0, |b| (middle - b.min[1]).max(b.max[1] - middle).max(0.0))
-    }
-
-    /// The box of a page text centred on `pos`.
-    fn text_box(&mut self, pos: [f32; 2], text: &str) -> Option<Bounds> {
         let mut mol = Molecule::default();
-        let id = mol.add_text(pos, text);
-        if let Some(PageObject::Text(t)) = mol.object_by_id_mut(id) {
-            t.align = TextAlign::Center;
-        }
+        mol.objects.push(object);
         self.measure(&mol).objects.remove(&id)
     }
 }
@@ -177,6 +107,13 @@ impl ChemStructEditor {
     /// which arrow is meant: the one straight arrow in the selection, whatever else is; with none
     /// there the one that the last undo step has drawn, else the only one on the page.
     pub fn edit_conditions_from_menu(&mut self) -> bool {
+        let arrow = self.arrow_meant();
+        arrow.is_some_and(|id| self.edit_conditions_of(id))
+    }
+
+    /// The straight arrow that a menu's command is for, as
+    /// [`edit_conditions_from_menu`](Self::edit_conditions_from_menu) has it.
+    pub(super) fn arrow_meant(&self) -> Option<u32> {
         let straight: Vec<u32> =
             self.molecule.objects.iter().map(PageObject::id).filter(|&id| self.takes_conditions(id)).collect();
         let only = |keep: &dyn Fn(&u32) -> bool| {
@@ -185,15 +122,14 @@ impl ChemStructEditor {
         };
         let selected = |id: &u32| self.selected_objects.contains(id);
         let drawn = |id: &u32| self.undo_stack.back().is_some_and(|before| before.object_by_id(*id).is_none());
-        let arrow = match only(&selected) {
+        match only(&selected) {
             (Some(_), Some(_)) => None,
             (Some(id), None) => Some(id),
             _ => match only(&drawn) {
                 (Some(id), None) => Some(id),
                 _ => (straight.len() == 1).then(|| straight[0]),
             },
-        };
-        arrow.is_some_and(|id| self.edit_conditions_of(id))
+        }
     }
 
     /// The straight arrow that is all there is in the selection.
@@ -224,8 +160,14 @@ impl ChemStructEditor {
     /// The text that is arrow `id`'s on `side`, the nearest of several.
     fn text_beside(&self, id: u32, side: Side) -> Option<u32> {
         let arrow = self.molecule.object_by_id(id).and_then(straight)?;
+        let is_text = |o: &u32| self.molecule.object_by_id(*o).is_some_and(|o| o.as_text().is_some());
+        let mut placed = self.molecule.on_arrow(id).filter(|on| on.side == side && on.what.atoms.is_empty());
+        if let Some(text) = placed.find_map(|on| on.what.objects.iter().copied().find(is_text)) {
+            return Some(text);
+        }
+        let (_, placed) = self.molecule.all_on_arrows();
         let boxes = Ruler::new(&self.config.style).measure(&self.molecule).objects;
-        let texts = self.molecule.objects.iter().filter(|o| o.as_text().is_some());
+        let texts = self.molecule.objects.iter().filter(|o| o.as_text().is_some() && !placed.contains(&o.id()));
         let own = texts.filter_map(|o| {
             let b = boxes.get(&o.id())?;
             let far = beside(&arrow, b, side)?;
@@ -244,45 +186,22 @@ impl ChemStructEditor {
         near.min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2))).map(|(id, ..)| id)
     }
 
-    /// Where a text `markup`, centred, is anchored to be the conditions of `arrow` on `side`: its
-    /// middle beside the middle of the shaft and all of it clear of the arrow. So over a level
-    /// arrow it grows upward and under it downward; beside a steep one it moves aside by its width.
-    /// Off a structure drawn there it is further out, if it is still the arrow's there.
+    /// Where a text `markup`, centred, is anchored to be the conditions of `arrow` on `side`: placed there
+    /// ([`Molecule::place_on_arrows`]), after what already is. So over a level arrow it grows upward and
+    /// under it downward; beside a steep one it moves aside by its width.
     fn conditions_place(&self, arrow: u32, side: Side, markup: &str) -> Option<[f32; 2]> {
-        let object = self.molecule.object_by_id(arrow)?;
-        let shaft = straight(object)?;
-        let mut ruler = Ruler::new(&self.config.style);
+        self.molecule.object_by_id(arrow).and_then(straight)?;
+        let mut mol = self.molecule.clone();
         // An empty box is as high as a letter.
-        let text = if markup.trim().is_empty() { "X" } else { markup };
-        let b = ruler.text_box([0.0; 2], text)?;
-        let n = out(&shaft, side);
-        let reach = (n[0].abs() * b.width() + n[1].abs() * (b.max[1] - b.min[1])) * 0.5;
-        let off = ruler.half_width(object, &shaft) + CLEAR + reach;
-        let at = |off: f32| [0, 1].map(|i| (shaft.tail[i] + shaft.head[i]) * 0.5 + n[i] * off - b.center()[i]);
-        let near = self.structures_near(&shaft, REAGENT_REACH + b.width());
-        let labels = ruler.measure(&near).atoms;
-        let clear = |off: &f32| {
-            let b = b.translate(at(*off));
-            let atom = |id| near.atom_by_id(id).map(|a| a.pos);
-            let hits = |p, q| gap(&b, p, q) < CLEAR;
-            !(labels.values().any(|l| b.overlaps(l))
-                || near.atoms.iter().any(|a| hits(a.pos, a.pos))
-                || near.bonds.iter().any(|b| atom(b.begin).zip(atom(b.end)).is_some_and(|(p, q)| hits(p, q))))
-        };
-        // Its near side as far as a text's of the arrow may be.
-        let further = (0..).map(|k| off + 0.1 * k as f32).take_while(|off| off - reach <= REAGENT_REACH);
-        let free = further.filter(clear).find(|off| self.arrow_of_text(&b.translate(at(*off))) == Some(arrow));
-        Some(at(free.unwrap_or(off)))
-    }
-
-    /// The structures with an atom as near as `reach` to `arrow`.
-    fn structures_near(&self, arrow: &PageArrow, reach: f32) -> Molecule {
-        let near = |id: &u32| {
-            let at = self.molecule.atom_by_id(*id).map(|a| a.pos);
-            at.is_some_and(|p| gap(&Bounds::new(p, p), arrow.tail, arrow.head) <= reach)
-        };
-        let near = self.molecule.structures().into_iter().filter(|s| s.iter().any(near));
-        self.molecule.substructure(&near.flatten().collect::<Vec<_>>())
+        let id = mol.add_text([0.0; 2], if markup.trim().is_empty() { "X" } else { markup });
+        if let Some(PageObject::Text(t)) = mol.object_by_id_mut(id) {
+            t.align = TextAlign::Center;
+        }
+        let what = LayoutCell { objects: vec![id], ..Default::default() };
+        mol.put_on_arrow(arrow, side, self.arrow_gap, usize::MAX, vec![what]);
+        let mut ruler = Ruler::new(&self.config.style);
+        mol.place_on_arrows(&mut |mol| ruler.measure(mol));
+        mol.object_by_id(id).and_then(PageObject::as_text).map(|t| t.pos)
     }
 
     /// Put the text box of new conditions where the text typed so far would go.
@@ -313,6 +232,10 @@ impl ChemStructEditor {
     /// The conditions `id`, edited, back at the distance from their arrow that they had when they
     /// were `was`: with a line more, those over it reach further up, not into it.
     pub(super) fn keep_off_arrow(&mut self, conditions: Conditions, id: u32, was: &PageObject) {
+        // One that is placed there is put where it belongs after every edit.
+        if self.molecule.all_on_arrows().1.contains(&id) {
+            return;
+        }
         let Some(shaft) = self.molecule.object_by_id(conditions.arrow).and_then(straight) else { return };
         let Some(now) = self.molecule.object_by_id(id).cloned() else { return };
         let mut ruler = Ruler::new(&self.config.style);
@@ -337,8 +260,12 @@ mod tests {
     use super::*;
     use crate::molecule::BondOrder;
     use crate::molecule::ShapeKind;
+    use crate::molecule::{ArrowKind, ArrowShape};
     use crate::testkit::{CANVAS, chord, run_frame, run_frame_with_modifiers};
     use crate::widget::Tool;
+
+    /// What is at least clear between an arrow and its conditions (molecule units).
+    const CLEAR: f32 = 0.15;
 
     fn frame(ctx: &egui::Context, editor: &mut ChemStructEditor, events: Vec<egui::Event>) {
         run_frame(ctx, CANVAS, editor, events);
@@ -404,8 +331,9 @@ mod tests {
             for b in [above, below] {
                 assert!((b.center()[0] - 0.5).abs() < 1e-3, "{tool}: centred: {b:?}");
             }
-            assert!(above.max[1] < -CLEAR && above.max[1] > -1.0, "{tool}: {above:?}");
-            assert!(below.min[1] > CLEAR && below.min[1] < 1.0, "{tool}: {below:?}");
+            let clear = crate::molecule::on_arrow::DEFAULT_ARROW_GAP * 1.5 / 14.4;
+            assert!((above.max[1] + clear).abs() < 2e-3, "{tool}: {above:?}");
+            assert!((below.min[1] - clear).abs() < 2e-3, "{tool}: {below:?}");
             let Some(PageObject::Arrow(a)) = editor.molecule.object_by_id(arrow) else { panic!("the arrow") };
             assert!(riding_on(a, &above).is_some_and(|near| near < 0.0), "{tool}: read as the arrow's");
             assert!(riding_on(a, &below).is_some_and(|near| near > 0.0), "{tool}: read as the arrow's");
@@ -653,7 +581,7 @@ mod tests {
     }
 
     /// Over an arrow with a small structure there, a new text goes beyond that, in the middle still,
-    /// and is opened again; where that is further than an arrow's texts are, it is where it was.
+    /// and is opened again, also where that is further than a text that only lies there is an arrow's.
     #[test]
     fn new_conditions_keep_clear_of_a_structure() {
         for (elements, side) in [(&["O"][..], -1.0), (&["N", "C"], -1.0), (&["C", "O", "C"], 1.0), (&["Et_3N"], 1.0)] {
@@ -702,7 +630,25 @@ mod tests {
         };
         let free = place(&[]);
         assert_eq!(place(&[[0.0, -6.0], [2.9, -0.7]]), free, "nothing there in the way");
-        assert_eq!(place(&[0.6, 1.2, 1.8, 2.4, 3.0, 3.6].map(|y| [0.0, -y])), free, "no room in reach");
+        let past = place(&[0.6, 1.2, 1.8, 2.4, 3.0, 3.6].map(|y| [0.0, -y]));
+        assert!(past.max[1] < -3.6, "beyond them all: {past:?}");
+
+        let (ctx, mut editor, _) = over_arrow(Tool::Select, [-3.0, 0.0], [3.0, 0.0]);
+        let mut last = None;
+        for k in 0..8 {
+            let atom = editor.molecule.add_atom("C".to_string(), [0.65 * (k % 2) as f32, -0.8 - 1.3 * k as f32], 0);
+            if let Some(last) = last.replace(atom) {
+                editor.molecule.add_bond(last, atom, BondOrder::Single);
+            }
+        }
+        let drawn = editor.molecule.atoms.clone();
+        key(&ctx, &mut editor, "`");
+        write(&ctx, &mut editor, "heat");
+        key(&ctx, &mut editor, "Enter");
+        assert!(boxes(&editor)[0].max[1] < -9.9, "{:?}", boxes(&editor));
+        assert_eq!(editor.molecule.atoms, drawn, "what lies there is left alone");
+        key(&ctx, &mut editor, "`");
+        assert_eq!(editor.text_edit.as_ref().unwrap().text, "heat");
     }
 
     /// Every straight arrow takes them, an arc, a curly arrow or a line does not; a double-click

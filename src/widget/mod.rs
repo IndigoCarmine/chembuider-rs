@@ -21,6 +21,7 @@ mod keyboard_tests;
 mod lasso_fill_tests;
 pub(crate) mod layout;
 mod line_style;
+pub mod on_arrow;
 #[cfg(test)]
 mod page_tests;
 #[cfg(test)]
@@ -35,6 +36,8 @@ pub mod view;
 
 #[cfg(test)]
 mod align_tests;
+#[cfg(test)]
+mod on_arrow_tests;
 #[cfg(test)]
 mod ring_fusion_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -479,6 +482,8 @@ pub struct ChemStructEditor {
     settled: Option<layout::Settled>,
     /// What the last undo step took from the history, while its frames may still undo it.
     given_up: Option<layout::GivenUp>,
+    /// Something was put on an arrow since the drawing was last laid out.
+    unplaced: bool,
     /// The visual centroids of what is in its layout frames.
     ink: layout::InkCache,
 
@@ -519,6 +524,10 @@ pub struct ChemStructEditor {
     /// Which bond of each structure a clean-up leaves exactly level or upright. One bond selected
     /// alone is that bond instead (see [`toggle_cleanup`](Self::toggle_cleanup)).
     pub straighten: crate::molecule::Straighten,
+
+    /// How far off the shaft what is placed over or under an arrow from now on is, in points
+    /// ([`place_on_arrow`](Self::place_on_arrow), [`set_arrow_gap`](Self::set_arrow_gap)).
+    pub arrow_gap: f32,
 
     /// Starts the runs behind [`toggle_cleanup`](Self::toggle_cleanup); the built-in cleanup
     /// unless replaced with [`set_cleanup_engine`](Self::set_cleanup_engine).
@@ -624,6 +633,7 @@ impl Default for ChemStructEditor {
             edits: 0,
             settled: None,
             given_up: None,
+            unplaced: false,
             ink: Default::default(),
             layout_selection: None,
             layout_clicked: None,
@@ -637,6 +647,7 @@ impl Default for ChemStructEditor {
             cleanup_job: None,
             cleanup_turns: Vec::new(),
             straighten: Default::default(),
+            arrow_gap: crate::molecule::on_arrow::DEFAULT_ARROW_GAP,
             cleanup_engine: Box::new(crate::molecule::cleanup::DefaultCleanupEngine),
             #[cfg(windows)]
             last_v_down: false,
@@ -747,9 +758,9 @@ impl ChemStructEditor {
             }
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
             let redo = (std::mem::take(&mut self.redo_stack), std::mem::take(&mut self.redo_targets));
-            // Only the frames can undo the step again.
+            // Only the frames, and what is placed on arrows, can undo the step again.
             let steps = self.undo_stack.len();
-            self.given_up = (!self.molecule.layouts.is_empty()).then_some(layout::GivenUp { steps, oldest, redo });
+            self.given_up = self.lays_out().then_some(layout::GivenUp { steps, oldest, redo });
         }
     }
 
@@ -2323,6 +2334,9 @@ impl ChemStructEditor {
                 let id = self.molecule.add_text(edit.pos, self.styled_new_text(&text));
                 if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                     t.align = edit.align;
+                }
+                if let Some(of) = conditions {
+                    self.put_conditions(of, id);
                 }
                 true
             }

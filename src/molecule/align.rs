@@ -17,7 +17,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::reaction_cleanup::{Bounds, Extents, across, caption_of, riding_on};
 use super::reaction_table::{SIDE_REACH, TableColumns};
-use super::{Molecule, PageObject, depict};
+use super::{Molecule, OnArrow, PageObject, depict};
 
 /// A part in common of fewer atoms than this turns nothing: two atoms fix a direction, but any two
 /// structures have them.
@@ -590,6 +590,7 @@ impl Molecule {
         for (block, _) in blocks.iter().zip(&stirred).filter(|(_, stirred)| **stirred) {
             self.keep_off_arrow(block, &after);
         }
+        self.place_on_arrows(&mut measure);
         let after = measure(self);
         let mut rooms: Vec<Option<Bounds>> = blocks.iter().map(|b| self.room(b, &after)).collect();
         for arrow in &arrows {
@@ -606,10 +607,12 @@ impl Molecule {
     /// where their near side was.
     pub(crate) fn back_on_line(&self, arrows: &[u32], was: &Molecule) -> Vec<(Vec<u32>, [f32; 2])> {
         let mut moves: Vec<(Vec<u32>, [f32; 2])> = Vec::new();
+        // What is placed on an arrow goes where that says.
+        let (placed, _) = self.all_on_arrows();
         for arrow in arrows.iter().filter_map(|&id| self.object_by_id(id)?.as_arrow()) {
             let sides = was.reaction_sides(Some(arrow));
             for s in sides.reactants.into_iter().chain(sides.products) {
-                if moves.iter().any(|m| m.0 == s) {
+                if moves.iter().any(|m| m.0 == s) || placed.contains(&s[0]) {
                     continue;
                 }
                 let (Some(then), Some(now)) = (was.off_line(arrow, &s), self.off_line(arrow, &s)) else { continue };
@@ -629,18 +632,27 @@ impl Molecule {
         let mut structures = self.structures();
         let mut texts: Vec<u32> = self.objects.iter().filter(|o| o.as_text().is_some()).map(PageObject::id).collect();
         let mut blocks = Vec::new();
+        let what =
+            |on: &OnArrow| on.what.atoms.iter().chain(&on.what.objects).map(|&id| (id, on.arrow)).collect::<Vec<_>>();
+        let placed: HashMap<u32, u32> = self.on_arrows.iter().flat_map(what).collect();
         for arrow in self.objects.iter().filter_map(PageObject::as_arrow) {
             let mut block = Block { atoms: Vec::new(), objects: vec![arrow.id], arrow: Some(arrow.clone()) };
             structures.retain(|s| {
                 let alone = Block { atoms: s.clone(), objects: Vec::new(), arrow: None };
-                let rides = self.room(&alone, extents).is_some_and(|b| riding_on(arrow, &b).is_some());
+                let rides = match placed.get(&s[0]) {
+                    Some(on) => *on == arrow.id,
+                    None => self.room(&alone, extents).is_some_and(|b| riding_on(arrow, &b).is_some()),
+                };
                 if rides {
                     block.atoms.extend(s);
                 }
                 !rides
             });
             texts.retain(|t| {
-                let rides = extents.objects.get(t).is_some_and(|b| riding_on(arrow, b).is_some());
+                let rides = match placed.get(t) {
+                    Some(on) => *on == arrow.id,
+                    None => extents.objects.get(t).is_some_and(|b| riding_on(arrow, b).is_some()),
+                };
                 if rides {
                     block.objects.push(*t);
                 }

@@ -381,6 +381,8 @@ enum Role {
     Free,
     /// Rides on arrow `objects[i]`: stays with it.
     OnArrow(usize),
+    /// Placed on an arrow ([`OnArrow`](super::OnArrow)): goes where that says.
+    Placed,
     /// The caption of structure `i`: goes with it.
     Caption(usize),
 }
@@ -431,13 +433,24 @@ impl Molecule {
         let on_arrow = |b: &Bounds| {
             arrows.iter().copied().find_map(|i| riding_on(self.objects[i].as_arrow()?, b).map(|near| (i, near)))
         };
-        let structure_roles: Vec<(Role, f32)> = boxes_before
+        // What is placed on an arrow is on that one, wherever it is drawn.
+        let (placed_atoms, placed_objects) = self.all_on_arrows();
+        let structure_roles: Vec<(Role, f32)> = groups
             .iter()
-            .map(|b| on_arrow(b).map_or((Role::Free, 0.0), |(i, near)| (Role::OnArrow(i), near)))
+            .zip(&boxes_before)
+            .map(|(group, b)| match on_arrow(b) {
+                _ if placed_atoms.contains(&group[0]) => (Role::Placed, 0.0),
+                Some((i, near)) => (Role::OnArrow(i), near),
+                None => (Role::Free, 0.0),
+            })
             .collect();
-        let text_roles: Vec<Role> = drawn_text_boxes
+        let text_roles: Vec<Role> = texts
             .iter()
-            .map(|b| {
+            .zip(&drawn_text_boxes)
+            .map(|(&t, b)| {
+                if placed_objects.contains(&self.objects[t].id()) {
+                    return Role::Placed;
+                }
                 if let Some((i, _)) = on_arrow(b) {
                     return Role::OnArrow(i);
                 }
@@ -522,6 +535,11 @@ impl Molecule {
             self.translate_atoms(group, d);
             structure_boxes[s] = structure_boxes[s].translate(d);
         }
+        // What is placed on an arrow has its room, clear of what lies there as it is now.
+        let after = if self.place_on_arrows(&mut measure) { measure(self) } else { after };
+        for (b, group) in structure_boxes.iter_mut().zip(&groups) {
+            *b = self.structure_bounds(group, &after);
+        }
         // A caption keeps its distance under its structure's (new) bottom.
         let mut text_boxes: Vec<Bounds> = texts.iter().map(|&i| self.object_bounds(i, &after)).collect();
         for t in 0..texts.len() {
@@ -553,6 +571,9 @@ impl Molecule {
                 if text_roles[t] == Role::OnArrow(i) {
                     bounds = bounds.union(*b);
                 }
+            }
+            if let Some(b) = self.on_arrow_box(a.id, &after) {
+                bounds = bounds.union(b);
             }
             // Only an arrow running across the page makes a reaction line; one running up or
             // down is an obstacle.
@@ -640,6 +661,28 @@ impl Molecule {
             (0..members.len()).filter(|&k| gone(&members[k])).collect()
         };
         let mut slants = Slants::default();
+        // A layout frame has the say over where its arrow and what is in line with it are. What is in none
+        // is not put among them.
+        let framed: HashSet<u32> = self
+            .layouts
+            .iter()
+            .flat_map(|f| &f.cells)
+            .flat_map(|c| c.atoms.iter().chain(&c.objects))
+            .copied()
+            .collect();
+        let id_of = |member: &Member| match *member {
+            Member::Arrow(i) => self.objects[i].id(),
+            Member::Structure(s) => groups[s][0],
+            Member::Text(t) => self.objects[texts[t]].id(),
+        };
+        for (k, item) in items.iter().enumerate().filter(|(k, i)| !i.arrow && !framed.contains(&id_of(&members[*k]))) {
+            let lines = (0..items.len()).filter(|&a| items[a].arrow);
+            let off = |a: usize| (items[a].center_y - item.center_y).abs();
+            let nearest = lines.min_by(|&a, &b| off(a).total_cmp(&off(b)));
+            if nearest.is_some_and(|a| framed.contains(&id_of(&members[a]))) {
+                slants.apart.insert(k);
+            }
+        }
         loop {
             let moves = plan(&items, &obstacles, &slants);
             let mut laid_out = self.clone();

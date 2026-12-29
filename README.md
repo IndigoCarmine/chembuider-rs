@@ -142,8 +142,17 @@ it is the atom where the same ring key again finds room; it is marked, and every
 
 Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
 does a double-click with the Select tool; `edit_conditions_from_menu()` for a host's menu). They are ordinary
-texts, centred on the arrow and, as far as there is room, clear of a structure drawn there; the ones an
-arrow has are opened again. A text is of the arrow nearest to it.
+texts, placed on the arrow as below, and clear of a structure drawn there; the ones an arrow has are
+opened again.
+
+Any text, structure or symbol can be placed over or under a straight arrow: let it go there in a drag
+(where it will be is shown), or call `place_on_arrow(ArrowSide::Above)` for the selection. It is centred on
+the shaft and its box is `arrow_gap` points (5) clear of it, several on one side one further out than the
+other; a gap less than the arrow's head reaches out is counted from the head for what would touch that. It
+stays so when the arrow is moved, turned or made longer, when it changes itself and when things are cleaned
+up, until it is dragged away or `take_off_arrow()` is called. In a layout frame it is part of the arrow's
+cell: the row leaves room for it. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
+ChemDraw files have the positions only.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
