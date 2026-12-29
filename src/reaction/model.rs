@@ -74,6 +74,15 @@ pub struct Reactant {
     /// text is written over an arrow; see [`Reaction::sync_structures_from_scheme`].
     #[serde(default)]
     pub text_formula: Option<MolecularFormula>,
+    /// Over or under the arrow: never the limiting reagent unless it is said to be. One that is
+    /// written there ([`text_formula`](Self::text_formula), empty when the name is not known) is as
+    /// much as is written of it, and not one equivalent when nothing is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reagent: bool,
+    /// Its content or concentration is stated where it cannot be read as a number (`≤77%`): the sample is not
+    /// the pure reagent, and neither its mass nor its volume follows from the moles, nor they from it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unclear_content: bool,
 }
 
 impl Reactant {
@@ -91,6 +100,8 @@ impl Reactant {
             coefficient: 1.0,
             structure: None,
             text_formula: None,
+            reagent: false,
+            unclear_content: false,
         }
     }
 

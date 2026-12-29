@@ -47,6 +47,8 @@ impl Quantity {
 #[derive(Clone, Debug, Default)]
 pub struct ReactantAnalysis {
     pub name: Option<String>,
+    /// Shown in place of the formula: the name of a written reagent that has none.
+    pub label: Option<String>,
     pub formula: MolecularFormula,
     /// g/mol; `None` when the structure carries a group label with no atomic weight.
     pub mw: Option<f64>,
@@ -109,13 +111,17 @@ impl Analysis {
     /// Run the stoichiometry. Missing inputs simply leave the corresponding cells empty;
     /// nothing here can fail.
     pub fn compute(&self) -> AnalysisResult {
-        let mws: Vec<Option<f64>> = self.reactants.iter().map(|r| r.formula().weight()).collect();
+        let mws: Vec<Option<f64>> =
+            self.reactants.iter().map(|r| r.formula().weight().filter(|w| *w > 0.0 || !r.reagent)).collect();
 
         // The limiting reagent: the one flagged, else the first whose amount is known
-        // outright (a sample mass, or a concentration × volume).
+        // outright (a sample mass, or a concentration × volume). What is on the arrow is not the
+        // scale of the reaction, however much of it is weighed out.
         let declared = self.reactants.iter().position(|r| r.limiting);
-        let limiting_index = declared
-            .or_else(|| (0..self.reactants.len()).find(|&i| entered_moles(&self.reactants[i], mws[i]).is_some()));
+        let limiting_index = declared.or_else(|| {
+            (0..self.reactants.len())
+                .find(|&i| !self.reactants[i].reagent && entered_moles(&self.reactants[i], mws[i]).is_some())
+        });
         let limiting_origin = |i: usize| match (Some(i) == limiting_index, declared.is_some()) {
             (false, _) => None,
             (true, true) => Some(Origin::Entered),
@@ -140,6 +146,8 @@ impl Analysis {
 /// a weighed sample, a volume of stock solution, or a volume of neat liquid.
 fn entered_moles(r: &Reactant, mw: Option<f64>) -> Option<f64> {
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;
+    // Of a sample of unknown content only a molarity tells.
+    let mw = mw.filter(|_| !r.unclear_content);
     if let (Some(mass), Some(mw)) = (r.sample_mass, mw)
         && mw > 0.0
     {
@@ -164,10 +172,13 @@ fn analyse_reactant(
 ) -> ReactantAnalysis {
     let is_limiting = limiting_origin.is_some();
     let own = entered_moles(r, mw);
+    let written = r.reagent && r.text_formula.is_some();
 
     // Moles: what this reagent's own entries say, otherwise equivalents × the limiting scale.
     let moles = match (own, limiting_moles, r.equivalents) {
         (Some(m), _, _) => Some(Quantity::computed(m)),
+        // A solvent is not one equivalent.
+        (None, Some(_), None) if written => None,
         (None, Some(scale), eq) => Some(Quantity::computed(eq.unwrap_or(1.0) * scale)),
         _ => None,
     };
@@ -186,7 +197,7 @@ fn analyse_reactant(
     // Reactant Mass is the pure reagent, so the material to weigh out is it divided by the
     // assay (the inverse of `entered_moles`). A 0 % assay supplies no reagent at any amount.
     let mass = match (moles, mw) {
-        (Some(n), Some(mw)) => Some(Quantity::computed(n.value * mw)),
+        (Some(n), Some(mw)) if !r.unclear_content => Some(Quantity::computed(n.value * mw)),
         _ => None,
     };
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;
@@ -200,9 +211,11 @@ fn analyse_reactant(
         _ => None,
     };
 
+    let formula = r.formula();
     ReactantAnalysis {
         name: r.name.clone(),
-        formula: r.formula(),
+        label: r.name.clone().filter(|_| written && formula.is_empty()),
+        formula,
         mw,
         limiting: is_limiting,
         limiting_origin,

@@ -171,7 +171,11 @@ fn written_attributes_are_chemdraws() {
     assert!((theirs_cells[1].1 - theirs_cells[0].1 - TABLE_ROW_HEIGHT as f64).abs() < 0.02);
     // Column widths in CDX units, as ChemDraw spells them.
     let widths = component_widths(&ours);
-    assert_eq!(widths.len(), 4, "two headers, the reactant's column and the product's");
+    assert_eq!(
+        widths.len(),
+        5,
+        "two headers, the reactant's column, that of the NaH over the arrow, and the product's"
+    );
     for w in &widths {
         assert!(w.parse::<i64>().is_ok_and(|w| w > 20 * 65536), "Width=\"{w}\"");
     }

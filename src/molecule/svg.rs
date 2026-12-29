@@ -142,7 +142,8 @@ mod tests {
     fn svgs_of_every_kind_of_item_are_pinned() {
         use crate::molecule::reaction_table::{edit_cell, new_table};
         use crate::molecule::{
-            ArrowKind, BondStereo, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageObject, PageText, TextAlign,
+            ArrowKind, BondStereo, BracketUsage, CurlyArrow, CurlyEnd, CurlyKind, PageObject, PageText, ReactionTable,
+            TextAlign,
         };
         use crate::reaction::BlockKind;
         use crate::reaction::edit::CellRef;
@@ -228,7 +229,8 @@ mod tests {
             }));
             let p = atoms(&mut m, &[("C", [14.0, 5.0]), ("C", [15.5, 5.0]), ("O", [14.75, 3.7]), ("C", [16.25, 6.3])]);
             bonds(&mut m, &[(p[0], p[1]), (p[1], p[2]), (p[2], p[0]), (p[1], p[3])]);
-            let t = new_table(&m, None).unwrap();
+            // Without the column of what the text names: the picture is of a table of structures.
+            let t = ReactionTable { written: None, ..new_table(&m, None).unwrap() };
             let mass = CellRef::new(BlockKind::Reactants, 0, 4);
             let t = edit_cell(&m, &t, mass, "4.00 g").unwrap().unwrap();
             m.push_object(PageObject::Table(t));

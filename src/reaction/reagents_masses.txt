@@ -1,0 +1,281 @@
+water 18.015
+D2O 20.03
+methanol 32.04
+ethanol 46.07
+2-propanol 60.10
+1-propanol 60.10
+1-butanol 74.12
+tert-butanol 74.12
+diethyl ether 74.12
+THF 72.11
+2-MeTHF 86.13
+1,4-dioxane 88.11
+ethyl acetate 88.11
+acetone 58.08
+2-butanone 72.11
+acetonitrile 41.05
+DMF 73.09
+DMA 87.12
+DMSO 78.13
+NMP 99.13
+dichloromethane 84.93
+chloroform 119.38
+carbon tetrachloride 153.82
+1,2-dichloroethane 98.96
+toluene 92.14
+xylenes 106.17
+mesitylene 120.19
+benzene 78.11
+chlorobenzene 112.56
+1,2-dichlorobenzene 147.00
+hexane 86.18
+pentane 72.15
+heptane 100.20
+cyclohexane 84.16
+DME 90.12
+diglyme 134.17
+MTBE 88.15
+CPME 100.16
+ethylene glycol 62.07
+glycerol 92.09
+nitromethane 61.04
+HFIP 168.04
+TFE 100.04
+formamide 45.04
+carbon disulfide 76.14
+HMPA 179.20
+sulfolane 120.17
+pyridine 79.10
+acetic acid 60.05
+TFA 114.02
+formic acid 46.03
+hydrochloric acid 36.46
+HBr 80.91
+HF 20.01
+sulfuric acid 98.08
+nitric acid 63.01
+phosphoric acid 98.00
+perchloric acid 100.46
+TsOH 172.20
+CSA 232.30
+MsOH 96.11
+TfOH 150.08
+PPTS 251.30
+PivOH 102.13
+citric acid 192.12
+oxalic acid 90.03
+ammonium chloride 53.49
+ammonia 17.03
+ammonium hydroxide 35.05
+hydrazine 32.05
+hydroxylamine 33.03
+Et3N 101.19
+DIPEA 129.24
+diisopropylamine 101.19
+diethylamine 73.14
+DBU 152.24
+DBN 124.18
+DABCO 112.17
+DMAP 122.17
+2,6-lutidine 107.15
+collidine 121.18
+imidazole 68.08
+N-methylimidazole 82.10
+N-methylmorpholine 101.15
+morpholine 87.12
+piperidine 85.15
+pyrrolidine 71.12
+TMEDA 116.20
+quinuclidine 111.18
+LDA 107.12
+LiHMDS 167.33
+NaHMDS 183.37
+KHMDS 199.48
+HMDS 161.39
+n-BuLi 64.05
+s-BuLi 64.05
+t-BuLi 64.05
+KOtBu 112.21
+NaOtBu 96.10
+LiOtBu 80.05
+sodium methoxide 54.02
+sodium ethoxide 68.05
+potassium acetate 98.14
+sodium acetate 82.03
+ammonium acetate 77.08
+potassium carbonate 138.21
+sodium carbonate 105.99
+cesium carbonate 325.82
+sodium bicarbonate 84.01
+potassium bicarbonate 100.12
+K3PO4 212.27
+sodium hydroxide 40.00
+potassium hydroxide 56.11
+lithium hydroxide 23.95
+sodium hydride 24.00
+potassium hydride 40.11
+CsF 151.90
+KF 58.10
+TBAF 261.47
+TBAC 277.92
+TBAB 322.37
+TBAI 369.37
+sodium sulfate 142.04
+magnesium sulfate 120.37
+sodium chloride 58.44
+sodium iodide 149.89
+potassium iodide 166.00
+lithium chloride 42.39
+KCN 65.12
+NaCN 49.01
+KSCN 97.18
+HCN 27.03
+sodium azide 65.01
+sodium nitrite 69.00
+sodium thiosulfate 158.11
+sodium sulfite 126.04
+NaHSO3 104.06
+CuI 190.45
+FeCl3 162.20
+AlCl3 133.34
+ZnCl2 136.29
+BF3·OEt2 141.93
+BBr3 250.52
+TiCl4 189.68
+NaBH4 37.83
+LiBH4 21.78
+NaBH3CN 62.84
+STAB 211.94
+LiAlH4 37.95
+DIBAL 142.22
+BH3·THF 85.94
+BH3·SMe2 75.97
+9-BBN 122.02
+Red-Al 202.16
+Et3SiH 116.28
+Bu3SnH 291.07
+SmI2 404.17
+hydrogen 2.016
+oxygen 32.00
+ozone 48.00
+carbon monoxide 28.01
+carbon dioxide 44.01
+nitric oxide 30.01
+nitrogen dioxide 46.01
+ethylene 28.05
+S8 256.48
+sulfur 32.06
+iodine 253.81
+bromine 159.81
+chlorine 70.90
+magnesium 24.31
+zinc 65.38
+iron 55.85
+hydrogen peroxide 34.01
+TBHP 90.12
+BPO 242.23
+NaOCl 74.44
+mCPBA 172.57
+Dess-Martin periodinane 424.14
+IBX 280.02
+PCC 215.56
+PDC 376.20
+NMO 117.15
+TPAP 351.43
+DDQ 227.00
+TEMPO 156.25
+AIBN 164.21
+NBS 177.98
+NCS 133.53
+NIS 224.98
+NHS 115.09
+NFSI 315.34
+Selectfluor 354.26
+PIDA 322.10
+PIFA 430.04
+CAN 548.22
+KMnO4 158.03
+MnO2 86.94
+OsO4 254.23
+NaIO4 213.89
+DCC 206.33
+DIC 126.20
+EDC 155.24
+EDC·HCl 191.70
+CDI 162.15
+HOBt 135.13
+HOAt 136.11
+HATU 380.23
+HBTU 379.24
+TBTU 321.08
+PyBOP 520.39
+T3P 318.18
+DEAD 174.16
+DIAD 202.21
+DPPA 275.20
+SOCl2 118.97
+oxalyl chloride 126.92
+POCl3 153.32
+phosgene 98.91
+triphosgene 296.73
+MeI 141.94
+BnBr 171.04
+BnCl 126.58
+allyl bromide 120.98
+Ac2O 102.09
+AcCl 78.50
+BzCl 140.57
+MsCl 114.55
+TsCl 190.65
+Tf2O 282.13
+TMSCl 108.64
+TBSCl 150.72
+TBDPSCl 274.86
+TIPSCl 192.80
+TESCl 150.72
+TBSOTf 264.34
+TMSOTf 222.26
+TMSCN 99.21
+TMSN3 115.21
+Boc2O 218.25
+CbzCl 170.59
+FmocCl 258.70
+MOMCl 80.51
+PMBCl 156.61
+DHP 84.12
+formaldehyde 30.03
+B2pin2 253.94
+HBpin 127.98
+PPh3 262.29
+PCy3 280.44
+P(tBu)3 202.32
+P(o-tol)3 304.37
+XPhos 476.72
+SPhos 410.53
+RuPhos 466.64
+Xantphos 578.63
+BINAP 622.68
+dppf 554.39
+2,2'-bipyridine 156.19
+1,10-phenanthroline 180.21
+Pd(OAc)2 224.51
+Pd(PPh3)4 1155.59
+Pd2(dba)3 915.73
+Pd(dba)2 575.00
+PdCl2(PPh3)2 701.90
+Pd(dppf)Cl2 731.70
+Pd(dppf)Cl2·CH2Cl2 816.64
+Ni(cod)2 275.06
+RhCl(PPh3)3 925.24
+Grubbs I 822.97
+Grubbs II 848.98
+Hoveyda-Grubbs II 626.63
+HI 127.91
+AcOOH 76.05
+maleic anhydride 98.06
+phthalic anhydride 148.12
+succinic anhydride 100.07
+TFAA 210.03
+Et3N·3HF 161.21
+DMF-DMA 119.16
+HBF4 87.81

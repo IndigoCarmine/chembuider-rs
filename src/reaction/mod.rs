@@ -38,6 +38,7 @@
 //! See `examples/reaction_scheme.rs` for a complete host application.
 
 pub mod cdxml;
+pub mod conditions;
 pub mod demo;
 pub mod edit;
 pub mod formula;
@@ -46,12 +47,15 @@ pub mod isotopes;
 pub mod label_formula;
 pub mod model;
 pub mod properties;
+pub mod reagents;
 pub mod scheme;
 pub mod stoich;
 pub mod style;
 pub mod table;
 pub mod text;
 pub mod view;
+mod written_amounts;
+mod written_formula;
 
 pub use edit::{
     CellRef, EditTarget, Field, Hit, ParseError, ReactionEditor, SchemePart, StructureRef, Unit, arrow_slot_at,

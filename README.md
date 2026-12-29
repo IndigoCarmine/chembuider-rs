@@ -157,6 +157,18 @@ that is deleted, it is a member of the row. A drawing keeps the gap it has (`pla
 and a box round something placed are not placed by a drag. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
 ChemDraw files have the positions only.
 
+A reaction table (`insert_reaction_table()`) has a column for each substance of its arrow: the structures
+before it, those drawn over or under it, and what the texts there name. `K2CO3 (2 eq), Pd(PPh3)4 (5 mol%),
+dioxane/H2O (4:1), 80 °C` gives four, with their equivalents; the temperature is none
+(`reaction::conditions` has the rules, `reaction::reagents` the names). The columns follow the text; what is
+typed in the table goes before it and stays with its substance. A name that is not known is a column
+with that name and no mass. So is one that can be read in two ways (`PtBu2Me`), and an amount is entered only
+where it is clear of what it is: not a yield, a range, or one behind a temperature. A content that is stated
+and cannot be read as a number by weight (`≤77%`, `30% w/v`, `conc.`) leaves the masses blank, too
+(`WrittenReagent::unclear`). A typed value outdoes what the text says against it. Nothing on the arrow is limiting unless it is chosen. Tables of files written
+before this are left without the text's columns (`ReactionTable::written`). In a ChemDraw file a tag on the
+column says that it is of the text; a grid without such tags keeps the columns it has.
+
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
 selected whole is not written over: there the key acts on the one atom.

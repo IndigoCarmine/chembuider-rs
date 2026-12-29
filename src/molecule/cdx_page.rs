@@ -381,15 +381,28 @@ fn table_unchanged(mol: &Molecule, table: &ReactionTable, read: &ReactionTable) 
     let same = |a: &[super::TableEntry], b: &[super::TableEntry]| {
         a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_quantities(y))
     };
-    if !same(&table.reactants, &read.reactants) || !same(&table.products, &read.products) {
+    if !same(&table.products, &read.products) {
         return false;
     }
     let state = super::reaction_table::TableState::of(mol, table);
+    // With columns of what is written, what the file has of them is typed or written.
+    let reactants = if state.written.is_empty() { table.reactants.clone() } else { state.shown_entries() };
+    let read_reactants: Vec<super::TableEntry> =
+        read.reactants.iter().chain(read.written.iter().flatten().map(|w| &w.entry)).cloned().collect();
+    if !same(&reactants, &read_reactants) {
+        return false;
+    }
+    // Which of them were typed, too.
+    let columns = state.written.iter().zip(&state.reactants[state.columns.reactants.len()..]);
+    let tags = columns.map(|(w, e)| super::reaction_table::written_tag(&w.name, e));
+    if !tags.eq(read.written.iter().flatten().map(|w| w.name.clone())) {
+        return false;
+    }
     let (reactants, products) = state.formulas();
     let shown = |entries: &[super::TableEntry]| {
         entries.iter().map(|e| e.formula.clone().unwrap_or_default()).collect::<Vec<_>>()
     };
-    reactants == shown(&read.reactants) && products == shown(&read.products)
+    reactants == shown(&read_reactants) && products == shown(&read.products)
 }
 
 fn point_3d_value(p: (f64, f64)) -> Vec<u8> {
