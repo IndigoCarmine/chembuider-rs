@@ -146,6 +146,8 @@ impl Analysis {
 /// a weighed sample, a volume of stock solution, or a volume of neat liquid.
 fn entered_moles(r: &Reactant, mw: Option<f64>) -> Option<f64> {
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;
+    // Of a sample of unknown content only a molarity tells.
+    let mw = mw.filter(|_| !r.unclear_content);
     if let (Some(mass), Some(mw)) = (r.sample_mass, mw)
         && mw > 0.0
     {
@@ -195,7 +197,7 @@ fn analyse_reactant(
     // Reactant Mass is the pure reagent, so the material to weigh out is it divided by the
     // assay (the inverse of `entered_moles`). A 0 % assay supplies no reagent at any amount.
     let mass = match (moles, mw) {
-        (Some(n), Some(mw)) => Some(Quantity::computed(n.value * mw)),
+        (Some(n), Some(mw)) if !r.unclear_content => Some(Quantity::computed(n.value * mw)),
         _ => None,
     };
     let assay = r.percent_weight.unwrap_or(100.0) / 100.0;

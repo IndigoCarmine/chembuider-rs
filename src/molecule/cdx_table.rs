@@ -34,7 +34,7 @@ use super::cdx::{self, OBJ_TEXT, PROP_2D_POSITION, PROP_BOUNDING_BOX, PROP_TEXT,
 use super::cdx_appearance::{object_tag, tag_named, tag_text};
 use super::cdx_codec::CdxObject;
 use super::page::{ReactionTable, TableEntry, WrittenEntry};
-use super::reaction_table::TableState;
+use super::reaction_table::{TableState, written_tag};
 use crate::reaction::stoich::{AnalysisResult, Formatted, Quantity, format_moles, format_number, format_percent};
 use crate::reaction::table::Cell;
 use crate::widget::scene::{
@@ -47,7 +47,7 @@ pub(crate) const OBJ_SG_COMPONENT: u16 = 0x8023;
 pub(crate) const OBJ_SG_DATUM: u16 = 0x8024;
 const OBJ_OBJECT_TAG: u16 = 0x8011;
 
-/// The tag of a column that stands for what is written at the arrow; its value is the name.
+/// The tag of a column that stands for what is written at the arrow; its value is [`written_tag`]'s.
 const WRITTEN_TAG: &str = "ChemBuilder/WrittenReagent";
 
 const PROP_NAME: u16 = 0x0008;
@@ -206,7 +206,7 @@ pub(crate) fn read_grid(grid: &CdxObject) -> Option<ReactionTable> {
         }
         let written = tag_named(component, WRITTEN_TAG).and_then(tag_text).map(|name| cdx::decode_tag_text(&name));
         if let Some(name) = written {
-            table.written.get_or_insert_default().push(WrittenEntry { name, entry });
+            table.written.get_or_insert_default().push(WrittenEntry { name, entry, ..WrittenEntry::default() });
         } else if flag(component, PROP_COMPONENT_IS_REACTANT) {
             table.reactants.push(entry);
         } else {
@@ -729,7 +729,10 @@ pub(crate) fn grid_object(
             reactant: true,
             header: false,
             fragment: fragment(state.reactants[k].atom),
-            written: k.checked_sub(structures).and_then(|k| state.written.get(k)).map(|w| w.name.clone()),
+            written: k
+                .checked_sub(structures)
+                .and_then(|of| state.written.get(of))
+                .map(|w| written_tag(&w.name, &state.reactants[k])),
             data: column_data(&REACTANT_PROPS, &reactant_formulas[k], cells, &reactant_values[k], limit_moles),
         });
     }

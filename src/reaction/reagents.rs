@@ -89,6 +89,7 @@ r CH2O2 HCO2H|HCOOH|formic acid|ギ酸|甲酸
 d HCl HCl|hydrochloric acid|hydrogen chloride|塩酸|塩化水素|盐酸
 d HBr HBr|hydrobromic acid|hydrogen bromide
 d HI HI|hydroiodic acid|hydriodic acid|hydrogen iodide|ヨウ化水素酸|ヨウ化水素
+d HBF4 HBF4|fluoroboric acid|tetrafluoroboric acid|テトラフルオロホウ酸
 d HF HF|hydrofluoric acid|hydrogen fluoride
 d H2SO4 H2SO4|sulfuric acid|sulphuric acid|硫酸|濃硫酸
 d HNO3 HNO3|nitric acid|硝酸
@@ -216,7 +217,7 @@ d C4H10O2 TBHP|tBuOOH|t-BuOOH|tert-butyl hydroperoxide
 r C14H10O4 BPO|benzoyl peroxide|dibenzoyl peroxide
 d ClNaO NaOCl|sodium hypochlorite|bleach
 d C7H5ClO3 mCPBA|m-CPBA|MCPBA|3-chloroperbenzoic acid
-r C13H13IO8 DMP|Dess-Martin periodinane|dess-martin periodinane
+r C13H13IO8 Dess-Martin periodinane|dess-martin periodinane
 r C7H5IO4 IBX|2-iodoxybenzoic acid
 r C5H6ClCrNO3 PCC|pyridinium chlorochromate
 r C10H12Cr2N2O7 PDC|pyridinium dichromate
@@ -324,9 +325,10 @@ r - HF·pyridine|HF-pyridine|HF·py|HF-py
 r - Raney Ni|Raney nickel|raney nickel|Ra-Ni|ラネーニッケル
 r - Lindlar|Lindlar catalyst|Lindlar cat.|Lindlar's catalyst
 r - molecular sieves|MS|4 Å MS|4Å MS|4A MS|4 A MS|MS 4Å|MS 4 Å|MS4Å|MS 4A|MS4A|3 Å MS|3Å MS|3A MS|MS 3Å|MS3Å|MS 3A|MS3A|5 Å MS|5Å MS|MS 5Å|MS5A|モレキュラーシーブス
+r - DMP
 r - Celite|celite|セライト
 r - silica gel|silica|シリカゲル
-r - Oxone|oxone|oxone®
+r - Oxone|oxone
 r - brine|飽和食塩水|食塩水
 r - petroleum ether|石油エーテル
 ";

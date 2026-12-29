@@ -14,7 +14,7 @@ use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{WrittenReagent, identity, is_list, plain_text, read_conditions};
+use crate::reaction::conditions::{Amounts, WrittenReagent, identity, is_list, plain_text, read_conditions};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -324,28 +324,72 @@ pub fn match_entries(mol: &Molecule, entries: &[TableEntry], structures: &[Vec<u
     out.into_iter().map(|e| e.expect("filled above")).collect()
 }
 
-/// `entries` matched to the substances written: each takes the next entry of its name, whichever of its
-/// names that is, else a blank one.
-fn match_written(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<TableEntry> {
+/// For each of the substances written, which of `entries` is its own: that of its name, whichever of its
+/// names that is. Of several of one name it is the one of which the text said the same; where that does
+/// not tell, none is, rather than another's.
+fn own_entries(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<Option<usize>> {
+    let mut own = vec![None; written.len()];
     let mut used = vec![false; entries.len()];
-    let mut take = |w: &WrittenReagent| {
-        let own = |(i, e): (usize, &WrittenEntry)| !used[i] && identity(&e.name) == identity(&w.name);
-        let i = entries.iter().enumerate().position(own)?;
-        used[i] = true;
-        Some(entries[i].entry.clone())
-    };
-    written.iter().map(|w| take(w).unwrap_or_default()).collect()
+    let same = |e: &WrittenEntry, w: &WrittenReagent| identity(&e.name) == identity(&w.name);
+    for (k, w) in written.iter().enumerate() {
+        let exact = (0..entries.len()).find(|&i| !used[i] && same(&entries[i], w) && entries[i].said == w.amounts);
+        if let Some(i) = exact {
+            used[i] = true;
+            own[k] = Some(i);
+        }
+    }
+    for k in 0..written.len() {
+        if own[k].is_some() {
+            continue;
+        }
+        let left: Vec<usize> = (0..entries.len()).filter(|&i| !used[i] && same(&entries[i], &written[k])).collect();
+        let others = (0..written.len()).filter(|&o| own[o].is_none() && same_name(&written[o], &written[k])).count();
+        // Those of a file that does not tell are in the order of the text.
+        let untold = left.iter().all(|&i| entries[i].said == Amounts::default());
+        if let [first, rest @ ..] = &left[..]
+            && ((rest.is_empty() && others == 1) || untold)
+        {
+            used[*first] = true;
+            own[k] = Some(*first);
+        }
+    }
+    own
+}
+
+fn same_name(a: &WrittenReagent, b: &WrittenReagent) -> bool {
+    identity(&a.name) == identity(&b.name)
+}
+
+/// What was typed for each of the substances written.
+fn match_written(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<TableEntry> {
+    let entry = |i: Option<usize>| i.map(|i| entries[i].entry.clone()).unwrap_or_default();
+    own_entries(entries, written).into_iter().map(entry).collect()
 }
 
 /// What was typed for each of the substances written, by its name.
 fn written_entries(written: &[WrittenReagent], entries: &[TableEntry]) -> Vec<WrittenEntry> {
-    let entry = |(w, e): (&WrittenReagent, &TableEntry)| WrittenEntry { name: w.name.clone(), entry: e.clone() };
+    let entry = |(w, e): (&WrittenReagent, &TableEntry)| WrittenEntry {
+        name: w.name.clone(),
+        entry: e.clone(),
+        said: w.amounts,
+    };
     written.iter().zip(entries).map(entry).collect()
 }
 
+/// The names of the values [`written_tag`] says were typed.
+const TYPED: [&str; 5] = ["eq", "mass", "weight", "molarity", "volume"];
+
+/// What the grid of a file says of the column of `name`: the name, and behind a tab which of its values were
+/// typed and are not the text's.
+pub(super) fn written_tag(name: &str, entry: &TableEntry) -> String {
+    let values = [entry.equivalents, entry.sample_mass, entry.percent_weight, entry.molarity, entry.volume];
+    let typed: Vec<&str> = TYPED.into_iter().zip(values).filter(|(_, v)| v.is_some()).map(|(name, _)| name).collect();
+    format!("{name}\t{}", typed.join(","))
+}
+
 /// Of the columns a file's grid says are of what is written at the arrow
-/// ([`ReactionTable::written`]), take what the text says itself: that was not typed. The grid has no other
-/// sign of which those are, and a column is never taken for one by what it shows.
+/// ([`ReactionTable::written`]), take what the text says itself: that was not typed. A column is never taken
+/// for one of those by what it shows. Their names are as [`written_tag`] wrote them.
 pub(crate) fn adopt_written(mol: &mut Molecule) {
     for i in 0..mol.objects.len() {
         let PageObject::Table(table) = &mol.objects[i] else { continue };
@@ -353,20 +397,29 @@ pub(crate) fn adopt_written(mol: &mut Molecule) {
         let written = mol.reaction_table_arrow(table).map(|a| mol.written_reagents(a)).unwrap_or_default();
         let mut entries = entries.clone();
         let mut used = vec![false; written.len()];
-        for WrittenEntry { name, entry } in &mut entries {
+        for WrittenEntry { name, entry, said: told } in &mut entries {
             entry.formula = None;
             entry.fragment = None;
+            let typed: Option<Vec<String>> =
+                name.split_once('\t').map(|(_, t)| t.split(',').map(String::from).collect());
+            if let Some((own, _)) = name.split_once('\t') {
+                *name = own.to_string();
+            }
             let own = |(k, w): (usize, &WrittenReagent)| !used[k] && identity(&w.name) == identity(name);
             let Some(k) = written.iter().enumerate().position(own) else { continue };
             used[k] = true;
             let said = written[k].amounts;
-            for (value, said) in [
+            *told = said;
+            for (what, (value, said)) in TYPED.into_iter().zip([
                 (&mut entry.equivalents, said.equivalents),
                 (&mut entry.sample_mass, said.sample_mass),
                 (&mut entry.percent_weight, said.percent_weight),
                 (&mut entry.molarity, said.molarity),
                 (&mut entry.volume, said.volume),
-            ] {
+            ]) {
+                if typed.as_ref().is_some_and(|typed| typed.iter().any(|t| t == what)) {
+                    continue;
+                }
                 let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * a.abs().max(b.abs());
                 *value = value.filter(|v| !said.is_some_and(|s| near(*v, s)));
             }
@@ -374,6 +427,24 @@ pub(crate) fn adopt_written(mol: &mut Molecule) {
         let PageObject::Table(table) = &mut mol.objects[i] else { continue };
         table.written = Some(entries);
     }
+}
+
+/// What the text says of a substance, but for what `typed` contradicts: another mass, volume or number of
+/// equivalents than the one that was typed says how much there is.
+fn beside_typed(said: Amounts, typed: &TableEntry) -> Amounts {
+    let mut said = said;
+    if typed.equivalents.is_some() || typed.sample_mass.is_some() {
+        said.sample_mass = None;
+        said.volume = None;
+    }
+    if typed.volume.is_some() {
+        said.sample_mass = None;
+    }
+    let measured = typed.volume.is_some() && (said.molarity.or(typed.molarity).or(typed.density)).is_some();
+    if typed.sample_mass.is_some() || measured {
+        said.equivalents = None;
+    }
+    said
 }
 
 /// A column of the analysis with the values of `e`.
@@ -430,11 +501,13 @@ impl TableState {
             r.text_formula = Some(w.formula.clone().unwrap_or_default());
             r.reagent = true;
             // What is typed goes before what is written.
-            r.equivalents = r.equivalents.or(w.amounts.equivalents);
-            r.sample_mass = r.sample_mass.or(w.amounts.sample_mass.map(Mass::grams));
-            r.percent_weight = r.percent_weight.or(w.amounts.percent_weight);
-            r.molarity = r.molarity.or(w.amounts.molarity);
-            r.volume = r.volume.or(w.amounts.volume);
+            let said = beside_typed(w.amounts, e);
+            r.equivalents = r.equivalents.or(said.equivalents);
+            r.sample_mass = r.sample_mass.or(said.sample_mass.map(Mass::grams));
+            r.percent_weight = r.percent_weight.or(said.percent_weight);
+            r.molarity = r.molarity.or(said.molarity);
+            r.volume = r.volume.or(said.volume);
+            r.unclear_content = w.unclear && e.percent_weight.is_none() && e.molarity.is_none();
             analysis.add_reactant(r);
         }
         reactants.extend(typed);
@@ -587,7 +660,18 @@ pub fn edit_cell(
     }
     state.entries_from_analysis(cell);
     let typed = state.reactants.split_off(state.columns.reactants.len());
-    let written = table.written.as_ref().map(|_| written_entries(&state.written, &typed));
+    let written = table.written.as_ref().map(|old| {
+        let mut entries = written_entries(&state.written, &typed);
+        // What was typed for a substance that is not in the text now is there again when it is.
+        let own = own_entries(old, &state.written);
+        let gone = old.iter().enumerate().filter(|(i, e)| !own.contains(&Some(*i)) && e.entry != TableEntry::default());
+        entries.extend(gone.map(|(_, e)| {
+            let mut e = e.clone();
+            e.entry.limiting &= field != Field::Limiting;
+            e
+        }));
+        entries
+    });
     Ok(Some(ReactionTable { reactants: state.reactants, products: state.products, written, ..table.clone() }))
 }
 
@@ -1052,6 +1136,142 @@ mod tests {
         let read = read_doc(&doc);
         assert_eq!(table(&read).written, None);
         assert_eq!(row(&read, &table(&read), EQ), ["1.00", "2.00"]);
+    }
+
+    /// The scheme with `text` over its arrow, its table with 1 g of ethane, and the column of the first
+    /// substance of the text.
+    fn written(text: &str) -> (Molecule, ReactionTable, u32) {
+        let (mut m, arrow) = scheme();
+        let id = put(&mut m, arrow, ArrowSide::Above, text);
+        let t = new_table(&m, Some(arrow)).unwrap();
+        let t = edit_cell(&m, &t, cell(0, SAMPLE), "1 g").unwrap().unwrap();
+        (m, t, id)
+    }
+
+    fn typed(m: &Molecule, t: &ReactionTable, column: usize, row: usize, text: &str) -> ReactionTable {
+        edit_cell(m, t, cell(column, row), text).unwrap().unwrap()
+    }
+
+    /// The columns of the text, row by row.
+    fn of_text(m: &Molecule, t: &ReactionTable, what: usize) -> Vec<String> {
+        row(m, t, what)[3..].to_vec()
+    }
+
+    /// 1 g of ethane is 33.26 mmol.
+    #[test]
+    fn what_is_typed_outdoes_what_the_text_says() {
+        // The text weighs out 276 mg: not of 5 equivalents.
+        let (m, t, _) = written("K2CO3 (276 mg)");
+        assert_eq!(of_text(&m, &t, MOLES), ["2.00mmol"]);
+        let t = typed(&m, &t, 3, EQ, "5");
+        assert_eq!([EQ, SAMPLE, MOLES].map(|r| of_text(&m, &t, r).concat()), ["5.00", "22.98g", "166.28mmol"]);
+        // And the text's again when it is taken away.
+        let t = typed(&m, &t, 3, EQ, "");
+        assert_eq!(of_text(&m, &t, SAMPLE), ["276.00mg"]);
+
+        let (m, t, _) = written("NaOH (1 M, 5 mL)");
+        assert_eq!(of_text(&m, &t, MOLES), ["5.00mmol"]);
+        let t = typed(&m, &t, 3, EQ, "3");
+        assert_eq!([EQ, VOLUME, MOLES].map(|r| of_text(&m, &t, r).concat()), ["3.00", "99.77mL", "99.77mmol"]);
+
+        let (m, t, _) = written("TiCl4 (1 M in DCM, 1.1 mL, 1.1 eq)");
+        let t = typed(&m, &t, 3, EQ, "3");
+        assert_eq!([EQ, VOLUME, MOLES].map(|r| of_text(&m, &t, r).concat()), ["3.00", "99.77mL", "99.77mmol"]);
+
+        let (m, t, _) = written("NaOH (80 mg, 1 M)");
+        let t = typed(&m, &t, 3, VOLUME, "7 mL");
+        assert_eq!([VOLUME, MOLES].map(|r| of_text(&m, &t, r).concat()), ["7.00mL", "7.00mmol"]);
+
+        let (m, t, _) = written("K2CO3 (2 eq)");
+        let t = typed(&m, &t, 3, SAMPLE, "276 mg");
+        assert_eq!([EQ, MOLES].map(|r| of_text(&m, &t, r).concat()), ["0.06", "2.00mmol"]);
+    }
+
+    #[test]
+    fn no_mass_follows_from_a_content_that_is_not_clear() {
+        const WEIGHT: usize = 5;
+        const MASS: usize = 10;
+        for text in ["mCPBA (≤77%, 1.2 eq)", "mCPBA (70–75%, 1.2 eq)", "NaOMe (25%, 1.2 eq)", "conc. HCl (1.2 eq)"]
+        {
+            let (m, t, _) = written(text);
+            let shown = [EQ, MOLES, SAMPLE, MASS, WEIGHT, VOLUME].map(|r| of_text(&m, &t, r).concat());
+            assert_eq!(shown, ["1.20", "39.91mmol", "", "", "", ""], "{text}");
+        }
+        // Weighed out, it is not known how much of it is there.
+        let (m, t, _) = written("mCPBA (≤77%, 200 mg)");
+        assert_eq!([SAMPLE, MOLES, EQ].map(|r| of_text(&m, &t, r).concat()), ["200.00mg", "", ""]);
+        // Until the content is typed.
+        let t = typed(&m, &t, 3, WEIGHT, "75");
+        assert_eq!(of_text(&m, &t, MOLES), ["869.24µmol"]);
+        let (m, t, _) = written("mCPBA (77%, 1.2 eq)");
+        assert_eq!(of_text(&m, &t, SAMPLE), ["8.94g"]);
+        // A concentration of the reaction is no amount of its solvent.
+        let (m, t, _) = written("PhCF3 (2.0 mL, 0.1 M)");
+        assert_eq!([EQ, MOLES, VOLUME].map(|r| of_text(&m, &t, r).concat()), ["", "", "2.00mL"]);
+    }
+
+    #[test]
+    fn what_is_typed_is_not_lost_or_moved() {
+        // The name half deleted, another cell typed, the name there again.
+        let (mut m, mut t, text) = written("K2CO3, DMF");
+        t = typed(&m, &t, 3, SAMPLE, "300 mg");
+        write(&mut m, text, "K2CO, DMF");
+        t = typed(&m, &t, 4, VOLUME, "5 mL");
+        assert_eq!(of_text(&m, &t, SAMPLE), ["", ""]);
+        write(&mut m, text, "K2CO3, DMF");
+        assert_eq!(of_text(&m, &t, SAMPLE), ["300.00mg", ""]);
+        assert_eq!(of_text(&m, &t, VOLUME), ["", "5.00mL"]);
+
+        // Two of one name: each keeps its own, in whatever order they stand.
+        let (mut m, mut t, text) = written("NaOH (1 eq), NaOH (2 eq)");
+        t = typed(&m, &t, 3, VOLUME, "7 mL");
+        assert_eq!(of_text(&m, &t, VOLUME), ["7.00mL", ""]);
+        write(&mut m, text, "NaOH (2 eq), NaOH (1 eq)");
+        assert_eq!(of_text(&m, &t, VOLUME), ["", "7.00mL"]);
+        // One changed: it is the one that is left.
+        write(&mut m, text, "NaOH (2 eq), NaOH (1.5 eq)");
+        assert_eq!(of_text(&m, &t, VOLUME), ["", "7.00mL"]);
+        // Both: nobody knows.
+        write(&mut m, text, "NaOH (3 eq), NaOH (4 eq)");
+        assert_eq!(of_text(&m, &t, VOLUME), ["", ""]);
+        let t = typed(&m, &t, 0, SAMPLE, "2 g");
+        write(&mut m, text, "NaOH (1 eq), NaOH (2 eq)");
+        assert_eq!(of_text(&m, &t, VOLUME), ["7.00mL", ""]);
+    }
+
+    /// Typed as the text has it, and read from a ChemDraw file, it is typed still.
+    #[test]
+    fn a_file_tells_what_was_typed() {
+        use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
+        let (mut m, arrow) = scheme();
+        m.add_text([5.5, 1.0], "NaOH (2 eq), DMF");
+        let t = new_table(&m, Some(arrow)).unwrap();
+        let before = m.clone();
+        let t = typed(&m, &t, 3, EQ, "2");
+        m.push_object(PageObject::Table(t));
+        let again = |mut m: Molecule| {
+            for o in &mut m.objects {
+                if let PageObject::Text(t) = o {
+                    t.text = "NaOH (3 eq), DMF".into();
+                }
+            }
+            let t = m.objects.iter().find_map(PageObject::as_table).unwrap().clone();
+            of_text(&m, &t, EQ)
+        };
+        let cdx = molecule_to_cdx_document(&m);
+        for read in [read_cdx(&cdx).unwrap(), read_cdxml(&molecule_to_cdxml(&m)).unwrap()] {
+            assert_eq!(again(read.molecule), ["2.00", ""]);
+        }
+        // Typed into a file that has the same number of the text already.
+        let mut old = before;
+        old.push_object(PageObject::Table(new_table(&old, Some(arrow)).unwrap()));
+        let file = molecule_to_cdx_document(&old);
+        let mut read = read_cdx(&file).unwrap().molecule;
+        assert_eq!(again(read.clone()), ["3.00", ""]);
+        let table = read.objects.iter().find_map(PageObject::as_table).unwrap().clone();
+        let table = typed(&read, &table, 3, EQ, "2");
+        *read.objects.iter_mut().find(|o| o.as_table().is_some()).unwrap() = PageObject::Table(table);
+        assert_eq!(again(read_cdx(&merge_into_cdx(&file, &read)).unwrap().molecule), ["2.00", ""]);
     }
 
     /// Copied with the reaction, it is the table of the copy.

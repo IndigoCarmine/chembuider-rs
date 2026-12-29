@@ -79,6 +79,10 @@ pub struct Reactant {
     /// much as is written of it, and not one equivalent when nothing is.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reagent: bool,
+    /// Its content or concentration is stated where it cannot be read as a number (`≤77%`): the sample is not
+    /// the pure reagent, and neither its mass nor its volume follows from the moles, nor they from it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unclear_content: bool,
 }
 
 impl Reactant {
@@ -97,6 +101,7 @@ impl Reactant {
             structure: None,
             text_formula: None,
             reagent: false,
+            unclear_content: false,
         }
     }
 

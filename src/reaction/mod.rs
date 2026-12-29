@@ -54,6 +54,7 @@ pub mod style;
 pub mod table;
 pub mod text;
 pub mod view;
+mod written_amounts;
 mod written_formula;
 
 pub use edit::{
