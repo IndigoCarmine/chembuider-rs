@@ -141,7 +141,7 @@ the pointer on a ring atom `1` `q` is a methoxy group. The others leave the targ
 it is the atom where the same ring key again finds room; it is marked, and every key acts on it.
 
 Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
-does a double-click with the Select tool; `edit_conditions()` for a host's menu). They are ordinary
+does a double-click with the Select tool; `edit_conditions_from_menu()` for a host's menu). They are ordinary
 texts, centred on the arrow and, as far as there is room, clear of a structure drawn there; the ones an
 arrow has are opened again. A text is of the arrow nearest to it.
 

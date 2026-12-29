@@ -173,6 +173,29 @@ impl ChemStructEditor {
         self.lone_arrow_for_conditions().is_some_and(|id| self.edit_conditions_of(id))
     }
 
+    /// [`edit_conditions`](Self::edit_conditions) for a menu's command, which has no pointer to say
+    /// which arrow is meant: the one straight arrow in the selection, whatever else is; with none
+    /// there the one that the last undo step has drawn, else the only one on the page.
+    pub fn edit_conditions_from_menu(&mut self) -> bool {
+        let straight: Vec<u32> =
+            self.molecule.objects.iter().map(PageObject::id).filter(|&id| self.takes_conditions(id)).collect();
+        let only = |keep: &dyn Fn(&u32) -> bool| {
+            let mut kept = straight.iter().copied().filter(keep);
+            (kept.next(), kept.next())
+        };
+        let selected = |id: &u32| self.selected_objects.contains(id);
+        let drawn = |id: &u32| self.undo_stack.back().is_some_and(|before| before.object_by_id(*id).is_none());
+        let arrow = match only(&selected) {
+            (Some(_), Some(_)) => None,
+            (Some(id), None) => Some(id),
+            _ => match only(&drawn) {
+                (Some(id), None) => Some(id),
+                _ => (straight.len() == 1).then(|| straight[0]),
+            },
+        };
+        arrow.is_some_and(|id| self.edit_conditions_of(id))
+    }
+
     /// The straight arrow that is all there is in the selection.
     pub(crate) fn lone_arrow_for_conditions(&self) -> Option<u32> {
         let mut objects = self.selected_objects.iter().copied();
@@ -526,6 +549,42 @@ mod tests {
         editor.text_edit = None;
         editor.selected_atoms.insert(atom);
         assert!(!editor.edit_conditions(), "not alone");
+    }
+
+    /// A menu's command is for the arrow selected, just drawn, or alone on the page, and for none where
+    /// it cannot tell.
+    #[test]
+    fn the_menu_finds_the_arrow_meant() {
+        let mut editor = ChemStructEditor { tool: Tool::Select, ..Default::default() };
+        assert!(!editor.edit_conditions_from_menu(), "no arrow");
+        let mut opened = |change: &mut dyn FnMut(&mut ChemStructEditor)| {
+            change(&mut editor);
+            let opened = editor.edit_conditions_from_menu();
+            assert_eq!(opened, editor.text_edit.take().is_some());
+            opened.then(|| editor.conditions.take().unwrap().arrow)
+        };
+        let arrow = |e: &mut ChemStructEditor, y: f32| e.molecule.add_arrow([0.0, y], [5.0, y], ArrowKind::Reaction);
+        let mut ids = [0; 3];
+        assert_eq!(opened(&mut |e| ids[0] = arrow(e, 0.0)), Some(ids[0]), "the only one");
+        assert_eq!(opened(&mut |e| ids[1] = arrow(e, 5.0)), None, "one of two");
+        let drawn = opened(&mut |e| {
+            e.push_undo();
+            ids[2] = arrow(e, 10.0);
+        });
+        assert_eq!(drawn, Some(ids[2]), "just drawn");
+        assert_eq!(opened(&mut |e| _ = e.selected_objects.insert(ids[1])), Some(ids[1]), "selected");
+        let with_atom = opened(&mut |e| {
+            let atom = e.molecule.add_atom("C".to_string(), [0.0, 20.0], 0);
+            e.selected_atoms.insert(atom);
+        });
+        assert_eq!(with_atom, Some(ids[1]), "whatever else is");
+        assert_eq!(opened(&mut |e| _ = e.selected_objects.insert(ids[0])), None, "one of two selected");
+        let later = opened(&mut |e| {
+            e.selected_objects.clear();
+            e.push_undo();
+            e.molecule.atoms[0].charge = 1;
+        });
+        assert_eq!(later, None, "something else was done since");
     }
 
     /// A slanted or upright arrow has them beside its middle, all of them clear of its line.
