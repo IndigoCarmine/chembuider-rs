@@ -29,7 +29,8 @@ use super::cdx::{MAX_READ_ATOMS, MAX_READ_BONDS};
 use super::page::{PageObject, PageText};
 use super::reaction_cleanup::Bounds;
 use super::{Atom, CurlyEnd, Molecule};
-use crate::reaction::conditions::plain_text;
+use crate::reaction::MolecularFormula;
+use crate::reaction::conditions::{self, Named, plain_text};
 use crate::widget::rich_text::RichText;
 
 /// The most characters a name has.
@@ -61,6 +62,9 @@ pub struct Compound {
     /// The structure of one that is not on the page.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "write_snapshot")]
     pub snapshot: Option<Arc<Molecule>>,
+    /// The texts whose name for it means this one, where another compound has the same name.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<u32>,
 }
 
 fn write_snapshot<S: Serializer>(snapshot: &Option<Arc<Molecule>>, s: S) -> Result<S::Ok, S::Error> {
@@ -208,6 +212,8 @@ pub(super) enum Found {
     Source { atom: u32, key: String, name: String, caption: Option<u32> },
     /// A label: the key and the name it is tagged with, what it reads, and the structure inside it.
     Label { atom: u32, tag: Option<(String, String)>, text: Option<String>, inside: Option<Arc<Molecule>> },
+    /// A text at an arrow that names one, with the structure if that is nowhere else.
+    Text { text: u32, key: String, name: String, inside: Option<Arc<Molecule>> },
 }
 
 impl Molecule {
@@ -224,6 +230,28 @@ impl Molecule {
     pub fn compound_named(&self, name: &str) -> Option<&Compound> {
         let named = || self.compounds.iter().filter(|c| c.name == name);
         named().find(|c| self.is_linked(c)).or_else(|| named().next())
+    }
+
+    /// What the names in `texts` mean: each compound with a name of its own, or else the one that these texts are
+    /// of, or [the first](Self::compound_named).
+    pub(crate) fn names_in(&self, texts: &[&PageText]) -> Vec<Named> {
+        let mut seen: HashSet<&str> = HashSet::new();
+        let names = self.compounds.iter().filter(|c| seen.insert(&c.name)).filter_map(|c| {
+            let own = self.compounds.iter().find(|o| o.name == c.name && texts.iter().any(|t| o.texts.contains(&t.id)));
+            let c = own.or_else(|| self.compound_named(&c.name))?;
+            let structure = self.compound_structure(c.id)?;
+            Some(Named::new(c.id, &c.name, MolecularFormula::of(&structure)))
+        });
+        names.collect()
+    }
+
+    /// The compounds that `text` names, read as the text at an arrow.
+    pub(super) fn compounds_named(&self, text: &PageText) -> Vec<u32> {
+        if self.compounds.is_empty() {
+            return Vec::new();
+        }
+        let read = conditions::read_conditions_with(&plain_text(text), &self.names_in(&[text]));
+        read.into_iter().filter_map(|r| r.compound).collect()
     }
 
     /// The compound that atom `label` is the label of.
@@ -409,37 +437,47 @@ impl Molecule {
     /// The compounds that the labels among the atoms stand for, by themselves: what a part of this
     /// drawing takes with it when their structures are not in the part.
     pub(super) fn compounds_labelled(&self, atoms: &[Atom]) -> Vec<Compound> {
-        if self.compounds.is_empty() {
-            return Vec::new();
-        }
-        let used: HashSet<u32> = atoms.iter().filter_map(|a| a.compound).collect();
+        self.alone(atoms.iter().filter_map(|a| a.compound).collect())
+    }
+
+    /// The compounds `used` without their place on the page.
+    fn alone(&self, used: HashSet<u32>) -> Vec<Compound> {
         let used = self.compounds.iter().filter(|c| used.contains(&c.id));
         used.map(|c| Compound {
             caption: None,
             source: Vec::new(),
             snapshot: self.compound_structure(c.id),
+            texts: Vec::new(),
             ..c.clone()
         })
         .collect()
     }
 
     /// Of the compounds, those that are in a part of the drawing with the atoms `atoms` and the objects
-    /// `objects`: the ones that are there whole, and those with a label there.
+    /// `objects`: the ones that are there whole, and those with a label there or named in a text there that is
+    /// at an arrow.
     pub(super) fn compounds_in(&self, atoms: &[Atom], objects: &HashSet<u32>) -> Vec<Compound> {
         if self.compounds.is_empty() {
             return Vec::new();
         }
         let there: HashSet<u32> = atoms.iter().map(|a| a.id).collect();
-        let mut labelled = self.compounds_labelled(atoms);
+        let texts = self.arrow_texts().into_iter().filter(|t| objects.contains(&t.id));
+        let named: Vec<(u32, u32)> =
+            texts.flat_map(|t| self.compounds_named(t).into_iter().map(|c| (c, t.id))).collect();
+        let used = atoms.iter().filter_map(|a| a.compound).chain(named.iter().map(|n| n.0));
+        let mut labelled = self.alone(used.collect());
         let mut own = Vec::new();
         for c in &self.compounds {
             let source = self.compound_source(c);
             if !source.is_empty() && source.iter().all(|a| there.contains(a)) {
                 let caption = c.caption.filter(|o| objects.contains(o));
-                own.push(Compound { caption, source, snapshot: None, ..c.clone() });
+                own.push(Compound { caption, source, snapshot: None, texts: Vec::new(), ..c.clone() });
             } else if let Some(at) = labelled.iter().position(|l| l.id == c.id) {
                 own.push(labelled.swap_remove(at));
             }
+        }
+        for c in &mut own {
+            c.texts = named.iter().filter(|(id, _)| *id == c.id).map(|(_, text)| *text).collect();
         }
         own
     }
@@ -511,14 +549,24 @@ impl Molecule {
         }
         let id = self.alloc_id();
         let key = new_key(self);
-        let mut compound = Compound { id, key, name: name.to_owned(), caption, source: vec![first], snapshot: None };
+        let mut compound =
+            Compound { id, key, name: name.to_owned(), caption, source: vec![first], snapshot: None, texts: vec![] };
         compound.source = self.compound_source(&compound);
         self.compounds.push(compound);
         Ok((id, None))
     }
 
-    /// Have compound `id`, and its labels, be called `name`.
+    /// Have compound `id` be called `name`, by its labels and in the texts at the arrows too.
     fn rename(&mut self, id: u32, name: &str) {
+        let Some(old) = self.compound_by_id(id).map(|c| c.name.clone()).filter(|old| old != name) else { return };
+        let texts = self.arrow_texts().into_iter().filter(|t| self.compounds_named(t).contains(&id));
+        let texts: Vec<(u32, String)> =
+            texts.filter_map(|t| Some((t.id, conditions::renamed(&t.text, &old, &label_of(name))?))).collect();
+        for (id, text) in texts {
+            if let Some(PageObject::Text(t)) = self.object_by_id_mut(id) {
+                t.text = text;
+            }
+        }
         let Some(c) = self.compounds.iter_mut().find(|c| c.id == id && c.name != name) else { return };
         c.name = name.to_owned();
         for a in self.atoms.iter_mut().filter(|a| a.compound == Some(id)) {
@@ -725,6 +773,7 @@ impl Molecule {
                 keys.insert(c.key.clone());
             }
             c.caption = c.caption.filter(|t| texts.contains(t) && captions.insert(*t));
+            c.texts.retain(|t| texts.contains(t));
             c.source.retain(|a| structure.contains_key(a) && !labels.contains(a));
             let of = c.source.first().map(|a| structure[a]);
             c.source.retain(|a| structure.get(a).copied() == of);
@@ -759,7 +808,15 @@ impl Molecule {
                     let now = caption.and_then(text).unwrap_or_else(|| name.clone());
                     let id = self.alloc_id();
                     let key_now = if is_key(&key) { key.clone() } else { new_key(self) };
-                    let mut c = Compound { id, key: key_now, name: now, caption, source: vec![atom], snapshot: None };
+                    let mut c = Compound {
+                        id,
+                        key: key_now,
+                        name: now,
+                        caption,
+                        source: vec![atom],
+                        snapshot: None,
+                        texts: vec![],
+                    };
                     c.source = self.compound_source(&c);
                     self.compounds.push(c);
                     by_key.insert(key, (id, name));
@@ -791,13 +848,39 @@ impl Molecule {
                             let key = key.unwrap_or_else(|| new_key(self));
                             by_key.insert(key.clone(), (id, name.clone()));
                             let snapshot = Some(inside);
-                            let c = Compound { id, key, name, caption: None, source: Vec::new(), snapshot };
+                            let c = Compound { id, key, name, caption: None, source: vec![], snapshot, texts: vec![] };
                             self.compounds.push(c);
                             id
                         }
                         _ => continue,
                     };
                     self.make_compound_label(atom, id);
+                }
+                Found::Text { text, key, name, inside } => {
+                    let names_it = |t: &PageText| names(&plain_text(t), &name);
+                    if !self.object_by_id(text).and_then(PageObject::as_text).is_some_and(names_it) {
+                        continue;
+                    }
+                    let known = by_key.get(&key).map(|(id, _)| *id);
+                    let id = match (known, inside) {
+                        (Some(id), _) => id,
+                        (None, Some(inside)) if compound_name(&name).as_deref() == Some(name.as_str()) => {
+                            let id = self.alloc_id();
+                            by_key.insert(key.clone(), (id, name.clone()));
+                            let key = if is_key(&key) { key } else { new_key(self) };
+                            let snapshot = Some(inside);
+                            let c = Compound { id, key, name, caption: None, source: vec![], snapshot, texts: vec![] };
+                            self.compounds.push(c);
+                            id
+                        }
+                        _ => continue,
+                    };
+                    // Said only where the name alone does not tell.
+                    let Some(name) = self.compound_by_id(id).map(|c| c.name.clone()) else { continue };
+                    let several = self.compounds.iter().filter(|c| c.name == name).count() > 1;
+                    for c in self.compounds.iter_mut().filter(|c| several && c.id == id && !c.texts.contains(&text)) {
+                        c.texts.push(text);
+                    }
                 }
             }
         }
@@ -836,7 +919,15 @@ impl Molecule {
             return notices;
         }
         let mut is: HashMap<u32, u32> = HashMap::new();
+        // What the texts here mean stays so when another of the name comes.
+        let said: Vec<(u32, u32)> = self
+            .arrow_texts()
+            .into_iter()
+            .filter(|t| !objects.values().any(|new| *new == t.id))
+            .flat_map(|t| self.compounds_named(t).into_iter().map(|c| (c, t.id)))
+            .collect();
         for c in &other.compounds {
+            let texts: Vec<u32> = c.texts.iter().filter_map(|t| objects.get(t).copied()).collect();
             let source: Vec<u32> = other.compound_source(c).iter().filter_map(|a| atoms.get(a).copied()).collect();
             let caption = c.caption.and_then(|o| objects.get(&o).copied());
             let theirs = || other.compound_structure(c.id);
@@ -846,7 +937,7 @@ impl Molecule {
             let by_key = self.compounds.iter().find(|own| own.key == c.key);
             let here = by_key.filter(|own| self.is_linked(own) || !source.is_empty() || same(own, self));
             let here = here.or_else(|| self.compounds.iter().find(|own| own.name == c.name && same(own, self)));
-            let labelled = other.atoms.iter().any(|a| a.compound == Some(c.id));
+            let labelled = other.atoms.iter().any(|a| a.compound == Some(c.id)) || !texts.is_empty();
             if labelled && here.is_some_and(|own| self.is_linked(own) && !same(own, self)) {
                 notices.push(CompoundNotice::Follows(c.name.clone()));
             }
@@ -860,14 +951,21 @@ impl Molecule {
                 }
                 continue;
             }
-            if self.compounds.iter().any(|own| own.name == c.name) {
+            let key = if by_key.is_some() { new_key(other) } else { c.key.clone() };
+            let mut apart = false;
+            for own in self.compounds.iter_mut().filter(|own| own.name == c.name) {
+                own.texts.extend(said.iter().filter(|(id, _)| *id == own.id).map(|(_, text)| *text));
+                own.texts.sort_unstable();
+                own.texts.dedup();
+                apart = true;
+            }
+            if apart {
                 notices.push(CompoundNotice::KeptApart(c.name.clone()));
             }
-            let key = if by_key.is_some() { new_key(other) } else { c.key.clone() };
             let snapshot = if source.is_empty() { theirs() } else { None };
             let id = self.alloc_id();
             is.insert(c.id, id);
-            self.compounds.push(Compound { id, key, name: c.name.clone(), caption, source, snapshot });
+            self.compounds.push(Compound { id, key, name: c.name.clone(), caption, source, snapshot, texts });
         }
         let new: HashSet<u32> = atoms.values().copied().collect();
         for a in self.atoms.iter_mut().filter(|a| new.contains(&a.id)) {
@@ -926,6 +1024,7 @@ pub(super) fn read_compounds<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<C
             name: text("name")?,
             caption: v.get("caption").and_then(id),
             source: v.get("source").and_then(Value::as_array).into_iter().flatten().filter_map(id).collect(),
+            texts: v.get("texts").and_then(Value::as_array).into_iter().flatten().filter_map(id).collect(),
             snapshot: v.get("snapshot").and_then(|s| Molecule::deserialize(s).ok()).map(Arc::new),
         })
     };

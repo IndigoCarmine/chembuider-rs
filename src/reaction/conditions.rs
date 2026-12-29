@@ -46,6 +46,7 @@ use super::reagents::{Kind, known};
 use super::written_formula::{has_metal, is_metal, written_formula};
 use crate::molecule::PageText;
 use crate::widget::fonts::display_text;
+use crate::widget::rich_text::RichText;
 
 /// What is written of an item's quantity, in the units of [`Reactant`](super::Reactant).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -90,11 +91,50 @@ pub struct WrittenReagent {
     pub formula: Option<MolecularFormula>,
     pub kind: Kind,
     pub amounts: Amounts,
+    /// The compound of the drawing that it is, by [`Named::id`].
+    pub compound: Option<u32>,
+}
+
+/// A compound of the drawing ([`crate::molecule::compound`]) that a text may name.
+#[derive(Clone, Debug)]
+pub struct Named {
+    pub id: u32,
+    pub formula: MolecularFormula,
+    /// As it is told in a text, and as it is shown.
+    chars: Vec<char>,
+    name: String,
+    /// The name is a number: it is one only where nothing else is said but how much.
+    number: bool,
+    /// The name could be a time or a mass (`3h`, `1g`): not with a condition behind it.
+    quantity: bool,
+}
+
+impl Named {
+    pub fn new(id: u32, name: &str, formula: MolecularFormula) -> Self {
+        let chars = normalized(name);
+        Self {
+            id,
+            formula,
+            number: chars.iter().all(|c| c.is_ascii_digit()),
+            quantity: quantity(&chars, 0).is_some(),
+            chars,
+            name: name.to_string(),
+        }
+    }
+
+    /// Where the name ends that stands at `at` as a word of its own.
+    fn at(&self, chars: &[char], at: usize) -> Option<usize> {
+        let end = at + self.chars.len();
+        let fits = chars.get(at..end)? == self.chars.as_slice();
+        let apart = chars.get(end).is_none_or(|c| c.is_whitespace() || "([/+".contains(*c));
+        let before = at.checked_sub(1).is_none_or(|k| !chars[k].is_alphanumeric() && !"-'.,\u{b7}".contains(chars[k]));
+        (fits && apart && before).then_some(end)
+    }
 }
 
 impl WrittenReagent {
     fn unknown(name: String) -> Self {
-        Self { name, formula: None, kind: Kind::Reagent, amounts: Amounts::default() }
+        Self { name, formula: None, kind: Kind::Reagent, amounts: Amounts::default(), compound: None }
     }
 }
 
@@ -1034,6 +1074,8 @@ struct Segment {
     catalyst: bool,
     /// The name is the number of a compound.
     numbered: bool,
+    /// The name is that of a compound of the drawing: its place among those given.
+    named: Option<usize>,
     /// A condition was read. An amount after it is of the reaction (`NaOH, rt, 95%`), or nobody knows of what.
     condition: bool,
     /// Something was read that is no name.
@@ -1509,7 +1551,7 @@ fn sum(parts: Vec<(usize, MolecularFormula)>) -> Option<MolecularFormula> {
 
 /// The one substance `name` is, if that is known.
 fn substance(name: &str) -> Option<WrittenReagent> {
-    let written = |formula, kind| WrittenReagent { name: name.to_string(), formula, kind, amounts: Amounts::default() };
+    let written = |formula, kind| WrittenReagent { formula, kind, ..WrittenReagent::unknown(name.to_string()) };
     if let Some(k) = known(name) {
         return Some(written(k.formula.clone(), k.kind));
     }
@@ -1693,8 +1735,82 @@ fn share(mixed: &mut [WrittenReagent], segment: &Segment) {
     }
 }
 
+/// Read `item`, in which the drawing's own `names` go before all else: numbers, times, amounts, the numbers of
+/// steps, and formulas (`C1`, `S2`).
+///
+/// A name stands at the start of the item, or behind an amount (`5 mol% 2a`), and what comes behind it is its
+/// amounts, or joined to it. One that is a number is one only as all of the item but for amounts.
+fn scan_named(item: &[char], names: &[Named]) -> Vec<Segment> {
+    let start = skip_spaces(item, step(item, 0).unwrap_or(0));
+    let found = (start..item.len()).find_map(|at| {
+        // The longest: `2` is no `2 a`.
+        let here = names.iter().enumerate().filter_map(|(k, n)| Some((n.at(item, at)?, k)));
+        let (end, k) = here.max_by_key(|(end, _)| *end)?;
+        let name = &names[k];
+        let mut before = scan(&item[start..at], 0);
+        let mut before = if before.len() == 1 { before.remove(0) } else { return None };
+        let plain = |s: &Segment| s.words.is_empty() && !s.condition;
+        if !plain(&before) || (at > start && !before.has_amount() && !before.catalyst) {
+            return None;
+        }
+        let rest = &item[end..];
+        // `2a/THF`.
+        let slash = rest.iter().position(|c| !c.is_whitespace()).filter(|&k| rest[k] == '/');
+        let mut behind = match slash {
+            Some(k) => std::iter::once(Segment::default()).chain(scan(&rest[k + 1..], 0)).collect(),
+            None => scan(rest, 0),
+        };
+        let own = behind.remove(0);
+        let blank = rest.iter().all(|c| c.is_whitespace());
+        let fits = match name.number {
+            true => plain(&own) && behind.is_empty() && (blank || own.read),
+            false => own.words.is_empty() && !(own.condition && name.quantity),
+        };
+        if !fits {
+            return None;
+        }
+        let mut segment = Segment { words: vec![name.name.clone()], named: Some(k), ..Segment::default() };
+        segment.absorb(before);
+        segment.absorb(own);
+        Some(std::iter::once(segment).chain(behind).collect::<Vec<_>>())
+    });
+    let mut segments = found.unwrap_or_else(|| scan(item, 0));
+    // Joined to something before it: `K2CO3 and 2a`.
+    for segment in segments.iter_mut().filter(|s| s.named.is_none() && !s.words.is_empty()) {
+        let words = normalized(&segment.words.join(" "));
+        segment.named = names.iter().position(|n| !n.number && n.chars == words);
+    }
+    segments
+}
+
+/// `item`, or its parts if one of them is a name of the drawing (`THF/2a`): of a mixture of solvents it is none.
+fn parted(item: Vec<char>, names: &[Named]) -> Vec<Vec<char>> {
+    let slashes: Vec<usize> = outside(&item).into_iter().filter(|&at| item[at] == '/').collect();
+    if names.is_empty() || slashes.is_empty() {
+        return vec![item];
+    }
+    let mut parts: Vec<Vec<char>> = Vec::new();
+    let mut from = 0;
+    for at in slashes.into_iter().chain([item.len()]) {
+        parts.push(item[from..at].to_vec());
+        from = at + 1;
+    }
+    let own = |part: &Vec<char>| {
+        let at = skip_spaces(part, 0);
+        names.iter().any(|n| !n.number && n.at(part, at).is_some())
+    };
+    if parts.iter().any(own) { parts } else { vec![item] }
+}
+
 /// What a segment names, with its amounts.
-fn substances(segment: &Segment) -> Vec<WrittenReagent> {
+fn substances(segment: &Segment, names: &[Named]) -> Vec<WrittenReagent> {
+    if let Some(named) = segment.named.and_then(|k| names.get(k)) {
+        let formula = Some(named.formula.clone());
+        let mut one = WrittenReagent { formula, ..WrittenReagent::unknown(named.name.clone()) };
+        one.amounts = segment.amounts_of(&one);
+        one.compound = Some(named.id);
+        return vec![one];
+    }
     let name = segment.words.join(" ");
     // The sign of an ion stays: `Cl-`.
     let name = name.trim_matches(|c: char| c.is_whitespace() || ".:=*".contains(c));
@@ -1833,6 +1949,12 @@ fn with_dots(item: &[char]) -> Vec<char> {
 /// The substances `text` (plain text; [`plain_text`]) names, in the order they are written, each once unless
 /// its amounts differ; see the [module docs](self).
 pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
+    read_conditions_with(text, &[])
+}
+
+/// [`read_conditions`] at an arrow of a drawing whose compounds are `names`: one named is that structure, before
+/// anything else the name could be.
+pub fn read_conditions_with(text: &str, names: &[Named]) -> Vec<WrittenReagent> {
     /// Longer than any item, in characters: this is no list of conditions.
     const LONGEST_ITEM: usize = 1000;
     let mut found: Vec<WrittenReagent> = Vec::new();
@@ -1840,7 +1962,7 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
     let mut last: Option<usize> = None;
     // The item before was a number: a compound's, if an amount follows.
     let mut number: Option<String> = None;
-    for item in split(&normalized(text)) {
+    for item in split(&normalized(text)).into_iter().flat_map(|item| parted(item, names)) {
         if item.len() > LONGEST_ITEM {
             found.push(WrittenReagent::unknown(string(&item[..40]) + "…"));
             (last, number) = (None, None);
@@ -1848,11 +1970,12 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
         }
         let item = with_dots(&item);
         let word = string(&item);
-        if is_compound_number(&word) && word.chars().all(|c| c.is_ascii_digit()) {
+        let own = names.iter().any(|n| n.chars == item);
+        if !own && is_compound_number(&word) && word.chars().all(|c| c.is_ascii_digit()) {
             (last, number) = (None, Some(word));
             continue;
         }
-        let mut segments = scan(&item, 0);
+        let mut segments = scan_named(&item, names);
         if segments.iter().all(|s| s.words.is_empty()) {
             let catalyst = segments.iter().any(|s| s.catalyst);
             let condition = segments.iter().any(|s| s.condition);
@@ -1897,11 +2020,12 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
                 }
                 continue;
             }
-            let new = substances(segment);
+            let new = substances(segment, names);
             let single = new.len() == 1;
             for one in new {
                 let same = |f: &WrittenReagent| {
-                    identity(&f.name) == identity(&one.name)
+                    f.compound == one.compound
+                        && identity(&f.name) == identity(&one.name)
                         && (f.amounts == one.amounts || [f.amounts, one.amounts].contains(&Amounts::default()))
                 };
                 let at = found.iter().position(same);
@@ -1925,8 +2049,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
 /// Whether `text`, which stands where the caption of a drawn structure would, is a list of conditions and none:
 /// it has two entries or more, substances, temperatures and times, one of them a substance that is known, and
 /// none that is unknown or may be the structure itself, of the formula `drawn`.
-pub fn is_list(text: &str, drawn: &MolecularFormula) -> bool {
-    let read = read_conditions(text);
+pub fn is_list(text: &str, drawn: &MolecularFormula, names: &[Named]) -> bool {
+    let read = read_conditions_with(text, names);
     let others = read.iter().all(|r| r.formula.as_ref().is_some_and(|f| f != drawn));
     // A yield is found in a caption, too.
     let condition = |item: &Vec<char>| {
@@ -1935,6 +2059,38 @@ pub fn is_list(text: &str, drawn: &MolecularFormula) -> bool {
     };
     let conditions = split(&normalized(text)).iter().filter(|item| condition(item)).count();
     !read.is_empty() && others && read.len() + conditions >= 2
+}
+
+/// `markup`, the text at an arrow, with the name `old` of a compound of the drawing written `new`, where it is
+/// that compound's: not the same letters elsewhere. `None` where it does not name it.
+pub fn renamed(markup: &str, old: &str, new: &str) -> Option<String> {
+    /// In the place of the name, to see whether it is one: no letter of any text.
+    const MARK: char = '\u{e000}';
+    let was = Named::new(0, old, MolecularFormula::default());
+    let marked = [Named { chars: vec![MARK], name: MARK.to_string(), ..was }];
+    let is_name = |text: String| {
+        let plain: Vec<String> = text.split('\n').map(|l| RichText::parse(l).chars().collect()).collect();
+        read_conditions_with(&plain.join("\n"), &marked).iter().any(|r| r.compound.is_some())
+    };
+    let mut out = markup.to_string();
+    let mut changed = false;
+    let mut from = 0;
+    while let Some(at) = out[from..].find(old).map(|k| from + k) {
+        let (head, tail) = (&out[..at], &out[at + old.len()..]);
+        // The numbers of `1,2-dichloroethane`, which the mark would part.
+        let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+        let locant = digit(old.chars().last())
+            && (tail.strip_prefix(',').is_some_and(|t| digit(t.chars().next()))
+                || head.strip_suffix(',').is_some_and(|h| digit(h.chars().last())));
+        if !locant && is_name(format!("{head}{MARK}{tail}")) {
+            out = format!("{head}{new}{tail}");
+            from = at + new.len();
+            changed = true;
+        } else {
+            from = at + old.len();
+        }
+    }
+    changed.then_some(out)
 }
 
 #[cfg(test)]

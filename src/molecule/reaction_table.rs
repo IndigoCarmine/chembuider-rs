@@ -14,7 +14,7 @@ use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{WrittenReagent, identity, is_list, plain_text, read_conditions};
+use crate::reaction::conditions::{WrittenReagent, identity, is_list, plain_text, read_conditions_with};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -242,14 +242,26 @@ impl Molecule {
     /// arrow is of that one and no other; one that only lies there is the arrow's as a structure is. The
     /// caption of a structure is neither; but between a structure over the arrow and the shaft a list of
     /// conditions ([`is_list`](crate::reaction::conditions::is_list)) is no caption.
+    ///
+    /// A compound of the drawing ([`super::compound`]) is read by its name, as the structure it is now.
     pub fn written_reagents(&self, arrow: &PageArrow) -> Vec<WrittenReagent> {
+        let texts = self.texts_at(arrow);
+        let names = self.names_in(&texts);
+        let texts: Vec<String> = texts.into_iter().map(plain_text).collect();
+        read_conditions_with(&texts.join("\n"), &names)
+    }
+
+    /// The texts over and under `arrow` that say what is there.
+    fn texts_at(&self, arrow: &PageArrow) -> Vec<&PageText> {
+        // What a structure is called is not said of an arrow it lies by.
+        let captions: HashSet<u32> = self.compounds.iter().filter_map(|c| c.caption).collect();
         let on = |id: u32| self.on_arrows.iter().find(|on| on.what.objects.contains(&id));
         let mut structures: Option<Vec<(Bounds, Vec<u32>)>> = None;
         let mut texts: Vec<&PageText> = self
             .objects
             .iter()
             .filter_map(PageObject::as_text)
-            .filter(|text| !text.is_blank())
+            .filter(|text| !text.is_blank() && !captions.contains(&text.id))
             .filter(|text| match on(text.id) {
                 Some(on) => on.arrow == arrow.id && on.what.atoms.is_empty(),
                 None => {
@@ -270,14 +282,21 @@ impl Molecule {
                     });
                     structures.iter().filter(|(bounds, _)| caption_of(bounds, &own)).all(|(bounds, atoms)| {
                         let further = riding_on(arrow, bounds).is_some_and(|s| s * off > 0.0 && s.abs() > off.abs());
-                        further && is_list(&plain_text(text), &MolecularFormula::of(&self.substructure(atoms)))
+                        further && {
+                            let drawn = MolecularFormula::of(&self.substructure(atoms));
+                            is_list(&plain_text(text), &drawn, &self.names_in(&[text]))
+                        }
                     })
                 }
             })
             .collect();
         texts.sort_by(|a, b| a.pos[1].total_cmp(&b.pos[1]).then(a.pos[0].total_cmp(&b.pos[0])));
-        let texts: Vec<String> = texts.into_iter().map(plain_text).collect();
-        read_conditions(&texts.join("\n"))
+        texts
+    }
+
+    /// All the texts at the arrows.
+    pub(crate) fn arrow_texts(&self) -> Vec<&PageText> {
+        self.arrows().flat_map(|a| self.texts_at(a)).collect()
     }
 
     pub fn reaction_table_columns(&self, table: &ReactionTable) -> TableColumns {

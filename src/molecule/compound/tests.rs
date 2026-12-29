@@ -517,3 +517,103 @@ fn a_product_is_turned_to_lie_as_what_a_label_stands_for() {
     let off = (along(&m, product[0], product[1]) - along(&m, source[0], source[1])).abs();
     assert!(off < 0.05, "{off}");
 }
+
+/// `1` and what else is needed over an arrow, by a text; the acid itself apart.
+fn text_over_arrow(text: &str) -> (Molecule, Vec<u32>, u32, u32) {
+    let mut m = Molecule::default();
+    let (atoms, _) = named(&mut m, "CCO", "1", [0.0, -20.0]);
+    put(&mut m, "CBr", [-4.0, 0.0]);
+    let arrow = m.add_arrow([0.0, 0.0], [10.0, 0.0], ArrowKind::Reaction);
+    put(&mut m, "CC=O", [13.0, 0.0]);
+    let text = m.add_text([0.5, -1.0], text);
+    (m, atoms, arrow, text)
+}
+
+#[test]
+fn a_name_in_the_text_at_an_arrow_is_the_structure_as_it_is_now() {
+    use crate::molecule::reaction_table::{TableState, new_table};
+    let (mut m, atoms, arrow, text) = text_over_arrow("1 (1.2 eq), K2CO3");
+    let table = new_table(&m, Some(arrow)).unwrap();
+    let column = |m: &Molecule| {
+        let state = TableState::of(m, &table);
+        let r = &state.analysis.compute().reactants[1];
+        (state.formulas().0[1].clone(), r.mw.map(|w| (w * 10.0).round() / 10.0), state.written[0].amounts.equivalents)
+    };
+    assert_eq!(column(&m), ("C2H6O".into(), Some(46.1), Some(1.2)));
+    m.atom_by_id_mut(atoms[2]).unwrap().element = "S".into();
+    assert_eq!(column(&m), ("C2H6S".into(), Some(62.1), Some(1.2)));
+    // Called something else, it is written so there, and nothing else is.
+    let caption = m.compounds[0].caption.unwrap();
+    edit(&mut m, |m| {
+        if let Some(PageObject::Text(t)) = m.object_by_id_mut(caption) {
+            t.text = "2a".into();
+        }
+    })
+    .unwrap();
+    assert_eq!(m.object_by_id(text).unwrap().as_text().unwrap().text, "2a (1.2 eq), K2CO3");
+    assert_eq!(column(&m).0, "C2H6S");
+    // Deleted, it is what it was.
+    edit(&mut m, |m| atoms.iter().for_each(|&a| m.remove_atom(a))).unwrap();
+    assert_eq!(column(&m).0, "C2H6S");
+    assert_eq!(column(&saved(&m)).0, "C2H6S");
+    // The text no longer says it: it is forgotten.
+    edit(&mut m, |m| _ = m.remove_object(text)).unwrap();
+    assert!(m.compounds.is_empty());
+}
+
+#[test]
+fn a_text_put_into_another_drawing_means_what_it_meant() {
+    let (m, _, arrow, text) = text_over_arrow("1 (1.2 eq)");
+    let part = m.part(&HashSet::new(), &[arrow, text].into());
+    let written = |m: &Molecule, arrow: u32| {
+        let arrow = m.object_by_id(arrow).unwrap().as_arrow().unwrap();
+        m.written_reagents(arrow)[0].formula.as_ref().unwrap().plain()
+    };
+    assert_eq!(written(&part, arrow), "C2H6O");
+    let (mut other, _, theirs, _) = text_over_arrow("1 (3 eq)");
+    let source = other.compounds[0].source[2];
+    other.atom_by_id_mut(source).unwrap().element = "N".into();
+    let new = other.insert(&part, [0.0, 30.0]);
+    assert_eq!(new.notices, [CompoundNotice::KeptApart("1".into())]);
+    for m in [other.clone(), saved(&other)] {
+        assert_eq!((written(&m, theirs), written(&m, new.objects[&arrow])), ("C2H7N".into(), "C2H6O".into()));
+    }
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let read = read_cdxml(&molecule_to_cdxml(&other)).unwrap().molecule;
+    let mut both: Vec<String> =
+        read.objects.iter().filter(|o| o.as_arrow().is_some()).map(|o| written(&read, o.id())).collect();
+    both.sort();
+    assert_eq!(both, ["C2H6O", "C2H7N"]);
+}
+
+#[test]
+fn the_structure_a_text_names_is_in_the_file_where_it_is_nowhere_else() {
+    use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
+    let (mut m, atoms, ..) = text_over_arrow("1 (1.2 eq), K2CO3");
+    let reads = |m: &Molecule| {
+        let arrow = m.objects.iter().find_map(PageObject::as_arrow).unwrap();
+        m.written_reagents(arrow).iter().map(|w| w.formula.as_ref().map(|f| f.plain())).collect::<Vec<_>>()
+    };
+    let want = [Some("C2H6O".to_owned()), Some("CK2O3".to_owned())];
+    assert!(!molecule_to_cdxml(&m).contains("structure="), "it is on the page");
+    for gone in [false, true] {
+        if gone {
+            edit(&mut m, |m| atoms.iter().for_each(|&a| m.remove_atom(a))).unwrap();
+        }
+        let cdx = molecule_to_cdx_document(&m);
+        let read = read_cdx(&cdx).unwrap().molecule;
+        let again = read_cdx(&merge_into_cdx(&cdx, &read)).unwrap().molecule;
+        for read in [read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule, read, again] {
+            assert_eq!(reads(&read), want);
+            assert_eq!(read.compounds.len(), 1);
+        }
+    }
+    // Bad ones are no structure.
+    let xml = molecule_to_cdxml(&m);
+    let at = xml.find("structure=").unwrap() + 10;
+    let end = at + xml[at..].find('"').unwrap();
+    for bad in ["", "%7B%7D", "nonsense", "%7B%22name%22:%22%22,%22atoms%22:[],%22bonds%22:[]%7D"] {
+        let read = read_cdxml(&format!("{}{bad}{}", &xml[..at], &xml[end..])).unwrap().molecule;
+        assert_eq!(reads(&read)[0], None, "{bad}");
+    }
+}

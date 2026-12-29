@@ -820,7 +820,7 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     page.children.extend(shapes);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut page.children);
-    let names = cdx_compound::bind_names(mol, &page.children, &ids, &mut next);
+    let names = cdx_compound::bind_names(mol, &mut page.children, &ids, &mut next);
     page.children.extend(names);
     colors.store(&mut doc);
     if let Some(bbox) = page.children.iter().filter_map(page_extent).reduce(|a, b| union(Some(a), b)) {
@@ -893,7 +893,7 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     new.extend(cdx_shape::save::add(&doc, mol, shift, &mut next, &mut colors, &mut over));
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut new);
-    let names = cdx_compound::bind_names(mol, &new, &ids, &mut next);
+    let names = cdx_compound::bind_names(mol, &mut new, &ids, &mut next);
     new.extend(names);
     colors.store(&mut doc);
     let page = doc.children.iter_mut().find(|c| c.tag == OBJ_PAGE).expect("a page");

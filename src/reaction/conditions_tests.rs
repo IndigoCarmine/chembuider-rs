@@ -826,3 +826,104 @@ fn no_reagent_has_a_wrong_formula() {
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong.join("\n"));
     assert_eq!(without, NAME_ONLY);
 }
+
+/// The compounds of a drawing: a number, some that could be a time or a mass, and some that are formulas.
+fn drawn_names() -> Vec<Named> {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let all = ["1", "2a", "3h", "1g", "C1", "S2", "rac-4", "(S)-5", "12", "DMF"].into_iter().zip(1..);
+    all.map(|(name, id)| Named::new(id, name, formula.clone())).collect()
+}
+
+/// What of `text` is a compound of the drawing, by name, and what is something else.
+fn own_and_others(text: &str) -> (Vec<String>, Vec<String>) {
+    let (own, others): (Vec<_>, Vec<_>) =
+        read_conditions_with(text, &drawn_names()).into_iter().partition(|r| r.compound.is_some());
+    let names = |all: Vec<WrittenReagent>| all.into_iter().map(|r| r.name).collect();
+    (names(own), names(others))
+}
+
+#[test]
+fn the_names_of_the_drawing_go_before_all_else() {
+    for (text, own, others) in [
+        ("1 (1.2 eq), K2CO3, DMF", &["1", "DMF"][..], &["K2CO3"][..]),
+        ("1", &["1"], &[]),
+        ("1, 1.2 eq, THF", &["1"], &["THF"]),
+        ("1 1.2 equiv", &["1"], &[]),
+        ("5 mol% 1", &["1"], &[]),
+        ("1) 1 (1 eq), NaH; 2) 2a", &["1", "2a"], &["NaH"]),
+        // A time and a mass otherwise, and compounds here.
+        ("3h (1.5 eq), rt", &["3h"], &[]),
+        ("3h", &["3h"], &[]),
+        ("1g, NaH", &["1g"], &["NaH"]),
+        ("5 mol% 2a, toluene, 80 °C", &["2a"], &["toluene"]),
+        ("K2CO3 and 2a", &["2a"], &["K2CO3"]),
+        ("2a in THF", &["2a"], &["THF"]),
+        ("2a/THF", &["2a"], &["THF"]),
+        ("THF/2a", &["2a"], &["THF"]),
+        ("C1 (2 eq)", &["C1"], &[]),
+        ("S2", &["S2"], &[]),
+        ("rac\u{2212}4 (1 eq)", &["rac-4"], &[]),
+        ("(S)-5 (1 eq)", &["(S)-5"], &[]),
+    ] {
+        let read = own_and_others(text);
+        assert_eq!(
+            (read.0.as_slice(), read.1.as_slice()),
+            (
+                &*own.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+                &*others.iter().map(|s| s.to_string()).collect::<Vec<_>>()
+            ),
+            "{text:?}"
+        );
+    }
+    let amounts = read_conditions_with("1 (1.2 eq), 2a, 50 mg", &drawn_names());
+    assert_eq!(amounts[0].amounts.equivalents, Some(1.2));
+    assert!(amounts[1].amounts.sample_mass.is_some_and(|m| (m - 0.05).abs() < 1e-9));
+}
+
+/// The same letters where they are not the name.
+#[test]
+fn what_only_looks_like_a_name_of_the_drawing_is_none() {
+    for text in [
+        "1 atm",
+        "1 h",
+        "1 M HCl",
+        "1 eq K2CO3",
+        "1,2-dichloroethane",
+        "dioxane/H2O (1:1)",
+        "2 (3 h)",
+        "NaOH, 1 N",
+        "rt, 12 h",
+        "1 bar CO",
+        "12 °C",
+        "3h reflux",
+        "80 °C 3h",
+        "1g K2CO3",
+        "SC1",
+        "2aa",
+        "1·HCl",
+        "1 and K2CO3",
+        "1) K2CO3 2) THF",
+        "C1-symmetric ligand",
+    ] {
+        assert_eq!(own_and_others(text).0, Vec::<String>::new(), "{text:?}");
+        assert_eq!(read_conditions_with(text, &[]), read_conditions(text));
+    }
+}
+
+#[test]
+fn a_name_is_written_anew_where_it_is_one() {
+    for (text, old, new, want) in [
+        (
+            "1 (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h",
+            "1",
+            "2a",
+            Some("2a (1.1 eq), 1 M HCl, 1,2-dichloroethane, 1 h"),
+        ),
+        ("**1** (1 eq)\nK_2CO_3", "1", "7", Some("**7** (1 eq)\nK_2CO_3")),
+        ("3h (1 eq), 3h reflux", "3h", "3i", Some("3i (1 eq), 3h reflux")),
+        ("rt, 1 h", "1", "2", None),
+        ("K_2CO_3", "2", "3", None),
+    ] {
+        assert_eq!(renamed(text, old, new).as_deref(), want, "{text}");
+    }
+}

@@ -13,6 +13,9 @@
 //! `%XX`. The key ties a label to its structure. As with the other tags
 //! ([`super::cdx_appearance`]), one with `v=` anything but 1 is ignored.
 //!
+//! **A text at an arrow** that names a compound has the tag too. Where neither the structure nor a label of it is
+//! on the page, a third word `structure=…` is the structure, as JSON written like the name.
+//!
 //! **Reading** does not need the application's own copy of the drawing:
 //! - A label with the key of a structure on the page is that one's, and the structure as it is there
 //!   is what counts, also where it was changed since.
@@ -26,7 +29,7 @@ use std::sync::Arc;
 
 use super::bracket::{self, Bracket};
 use super::cdx::{self, OBJ_FRAGMENT, OBJ_GROUP, OBJ_NODE, OBJ_TEXT, WrittenIds};
-use super::cdx_appearance::{object_tag, tag_value};
+use super::cdx_appearance::{is_tag_named, object_tag, tag_value, without_known_version};
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::ColorTable;
 use super::cdx_fonts::{self, FontTable};
@@ -171,13 +174,39 @@ fn inside(
 
 /// The chemical properties that bind the names of `mol`'s compounds to their structures. `objects` is what
 /// its page objects were written as, in their order.
-pub(crate) fn bind_names(mol: &Molecule, objects: &[CdxObject], ids: &WrittenIds, next: &mut u32) -> Vec<CdxObject> {
+///
+/// The texts at the arrows that name compounds are tagged with them.
+pub(crate) fn bind_names(
+    mol: &Molecule,
+    objects: &mut [CdxObject],
+    ids: &WrittenIds,
+    next: &mut u32,
+) -> Vec<CdxObject> {
+    let texts = objects.iter_mut().filter(|o| o.tag == OBJ_TEXT);
+    texts.for_each(|t| t.children.retain(|c| !is_tag_named(c, COMPOUND_TAG)));
     if mol.compounds.is_empty() {
         return Vec::new();
     }
     let texts = mol.objects.iter().filter_map(PageObject::as_text).filter(|t| !t.is_blank()).map(|t| t.id);
     let written = objects.iter().filter(|o| o.tag == OBJ_TEXT).map(|o| o.id);
     let text_of: HashMap<u32, u32> = texts.zip(written).collect();
+    let labelled: HashSet<u32> = mol.atoms.iter().filter_map(|a| a.compound).collect();
+    for text in mol.arrow_texts() {
+        let Some(object) = text_of.get(&text.id).and_then(|id| objects.iter_mut().find(|o| o.id == *id)) else {
+            continue;
+        };
+        for c in mol.compounds_named(text).into_iter().filter_map(|id| mol.compound_by_id(id)) {
+            let mut value = tag_text(&c.key, &c.name);
+            if !mol.is_linked(c)
+                && !labelled.contains(&c.id)
+                && let Some(json) = c.snapshot.as_deref().and_then(|s| serde_json::to_string(s).ok())
+            {
+                value += &format!(" structure={}", cdx::encode_tag_text(&json).replace(' ', "%20"));
+            }
+            *next += 1;
+            object.children.push(object_tag(*next, COMPOUND_TAG, Some(&value)));
+        }
+    }
     let bind = |c: &super::Compound| {
         let text = *text_of.get(&c.caption?)?;
         let source: HashSet<u32> = mol.compound_source(c).into_iter().collect();
@@ -288,13 +317,30 @@ impl Reader {
         atoms_of: &HashMap<u32, Vec<u32>>,
         object_of: &HashMap<u32, u32>,
     ) {
-        if self.labels.is_empty() && self.named.is_empty() {
+        let pages: Vec<&CdxObject> = pages.collect();
+        let mut texts = Vec::new();
+        pages.iter().for_each(|page| tagged_texts(page, &mut texts));
+        let texts: Vec<Found> = texts
+            .into_iter()
+            .filter_map(|(text, value)| {
+                let word = |key: &str| value.split_whitespace().find_map(|w| w.strip_prefix(key)?.strip_prefix('='));
+                let inside = word("structure").and_then(|s| serde_json::from_str(&cdx::decode_tag_text(s)).ok());
+                let name = cdx::decode_tag_text(word("name")?);
+                Some(Found::Text {
+                    text: *object_of.get(&text)?,
+                    key: word("key")?.to_owned(),
+                    name,
+                    inside: inside.map(Arc::new),
+                })
+            })
+            .collect();
+        if self.labels.is_empty() && self.named.is_empty() && texts.is_empty() {
             return;
         }
         // The text bound to each atom.
         let mut text_of: HashMap<u32, u32> = HashMap::new();
         if !self.named.is_empty() {
-            for (text, basis) in pages.flat_map(|p| p.children.iter()).filter_map(bound) {
+            for (text, basis) in pages.iter().flat_map(|p| p.children.iter()).filter_map(bound) {
                 if let Some(&text) = object_of.get(&text) {
                     let atoms = basis.iter().filter_map(|id| atoms_of.get(id)).flatten();
                     text_of.extend(atoms.map(|&a| (a, text)));
@@ -315,7 +361,20 @@ impl Reader {
             text: l.text,
             inside: l.inside.map(Arc::new),
         });
-        mol.adopt_compounds(sources.chain(labels).collect());
+        mol.adopt_compounds(sources.chain(labels).chain(texts).collect());
+    }
+}
+
+/// The texts on a page that are tagged, each with what the tag says.
+fn tagged_texts(obj: &CdxObject, out: &mut Vec<(u32, String)>) {
+    for c in &obj.children {
+        if c.tag == OBJ_GROUP {
+            tagged_texts(c, out);
+        } else if c.tag == OBJ_TEXT {
+            let tags = c.children.iter().filter(|t| is_tag_named(t, COMPOUND_TAG));
+            let values = tags.filter_map(super::cdx_appearance::tag_text).filter_map(|v| without_known_version(&v));
+            out.extend(values.map(|value| (c.id, value)));
+        }
     }
 }
 
