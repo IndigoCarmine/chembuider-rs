@@ -617,3 +617,33 @@ fn the_structure_a_text_names_is_in_the_file_where_it_is_nowhere_else() {
         assert_eq!(reads(&read)[0], None, "{bad}");
     }
 }
+
+/// A structure with a group in brackets, twice, is the same in its own column and in its label's.
+#[test]
+fn brackets_count_in_the_column_of_a_structure() {
+    use crate::molecule::reaction_table::{TableState, edit_cell, new_table};
+    use crate::reaction::{BlockKind, CellRef, REACTANT_ROWS};
+    let mut m = Molecule::default();
+    let (atoms, id) = named(&mut m, "CC(F)O", "1", [-6.0, 0.0]);
+    m.add_bracket(&[atoms[0]].into(), BracketUsage::MultipleGroup).unwrap();
+    if let Some(PageObject::Bracket(b)) = m.objects.last_mut() {
+        b.label = "2".into();
+    }
+    let arrow = m.add_arrow([0.0, 0.0], [8.0, 0.0], ArrowKind::Reaction);
+    m.add_compound_label(id, [11.0, 0.0]).unwrap();
+    let table = new_table(&m, Some(arrow)).unwrap();
+    let row = REACTANT_ROWS.iter().position(|r| *r == "Sample Mass").unwrap();
+    let table = edit_cell(&m, &table, CellRef::new(BlockKind::Reactants, 0, row), "50 mg").unwrap().unwrap();
+    let (of_source, of_label) = TableState::of(&m, &table).formulas();
+    assert_eq!(of_source, of_label);
+    assert_eq!(of_source, [MolecularFormula::of(&m.structure_of(m.atoms.last().unwrap().id)).plain()]);
+    // What was typed is as it was typed, and is through a file.
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let mut page = m.clone();
+    page.push_object(PageObject::Table(table));
+    for m in [saved(&page), read_cdxml(&molecule_to_cdxml(&page)).unwrap().molecule] {
+        let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
+        let mass = TableState::of(&m, table).reactants[0].sample_mass.unwrap();
+        assert!((mass - 0.05).abs() < 1e-9, "{mass}");
+    }
+}

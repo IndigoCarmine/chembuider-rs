@@ -315,6 +315,18 @@ impl Molecule {
         m.next_id = ids.chain(m.compounds.iter().map(|c| c.id)).max().map_or(1, |x| x + 1);
         m
     }
+
+    /// The structure a column is of: the atoms `atoms` with the brackets on them, which say how often what is in
+    /// them counts.
+    fn column_structure(&self, atoms: &[u32]) -> Molecule {
+        let mut m = self.substructure(atoms);
+        let on_it = |b: &super::Bracket| !b.atoms.is_empty() && b.atoms.iter().all(|a| atoms.contains(a));
+        let brackets: Vec<PageObject> =
+            self.brackets().filter(|b| on_it(b)).cloned().map(PageObject::Bracket).collect();
+        m.next_id = brackets.iter().map(|b| b.id() + 1).fold(m.next_id, u32::max);
+        m.objects = brackets;
+        m
+    }
 }
 
 /// `entries` matched to `structures`: each structure takes the entry tied to one of its atoms,
@@ -436,7 +448,7 @@ impl TableState {
         let products = match_entries(mol, &table.products, &columns.products);
         let mut analysis = Analysis::new();
         for (k, (atoms, e)) in columns.reactants.iter().zip(&reactants).enumerate() {
-            let mut r = reactant(mol.substructure(atoms), e);
+            let mut r = reactant(mol.column_structure(atoms), e);
             r.reagent = table.written.is_some() && k >= main;
             analysis.add_reactant(r);
         }
@@ -460,7 +472,7 @@ impl TableState {
         }
         reactants.extend(typed);
         for (atoms, e) in columns.products.iter().zip(&products) {
-            let mut p = Product::new(mol.substructure(atoms));
+            let mut p = Product::new(mol.column_structure(atoms));
             p.equivalents = e.equivalents;
             p.percent_completion = e.percent_completion;
             p.measured_mass = e.measured_mass.map(Mass::grams);
