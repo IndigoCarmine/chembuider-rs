@@ -55,6 +55,8 @@ use crate::widget::fonts::display_text;
 /// The names of the drawing's own compounds, which go before what is read here.
 #[path = "written_names.rs"]
 mod names;
+#[cfg(test)]
+pub(crate) use names::A_TIME_ALONE_IS_THE_NAME;
 pub use names::{Named, read_conditions_with};
 pub(crate) use names::{Spelled, mentions, rewritten};
 
@@ -2111,6 +2113,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
                 open = false;
                 continue;
             }
+            // `1) NaH; 2) 5 g`: of another step.
+            open &= step(&item, skip_spaces(&item, 0)).is_none();
             // `2h` is a time, unless an amount follows.
             number = is_compound_number(&word).then_some(word);
             if condition {

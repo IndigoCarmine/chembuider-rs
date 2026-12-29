@@ -144,23 +144,36 @@ fn reads(element: &str, name: &str) -> bool {
     element == name || RichText::parse(element).chars().eq(name.chars())
 }
 
-/// Whether `key` is one that [`new_key`] could have made.
+/// Whether `key` is one that [`Keys`] could have made.
 fn is_key(key: &str) -> bool {
     (8..=64).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
-/// A key no compound has. `of` is mixed in for where there is no other chance to be had (wasm).
-fn new_key(of: &Molecule) -> String {
-    static MADE: AtomicU64 = AtomicU64::new(0);
-    let half = |salt: u8| {
-        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
-        (salt, MADE.fetch_add(1, Ordering::Relaxed)).hash(&mut h);
-        for a in &of.atoms {
-            (a.id, &a.element, a.pos.map(f32::to_bits)).hash(&mut h);
-        }
-        h.finish()
-    };
-    format!("{:016x}{:016x}", half(0), half(1))
+/// Makes keys no compound has.
+#[derive(Default)]
+struct Keys {
+    /// Of the drawing, mixed in for where there is no other chance to be had (wasm).
+    drawing: Option<u64>,
+}
+
+impl Keys {
+    fn make(&mut self, of: &Molecule) -> String {
+        static MADE: AtomicU64 = AtomicU64::new(0);
+        let hasher = || std::collections::hash_map::RandomState::new().build_hasher();
+        let drawing = *self.drawing.get_or_insert_with(|| {
+            let mut h = hasher();
+            for a in &of.atoms {
+                (a.id, &a.element, a.pos.map(f32::to_bits)).hash(&mut h);
+            }
+            h.finish()
+        });
+        let half = |salt: u8| {
+            let mut h = hasher();
+            (salt, MADE.fetch_add(1, Ordering::Relaxed), drawing).hash(&mut h);
+            h.finish()
+        };
+        format!("{:016x}{:016x}", half(0), half(1))
+    }
 }
 
 /// Whether two structures are drawn the same, wherever they are: the same atoms in the same places
@@ -566,7 +579,7 @@ impl Molecule {
             return Ok((c.id, labelled.then(|| CompoundNotice::Relinked(name.to_owned()))));
         }
         let id = self.alloc_id();
-        let key = new_key(self);
+        let key = Keys::default().make(self);
         let mut compound =
             Compound { id, key, name: name.to_owned(), caption, source: vec![first], snapshot: None, texts: vec![] };
         compound.source = self.compound_source(&compound);
@@ -768,6 +781,7 @@ impl Molecule {
             self.atoms.iter_mut().for_each(|a| a.compound = None);
             return;
         }
+        let mut new_keys = Keys::default();
         let mut compounds = std::mem::take(&mut self.compounds);
         let texts: HashSet<u32> =
             self.objects.iter().filter_map(PageObject::as_text).filter(|t| !t.is_blank()).map(|t| t.id).collect();
@@ -790,7 +804,7 @@ impl Molecule {
                 return false;
             }
             if !is_key(&c.key) || !keys.insert(c.key.clone()) {
-                c.key = new_key(self);
+                c.key = new_keys.make(self);
                 keys.insert(c.key.clone());
             }
             c.caption = c.caption.filter(|t| texts.contains(t) && captions.insert(*t));
@@ -819,6 +833,7 @@ impl Molecule {
         // Where each is among those adopted.
         let mut by_key: HashMap<String, usize> = HashMap::new();
         let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut new_keys = Keys::default();
         let mut compounds: Vec<Compound> = Vec::new();
         // What each stands for, to compare what is inside the labels with.
         let mut structures: Vec<Option<Arc<Molecule>>> = Vec::new();
@@ -854,7 +869,7 @@ impl Molecule {
                     captions.extend(caption);
                     let now = caption.map_or_else(|| name.clone(), |t| reads[&t].clone());
                     let id = self.alloc_id();
-                    let key_now = if is_key(&key) { key.clone() } else { new_key(self) };
+                    let key_now = if is_key(&key) { key.clone() } else { new_keys.make(self) };
                     let mut c = Compound {
                         id,
                         key: key_now,
@@ -898,7 +913,7 @@ impl Molecule {
                         (Some(at), ..) => at,
                         (None, Some(inside), Some(name)) => {
                             let key = tag.map(|(key, _)| key).filter(|k| is_key(k) && !by_key.contains_key(k));
-                            let key = key.unwrap_or_else(|| new_key(self));
+                            let key = key.unwrap_or_else(|| new_keys.make(self));
                             let id = self.alloc_id();
                             by_key.insert(key.clone(), compounds.len());
                             by_name.entry(name.clone()).or_default().push(compounds.len());
@@ -932,7 +947,7 @@ impl Molecule {
                             by_key.insert(key.clone(), compounds.len());
                             by_name.entry(name.clone()).or_default().push(compounds.len());
                             structures.push(None);
-                            let key = if is_key(&key) { key } else { new_key(self) };
+                            let key = if is_key(&key) { key } else { new_keys.make(self) };
                             let snapshot = Some(inside);
                             compounds.push(Compound {
                                 id,
@@ -989,6 +1004,7 @@ impl Molecule {
             }
             return notices;
         }
+        let mut new_keys = Keys::default();
         let mut is: HashMap<u32, u32> = HashMap::new();
         // What the texts here mean stays so when another of the name comes.
         let said: Vec<(u32, u32)> = self
@@ -1023,7 +1039,7 @@ impl Molecule {
                 }
                 continue;
             }
-            let key = if by_key.is_some() { new_key(other) } else { c.key.clone() };
+            let key = if by_key.is_some() { new_keys.make(other) } else { c.key.clone() };
             let mut apart = false;
             for own in self.compounds.iter_mut().filter(|own| own.name == c.name) {
                 own.texts.extend(said.iter().filter(|(id, _)| *id == own.id).map(|(_, text)| *text));

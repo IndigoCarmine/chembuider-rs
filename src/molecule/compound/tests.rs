@@ -816,6 +816,9 @@ fn typed_values_follow_the_compound_through_names() {
     m.push_object(PageObject::Table(table));
     // Names that are numbers, times, elements, reagents and what is in a longer name; and back and forth.
     let pool = ["1", "2", "3", "4", "9", "2a", "3h", "C", "Pd", "S2", "rac-4", "12", "A"];
+    // `3` by itself cannot be `3h` where that is the time.
+    let time = if conditions::A_TIME_ALONE_IS_THE_NAME { "3h" } else { "3y" };
+    let pool = pool.map(|name| if name == "3h" { time } else { name });
     let mut seed = 7u32;
     let mut random = |n: usize| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
@@ -901,4 +904,18 @@ fn values_of_a_pasted_table_go_with_its_compounds() {
     let state = TableState::of(&other, table);
     assert_eq!(state.written[0].formula.as_ref().unwrap().plain(), "C2H6O");
     assert_eq!(state.reactants.last().unwrap().sample_mass, Some(0.05));
+}
+
+/// Reading and writing many labels that have no key takes a key for each, and not the whole drawing for each key.
+#[test]
+fn keys_are_made_of_the_drawing_once() {
+    let mut m = Molecule::default();
+    put(&mut m, "CCO", [0.0, 0.0]);
+    let mut keys = Keys::default();
+    let first = keys.make(&m);
+    let of = keys.drawing;
+    m.atoms[0].pos[0] += 1.0;
+    let more: HashSet<String> = (0..1000).map(|_| keys.make(&m)).chain([first]).collect();
+    assert_eq!((more.len(), keys.drawing), (1001, of));
+    assert!(more.iter().all(|k| is_key(k)));
 }

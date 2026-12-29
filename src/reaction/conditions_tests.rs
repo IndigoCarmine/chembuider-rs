@@ -1133,8 +1133,6 @@ fn the_names_of_the_drawing_go_before_all_else() {
         ("1) 1 (1 eq), NaH; 2) 2a", &["1", "2a"], &["NaH"]),
         // A time and a mass otherwise, and compounds here.
         ("3h (1.5 eq), rt", &["3h"], &[]),
-        ("3h", &["3h"], &[]),
-        ("1g, NaH", &["1g"], &["NaH"]),
         ("5 mol% 2a, toluene, 80 °C", &["2a"], &["toluene"]),
         ("K2CO3 and 2a", &["2a"], &["K2CO3"]),
         ("2a in THF", &["2a"], &["THF"]),
@@ -1285,6 +1283,9 @@ fn names_are_written_anew_where_they_stand() {
     let formula = MolecularFormula::parse("C9H10O").unwrap();
     for (markup, old, new, want) in [
         ("2a in THF", "2a", "4", "4 in THF"),
+        ("2a, 9-BBN", "2a", "5", "5, 9-BBN"),
+        ("2a (2 eq)", "2a", "I2", "I2 (2 eq)"),
+        ("1,2 and 1, 1 (1 eq)", "1", "7", "1,2 and 1, 7 (1 eq)"),
         ("NaH and 2a", "2a", "4", "NaH and 4"),
         ("THF/2a", "2a", "5b", "THF/5b"),
         ("K2CO3, 2a", "2a", "4", "K2CO3, 4"),
@@ -1387,4 +1388,177 @@ fn any_text_is_searched_and_rewritten() {
         assert_eq!(new, want.into_iter().collect::<String>(), "{markup:?}");
     }
     assert!(found > 500, "{found}");
+}
+
+/// How a name is written, and where, changes nothing: whether it is also a reagent, an element, a unit or a time.
+#[test]
+fn a_name_reads_the_same_however_it_is_written() {
+    let all = [
+        "NBS", "THF", "S", "I1", "I2", "Zn", "PCC", "Py", "O2", "H2", "S8", "C", "Pd", "In", "Ca", "N2", "A", "L1",
+        "Et3N", "h", "g", "M", "L", "K", "rac-4", "(S)-5", "2a", "12b", "1", "7", "12", "3h", "1g", "1d", "2m",
+    ];
+    let mut bad = Vec::new();
+    for name in all {
+        let names = [Named::new(1, name, MolecularFormula::parse("C9H10O").unwrap())];
+        let time = names[0].quantity;
+        for (written, amount) in [
+            ("@", false),
+            ("@, 2 eq", true),
+            ("@ 2 eq", true),
+            ("@ (2 eq)", true),
+            ("@(2 eq)", true),
+            ("@ (2 eq, 50 mg)", true),
+            ("2 eq @", true),
+        ] {
+            for place in [
+                "@",
+                "@, K2CO3",
+                "K2CO3, @",
+                "MeOH, @, K2CO3",
+                "K2CO3; @",
+                "K2CO3\n@, MeOH",
+                "1) @",
+                "1) @, K2CO3; 2) HCl",
+                "1) @, K2CO3 2) HCl",
+                "1) K2CO3; 2) @, HCl",
+                "1) K2CO3 2) @; 3) HCl",
+                "i) @, K2CO3; ii) HCl",
+                "a) K2CO3; b) @",
+                "(1) @, K2CO3",
+                "step 1: @, K2CO3",
+                "NaH and @",
+                "@ and NaH",
+                "@ + NaH",
+                "NaH/@",
+                "@/NaH",
+                "@ in DMF",
+                "@, 80 °C, 12 h",
+                "80 °C, @",
+                "@, 1,4-dioxane",
+                "@, 9-BBN, toluene (3 mL)",
+                "NaH, @, 1,2-DCE",
+            ] {
+                // Whose the amount is, is not told there: not of a name's any more than of another substance's.
+                let apart = written == "@, 2 eq" && place.contains("@ ") | place.contains("@/");
+                if apart {
+                    continue;
+                }
+                let text = place.replace('@', &written.replace('@', name));
+                let read = read_conditions_with(&text, &names);
+                let (own, others): (Vec<_>, Vec<_>) = read.into_iter().partition(|r| r.compound.is_some());
+                let without = read_conditions(&place.replace('@', "MeI"));
+                let rest: Vec<&str> = without.iter().map(|r| r.name.as_str()).filter(|n| *n != "MeI").collect();
+                let named = amount || !time || A_TIME_ALONE_IS_THE_NAME;
+                let equivalents = own.first().and_then(|r| r.amounts.equivalents);
+                // With two joined whose it is may not be told; then it is blank.
+                let told =
+                    equivalents == amount.then_some(2.0) || (equivalents.is_none() && place.contains(['+', '/']));
+                let told = told || (equivalents.is_none() && (place.contains(" and ") || place.contains(" in ")));
+                let others: Vec<&str> = others.iter().map(|r| r.name.as_str()).collect();
+                if own.len() != usize::from(named) || !told || others != rest {
+                    bad.push(format!("{text:?}: {equivalents:?} {} {others:?}, not {rest:?}", own.len()));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad.join("\n"));
+}
+
+/// `3h` and `1g` with nothing are what [`A_TIME_ALONE_IS_THE_NAME`] says, wherever they stand.
+#[test]
+fn a_time_alone_is_read_the_same_everywhere() {
+    for (text, own, others) in [
+        ("3h", &["3h"][..], &[][..]),
+        ("1g, NaH", &["1g"], &["NaH"]),
+        ("1) 3h, NaH; 2) HCl", &["3h"], &["NaH", "HCl"]),
+        ("1) NaH; 2) 3h, MeI", &["3h"], &["NaH", "MeI"]),
+        ("NaH and 3h", &["3h"], &["NaH"]),
+        ("3h and NaH", &["3h"], &["NaH"]),
+    ] {
+        let own = if A_TIME_ALONE_IS_THE_NAME { own } else { &[] };
+        let read = own_and_others(text);
+        assert_eq!(
+            (read.0.iter().map(|s| s.as_str()).collect::<Vec<_>>(), read.1.iter().map(|s| s.as_str()).collect()),
+            (own.to_vec(), others.to_vec()),
+            "{text}"
+        );
+    }
+    for text in ["3h, 1.2 eq", "3h (1.2 eq)", "NaH, 3h, 1.2 eq", "1) 3h, 1.2 eq; 2) NaH", "NaH and 3h, 1.2 eq"] {
+        assert_eq!(own_and_others(text).0, ["3h"], "{text}: with an amount it is the compound either way");
+    }
+    for text in ["rt/3h", "NaH in 3h", "reflux for 3h", "80 °C 3h", "3 h, 1.2 eq"] {
+        assert!(own_and_others(text).0.is_empty(), "{text}");
+    }
+    // The mass of what is before it, or a compound: no equivalents of another either way.
+    let read = read_conditions_with("i) 12, DIPEA; ii) 1g, DCM", &drawn_names());
+    let dipea = read.iter().find(|r| r.name == "DIPEA").unwrap();
+    assert_eq!(dipea.amounts.sample_mass, None, "{read:?}");
+}
+
+/// An amount that begins a step is not that of what is in the step before.
+#[test]
+fn an_amount_of_another_step_is_not_of_the_one_before() {
+    for text in ["1) NaH; 2) 5 g", "i) NaH; ii) 5 g, DCM"] {
+        assert_eq!(read_conditions(text)[0].amounts, Amounts::default(), "{text}");
+    }
+    assert_eq!(read_conditions("1) NaH, 5 g; 2) HCl")[0].amounts.sample_mass, Some(5.0));
+}
+
+#[test]
+fn a_comma_with_a_space_ends_a_name() {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let names: Vec<Named> =
+        ["1", "2a", "3", "7", "N", "2"].iter().zip(1..).map(|(n, id)| Named::new(id, n, formula.clone())).collect();
+    for (text, own, others) in [
+        ("7, 1,4-dioxane", &["7"][..], &["1,4-dioxane"][..]),
+        ("7, 2-MeTHF", &["7"], &["2-MeTHF"]),
+        ("7, 1,2-DCE, 60 °C", &["7"], &["1,2-DCE"]),
+        ("3, 9-BBN, THF", &["3"], &["9-BBN", "THF"]),
+        ("2a, 9-BBN", &["2a"], &["9-BBN"]),
+        ("1, L-proline", &["1"], &["L-proline"]),
+        ("7, 3-Boc", &["7"], &["3-Boc"]),
+        ("NaH, 7, 1,2-DCE", &["7"], &["NaH", "1,2-DCE"]),
+        ("1) 7, 1,4-dioxane; 2) HCl", &["7"], &["1,4-dioxane", "HCl"]),
+        ("1, 2, 1,4-dioxane", &["1", "2"], &["1,4-dioxane"]),
+        // The one there with a space is a name with its locants still, or may be.
+        ("1, 4-dioxane", &[], &["1, 4-dioxane"]),
+        ("1, 2-dichloroethane", &[], &["1, 2-dichloroethane"]),
+        ("1, 3-dimethoxybenzene", &[], &["1, 3-dimethoxybenzene"]),
+        ("N, N-dimethylformamide", &[], &["N, N-dimethylformamide"]),
+        ("1, 4-foobarone", &[], &["1", "4-foobarone"]),
+    ] {
+        let read = read_conditions_with(text, &names);
+        let of = |own: bool| {
+            read.iter().filter(|r| r.compound.is_some() == own).map(|r| r.name.as_str()).collect::<Vec<_>>()
+        };
+        assert_eq!((of(true), of(false)), (own.to_vec(), others.to_vec()), "{text}");
+    }
+}
+
+/// What cannot be told to be a compound is there without a formula.
+#[test]
+fn a_number_of_the_drawing_is_never_left_out() {
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let names: Vec<Named> =
+        ["1", "2", "3", "4", "7"].iter().zip(1..).map(|(n, id)| Named::new(id, n, formula.clone())).collect();
+    for (text, want) in [
+        ("3 / 4", &["3", "4"][..]),
+        ("1 (1), NaH (2)", &["1"]),
+        ("1,2 and 3", &["1", "2", "3"]),
+        ("1,2,3", &["1", "2", "3"]),
+        ("1,2", &["1", "2"]),
+        ("1 2", &["1", "2"]),
+        ("aq. 7 (2 M, 3 eq)", &["7"]),
+        ("1,2 in THF", &["1", "2"]),
+        ("1) 1 2; 2) NaH", &["1", "2"]),
+        ("1,9", &["1"]),
+        ("about 1", &["1"]),
+    ] {
+        let read = read_conditions_with(text, &names);
+        for name in want {
+            assert!(read.iter().any(|r| r.name == *name), "{text}: {name} in {read:?}");
+        }
+    }
+    let aqueous = read_conditions_with("aq. 7 (2 M, 3 eq)", &names);
+    assert_eq!((aqueous[0].compound, aqueous[0].amounts.equivalents), (Some(5), Some(3.0)), "{aqueous:?}");
 }
