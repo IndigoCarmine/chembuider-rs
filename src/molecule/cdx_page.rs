@@ -372,6 +372,22 @@ pub(crate) fn link_table(
         .and_then(|s| id_array(s, PROP_STEP_ARROWS).into_iter().find_map(|a| object_of.get(&a).copied()));
 }
 
+/// Tie each table of `mol` that says so itself ([`cdx_table::tell_arrow`]) to its arrow.
+pub(crate) fn link_told_arrows<'a>(mol: &mut Molecule, pages: impl Iterator<Item = &'a CdxObject>) {
+    let mut objects = Vec::new();
+    pages.for_each(|page| page_level(page, &mut objects));
+    let grids: HashMap<u32, &CdxObject> =
+        objects.into_iter().filter(|o| o.tag == OBJ_STOICHIOMETRY_GRID).map(|o| (o.id, o)).collect();
+    for i in 0..mol.objects.len() {
+        let PageObject::Table(table) = &mol.objects[i] else { continue };
+        let grid = table.source.filter(|_| table.arrow.is_none()).and_then(|id| grids.get(&id));
+        let Some(arrow) = grid.and_then(|grid| cdx_table::told_arrow(grid, table, mol)) else { continue };
+        if let PageObject::Table(table) = &mut mol.objects[i] {
+            table.arrow = Some(arrow);
+        }
+    }
+}
+
 // --- Writing ---
 
 /// Whether the grid `read` came from still shows what `table` shows on `mol`: the same
@@ -691,16 +707,22 @@ pub(crate) fn write_objects(
                     }
                     let entries: Vec<_> = t.reactants.iter().chain(&t.products).collect();
                     cdx_table::relink_grid(grid, &entries, &ids.fragment_of);
+                    cdx_table::tell_arrow(grid, mol, t, next);
                     out.extend(cdx_objects);
                 } else {
-                    out.push(cdx_table::grid_object(cdx_objects[0].id, t, mol, at, &ids.fragment_of, next));
+                    let mut grid = cdx_table::grid_object(cdx_objects[0].id, t, mol, at, &ids.fragment_of, next);
+                    cdx_table::tell_arrow(&mut grid, mol, t, next);
+                    out.push(grid);
                 }
             }
             (PageObject::Arrow(a), _) => out.extend(new_arrow(a, shift, next)),
             (PageObject::Table(t), _) => {
                 *next += 1;
                 let id = *next;
-                out.push(cdx_table::grid_object(id, t, mol, cdx_point(t.pos, shift), &ids.fragment_of, next));
+                let at = cdx_point(t.pos, shift);
+                let mut grid = cdx_table::grid_object(id, t, mol, at, &ids.fragment_of, next);
+                cdx_table::tell_arrow(&mut grid, mol, t, next);
+                out.push(grid);
             }
             (PageObject::Text(t), _) => {
                 if !t.is_blank() {
