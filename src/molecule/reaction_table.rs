@@ -1313,6 +1313,16 @@ mod tests {
     }
 
     #[test]
+    fn a_solution_in_the_solvent_of_the_reaction() {
+        let (m, t, _) = written("nBuLi (2.5 M in hexanes, 1.1 eq) in THF (5 mL)");
+        assert_eq!(of_text(&m, &t, EQ), ["1.10", ""]);
+        // 36.58 mmol.
+        assert_eq!(of_text(&m, &t, VOLUME), ["14.63mL", "5.00mL"]);
+        let (m, t, _) = written("5 mol% Pd, 10 mol% PPh3");
+        assert_eq!(of_text(&m, &t, SAMPLE), ["", "872.27mg"]);
+    }
+
+    #[test]
     fn no_mass_follows_from_a_content_that_is_not_clear() {
         const WEIGHT: usize = 5;
         const MASS: usize = 10;

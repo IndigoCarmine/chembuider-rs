@@ -247,8 +247,9 @@ fn amounts_go_to_their_substance() {
         ("Et3N (150 μL, 1.1 mmol)", &["Et3N=C6H15N 0.15mL"]),
         ("NaH (60 mg)", &["NaH=HNa 0.06g"]),
         ("K2CO3 1,5 eq", &["K2CO3=CK2O3 1.5eq"]),
-        ("2 NaOH", &["NaOH=HNaO 2eq"]),
-        ("2 Mg", &["Mg=Mg 2eq"]),
+        // As in an equation, or the number of a step or a compound.
+        ("2 NaOH", &["NaOH=HNaO"]),
+        ("2 Mg", &["Mg=Mg"]),
         // The table has no moles to type.
         ("K2CO3 (2 mmol)", &["K2CO3=CK2O3"]),
         // A range is no number.
@@ -990,7 +991,9 @@ fn no_order_of_amounts_gives_another_value() {
                                         && !r.unclear;
                                     // A percentage in an item of its own at the end is a yield.
                                     let end = text.split(", DMA").next().unwrap_or(&text).trim_end_matches(", rt");
-                                    let may_be_yield = end.ends_with(&format!(", {content}")) && content.contains('%');
+                                    let may_be_yield =
+                                        [", ", " "].iter().any(|s| end.ends_with(&format!("{s}{content}")))
+                                            && content.contains('%');
                                     is(a.equivalents, has(0, 1.1))
                                         && is(a.sample_mass, has(1, 0.12))
                                         && is(a.volume, has(2, 5.0))
@@ -1105,6 +1108,91 @@ fn no_amount_goes_to_another_substance() {
         }
     }
     assert!(wrong.is_empty(), "{} of {all}\n{}", wrong.len(), wrong[..wrong.len().min(60)].join("\n"));
+}
+
+/// What the two before could not see, having one solvent and one volume for the reagent and what it is in, and
+/// no list that begins with an amount: each has its own here, and must be there.
+#[test]
+fn a_solution_in_a_solvent_and_amounts_first() {
+    let mut wrong = Vec::new();
+    let mut check = |text: String, meant: &[(&str, [Option<f64>; 4])]| {
+        let read = read_conditions(&text);
+        for (name, own) in meant {
+            let found = read.iter().find(|r| r.name == *name).map(|r| r.amounts);
+            let right = found.is_some_and(|a| {
+                let values = [a.equivalents, a.percent_weight, a.molarity, a.volume];
+                values.iter().zip(own).all(|(v, own)| v.is_none() || v == own)
+            });
+            if !right || read.len() != meant.len() {
+                wrong.push(format!("{text:?}: {name} {found:?}"));
+            }
+        }
+    };
+    let contents = [
+        ("2.5 M", None, Some(2.5)),
+        ("2.5 M in hexanes", None, Some(2.5)),
+        ("2.5 M aq.", None, Some(2.5)),
+        ("60%", Some(60.0), None),
+        ("60% in oil", Some(60.0), None),
+        ("50 wt% in H2O", Some(50.0), None),
+        ("0.1 M", None, None),
+        ("≤77%", None, None),
+    ];
+    for name in ["nBuLi", "LDA", "TBAF", "BBr3", "NaOH", "HCl", "LiOH", "K2CO3", "NaH", "mCPBA", "HATU", "Et3N"] {
+        for (content, percent, molar) in contents {
+            let weak = content == "0.1 M";
+            let molar = if weak { Some(0.1) } else { molar };
+            for (solvent, volume) in ["THF", "MeOH", "DCM", "DMF"].iter().flat_map(|s| [(s, ""), (s, " (8 mL)")]) {
+                let theirs = (!volume.is_empty()).then_some(8.0);
+                let of_solvent = [None, None, None, theirs];
+                let own = [Some(1.1), percent, molar, None];
+                for text in [
+                    format!("{name} ({content}, 1.1 eq) in {solvent}{volume}"),
+                    format!("{name} (1.1 eq, {content}) in {solvent}{volume}"),
+                    format!("1.1 eq {name} ({content}) in {solvent}{volume}"),
+                    format!("{name} ({content}) (1.1 eq) in {solvent}{volume}, rt"),
+                ] {
+                    check(text, &[(name, own), (solvent, of_solvent)]);
+                }
+                let own = [Some(1.1), percent, molar, Some(3.0)];
+                check(
+                    format!("{name} ({content}, 1.1 eq, 3 mL) in {solvent}{volume}"),
+                    &[(name, own), (solvent, of_solvent)],
+                );
+                let mixed = format!(
+                    "{name} ({content}, 1.1 eq) in {solvent}/H2O (3:1{})",
+                    volume.replace([' ', '('], "").replace("8mL)", ", 8 mL")
+                );
+                let part = |share: f64| [None, None, None, theirs.map(|v| v * share)];
+                let own = [Some(1.1), percent, molar, None];
+                check(mixed, &[(name, own), (solvent, part(0.75)), ("H2O", part(0.25))]);
+            }
+        }
+    }
+    let names = ["HATU", "DIPEA", "DMF", "K2CO3", "BnBr", "NaH", "MeOH", "FooCat"];
+    for separator in ["\n", ", ", "; "] {
+        for first in 0..names.len() {
+            for count in 1..=4 {
+                for unit in ["eq", "mL"] {
+                    for before in ["", "0.2 M, ", "80 °C, ", "Mg, THF, rt, "] {
+                        let chosen: Vec<&str> = (0..count).map(|k| names[(first + 3 * k) % names.len()]).collect();
+                        let items =
+                            chosen.iter().enumerate().flat_map(|(k, n)| [format!("{}.5 {unit}", k + 1), n.to_string()]);
+                        let text = format!("{before}{}", items.collect::<Vec<_>>().join(separator));
+                        let value = |k: usize, of: &str| (unit == of).then_some(k as f64 + 1.5);
+                        let own =
+                            chosen.iter().enumerate().map(|(k, n)| (*n, [value(k, "eq"), None, None, value(k, "mL")]));
+                        let mut meant: Vec<_> = own.collect();
+                        if before.starts_with("Mg") {
+                            meant.extend([("Mg", [None; 4]), ("THF", [None; 4])]);
+                        }
+                        check(text, &meant);
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
 }
 
 /// The compounds of a drawing: a number, some that could be a time or a mass, and some that are formulas.

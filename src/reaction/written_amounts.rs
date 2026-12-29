@@ -41,6 +41,8 @@ pub(super) enum Say {
     Strength,
     ByVolume,
     ByWeight,
+    /// "Each".
+    Each,
     /// Something that is not understood.
     Junk,
 }
@@ -113,9 +115,10 @@ fn is_salt(of: &WrittenReagent) -> bool {
 
 /// Whether it is bought or kept as a solution of a known molarity.
 fn is_solution(of: &WrittenReagent) -> bool {
-    /// Sold by their content in another form than a solution of so many moles.
-    const BY_WEIGHT: [&str; 4] = ["NaH", "KH", "mCPBA", "HCHO"];
-    const SOLUTIONS: [&str; 45] = [
+    const SOLUTIONS: [&str; 48] = [
+        "OsO4",
+        "AIBN",
+        "LiCl",
         "nBuLi",
         "LDA",
         "LiHMDS",
@@ -195,6 +198,15 @@ fn is_diluted_by_name(name: &str) -> bool {
     NAMES.contains(&name) || NAMES.contains(&name.to_lowercase().as_str())
 }
 
+/// Whether it is a salt or a base that is said to be, or may be, in water.
+fn in_water(of: &WrittenReagent, says: &[Say]) -> bool {
+    let organic = says.iter().any(|s| matches!(s, Say::In(name) if !is_water(name)));
+    is_salt(of) && !BY_WEIGHT.contains(&identity(&of.name)) && !organic
+}
+
+/// Sold by their content in another form than a solution of so many moles.
+const BY_WEIGHT: [&str; 4] = ["NaH", "KH", "mCPBA", "HCHO"];
+
 /// Whether so many moles in a litre are of the substance itself, by where they stand.
 pub(super) fn takes_molarity(of: &WrittenReagent, molarity: f64, says: &[Say], before: bool) -> bool {
     if of.kind == Kind::Solvent || of.formula.is_none() || molarity <= 0.0 {
@@ -204,10 +216,12 @@ pub(super) fn takes_molarity(of: &WrittenReagent, molarity: f64, says: &[Say], b
     let strong = molarity >= 0.5 || identity(&of.name) == "SmI2";
     let solution = is_solution(of);
     if says.iter().any(|s| matches!(s, Say::In(_) | Say::Aqueous | Say::Solution)) {
-        return true;
+        // `HATU (1.2 eq, 0.2 M in DMF)`: how concentrated the reaction is.
+        let organic = says.iter().any(|s| matches!(s, Say::In(name) if !is_water(name)));
+        return solution || !organic || !says.iter().any(Say::is_equivalents);
     }
-    let in_water = says.iter().any(|s| matches!(s, Say::Behind(name) if is_water(name)));
-    (before && (solution || is_salt(of))) || (solution && strong) || (in_water && is_salt(of))
+    let behind_water = says.iter().any(|s| matches!(s, Say::Behind(name) if is_water(name)));
+    (before && (solution || is_salt(of))) || (solution && strong) || (behind_water && is_salt(of))
 }
 
 /// Whether a percentage that does not say of what is the content by weight.
@@ -237,7 +251,9 @@ pub(super) fn settle(of: &WrittenReagent, says: &[Say]) -> Settled {
     let solvent = of.kind == Kind::Solvent;
     let [mut equivalents, mut mass, mut volume, mut molarity, mut percent] = [(); 5].map(|()| Slot::default());
     let mut agrees = !says.contains(&Say::Junk);
-    let (mut before, mut apart) = (false, false);
+    let (mut before, mut apart, mut percent_apart) = (false, false, false);
+    let own_percent = says.iter().any(|s| s.is_percent() && !matches!(s, Say::Amount { apart: true, .. }));
+    let mut loading = false;
     let mut by_weight = says.contains(&Say::ByWeight);
     let mut by_volume = says.contains(&Say::ByVolume);
     let mut other_content = false;
@@ -249,8 +265,11 @@ pub(super) fn settle(of: &WrittenReagent, says: &[Say]) -> Settled {
         said_behind_percent |= percent.said;
         agrees &= match unit {
             Unit::Equivalents => equivalents.put(value),
-            // Divided, 5 mol% is 0.05 to the last digit.
-            Unit::MolPercent => equivalents.put(value.map(|v| v / 100.0)),
+            Unit::MolPercent => {
+                loading = true;
+                // Divided, 5 mol% is 0.05 to the last digit.
+                equivalents.put(value.map(|v| v / 100.0))
+            }
             Unit::Mass(g) => (*alone && GASES.contains(&name)) || mass.put(value.map(|v| v * g)),
             Unit::Volume(ml) => volume.put(value.map(|v| v * ml)),
             Unit::Molar(m) => {
@@ -263,10 +282,12 @@ pub(super) fn settle(of: &WrittenReagent, says: &[Say]) -> Settled {
                 apart |= *alone;
                 molarity.put(value.filter(|_| MONOBASIC.contains(&name)))
             }
+            // Its content is said, and this the yield.
+            Unit::Percent if *alone && own_percent => true,
             Unit::Percent | Unit::WeightPercent | Unit::Content => {
                 by_weight |= *unit == Unit::WeightPercent;
                 by_volume |= *unit == Unit::Content;
-                apart |= *alone;
+                percent_apart |= *alone;
                 percent.put(value.filter(|v| *v <= 100.0))
             }
             Unit::Amount => true,
@@ -298,17 +319,22 @@ pub(super) fn settle(of: &WrittenReagent, says: &[Say]) -> Settled {
         percent.value.filter(|_| dissolved || amount || volume.said || of.kind == Kind::Diluted)
     } else {
         let in_oil = says.iter().any(|s| matches!(s, Say::In(name) if OILS.contains(&name.as_str())));
-        percent.value.filter(|_| (!apart || in_oil) && is_content(of, says))
+        percent.value.filter(|_| (!percent_apart || in_oil) && is_content(of, says))
     };
     let mut unclear = known && other_content;
     if known && percent.said && content.is_none() {
         // Alone at the end it is the yield, but of what is sold by its content.
-        unclear |= !apart || said_behind_percent || of.kind == Kind::Diluted;
+        let content = of.kind == Kind::Diluted && own_molarity.is_none();
+        unclear |= !percent_apart || said_behind_percent || content || dissolved || percent.value.is_none();
     }
     if known && molarity.said && own_molarity.is_none() {
         // Of anything else it is the reaction's.
         let metal = of.formula.as_ref().is_some_and(|f| f.counts.iter().any(|(el, _)| is_metal(el)));
-        unclear |= metal || of.kind == Kind::Diluted || is_solution(of) || amount;
+        unclear |= if equivalents.said {
+            is_solution(of) || in_water(of, says)
+        } else {
+            metal || of.kind == Kind::Diluted || is_solution(of) || amount
+        };
     }
     if known && (strength || is_diluted_by_name(&of.name)) && content.is_none() && own_molarity.is_none() {
         unclear = true;
@@ -316,6 +342,9 @@ pub(super) fn settle(of: &WrittenReagent, says: &[Say]) -> Settled {
     if solvent && percent.said && amount {
         unclear = true;
     }
+    // `5 mol% Pd` is of some compound of it.
+    let element = of.formula.as_ref().is_some_and(|f| f.counts.len() == 1 && is_metal(&f.counts[0].0));
+    unclear |= element && loading;
     let measured =
         !GASES.contains(&name) && (!is_salt(of) || is_solution(of) || own_molarity.is_some() || strength || dissolved);
     let amounts = Amounts {
@@ -354,6 +383,10 @@ pub(super) fn share(
             }
         }
         return own;
+    }
+    if says.contains(&Say::Each) {
+        let theirs = |s: &&Say| s.is_equivalents() || s.is_volume() || matches!(s.unit(), Some(Unit::Mass(_)));
+        return vec![says.iter().filter(theirs).cloned().collect(); parts.len()];
     }
     let concentration = says.iter().any(Say::is_concentration);
     let volume = match says.iter().filter(|s| s.is_volume()).collect::<Vec<_>>()[..] {
