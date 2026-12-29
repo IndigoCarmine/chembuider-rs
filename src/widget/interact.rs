@@ -159,7 +159,7 @@ impl PrimaryDrag {
 // --- What the tools do (see `super::tools` for which tool does what) ---
 
 /// A bond out of atom `atom_id`, in the best free direction, to a new atom (or to one already
-/// there): what a click on an atom does with the Bond tool. Where that bond already exists, its
+/// there): what a click on an atom of the chosen element does with the Bond tool. Where that bond already exists, its
 /// order goes up instead. The new atom becomes the hotspot.
 pub(crate) fn grow_bond(editor: &mut ChemStructEditor, atom_id: u32, center: egui::Pos2) {
     if editor.molecule.atom_by_id(atom_id).is_none() {
@@ -1072,33 +1072,52 @@ pub(crate) fn write_label(editor: &mut ChemStructEditor, atoms: &[u32], typed: &
     }
     let ion = typed_ion(typed);
     for &id in atoms {
-        let folded: Vec<u32> = editor
-            .molecule
-            .neighbor_atom_ids(id)
-            .into_iter()
-            .filter(|&n| crate::molecule::depict::is_folded_h(&editor.molecule, n))
-            .collect();
-        let Some(a) = editor.molecule.atom_by_id_mut(id) else { continue };
-        if let Some((element, charge)) = &ion {
-            // A lone ion (`Fe2+`) is the element with that charge, which the label then shows as
-            // a superscript (Fe²⁺), not a count (Fe₂+).
-            a.element = element.clone();
-            a.charge = *charge;
-        } else {
-            // Counts typed as plain digits (`CH2OH`) are subscripts, as in a formula, and a
-            // charge at the end a superscript.
-            a.element = subscript_counts(typed);
-        }
-        for h in folded {
-            if !crate::molecule::depict::is_folded_h(&editor.molecule, h) {
-                editor.molecule.remove_atom(h);
-                editor.selected_atoms.remove(&h);
-                if editor.hotspot_atom == Some(h) {
-                    editor.hotspot_atom = Some(id);
-                }
+        rewrite_atom(editor, id, |a| {
+            if let Some((element, charge)) = &ion {
+                // A lone ion (`Fe2+`) is the element with that charge, which the label then shows as
+                // a superscript (Fe²⁺), not a count (Fe₂+).
+                a.element = element.clone();
+                a.charge = *charge;
+            } else {
+                // Counts typed as plain digits (`CH2OH`) are subscripts, as in a formula, and a
+                // charge at the end a superscript.
+                a.element = subscript_counts(typed);
+            }
+        });
+    }
+}
+
+/// Write over atom `id` with `write`, and remove the hydrogens that were folded into its label if
+/// the new one does not fold them.
+fn rewrite_atom(editor: &mut ChemStructEditor, id: u32, write: impl FnOnce(&mut crate::molecule::Atom)) {
+    use crate::molecule::depict::is_folded_h;
+    let neighbors = editor.molecule.neighbor_atom_ids(id);
+    let folded: Vec<u32> = neighbors.into_iter().filter(|&n| is_folded_h(&editor.molecule, n)).collect();
+    let Some(a) = editor.molecule.atom_by_id_mut(id) else { return };
+    write(a);
+    for h in folded {
+        if !is_folded_h(&editor.molecule, h) {
+            editor.molecule.remove_atom(h);
+            editor.selected_atoms.remove(&h);
+            if editor.hotspot_atom == Some(h) {
+                editor.hotspot_atom = Some(id);
             }
         }
     }
+}
+
+/// Make `atom` the element `element`, with no charge, as an element key does ([`write_element`]):
+/// what a click on it does with the Bond tool where the two differ. Its bonds stay, and so do the
+/// hydrogens in its label that the new element has room for.
+pub(crate) fn replace_element(editor: &mut ChemStructEditor, atom: u32, element: &str) {
+    rewrite_atom(editor, atom, |a| write_element(a, element, 0));
+    editor.hotspot_atom = Some(atom);
+}
+
+/// Write an element and its charge over what `atom` was, a label (`NO_2`, `Ph`) included.
+fn write_element(atom: &mut crate::molecule::Atom, element: &str, charge: i8) {
+    atom.element = element.to_owned();
+    atom.charge = charge;
 }
 
 /// The hover state [`ChemStructEditor::show`] sets each frame.
@@ -1523,8 +1542,7 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
             // A single-atom fragment changes the element in place: Br on a C makes Br, not C-Br.
             if frag.atoms.len() == 1 && frag.bonds.is_empty() {
                 if let Some(atom) = editor.molecule.atom_by_id_mut(atom_id) {
-                    atom.element = frag.atoms[0].element.clone();
-                    atom.charge = frag.atoms[0].charge;
+                    write_element(atom, &frag.atoms[0].element, frag.atoms[0].charge);
                 }
                 editor.hotspot_atom = Some(atom_id);
             } else {
@@ -3879,6 +3897,7 @@ mod tests {
         for (stereo, left) in [(BondStereo::Dative, 3), (BondStereo::None, 2)] {
             let mut editor =
                 ChemStructEditor { tool: crate::Tool::Bond, current_bond_stereo: stereo.clone(), ..Default::default() };
+            editor.current_element = "N".to_string();
             let n = editor.molecule.add_atom("N".to_string(), [0.0, 0.0], 0);
             for k in 0..3 {
                 let a = (120.0 * k as f32 + 90.0).to_radians();

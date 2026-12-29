@@ -379,6 +379,8 @@ fn a_bond_out_of_a_ring_nh_takes_the_place_of_the_h() {
         let ring: Vec<u32> = editor.molecule.atoms.iter().map(|a| a.id).filter(|&id| id != h).collect();
         let outward = substituent_angle(&editor, n, &ring);
         if how == "click" {
+            // Of the chosen element already, so the click grows a bond.
+            editor.current_element = "N".to_string();
             frame(&ctx, &mut editor, vec![button(mid(), true)]);
             frame(&ctx, &mut editor, vec![button(mid(), false)]);
         } else {
@@ -390,6 +392,116 @@ fn a_bond_out_of_a_ring_nh_takes_the_place_of_the_h() {
         assert!(off < 1.0, "{how}: the new bond at {angle:.0}°, the H was at {outward:.0}°");
         assert_eq!(editor.molecule.neighbor_atom_ids(n).len(), 3, "{how}: N keeps three bonds");
     }
+}
+
+// ── The Bond tool on an atom of another element ──────────────────────────────
+
+fn click(ctx: &egui::Context, editor: &mut ChemStructEditor, at: egui::Pos2) {
+    point(ctx, editor, at);
+    frame(ctx, editor, vec![button(at, true)]);
+    frame(ctx, editor, vec![button(at, false)]);
+}
+
+/// The Bond tool with `element` chosen, over the first atom (at the canvas centre) of a ring.
+fn ring_and_element(element: &str) -> (egui::Context, ChemStructEditor, u32) {
+    let ctx = egui::Context::default();
+    let mut editor = ChemStructEditor { tool: Tool::Bond, ..Default::default() };
+    let first = editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+    editor.molecule.insert_fragment(&crate::molecule::fragment::Fragment::benzene(), first, 0.0, false);
+    editor.current_element = element.to_string();
+    (ctx, editor, first)
+}
+
+fn element(editor: &ChemStructEditor, id: u32) -> &str {
+    &editor.molecule.atom_by_id(id).unwrap().element
+}
+
+/// A click makes the atom the chosen element, whatever bond is chosen, and its bonds stay; one
+/// undo takes that back. Only the atom clicked changes, though others are selected.
+#[test]
+fn a_bond_tool_click_makes_an_atom_the_chosen_element() {
+    for stereo in [BondStereo::None, BondStereo::WedgeUp, BondStereo::Dative] {
+        let (ctx, mut editor, first) = ring_and_element("N");
+        editor.current_bond_stereo = stereo.clone();
+        editor.current_bond_order = BondOrder::Double;
+        editor.selected_atoms.extend(editor.molecule.atoms.iter().map(|a| a.id).take(3).collect::<Vec<_>>());
+        let bonds = format!("{:?}", editor.molecule.bonds);
+        click(&ctx, &mut editor, mid());
+        assert_eq!(element(&editor, first), "N", "{stereo:?}");
+        assert_eq!(editor.molecule.atoms.iter().filter(|a| a.element == "C").count(), 5, "{stereo:?}: the one clicked");
+        assert_eq!(format!("{:?}", editor.molecule.bonds), bonds, "{stereo:?}");
+        assert_eq!(editor.hotspot_atom, Some(first), "{stereo:?}");
+        assert_eq!(editor.undo_stack.len(), 1, "{stereo:?}");
+        assert!(editor.undo());
+        assert_eq!(element(&editor, first), "C", "{stereo:?}");
+    }
+}
+
+/// An atom of the chosen element is grown from; so of two quick clicks on another one the first
+/// replaces and the second grows, a step each.
+#[test]
+fn a_bond_tool_click_on_the_same_element_grows_a_bond() {
+    let (ctx, mut editor, first) = ring_and_element("N");
+    double_click(&ctx, &mut editor, mid());
+    assert_eq!(element(&editor, first), "N");
+    assert_eq!(editor.molecule.atoms.len(), 7);
+    assert_eq!(editor.molecule.atoms.iter().filter(|a| a.element == "N").count(), 2, "an N on the N");
+    assert_eq!(editor.undo_stack.len(), 2);
+}
+
+/// The default element is no exception: carbon over a nitrogen makes it carbon.
+#[test]
+fn a_bond_tool_click_with_carbon_chosen_makes_a_nitrogen_carbon() {
+    let (ctx, mut editor, first) = ring_and_element("C");
+    let nitrogen = editor.molecule.atom_by_id_mut(first).unwrap();
+    (nitrogen.element, nitrogen.charge) = ("N".to_string(), 1);
+    click(&ctx, &mut editor, mid());
+    let atom = editor.molecule.atom_by_id(first).unwrap();
+    assert_eq!((atom.element.as_str(), atom.charge), ("C", 0), "the charge goes, as with an element key");
+    assert_eq!(editor.molecule.atoms.len(), 6);
+}
+
+/// An OH is an O, with O chosen; to another element, a hydrogen in its label goes along where
+/// there is room, and goes where there is none.
+#[test]
+fn a_bond_tool_click_treats_the_hydrogens_as_part_of_the_label() {
+    for (chosen, atoms, hydrogens) in [("O", 3, 0), ("N", 3, 1), ("Br", 2, 0)] {
+        let ctx = egui::Context::default();
+        let (mut editor, a, b, _) = two_carbons(Tool::Bond);
+        point(&ctx, &mut editor, mid());
+        key(&ctx, &mut editor, "o");
+        assert_eq!(editor.molecule.atoms.len(), 3, "C, O and its H");
+        editor.current_element = chosen.to_string();
+        click(&ctx, &mut editor, mid());
+        assert_eq!(element(&editor, a), chosen);
+        assert_eq!(editor.molecule.atoms.len(), atoms, "{chosen}");
+        assert_eq!(editor.molecule.atoms.iter().filter(|a| a.element == "H").count(), hydrogens, "{chosen}");
+        let grown = editor.molecule.neighbor_atom_ids(a).into_iter().any(|n| n != b && element(&editor, n) == "O");
+        assert_eq!(grown, chosen == "O", "{chosen}: only an O grows a bond");
+    }
+}
+
+/// A label is no element, so any element is written over it.
+#[test]
+fn a_bond_tool_click_writes_over_a_label() {
+    for label in ["NO_2", "Ph", "OMe"] {
+        let ctx = egui::Context::default();
+        let (mut editor, a, _, _) = two_carbons(Tool::Bond);
+        editor.molecule.atom_by_id_mut(a).unwrap().element = label.to_string();
+        click(&ctx, &mut editor, mid());
+        assert_eq!((element(&editor, a), editor.molecule.atoms.len()), ("C", 2), "{label}");
+    }
+}
+
+/// A drag from an atom hangs the chosen element on it, whatever the atom is.
+#[test]
+fn a_bond_tool_drag_from_another_element_still_draws_a_bond() {
+    let (ctx, mut editor, first) = ring_and_element("O");
+    let out = egui::Vec2::angled(editor.best_new_bond_angle(first));
+    stroke(&ctx, &mut editor, mid(), mid() + out * 80.0, 5);
+    assert_eq!(element(&editor, first), "C");
+    let hung = editor.molecule.neighbor_atom_ids(first).into_iter().filter(|&id| element(&editor, id) == "O");
+    assert_eq!(hung.count(), 1);
 }
 
 // ── The 3D rotation tool ─────────────────────────────────────────────────────
