@@ -2723,14 +2723,17 @@ mod tests {
         coord_bits(mol).into_iter().filter(|(id, _)| !selected.contains(id)).collect()
     }
 
-    /// A six-carbon chain whose last two atoms were dragged out of shape: one bond stretched to
-    /// 4 units, the next squashed to 0.4.  Returns the molecule, the chain and the two atoms.
+    /// A seven-carbon chain whose last three atoms were dragged out of shape: one bond stretched to
+    /// 4 units, the next squashed to 0.4.  Returns the molecule, the chain and the three atoms.
+    /// (Two of them bonded to each other would stand for their whole structure: see
+    /// [`ChemStructEditor::toggle_cleanup`](crate::widget::ChemStructEditor::toggle_cleanup).)
     fn chain_with_distorted_end() -> (Molecule, Vec<u32>, HashSet<u32>) {
         let mut mol = Molecule::default();
-        let chain = zigzag_chain(&mut mol, 6, [0.0, 0.0]);
+        let chain = zigzag_chain(&mut mol, 7, [0.0, 0.0]);
         mol.atom_by_id_mut(chain[4]).unwrap().pos = [8.5, -2.0];
         mol.atom_by_id_mut(chain[5]).unwrap().pos = [8.7, -1.7];
-        let selected = [chain[4], chain[5]].into_iter().collect();
+        mol.atom_by_id_mut(chain[6]).unwrap().pos = [9.9, -1.9];
+        let selected = [chain[4], chain[5], chain[6]].into_iter().collect();
         (mol, chain, selected)
     }
 
@@ -2817,6 +2820,7 @@ mod tests {
         }
         let selected: HashSet<u32> = fragment.iter().copied().collect();
         let mut editor = crate::widget::ChemStructEditor::default();
+        editor.straighten = crate::molecule::Straighten::Off;
         editor.molecule = mol.clone();
         editor.selected_atoms = selected.clone();
 
@@ -2869,31 +2873,8 @@ mod tests {
         assert_eq!(editor.molecule, mol);
     }
 
-    /// With one bond selected and no atom, Cleanup moves just that bond's two atoms.  (The
-    /// Select-tool click that selects the bond is tested in `widget::interact`.)
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn selection_cleanup_of_one_bond_moves_its_two_atoms() {
-        let mut mol = Molecule::default();
-        let chain = zigzag_chain(&mut mol, 5, [0.0, 0.0]);
-        mol.atom_by_id_mut(chain[2]).unwrap().pos = [2.2, -0.9];
-        mol.atom_by_id_mut(chain[3]).unwrap().pos = [4.6, 1.6];
-        let selected: HashSet<u32> = [chain[2], chain[3]].into_iter().collect();
-        let mut editor = crate::widget::ChemStructEditor::default();
-        editor.molecule = mol.clone();
-        editor.selected_bonds = [mol.bond_between(chain[2], chain[3]).unwrap().id].into_iter().collect();
-
-        run_editor_cleanup(&mut editor);
-
-        let m = &editor.molecule;
-        assert_eq!(unselected_bits(m, &selected), unselected_bits(&mol, &selected));
-        for w in chain.windows(2) {
-            let d = bond_length(m, w[0], w[1]);
-            assert!((d - L).abs() < 0.05, "bond {}-{} is {d}", w[0], w[1]);
-        }
-    }
-
-    /// With nothing selected, or everything, Cleanup is the plain whole-page cleanup.
+    /// With nothing selected, or everything, Cleanup is the plain whole-page cleanup (but for the
+    /// turn of each structure, which is off here).
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn cleanup_with_no_or_full_selection_is_the_plain_cleanup() {
@@ -2903,6 +2884,7 @@ mod tests {
             let all: HashSet<u32> = fx.mol.atoms.iter().map(|a| a.id).collect();
             for selected in [HashSet::new(), all] {
                 let mut editor = crate::widget::ChemStructEditor::default();
+                editor.straighten = crate::molecule::Straighten::Off;
                 editor.molecule = fx.mol.clone();
                 editor.selected_atoms = selected;
                 run_editor_cleanup(&mut editor);
@@ -3174,18 +3156,22 @@ mod tests {
     fn editor_cleanup_keeps_the_centroid_in_every_frame() {
         let mol = toluene_far_from_the_origin();
         let was = centroid_of_all(&mol);
-        let mut editor = crate::widget::ChemStructEditor::default();
-        editor.molecule = mol.clone();
-        let mut frames = 0;
-
-        run_editor_cleanup_watching(&mut editor, |m| {
-            frames += 1;
-            assert_same_point(centroid_of_all(m), was, 1e-3, &format!("centroid in frame {frames}"));
-        });
-
-        let mut expected = mol;
+        let mut expected = mol.clone();
         cleanup_2d(&mut expected);
-        assert_eq!(coord_bits(&editor.molecule), coord_bits(&expected));
+        for straighten in [crate::molecule::Straighten::Level, crate::molecule::Straighten::Off] {
+            let mut editor = crate::widget::ChemStructEditor::default();
+            editor.straighten = straighten;
+            editor.molecule = mol.clone();
+            let mut frames = 0;
+
+            run_editor_cleanup_watching(&mut editor, |m| {
+                frames += 1;
+                assert_same_point(centroid_of_all(m), was, 1e-3, &format!("centroid in frame {frames}"));
+            });
+            if straighten == crate::molecule::Straighten::Off {
+                assert_eq!(coord_bits(&editor.molecule), coord_bits(&expected));
+            }
+        }
     }
 
     /// With two structures on the page, the whole-page cleanup leaves each where it was: the

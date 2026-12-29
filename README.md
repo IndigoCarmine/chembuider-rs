@@ -27,7 +27,9 @@ for a complete one.
 - **Edit gestures** — lasso / `Ctrl`-drag rectangle / double-click selection, drag (or `Shift`-drag from anywhere) to move, `Alt`-drag to rotate,
   drag onto an atom to bond, `Delete` to remove.
 - **2D clean-up** — force-directed layout relaxation that runs on a background thread (never
-  freezes the UI) and can be cancelled.
+  freezes the UI) and can be cancelled. Each structure is then turned so that the bond that was
+  nearest to level is exactly level (`ChemStructEditor::straighten`: or upright, or not at all); one
+  bond selected is that bond instead.
 - **Valence hints** — over-bonded atoms are flagged with a red dashed circle.
 - **Export** — Tripos **MOL2** via `molecule::mol2::to_mol2_string`, and canonical **SMILES**
   via `molecule::smiles::to_smiles` (Kekulé, deterministic, no stereochemistry).

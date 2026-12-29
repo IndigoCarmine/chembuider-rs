@@ -34,6 +34,7 @@ pub mod part;
 pub mod reaction_cleanup;
 pub mod reaction_table;
 pub mod smiles;
+pub(crate) mod straighten;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod svg;
 
@@ -48,6 +49,7 @@ pub use cdx_shape::object::{ArrowShape, OrbitalKind, PageShape, ShapeFill, Shape
 pub use curly::{CurlyArrow, CurlyEnd, CurlyKind};
 pub use layout::{Align, GridMode, LayoutCell, LayoutFrame, LayoutKind, Spacing};
 pub use page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign};
+pub use straighten::Straighten;
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub enum BondStereo {

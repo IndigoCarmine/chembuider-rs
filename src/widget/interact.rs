@@ -3651,47 +3651,6 @@ mod tests {
         (chain, bond, mid)
     }
 
-    /// Select tool: clicking a bond selects that bond alone, and Cleanup then lays out just
-    /// its two atoms against the rest, which keeps its exact coordinates. Driven through the
-    /// real pointer path, so the selection the Cleanup sees is the one the click made.
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn select_click_on_a_bond_then_cleanup_moves_only_its_two_atoms() {
-        let mut editor = ChemStructEditor { tool: crate::Tool::Select, ..Default::default() };
-        let (chain, bond, mid) = chain_with_distorted_middle_bond(&mut editor);
-        let before = editor.molecule.clone();
-
-        primary_drag_along(&mut editor, &[mid], Default::default());
-        assert_eq!(editor.selected_bonds, [bond].into_iter().collect(), "the click selects the bond");
-        assert!(editor.selected_atoms.is_empty(), "and no atom of its own");
-        assert_eq!(editor.molecule, before, "selecting changes nothing");
-
-        editor.toggle_cleanup();
-        while editor.poll_cleanup() {
-            std::thread::yield_now();
-        }
-
-        let ends = [chain[2], chain[3]];
-        for a in &before.atoms {
-            let now = editor.molecule.atom_by_id(a.id).unwrap().pos;
-            if ends.contains(&a.id) {
-                assert_ne!(now, a.pos, "end atom {} of the selected bond is cleaned up", a.id);
-            } else {
-                assert_eq!(
-                    [now[0].to_bits(), now[1].to_bits()],
-                    [a.pos[0].to_bits(), a.pos[1].to_bits()],
-                    "atom {} is not selected and must not move",
-                    a.id
-                );
-            }
-        }
-        for w in chain.windows(2) {
-            let (p, q) = (editor.molecule.atom_by_id(w[0]).unwrap().pos, editor.molecule.atom_by_id(w[1]).unwrap().pos);
-            let d = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt();
-            assert!((d - 1.5).abs() < 0.05, "bond {}-{} is {d} after the cleanup", w[0], w[1]);
-        }
-    }
-
     /// Select tool: a second click on a selected bond deselects it, a click on empty canvas
     /// clears a bond selection, and a lasso replaces it.
     #[test]

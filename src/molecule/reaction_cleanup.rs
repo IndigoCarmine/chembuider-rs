@@ -15,6 +15,7 @@ use super::Molecule;
 use super::cleanup::cleanup_2d;
 use super::page::{PageArrow, PageObject};
 use super::reaction_table::structures;
+use super::straighten::{Straighten, plan_turns};
 use crate::widget::DEFAULT_BOND_LENGTH;
 
 /// Arrows across the page whose shafts are at most this far apart in height (molecule units,
@@ -354,7 +355,17 @@ impl Molecule {
     /// A stretch [`plan_reaction`] cannot lay out is put back exactly as drawn.
     ///
     /// Returns `false`, changing nothing, when the page has no arrow to line things up on.
-    pub fn cleanup_reaction_scheme(&mut self, mut measure: impl FnMut(&Molecule) -> Extents) -> bool {
+    pub fn cleanup_reaction_scheme(&mut self, measure: impl FnMut(&Molecule) -> Extents) -> bool {
+        self.cleanup_reaction_scheme_straightened(Straighten::Off, measure)
+    }
+
+    /// [`cleanup_reaction_scheme`](Self::cleanup_reaction_scheme), each structure turned as
+    /// `straighten` says once it is redrawn, before the room it takes is measured.
+    pub fn cleanup_reaction_scheme_straightened(
+        &mut self,
+        straighten: Straighten,
+        mut measure: impl FnMut(&Molecule) -> Extents,
+    ) -> bool {
         let arrows: Vec<usize> =
             (0..self.objects.len()).filter(|&i| self.objects[i].as_arrow().and_then(arrow_frame).is_some()).collect();
         if arrows.is_empty() {
@@ -395,9 +406,13 @@ impl Molecule {
             .collect();
 
         // Each structure redrawn on its own, kept centred where it was.
+        let turns = plan_turns(self, &groups, straighten);
         for group in &groups {
             let mut redrawn = self.substructure(group);
             cleanup_2d(&mut redrawn);
+            if let Some(turn) = turns.iter().find(|t| t.is_of(group)) {
+                turn.apply(&mut redrawn);
+            }
             let old = Bounds::around(group.iter().filter_map(|&id| self.atom_by_id(id)).map(|a| a.pos));
             let new = Bounds::around(redrawn.atoms.iter().map(|a| a.pos));
             let (Some(old), Some(new)) = (old, new) else { continue };

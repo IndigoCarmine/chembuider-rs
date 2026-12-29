@@ -35,12 +35,15 @@ pub mod view;
 
 #[cfg(test)]
 mod ring_fusion_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod straighten_tests;
 
 pub use view::{FitOptions, ViewTransform};
 
 use crate::config::Config;
 use crate::i18n::{self, Msg};
 use crate::input::{self, Command, InputMap, Recommended, View, ViewAction};
+use crate::molecule::straighten::{Turn, plan_turn_of_bond, plan_turns};
 use crate::molecule::{ArrowKind, BondOrder, BondStereo, DoublePosition, Molecule, PageObject, TextAlign};
 use crate::render::{DisplayList, RenderOpts};
 use serde::{Deserialize, Serialize};
@@ -509,6 +512,11 @@ pub struct ChemStructEditor {
 
     /// Active background cleanup computation, if any (None when idle).
     pub cleanup_job: Option<crate::molecule::cleanup::CleanupJob>,
+    /// How the structures being cleaned up are turned, and the page objects that turn along.
+    cleanup_turns: Vec<(crate::molecule::straighten::Turn, Vec<u32>)>,
+    /// Which bond of each structure a clean-up leaves exactly level or upright. One bond selected
+    /// alone is that bond instead (see [`toggle_cleanup`](Self::toggle_cleanup)).
+    pub straighten: crate::molecule::Straighten,
 
     /// Starts the runs behind [`toggle_cleanup`](Self::toggle_cleanup); the built-in cleanup
     /// unless replaced with [`set_cleanup_engine`](Self::set_cleanup_engine).
@@ -625,6 +633,8 @@ impl Default for ChemStructEditor {
             pointer_screen: None,
             hover_screen: None,
             cleanup_job: None,
+            cleanup_turns: Vec::new(),
+            straighten: Default::default(),
             cleanup_engine: Box::new(crate::molecule::cleanup::DefaultCleanupEngine),
             #[cfg(windows)]
             last_v_down: false,
@@ -1468,6 +1478,12 @@ impl ChemStructEditor {
     /// ([`CleanupEngine::start_partial`](crate::molecule::cleanup::CleanupEngine::start_partial)).
     /// With nothing or everything selected, the whole drawing is cleaned up.
     ///
+    /// Each structure cleaned up as a whole is then turned about its middle so that one bond is
+    /// exactly level: the one that was nearest to it before ([`straighten`](Self::straighten) has the
+    /// other choices). With one bond selected and nothing else, or just its two atoms, the
+    /// structure it is in is cleaned up as a whole, and that bond made level or upright, whichever
+    /// it was nearer to. A selection that is part of a structure is not turned.
+    ///
     /// Stopping only asks the run to stop: the next [`poll_cleanup`](Self::poll_cleanup) still
     /// copies in its last positions. To drop a run without it writing anything more, use
     /// [`cancel_cleanup`](Self::cancel_cleanup).
@@ -1479,6 +1495,7 @@ impl ChemStructEditor {
                     return;
                 }
                 self.push_undo();
+                let one_bond = self.lone_selected_bond();
                 let movable: HashSet<u32> = self
                     .selected_atoms
                     .iter()
@@ -1494,6 +1511,20 @@ impl ChemStructEditor {
                     )
                     .filter(|&id| self.molecule.atom_by_id(id).is_some())
                     .collect();
+                let turn = one_bond.and_then(|id| plan_turn_of_bond(&self.molecule, id));
+                // One bond is of its whole structure.
+                let movable = turn.as_ref().map_or(movable, |t| t.atoms().iter().copied().collect());
+                let turns = turn.map_or_else(
+                    || {
+                        let all = movable.is_empty();
+                        let mut structures = self.molecule.structures();
+                        structures.retain(|s| all || s.iter().all(|a| movable.contains(a)));
+                        plan_turns(&self.molecule, &structures, self.straighten)
+                    },
+                    |turn| vec![turn],
+                );
+                let with = |t: &Turn| self.molecule.turns_with(t.atoms());
+                self.cleanup_turns = turns.into_iter().map(|t| (t.clone(), with(&t))).collect();
                 let whole = movable.is_empty() || movable.len() == self.molecule.atoms.len();
                 self.cleanup_job = Some(if whole {
                     self.cleanup_engine.start(&self.molecule)
@@ -1501,6 +1532,21 @@ impl ChemStructEditor {
                     self.cleanup_engine.start_partial(&self.molecule, &movable)
                 });
             }
+        }
+    }
+
+    /// The bond that is all there is in the selection: itself, or as its two atoms.
+    fn lone_selected_bond(&self) -> Option<u32> {
+        let mut bonds = self.selected_bonds.iter().copied();
+        let (bond, more) = (bonds.next(), bonds.next());
+        let atoms: Vec<u32> = self.selected_atoms.iter().copied().collect();
+        match (bond, atoms[..].as_ref()) {
+            (Some(bond), []) if more.is_none() => Some(bond),
+            (bond, &[a, b]) if more.is_none() => {
+                let between = self.molecule.bond_between(a, b)?.id;
+                bond.is_none_or(|bond| bond == between).then_some(between)
+            }
+            _ => None,
         }
     }
 
@@ -1515,6 +1561,7 @@ impl ChemStructEditor {
     /// cancel at its next chunk boundary and joining could freeze the UI for a second or more.
     pub fn cancel_cleanup(&mut self) -> bool {
         let Some(job) = self.cleanup_job.take() else { return false };
+        self.cleanup_turns.clear();
         job.cancel();
         if job.is_done() {
             job.join();
@@ -1523,7 +1570,8 @@ impl ChemStructEditor {
     }
 
     /// Clean up the reaction scheme on the page (Ctrl+Shift+K): every arrow stays where it is,
-    /// each structure is redrawn by the 2-D cleanup, and the structures, `+` signs and other
+    /// each structure is redrawn by the 2-D cleanup and turned as [`straighten`](Self::straighten)
+    /// says, and the structures, `+` signs and other
     /// text are centred on the arrows' height and spaced evenly in their left-to-right order.
     /// Conditions over and under an arrow stay with it; a caption under a structure goes with
     /// it. See [`Molecule::cleanup_reaction_scheme`].
@@ -1540,7 +1588,7 @@ impl ChemStructEditor {
         self.cancel_cleanup();
         let mut ruler = layout::Ruler::new(&self.config.style);
         let mut cleaned = self.molecule.clone();
-        let changed = cleaned.cleanup_reaction_scheme(|mol| ruler.measure(mol));
+        let changed = cleaned.cleanup_reaction_scheme_straightened(self.straighten, |mol| ruler.measure(mol));
         if !changed || cleaned == self.molecule {
             return false;
         }
@@ -1564,8 +1612,16 @@ impl ChemStructEditor {
         // calls would end the cleanup on the preview read just before its final positions.
         let done = job.is_done();
         self.molecule.lay_out_flat(job.latest());
+        // Turned all along, so that it does not swing round at the end, nor is left aslant when it is
+        // stopped half way.
+        let turned: Vec<_> = self.cleanup_turns.iter().map(|(turn, _)| turn.apply(&mut self.molecule)).collect();
         if done {
             self.cleanup_job.take().unwrap().join();
+            for ((_, along), turned) in std::mem::take(&mut self.cleanup_turns).iter().zip(turned) {
+                if let Some((pivot, angle)) = turned {
+                    self.molecule.turn_objects(along, pivot, angle);
+                }
+            }
             false
         } else {
             true
