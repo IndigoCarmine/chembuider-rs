@@ -157,6 +157,12 @@ that is deleted, it is a member of the row. A drawing keeps the gap it has (`pla
 and a box round something placed are not placed by a drag. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
 ChemDraw files have the positions only.
 
+A structure can be given a name (`name_structure()` opens the text box under it) and be used by it:
+`place_label()` puts a label on the page that is read as that structure wherever the chemistry counts, and
+follows its edits (`molecule::compound`). For chemistry of your own read `Molecule::resolve_compounds()`.
+A label takes no bonds; `ChemStructEditor::compound_notices` says why an edit was not made. CDX and CDXML
+files have the structure inside the label.
+
 A reaction table (`insert_reaction_table()`) has a column for each substance of its arrow: the structures
 before it, those drawn over or under it, and what the texts there name. `K2CO3 (2 eq), Pd(PPh3)4 (5 mol%),
 dioxane/H2O (4:1), 80 °C` gives four, with their equivalents; the temperature is none
@@ -305,7 +311,7 @@ its order or stereo changes. What still does not survive a save:
 - CIP labels (R/S, E/Z), bond geometries and chemical warnings that ChemDraw stored: an edit
   may make them untrue, so they are left out. So are ChemDraw's z-orders, atom ids and "needs
   clean" flags, which ChemDraw gives anew whenever it saves.
-- The hidden structure of an abbreviation (nickname), and link nodes, multi- and
+- The hidden structure of an abbreviation (nickname) that is bonded to something, and link nodes, multi- and
   variable-attachment nodes, alternative groups and formula nodes: they are written back as
   text labels.
 - Properties that name other objects by id (a node's bond ordering, a bond's circular ordering,

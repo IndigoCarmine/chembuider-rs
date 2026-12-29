@@ -130,6 +130,9 @@ fn a_deleted_structure_leaves_its_label_as_it_was_last() {
     assert_eq!(edit(&mut m, |m| remove(m, &atoms)), Ok(vec![]));
     assert!(!m.is_linked(m.compound_by_id(id).unwrap()));
     assert_eq!(formula(&m, &[label]), "C2H6O");
+    let texts =
+        |m: &Molecule| m.objects.iter().filter_map(PageObject::as_text).map(|t| t.text.clone()).collect::<Vec<_>>();
+    assert_eq!((texts(&was), texts(&m)), (vec!["1".into(), "2".into()], vec!["2".to_owned()]), "its name goes with it");
     let back = saved(&m);
     assert_eq!(formula(&back, &[label]), "C2H6O", "and saved");
     assert!(m.is_linked(m.compound_by_id(other).unwrap()));

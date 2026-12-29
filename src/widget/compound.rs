@@ -100,6 +100,22 @@ impl ChemStructEditor {
         selected.iter().all(|a| whole.contains(a)).then_some(first)
     }
 
+    /// Whether [`name_structure`](Self::name_structure) has one structure to name.
+    pub fn can_name_structure(&self, atom: Option<u32>) -> bool {
+        self.structure_meant(atom).is_some_and(|a| self.molecule.compound_of_label(a).is_none())
+    }
+
+    /// The labels that a command for `atom` is for: those selected, else that one, else the one the keyboard
+    /// is on.
+    pub fn labels_meant(&self, atom: Option<u32>) -> Vec<u32> {
+        let is_label = |a: &u32| self.molecule.compound_of_label(*a).is_some();
+        let selected: Vec<u32> = self.selection_atom_ids().into_iter().filter(is_label).collect();
+        if !selected.is_empty() {
+            return selected;
+        }
+        atom.or(self.hotspot_atom).filter(is_label).into_iter().collect()
+    }
+
     /// Open the text box for the name of the selected structure (or that of `atom`, or the only one), under it:
     /// the next free number, to be kept or typed over, or the name it has. False, with the reason in
     /// [`compound_notices`](Self::compound_notices), when there is not one structure to name.
@@ -164,7 +180,10 @@ impl ChemStructEditor {
     /// step. Its atom.
     pub fn place_label(&mut self, id: u32, at: Option<[f32; 2]>) -> Option<u32> {
         self.molecule.compound_by_id(id)?;
-        let at = at.unwrap_or_else(|| self.room_in_view());
+        let at = match at {
+            Some(at) => self.beside_atoms(at),
+            None => self.room_in_view(),
+        };
         self.cancel_cleanup();
         self.push_undo();
         let label = self.molecule.add_compound_label(id, at)?;
@@ -174,6 +193,15 @@ impl ChemStructEditor {
         self.hotspot_atom = Some(label);
         self.hotspot_bond = None;
         Some(label)
+    }
+
+    /// `at`, or as near to its right as is on no atom.
+    fn beside_atoms(&self, mut at: [f32; 2]) -> [f32; 2] {
+        let on = |at: [f32; 2]| self.molecule.find_atom_near(at, CLEAR * 0.5).is_some();
+        while on(at) {
+            at[0] += CLEAR * 0.5;
+        }
+        at
     }
 
     /// The middle of the view, or as near to its right as nothing is in the way.

@@ -91,6 +91,8 @@ const POINTED: egui::Color32 = egui::Color32::from_rgb(50, 180, 50);
 
 /// The mark beside a label whose structure is not on the page: a ring struck through. On the screen alone.
 fn draw_unlinked(painter: &egui::Painter, at: egui::Pos2, z: f32) {
+    // As large as can be seen, however far the view is zoomed out.
+    let z = z.max(1.0);
     let (r, stroke) = (3.5 * z, egui::Stroke::new(1.2 * z, egui::Color32::from_rgb(214, 110, 0)));
     painter.circle_stroke(at, r, stroke);
     painter.line_segment([at + egui::vec2(-r, r) * 1.3, at + egui::vec2(r, -r) * 1.3], stroke);

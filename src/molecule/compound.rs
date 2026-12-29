@@ -393,6 +393,19 @@ impl Molecule {
         Some(atoms)
     }
 
+    /// Have the unlinked compound of key `key` stand for `structure` from now on: for a file whose labels were
+    /// changed inside, beside a copy of the drawing that was not. False when there is none.
+    pub fn set_last_structure(&mut self, key: &str, structure: Arc<Molecule>) -> bool {
+        let at = self.compounds.iter().position(|c| c.key == key && !self.is_linked(c));
+        match (at, only_a_structure(structure)) {
+            (Some(at), Some(structure)) => {
+                self.compounds[at].snapshot = Some(structure);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The compounds that the labels among the atoms stand for, by themselves: what a part of this
     /// drawing takes with it when their structures are not in the part.
     pub(super) fn compounds_labelled(&self, atoms: &[Atom]) -> Vec<Compound> {
@@ -539,7 +552,8 @@ impl Molecule {
     /// something that is none (bonded it, charged it).
     ///
     /// - A structure cut in two is the compound by the piece with its first atom.
-    /// - One that is gone, or has become part of another compound's, is as it was `before` from now on.
+    /// - One that is gone, or has become part of another compound's, is as it was `before` from now on, and
+    ///   the text that was its name goes.
     /// - A text that no longer reads a name of its own is put back as it was.
     pub fn update_compounds(&mut self, before: &Molecule) -> Result<Vec<CompoundNotice>, CompoundNotice> {
         let mut notices = Vec::new();
@@ -552,6 +566,7 @@ impl Molecule {
         // The structures, each of one compound.
         let mut compounds = std::mem::take(&mut self.compounds);
         let mut owner: HashMap<u32, usize> = HashMap::new();
+        let mut names_gone: Vec<(u32, String)> = Vec::new();
         for k in 0..compounds.len() {
             let source = self.compound_source(&compounds[k]);
             if source.is_empty() && compounds[k].source.is_empty() {
@@ -562,6 +577,8 @@ impl Molecule {
                 let last = gone_from(&compounds[k]).and_then(|b| before.compound_structure(b.id));
                 let c = &mut compounds[k];
                 c.snapshot = last.or_else(|| c.snapshot.take());
+                // The name under it goes with it, but for a text that says more.
+                names_gone.extend(c.caption.map(|text| (text, c.name.clone())));
                 (c.source, c.caption) = (Vec::new(), None);
                 if let Some(by) = taken {
                     let (kept, lost) = (compounds[by].name.clone(), compounds[k].name.clone());
@@ -573,6 +590,12 @@ impl Molecule {
             }
         }
         self.compounds = compounds;
+        for (id, name) in names_gone {
+            let is_name = |t: &PageText| plain_text(t).trim() == name;
+            if self.object_by_id(id).and_then(PageObject::as_text).is_some_and(is_name) {
+                self.remove_object(id);
+            }
+        }
 
         self.captions_with_sources(before);
         notices.extend(self.read_captions(before));
