@@ -142,7 +142,8 @@ it is the atom where the same ring key again finds room; it is marked, and every
 
 Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
 does a double-click with the Select tool; `edit_conditions()` for a host's menu). They are ordinary
-texts, centred on the arrow; the ones an arrow has are opened again.
+texts, centred on the arrow and, as far as there is room, clear of a structure drawn there; the ones an
+arrow has are opened again. A text is of the arrow nearest to it.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule

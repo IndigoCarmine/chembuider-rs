@@ -61,6 +61,50 @@ fn out(arrow: &PageArrow, side: Side) -> [f32; 2] {
     if up == (side == Side::Above) { n } else { n.map(|v| -v) }
 }
 
+/// How far `arrow`'s text with the box `b` has its middle out on `side`; `None` where it is not one
+/// of the arrow's there.
+fn beside(arrow: &PageArrow, b: &Bounds, side: Side) -> Option<f32> {
+    let to_side = out(arrow, side);
+    let (along, _, _) = across(arrow, b)?;
+    let length = (arrow.head[0] - arrow.tail[0]).hypot(arrow.head[1] - arrow.tail[1]);
+    let from = [b.center()[0] - arrow.tail[0], b.center()[1] - arrow.tail[1]];
+    let far = from[0] * to_side[0] + from[1] * to_side[1];
+    // A line's box is higher than its letters, and one put close by hand may reach over the
+    // shaft: it is the arrow's all the same if its middle is on this side.
+    let close = far > MIDDLE && far <= REAGENT_REACH && (0.0..=length).contains(&along);
+    (close || (far > 0.0 && riding_on(arrow, b).is_some())).then_some(far)
+}
+
+/// The space between the box `b` and the line from `p` to `q`, 0 where they meet.
+fn gap(b: &Bounds, p: [f32; 2], q: [f32; 2]) -> f32 {
+    // The part of the line that is within the box's sides, as fractions of it.
+    let mut inside = (0.0_f32, 1.0_f32);
+    for i in 0..2 {
+        let d = q[i] - p[i];
+        let (lo, hi) = (b.min[i] - p[i], b.max[i] - p[i]);
+        if d.abs() > 1e-6 {
+            inside = (inside.0.max((lo / d).min(hi / d)), inside.1.min((lo / d).max(hi / d)));
+        } else if lo > 0.0 || hi < 0.0 {
+            inside = (1.0, 0.0);
+        }
+    }
+    if inside.0 <= inside.1 {
+        return 0.0;
+    }
+    let to_box = |p: [f32; 2]| {
+        let off = [0, 1].map(|i| (b.min[i] - p[i]).max(p[i] - b.max[i]).max(0.0));
+        off[0].hypot(off[1])
+    };
+    let to_line = |c: [f32; 2]| {
+        let d = [q[0] - p[0], q[1] - p[1]];
+        let t = ((c[0] - p[0]) * d[0] + (c[1] - p[1]) * d[1]) / (d[0] * d[0] + d[1] * d[1]).max(1e-12);
+        let t = t.clamp(0.0, 1.0);
+        (c[0] - p[0] - t * d[0]).hypot(c[1] - p[1] - t * d[1])
+    };
+    let corners = [b.min, [b.max[0], b.min[1]], b.max, [b.min[0], b.max[1]]];
+    corners.into_iter().map(to_line).fold(to_box(p).min(to_box(q)), f32::min)
+}
+
 /// The drawing of `object` alone.
 fn alone(object: PageObject) -> Molecule {
     let mut mol = Molecule::default();
@@ -143,8 +187,7 @@ impl ChemStructEditor {
     }
 
     fn open_conditions(&mut self, arrow: u32, side: Side) -> bool {
-        let Some(shaft) = self.molecule.object_by_id(arrow).and_then(straight) else { return false };
-        match self.text_beside(&shaft, side) {
+        match self.text_beside(arrow, side) {
             Some(text) => _ = self.edit_text(text),
             None => {
                 let Some(pos) = self.conditions_place(arrow, side, "") else { return false };
@@ -155,29 +198,33 @@ impl ChemStructEditor {
         true
     }
 
-    /// The text that is `arrow`'s on `side`, the nearest of several.
-    fn text_beside(&self, arrow: &PageArrow, side: Side) -> Option<u32> {
-        let mut ruler = Ruler::new(&self.config.style);
-        let boxes = ruler.measure(&self.molecule).objects;
-        let to_side = out(arrow, side);
+    /// The text that is arrow `id`'s on `side`, the nearest of several.
+    fn text_beside(&self, id: u32, side: Side) -> Option<u32> {
+        let arrow = self.molecule.object_by_id(id).and_then(straight)?;
+        let boxes = Ruler::new(&self.config.style).measure(&self.molecule).objects;
         let texts = self.molecule.objects.iter().filter(|o| o.as_text().is_some());
-        let beside = texts.filter_map(|o| {
+        let own = texts.filter_map(|o| {
             let b = boxes.get(&o.id())?;
-            let (along, _, _) = across(arrow, b)?;
-            let length = (arrow.head[0] - arrow.tail[0]).hypot(arrow.head[1] - arrow.tail[1]);
-            let from = [b.center()[0] - arrow.tail[0], b.center()[1] - arrow.tail[1]];
-            let far = from[0] * to_side[0] + from[1] * to_side[1];
-            // A line's box is higher than its letters, and one put close by hand may reach over the
-            // shaft: it is the arrow's all the same if its middle is on this side.
-            let close = far > MIDDLE && far <= REAGENT_REACH && (0.0..=length).contains(&along);
-            (close || (far > 0.0 && riding_on(arrow, b).is_some())).then_some((o.id(), far))
+            let far = beside(&arrow, b, side)?;
+            (self.arrow_of_text(b) == Some(id)).then_some((o.id(), far))
         });
-        beside.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+        own.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(id, _)| id)
+    }
+
+    /// The arrow that a text with the box `b` is of: of those it is beside, the nearest.
+    fn arrow_of_text(&self, b: &Bounds) -> Option<u32> {
+        let arrows = self.molecule.objects.iter().filter_map(|o| Some((o.id(), straight(o)?)));
+        let near = arrows.filter_map(|(id, a)| {
+            let far = beside(&a, b, Side::Above).or_else(|| beside(&a, b, Side::Below))?;
+            Some((id, gap(b, a.tail, a.head), far))
+        });
+        near.min_by(|a, b| a.1.total_cmp(&b.1).then(a.2.total_cmp(&b.2))).map(|(id, ..)| id)
     }
 
     /// Where a text `markup`, centred, is anchored to be the conditions of `arrow` on `side`: its
     /// middle beside the middle of the shaft and all of it clear of the arrow. So over a level
     /// arrow it grows upward and under it downward; beside a steep one it moves aside by its width.
+    /// Off a structure drawn there it is further out, if it is still the arrow's there.
     fn conditions_place(&self, arrow: u32, side: Side, markup: &str) -> Option<[f32; 2]> {
         let object = self.molecule.object_by_id(arrow)?;
         let shaft = straight(object)?;
@@ -188,8 +235,31 @@ impl ChemStructEditor {
         let n = out(&shaft, side);
         let reach = (n[0].abs() * b.width() + n[1].abs() * (b.max[1] - b.min[1])) * 0.5;
         let off = ruler.half_width(object, &shaft) + CLEAR + reach;
-        let middle = [0, 1].map(|i| (shaft.tail[i] + shaft.head[i]) * 0.5 + n[i] * off);
-        Some([middle[0] - b.center()[0], middle[1] - b.center()[1]])
+        let at = |off: f32| [0, 1].map(|i| (shaft.tail[i] + shaft.head[i]) * 0.5 + n[i] * off - b.center()[i]);
+        let near = self.structures_near(&shaft, REAGENT_REACH + b.width());
+        let labels = ruler.measure(&near).atoms;
+        let clear = |off: &f32| {
+            let b = b.translate(at(*off));
+            let atom = |id| near.atom_by_id(id).map(|a| a.pos);
+            let hits = |p, q| gap(&b, p, q) < CLEAR;
+            !(labels.values().any(|l| b.overlaps(l))
+                || near.atoms.iter().any(|a| hits(a.pos, a.pos))
+                || near.bonds.iter().any(|b| atom(b.begin).zip(atom(b.end)).is_some_and(|(p, q)| hits(p, q))))
+        };
+        // Its near side as far as a text's of the arrow may be.
+        let further = (0..).map(|k| off + 0.1 * k as f32).take_while(|off| off - reach <= REAGENT_REACH);
+        let free = further.filter(clear).find(|off| self.arrow_of_text(&b.translate(at(*off))) == Some(arrow));
+        Some(at(free.unwrap_or(off)))
+    }
+
+    /// The structures with an atom as near as `reach` to `arrow`.
+    fn structures_near(&self, arrow: &PageArrow, reach: f32) -> Molecule {
+        let near = |id: &u32| {
+            let at = self.molecule.atom_by_id(*id).map(|a| a.pos);
+            at.is_some_and(|p| gap(&Bounds::new(p, p), arrow.tail, arrow.head) <= reach)
+        };
+        let near = self.molecule.structures().into_iter().filter(|s| s.iter().any(near));
+        self.molecule.substructure(&near.flatten().collect::<Vec<_>>())
     }
 
     /// Put the text box of new conditions where the text typed so far would go.
@@ -482,6 +552,98 @@ mod tests {
                 assert_eq!(along > 0.0, n == 0, "{head:?}: the first above or at the left");
             }
         }
+    }
+
+    /// Of arrows drawn close together each has its own texts: those nearest to it, on both sides.
+    #[test]
+    fn a_text_is_of_the_nearest_arrow() {
+        for (d, along) in [([0.0, 2.5], [6.0, 0.0]), ([2.5, 0.0], [0.0, 6.0]), ([-1.8, 1.8], [4.0, 4.0])] {
+            for later_first in [false, true] {
+                let ctx = egui::Context::default();
+                let mut editor = ChemStructEditor { tool: Tool::Select, ..Default::default() };
+                let mut arrows = [0, 1, 2].map(|k| [d[0] * k as f32, d[1] * k as f32]);
+                if later_first {
+                    arrows.reverse();
+                }
+                for t in arrows {
+                    let head = [t[0] + along[0], t[1] + along[1]];
+                    editor.molecule.add_arrow(t, head, ArrowKind::Reaction);
+                }
+                let mut typed = Vec::new();
+                // Each has a text above and one below before the next, each of which must be a new one.
+                for round in 0..2 {
+                    for (n, t) in arrows.into_iter().enumerate() {
+                        point(&ctx, &mut editor, [t[0] + along[0] / 2.0, t[1] + along[1] / 2.0]);
+                        key(&ctx, &mut editor, "`");
+                        for side in ["o", "u"] {
+                            let what = format!("{d:?}, {later_first}, arrow {n}, {side}, round {round}");
+                            let open = editor.text_edit.as_ref().unwrap_or_else(|| panic!("{what}: a box"));
+                            let name = format!("{side}{n}");
+                            assert_eq!(open.text, if round == 0 { "" } else { name.as_str() }, "{what}");
+                            if round == 0 {
+                                write(&ctx, &mut editor, &name);
+                                typed.push(name);
+                            }
+                            key(&ctx, &mut editor, "Tab");
+                        }
+                    }
+                }
+                assert_eq!(texts(&editor), typed);
+            }
+        }
+    }
+
+    /// Over an arrow with a small structure there, a new text goes beyond that, in the middle still,
+    /// and is opened again; where that is further than an arrow's texts are, it is where it was.
+    #[test]
+    fn new_conditions_keep_clear_of_a_structure() {
+        for (elements, side) in [(&["O"][..], -1.0), (&["N", "C"], -1.0), (&["C", "O", "C"], 1.0), (&["Et_3N"], 1.0)] {
+            let (ctx, mut editor, _) = over_arrow(Tool::Select, [-3.0, 0.0], [3.0, 0.0]);
+            let mut last = None;
+            for (k, element) in elements.iter().enumerate() {
+                let x = (k as f32 - (elements.len() - 1) as f32 / 2.0) * 1.3;
+                let atom = editor.molecule.add_atom(element.to_string(), [x, side * (0.8 + 0.75 * (k % 2) as f32)], 0);
+                if let Some(last) = last.replace(atom) {
+                    editor.molecule.add_bond(last, atom, BondOrder::Single);
+                }
+            }
+            key(&ctx, &mut editor, "`");
+            if side > 0.0 {
+                key(&ctx, &mut editor, "Tab");
+            }
+            for typed in ["r", "eflux"] {
+                write(&ctx, &mut editor, typed);
+            }
+            key(&ctx, &mut editor, "Enter");
+            let [b] = boxes(&editor)[..] else { panic!("{elements:?}: one text") };
+            assert!(b.center()[0].abs() < 1e-3, "{elements:?}: {b:?}");
+            let labels = Ruler::new(&editor.config.style).measure(&editor.molecule).atoms;
+            assert!(labels.values().all(|l| !l.overlaps(&b)), "{elements:?}: {b:?} over {labels:?}");
+            for a in &editor.molecule.atoms {
+                assert!(gap(&b, a.pos, a.pos) > 0.0 && a.pos[1].abs() < b.center()[1].abs(), "{elements:?}: {b:?}");
+            }
+            key(&ctx, &mut editor, "`");
+            if side > 0.0 {
+                key(&ctx, &mut editor, "Tab");
+            }
+            assert_eq!(editor.text_edit.as_ref().unwrap().text, "reflux", "{elements:?}");
+        }
+
+        let (ctx, mut editor, _) = over_arrow(Tool::Select, [-3.0, 0.0], [3.0, 0.0]);
+        let mut place = |atoms: &[[f32; 2]]| {
+            for &at in atoms {
+                editor.molecule.add_atom("C".to_string(), at, 0);
+            }
+            key(&ctx, &mut editor, "`");
+            write(&ctx, &mut editor, "heat");
+            key(&ctx, &mut editor, "Enter");
+            let b = boxes(&editor)[0];
+            assert!(editor.undo());
+            b
+        };
+        let free = place(&[]);
+        assert_eq!(place(&[[0.0, -6.0], [2.9, -0.7]]), free, "nothing there in the way");
+        assert_eq!(place(&[0.6, 1.2, 1.8, 2.4, 3.0, 3.6].map(|y| [0.0, -y])), free, "no room in reach");
     }
 
     /// Every straight arrow takes them, an arc, a curly arrow or a line does not; a double-click
