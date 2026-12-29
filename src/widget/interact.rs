@@ -744,58 +744,168 @@ impl RotateDrag {
 
 /// The step the rotation handle turns the selection in, in degrees (Shift turns it freely).
 pub(crate) const ROTATE_SNAP_DEG: f32 = 15.0;
-/// How far above the selection its rotation handle sits, in screen pixels.
+/// How far above the selection its knobs sit, in screen pixels.
 pub(crate) const ROTATE_HANDLE_GAP: f32 = 26.0;
-/// The radius the rotation handle is drawn with, and the one it is grabbed within (pixels).
-pub(crate) const ROTATE_HANDLE_RADIUS: f32 = 5.0;
+/// Within how many pixels of its middle a knob is grabbed.
 pub(crate) const ROTATE_HANDLE_HIT: f32 = 9.0;
+/// The radius the move knob is drawn with (pixels).
+pub(crate) const MOVE_KNOB_RADIUS: f32 = 6.0;
+/// How far the knobs beside the rotation arrow, the round one right of it and the flip button left of
+/// it, are from it: clear of where it is grabbed.
+const KNOB_SPACING: f32 = 24.0;
 
-/// The point the rotation handle stands over ([`selection_top`]): `None` unless two atoms or
-/// more are selected, since turning a single atom about itself moves nothing.
-pub(crate) fn rotation_handle_anchor(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
-    selection_top(editor, center)
+/// With more atoms than this on the page no place is looked for all over the canvas: it takes too long.
+const MOST_IN_WAY: usize = 400;
+
+/// The knobs of the selection, on screen.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct Knobs {
+    /// The curved arrow that turns the selection.
+    pub(crate) rotate: Option<egui::Pos2>,
+    /// The round knob that moves it.
+    pub(crate) shift: Option<egui::Pos2>,
+    /// The flip button.
+    pub(crate) flip: Option<egui::Pos2>,
+    /// The stem from the selection to the knob over its middle.
+    pub(crate) stem: Option<[egui::Pos2; 2]>,
 }
 
-/// The top-centre of the selected atoms' bounding box on screen, whatever the tool; `None`
-/// with fewer than two atoms selected.
-pub(crate) fn selection_top(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
-    let mut bounds: Option<egui::Rect> = None;
-    let mut count = 0;
-    for &id in &editor.selected_atoms {
-        if let Some(a) = editor.molecule.atom_by_id(id) {
-            let p = editor.mol_to_screen(a.pos, center);
-            bounds = Some(bounds.map_or(egui::Rect::from_min_max(p, p), |r| r.union(egui::Rect::from_min_max(p, p))));
-            count += 1;
+/// The room of the selection on screen: its atoms with their labels, and with `objects` its page
+/// objects; and how many atoms it has.
+fn selection_room(editor: &ChemStructEditor, center: egui::Pos2, objects: bool) -> (egui::Rect, usize) {
+    let mut room = egui::Rect::NOTHING;
+    let atoms = editor.selected_atoms.iter().filter_map(|&id| editor.molecule.atom_by_id(id));
+    let count = atoms.map(|a| room.extend_with(editor.mol_to_screen(a.pos, center))).count();
+    // A label reaches as far over its atom as it is large: the knobs are clear of it as well.
+    let labels = editor.last_label_rects.iter().filter(|(id, _)| editor.selected_atoms.contains(id));
+    for (_, r) in labels.filter(|_| count > 0) {
+        let by = ROTATE_HANDLE_GAP - ROTATE_HANDLE_HIT - 3.0;
+        room.extend_with_y(room.top().min(r.top() + by));
+        room.extend_with_y(room.bottom().max(r.bottom() - by));
+    }
+    for o in editor.molecule.objects.iter().filter(|o| objects && editor.selected_objects.contains(&o.id())) {
+        match editor.last_object_rects.get(&o.id()) {
+            Some(r) => room |= *r,
+            None => o.key_points().iter().for_each(|&p| room.extend_with(editor.mol_to_screen(p, center))),
         }
     }
-    bounds.filter(|_| count >= 2).map(|r| r.center_top())
+    (room, count)
 }
 
-/// Where the selection's rotation handle is on screen: above the selected atoms, or, during a
-/// rotation, wherever it has been turned to. `None` when there is no handle (see
-/// [`rotation_handle_anchor`]), and while the selection is being moved or a lasso drawn.
-pub(crate) fn rotation_handle(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
+/// The top-centre of the selected atoms on screen, whatever the tool; `None` with fewer than two
+/// atoms selected.
+pub(crate) fn selection_top(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
+    let (room, count) = selection_room(editor, center, false);
+    (count >= 2).then(|| room.center_top())
+}
+
+/// Whether a drag of the whole selection would move something: not a bond alone, nor a curly arrow
+/// that stands on atoms.
+fn can_move_selection(editor: &ChemStructEditor) -> bool {
+    let moves = |o: &PageObject| match o {
+        PageObject::Curly(c) => c.atoms(&editor.molecule).is_empty(),
+        _ => true,
+    };
+    let objects = editor.molecule.objects.iter().filter(|o| editor.selected_objects.contains(&o.id()));
+    editor.selected_atoms.iter().any(|&id| editor.molecule.atom_by_id(id).is_some()) || objects.into_iter().any(moves)
+}
+
+/// The selection's knobs as they stand: the curved arrow over its middle when it has two atoms or
+/// more (a single one turned about itself stays as it is), the round knob right of it, or in its place,
+/// when it can be moved, and the flip button left of it when one bond leaves it ([`flip_axis`]).
+///
+/// They are above the selection; below it, or further out, where they would be over an atom, a text or
+/// another handle, or off the canvas. During a rotation there is the arrow alone, where it has been
+/// turned to; during any other drag there is none.
+pub(crate) fn knobs(editor: &ChemStructEditor, center: egui::Pos2) -> Knobs {
     if let Some(rot) = editor.rotate_drag() {
-        return Some(editor.mol_to_screen(rot.handle_pos(), center));
+        return Knobs { rotate: Some(editor.mol_to_screen(rot.handle_pos(), center)), ..Default::default() };
     }
     if editor.gesture().is_some() {
-        return None;
+        return Knobs::default();
     }
-    rotation_handle_anchor(editor, center).map(|top| top - egui::vec2(0.0, ROTATE_HANDLE_GAP))
+    let (room, count) = selection_room(editor, center, true);
+    let (turns, moves) = (count >= 2, can_move_selection(editor));
+    if !(turns || moves) || !room.is_finite() {
+        return Knobs::default();
+    }
+    let flips = turns && flip_axis(editor).is_some();
+    let beside = |by: f32| egui::vec2(by * KNOB_SPACING, 0.0);
+    let offsets: Vec<egui::Vec2> = match (turns, moves) {
+        (true, _) => [(true, 0.0), (moves, 1.0), (flips, -1.0)].iter().filter(|k| k.0).map(|k| beside(k.1)).collect(),
+        (false, _) => vec![beside(0.0)],
+    };
+
+    // What the knobs may not be over, as far as each is clicked, and a knob itself.
+    let hit = ROTATE_HANDLE_HIT;
+    let handle = super::NODE_HIT_RADIUS_PX * 0.7;
+    let mut points: Vec<(egui::Pos2, f32)> = Vec::new();
+    let mut add = |p: [f32; 2], radius: f32| points.push((editor.mol_to_screen(p, center), radius + hit));
+    let shown =
+        |a: &&crate::molecule::Atom| !(a.group_h && crate::molecule::depict::is_folded_h(&editor.molecule, a.id));
+    editor.molecule.atoms.iter().filter(shown).for_each(|a| add(a.pos, super::NODE_HIT_RADIUS_PX));
+    if let Some(a) = lone_selected_arrow(editor) {
+        add(a.tail, handle);
+        add(a.head, handle);
+    }
+    lone_selected_shape(editor).iter().flat_map(|s| s.handles()).for_each(|h| add(h.at, handle));
+    if let Some((_, h)) = curly_handles(editor) {
+        let bends = h.knots.iter().map(|k| k.1).chain(h.controls.iter().map(|k| k.1));
+        bends.chain([h.head, h.tail]).for_each(|p| add(p, handle));
+    }
+    let rects: Vec<egui::Rect> =
+        editor.last_label_rects.values().chain(editor.last_object_rects.values()).map(|r| r.expand(hit)).collect();
+    let canvas = editor.canvas.map(|r| r.shrink(hit + 1.0));
+    let free = |at: egui::Pos2| {
+        offsets.iter().map(|by| at + *by).all(|k| {
+            canvas.is_none_or(|c| c.contains(k))
+                && points.iter().all(|(p, radius)| p.distance(k) >= *radius)
+                && !rects.iter().any(|r| r.contains(k))
+        })
+    };
+    // Along the page within the canvas, if the middle is off it.
+    let (left, right) =
+        (offsets.iter().map(|v| -v.x).fold(0.0, f32::max), offsets.iter().map(|v| v.x).fold(0.0, f32::max));
+    let x = canvas.map_or(room.center().x, |c| room.center().x.max(c.left() + left).min(c.right() - right));
+    let above = |k: f32| (egui::pos2(x, room.top() - k * ROTATE_HANDLE_GAP), egui::pos2(x, room.top() - 8.0));
+    let below = |k: f32| (egui::pos2(x, room.bottom() + k * ROTATE_HANDLE_GAP), egui::pos2(x, room.bottom() + 8.0));
+    let places = [above(1.0), below(1.0), above(2.0), below(2.0), above(3.0), below(3.0)];
+    let (at, stem) = match places.into_iter().find(|(at, _)| free(*at)) {
+        Some((at, foot)) => (at, Some([foot, at])),
+        // The selection is about as large as the canvas or partly off it, or crowded: the free place on
+        // the canvas nearest to over it, if one is soon found, else over it all the same.
+        None => {
+            let (over, _) = above(1.0);
+            let over = canvas.map_or(over, |c| egui::pos2(over.x, over.y.max(c.top()).min(c.bottom())));
+            let step = ROTATE_HANDLE_GAP / 2.0;
+            let grid = canvas.filter(|_| points.len() <= MOST_IN_WAY).into_iter().flat_map(|c| {
+                let along =
+                    |from: f32, to: f32| (0..=((to - from) / step) as usize).map(move |k| from + step * k as f32);
+                along(c.top(), c.bottom()).flat_map(move |y| along(c.left(), c.right()).map(move |x| egui::pos2(x, y)))
+            });
+            let near = grid.filter(|at| free(*at)).min_by(|a, b| a.distance_sq(over).total_cmp(&b.distance_sq(over)));
+            (near.unwrap_or(over), None)
+        }
+    };
+    Knobs {
+        rotate: turns.then_some(at),
+        shift: moves.then(|| if turns { at + beside(1.0) } else { at }),
+        flip: flips.then(|| at + beside(-1.0)),
+        stem,
+    }
 }
 
-/// Where the flip button is on screen: left of the rotation handle, while the handle is shown
-/// at rest and one bond leaves the selection ([`flip_axis`]). `None` otherwise.
+/// Where the selection's rotation arrow is on screen ([`knobs`]).
+#[cfg(test)]
+pub(crate) fn rotation_handle(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
+    knobs(editor, center).rotate
+}
+
+/// Where the flip button is on screen ([`knobs`]).
+#[cfg(test)]
 pub(crate) fn flip_button(editor: &ChemStructEditor, center: egui::Pos2) -> Option<egui::Pos2> {
-    if editor.rotate_drag().is_some() {
-        return None;
-    }
-    let handle = rotation_handle(editor, center)?;
-    flip_axis(editor).map(|_| handle - egui::vec2(FLIP_BUTTON_OFFSET, 0.0))
+    knobs(editor, center).flip
 }
-
-/// How far left of the rotation handle the flip button sits, in screen pixels.
-const FLIP_BUTTON_OFFSET: f32 = 24.0;
 
 /// The bond a selection can be flipped over: the only bond with one atom selected and the
 /// other not, as (the selected atom, the other). `None` when no bond leaves the selection (a
@@ -2868,7 +2978,7 @@ mod tests {
         };
         let button =
             |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
-        let (first, last) = (path[0], path[path.len() - 1]);
+        let (Some(&first), Some(&last)) = (path.first(), path.last()) else { return frame(editor, vec![]) };
         frame(editor, vec![egui::Event::PointerMoved(first)]);
         frame(editor, vec![button(first, true)]);
         for &p in &path[1..] {
@@ -2988,6 +3098,124 @@ mod tests {
                 MID + r * egui::vec2(t.cos(), t.sin())
             })
             .collect()
+    }
+
+    fn on_canvas(editor: &mut ChemStructEditor) -> Knobs {
+        primary_drag_along(editor, &[], Default::default());
+        knobs(editor, MID)
+    }
+
+    /// The round knob moves the selection as a Shift+drag does, in every tool, atoms and page objects
+    /// alike, as one undo step; and a click on it, or two, is for nothing.
+    #[test]
+    fn the_round_knob_drags_as_shift_does() {
+        let path = |from: egui::Pos2| (0..=8).map(|k| from + egui::vec2(9.0, 5.0) * k as f32).collect::<Vec<_>>();
+        for tool in
+            [crate::Tool::Select, crate::Tool::Bond, crate::Tool::Eraser, crate::Tool::Text, crate::Tool::Rotate3D]
+        {
+            let start = || {
+                let (mut editor, ..) = selected_wedge();
+                let text = editor.molecule.add_text([-1.0, 1.5], "with it");
+                editor.selected_objects.insert(text);
+                editor.tool = tool.clone();
+                editor
+            };
+            let mut by_knob = start();
+            let knob = on_canvas(&mut by_knob).shift.expect("a knob");
+            let before = by_knob.molecule.clone();
+            for _ in 0..2 {
+                primary_drag_along(&mut by_knob, &[knob], Default::default());
+            }
+            assert_eq!(by_knob.molecule, before, "{tool}: a click");
+            assert!(by_knob.undo_stack.is_empty() && by_knob.selected_atoms.len() == 2, "{tool}");
+            primary_drag_along(&mut by_knob, &path(knob), Default::default());
+
+            let mut by_shift = start();
+            primary_drag_along(&mut by_shift, &path(knob), egui::Modifiers::SHIFT);
+            assert_ne!(by_knob.molecule, before, "{tool}");
+            assert_eq!(by_knob.molecule, by_shift.molecule, "{tool}");
+            assert_eq!(by_knob.undo_stack.len(), 1, "{tool}");
+            assert_eq!(by_knob.selected_atoms, by_shift.selected_atoms, "{tool}");
+            assert!(by_knob.undo());
+            assert_eq!(by_knob.molecule, before, "{tool}");
+        }
+        // Where Shift has a meaning of the tool's own, the knob moves the selection still.
+        let (mut editor, [a, ..], _) = selected_wedge();
+        editor.tool = crate::Tool::Arrow(crate::molecule::ArrowKind::Reaction);
+        let knob = on_canvas(&mut editor).shift.unwrap();
+        primary_drag_along(&mut editor, &path(knob), Default::default());
+        assert!(editor.molecule.objects.is_empty() && pos_of(&editor, a) != [-1.5, 0.0]);
+    }
+
+    /// What cannot be turned has the round knob alone, what cannot be moved none.
+    #[test]
+    fn only_the_knobs_that_work_are_there() {
+        let (mut editor, [a, b, _], wedge) = selected_wedge();
+        let text = editor.molecule.add_text([0.0, 2.0], "a text");
+        let arrow = editor.molecule.add_arrow([-1.0, -2.0], [1.0, -2.0], ArrowKind::default());
+        let curly = crate::molecule::CurlyArrow::new(CurlyEnd::Atom(a), CurlyEnd::Atom(b), CurlyKind::Pair);
+        let curly = editor.molecule.add_curly_arrow(curly);
+        let has = |editor: &mut ChemStructEditor| {
+            let k = on_canvas(editor);
+            (k.rotate.is_some(), k.shift.is_some())
+        };
+        assert_eq!(has(&mut editor), (true, true));
+        editor.selected_atoms.remove(&b);
+        assert_eq!(has(&mut editor), (false, true), "one atom");
+        editor.selected_atoms.clear();
+        assert_eq!(has(&mut editor), (false, false), "nothing");
+        for (id, moves) in [(text, true), (arrow, true), (curly, false)] {
+            editor.selected_objects = [id].into();
+            assert_eq!(has(&mut editor), (false, moves), "{id}");
+        }
+        editor.selected_objects.clear();
+        editor.selected_bonds.insert(wedge);
+        assert_eq!(has(&mut editor), (false, false), "a bond alone");
+    }
+
+    /// Whatever is selected, at any zoom and anywhere on the canvas, the knobs are on it, and where each
+    /// is grabbed is no other knob, no atom and no handle.
+    #[test]
+    fn the_knobs_are_clear_of_all_else() {
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        for zoom in [0.3, 1.0, 4.0] {
+            for pan in [[0.0, 0.0], [0.0, -235.0], [0.0, 225.0], [-310.0, 0.0], [312.0, -230.0]] {
+                for chosen in 0..5 {
+                    let (mut editor, [a, b, c], _) = selected_wedge();
+                    let arrow = editor.molecule.add_arrow([-1.0, 0.0], [1.0, 0.0], ArrowKind::default());
+                    let shape = PageShape::new(ShapeKind::Rectangle, [-1.0, -1.0], [1.0, 1.0], &editor.molecule);
+                    let shape = editor.molecule.push_object(PageObject::Shape(shape));
+                    match chosen {
+                        0 => {}
+                        1 => editor.selected_atoms = [a].into(),
+                        2 => editor.selected_atoms = [b, c].into(),
+                        n => {
+                            editor.selected_atoms.clear();
+                            editor.selected_objects = [if n == 3 { arrow } else { shape }].into();
+                        }
+                    }
+                    editor.zoom = zoom;
+                    editor.pan = pan.into();
+                    let k = on_canvas(&mut editor);
+                    let all: Vec<egui::Pos2> = [k.rotate, k.shift, k.flip].into_iter().flatten().collect();
+                    let what = format!("zoom {zoom}, pan {pan:?}, {chosen}: {k:?}");
+                    assert!(k.shift.is_some() && (k.rotate.is_some() == (chosen % 2 == 0 && chosen < 4)), "{what}");
+                    for (n, p) in all.iter().enumerate() {
+                        assert!(canvas.contains(*p), "{what}");
+                        assert!(all[n + 1..].iter().all(|q| p.distance(*q) > 2.0 * ROTATE_HANDLE_HIT), "{what}");
+                        // All round where it is grabbed.
+                        for turn in 0..12 {
+                            let at = *p
+                                + (ROTATE_HANDLE_HIT - 0.1)
+                                    * egui::Vec2::angled(turn as f32 * std::f32::consts::FRAC_PI_6);
+                            assert_eq!(editor.hit_test_atom(at, MID), None, "{what}");
+                            assert!(arrow_end_at(&editor, at, MID).is_none(), "{what}");
+                            assert!(shape_handle_at(&editor, at, MID).is_none(), "{what}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The rotation handle stands above the selection, and only for the Select tool with two
@@ -3568,6 +3796,8 @@ mod tests {
         assert_eq!(editor.undo_stack.len(), 1);
         let flipped = editor.molecule.clone();
 
+        // The canvas the button is on is the one it is clicked on.
+        primary_drag_along(&mut editor, &[], Default::default());
         let button = flip_button(&editor, MID).expect("one bond leaves the selection: there is a button");
         let handle = rotation_handle(&editor, MID).unwrap();
         assert!(button.x < handle.x && button.y == handle.y, "left of the rotation handle");

@@ -336,38 +336,37 @@ pub fn draw_overlays(editor: &ChemStructEditor, painter: &egui::Painter, center:
         );
     }
 
-    // The selection's rotation handle: a knob on a stem above the selection.
-    // During a rotation it turns with the selection, on a spoke from the pivot, with the angle
-    // turned so far beside it.
-    if let Some(handle) = super::interact::rotation_handle(editor, center) {
-        let blue = egui::Color32::from_rgb(80, 130, 255);
+    // The selection's knobs, on a stem: the curved arrow that turns it, and beside it the round one
+    // that moves it. During a rotation the arrow turns with the selection, on a spoke from the pivot,
+    // with the angle turned so far beside it.
+    let knobs = super::interact::knobs(editor, center);
+    let blue = egui::Color32::from_rgb(80, 130, 255);
+    if let Some(ends) = knobs.stem {
+        painter.line_segment(ends, egui::Stroke::new(1.0, blue));
+    }
+    if let Some(handle) = knobs.rotate {
         if let Some(rot) = editor.rotate_drag() {
             let pivot = editor.mol_to_screen(rot.pivot, center);
             painter.line_segment([pivot, handle], egui::Stroke::new(1.0, blue));
             painter.circle_filled(pivot, 2.5, blue);
             // Screen y points down, so a positive turn is clockwise on screen.
             painter.text(
-                handle + egui::vec2(10.0, 0.0),
+                handle + egui::vec2(14.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 format!("{:.0}°", rot.applied.to_degrees()),
                 egui::FontId::proportional(12.0),
                 blue,
             );
-        } else if let Some(top) = super::interact::rotation_handle_anchor(editor, center) {
-            painter.line_segment([top - egui::vec2(0.0, 8.0), handle], egui::Stroke::new(1.0, blue));
         }
-        painter.circle(
-            handle,
-            super::interact::ROTATE_HANDLE_RADIUS,
-            egui::Color32::WHITE,
-            egui::Stroke::new(1.5, blue),
-        );
+        rotation_arrow(painter, handle, blue);
+    }
+    if let Some(at) = knobs.shift {
+        painter.circle(at, super::interact::MOVE_KNOB_RADIUS, egui::Color32::WHITE, egui::Stroke::new(1.5, blue));
     }
 
-    // The flip button beside the handle, when one bond leaves the selection to flip it over:
+    // The flip button beside the arrow, when one bond leaves the selection to flip it over:
     // a shape and its mirror image either side of a dashed line.
-    if let Some(at) = super::interact::flip_button(editor, center) {
-        let blue = egui::Color32::from_rgb(80, 130, 255);
+    if let Some(at) = knobs.flip {
         let stroke = egui::Stroke::new(1.2, blue);
         painter.rect_filled(egui::Rect::from_center_size(at, egui::vec2(18.0, 16.0)), 3.0, egui::Color32::WHITE);
         for k in 0..3 {
@@ -498,6 +497,21 @@ pub(crate) fn clockwise_mark(painter: &egui::Painter, rect: egui::Rect, color: e
     let across = egui::vec2(a.cos(), a.sin());
     painter.line_segment([tip, tip - 3.5 * along + 3.0 * across], stroke);
     painter.line_segment([tip, tip - 3.5 * along - 3.0 * across], stroke);
+}
+
+/// The knob that turns the selection, about `at`: most of a circle ending in a filled arrowhead, on a
+/// white ground that lets nothing behind it through.
+fn rotation_arrow(painter: &egui::Painter, at: egui::Pos2, color: egui::Color32) {
+    const RADIUS: f32 = 6.5;
+    painter.circle_filled(at, RADIUS + 3.0, egui::Color32::WHITE);
+    let on = |deg: f32| at + RADIUS * egui::Vec2::angled(deg.to_radians());
+    // Clockwise from the lower right round to the right, where the head points down: open there.
+    let turn = (0..=20).map(|k| on(70.0 + 13.5 * k as f32)).collect();
+    painter.add(egui::Shape::line(turn, egui::Stroke::new(1.8, color)));
+    let back = on(-20.0);
+    let along = egui::Vec2::angled(80.0_f32.to_radians());
+    let head = vec![back + 6.5 * along, back + 4.0 * along.rot90(), back - 4.0 * along.rot90()];
+    painter.add(egui::Shape::convex_polygon(head, color, egui::Stroke::NONE));
 }
 
 /// Draw a dashed circle (used as the over-valence warning ring).

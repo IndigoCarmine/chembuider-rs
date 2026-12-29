@@ -433,6 +433,8 @@ line (570.056,384.783) (575.000,384.000) stroke=1.500/#dc1e1eff
 line (579.944,384.783) (584.405,387.056) stroke=1.500/#dc1e1eff
 line (587.944,390.595) (590.217,395.056) stroke=1.500/#dc1e1eff
 text "O" at=(554.844,370.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
+line (575.000,376.000) (575.000,358.000) stroke=1.000/#5082ffff
+circle c=(575.000,358.000) r=6.000 fill=#ffffffff stroke=1.500/#5082ffff
 "#;
 
 const STEREO_BONDS: &str = r#"
@@ -488,8 +490,11 @@ line (382.556,319.783) (387.500,319.000) stroke=1.500/#dc1e1eff
 line (392.444,319.783) (396.905,322.056) stroke=1.500/#dc1e1eff
 line (400.444,325.595) (402.717,330.056) stroke=1.500/#dc1e1eff
 text "O" at=(367.344,305.000) sections=["O":#000000ff@52.083] families=[Proportional] override=none opacity=1.000 angle=0.000 fallback=#000000ff underline=0.000/#00000000
-line (537.500,392.000) (537.500,374.000) stroke=1.000/#5082ffff
-circle c=(537.500,374.000) r=5.000 fill=#ffffffff stroke=1.500/#5082ffff
+line (537.500,371.208) (537.500,353.208) stroke=1.000/#5082ffff
+circle c=(537.500,353.208) r=9.500 fill=#ffffffff stroke=0.000/#00000000
+path closed=false fill=#00000000 stroke=1.800/#5082ffff pts=[(539.723,359.316) (538.236,359.667) (536.708,359.660) (535.224,359.297) (533.865,358.597) (532.708,357.600) (531.815,356.360) (531.236,354.945) (531.004,353.435) (531.131,351.912) (531.609,350.461) (532.413,349.162) (533.498,348.086) (534.805,347.294) (536.260,346.828) (537.784,346.715) (539.292,346.960) (540.701,347.551) (541.933,348.455) (542.920,349.621) (543.608,350.985)] kind=Middle
+path closed=true fill=#5082ffff stroke=0.000/#00000000 pts=[(544.737,357.386) (547.547,350.291) (539.669,351.680)] kind=Middle
+circle c=(561.500,353.208) r=6.000 fill=#ffffffff stroke=1.500/#5082ffff
 "#;
 
 const HOVERED_BOND: &str = r#"

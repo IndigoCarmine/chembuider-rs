@@ -556,6 +556,8 @@ pub struct ChemStructEditor {
     /// Screen rects of the atom labels painted last frame, so a wide label ("CO2Et") is
     /// clickable over its whole text. One frame of lag is fine: hover runs before drawing.
     last_label_rects: std::collections::HashMap<u32, egui::Rect>,
+    /// Where the canvas is on screen, once it has been shown.
+    canvas: Option<egui::Rect>,
 
     /// Set by [`request_fit`](Self::request_fit); the next `ui()` fits the view and clears it.
     fit_requested: bool,
@@ -656,6 +658,7 @@ impl Default for ChemStructEditor {
             rotate_edit: None,
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
+            canvas: None,
             fit_requested: false,
             reveal_pasted: None,
             context_bond: None,
@@ -1876,7 +1879,7 @@ impl ChemStructEditor {
         };
         let box_id = canvas_id.with("rotate_edit_box");
         let opening = std::mem::take(&mut edit.focus);
-        // Beside the rotation handle.
+        // Beside the rotation arrow.
         let pos = top + egui::vec2(14.0, -(interact::ROTATE_HANDLE_GAP + 14.0));
         let text = &mut edit.text;
         let (response, sizing) = egui::Area::new(egui::Id::unique("rotate_edit_area"))
@@ -3174,6 +3177,7 @@ impl ChemStructEditor {
         fonts::install(ui.ctx());
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let center = rect.center();
+        self.canvas = Some(rect);
         let painter = ui.painter_at(rect);
 
         // Keystrokes last frame handed on (see `carried_keys`) come first.

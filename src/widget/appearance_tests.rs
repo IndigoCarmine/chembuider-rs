@@ -362,6 +362,8 @@ fn a_design_formats_the_selected_structure_in_one_undo_step() {
     );
     assert_eq!(e.molecule.atom_by_id(lone).unwrap().color, None, "another structure is left alone");
     assert!(!e.apply_design(fountain), "nothing more to change");
+    // The drawing alone, without the knob over what is selected.
+    e.selected_atoms.clear();
     let lines: Vec<Color32> = painted(&mut e).iter().filter_map(line_color).collect();
     assert!(lines.iter().all(|&c| c == c32(fountain.color.ink)), "{lines:?}");
 
