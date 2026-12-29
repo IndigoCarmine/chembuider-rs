@@ -309,7 +309,7 @@ fn hostile_insides_are_bounded() {
     let (open, close) = ("<fragment id=\"9001\"><n id=\"9002\" p=\"1 1\" NodeType=\"Fragment\">", "</n></fragment>");
     let at = xml.find("<fragment").unwrap();
     let at = at + 1 + xml[at + 1..].find("<fragment").unwrap();
-    for deep in [1, 40, 150] {
+    for deep in [1, 40, 150, 100_000] {
         let nested = format!("{}{}{}{}", &xml[..at], open.repeat(deep), close.repeat(deep), &xml[at..]);
         if let Some(read) = read_cdxml(&nested) {
             assert!(read.molecule.atoms.len() <= 2);

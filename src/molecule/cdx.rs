@@ -1195,8 +1195,50 @@ pub fn read_cdxml(xml: &str) -> Option<CdxImport> {
     read_document(&cdxml_document(xml)?)
 }
 
-/// A CDXML document as the object tree a CDX file holds.
+/// Elements of a CDXML document are not nested deeper than this, as in CDX: what reads them does so by
+/// recursion.
+const MAX_XML_DEPTH: usize = 256;
+
+/// Whether the elements of `xml` are nested deeper than [`MAX_XML_DEPTH`].
+fn too_deep(xml: &str) -> bool {
+    let bytes = xml.as_bytes();
+    let (mut depth, mut at) = (0usize, 0);
+    while let Some(open) = bytes[at..].iter().position(|&b| b == b'<').map(|k| at + k) {
+        // A comment ends at its own mark, a tag at the first `>` that is not in quotes.
+        if bytes[open..].starts_with(b"<!--") {
+            at = xml[open..].find("-->").map_or(bytes.len(), |k| open + k + 3);
+            continue;
+        }
+        let mut quote = None;
+        let end = bytes[open..].iter().position(|&b| {
+            match quote {
+                Some(q) if b == q => quote = None,
+                None if matches!(b, b'"' | b'\'') => quote = Some(b),
+                _ => {}
+            }
+            quote.is_none() && b == b'>'
+        });
+        let Some(end) = end.map(|k| open + k) else { return false };
+        match bytes.get(open + 1) {
+            Some(b'/') => depth = depth.saturating_sub(1),
+            Some(b'!' | b'?') => {}
+            _ if bytes[end - 1] == b'/' => {}
+            _ => depth += 1,
+        }
+        if depth > MAX_XML_DEPTH {
+            return true;
+        }
+        at = end + 1;
+    }
+    false
+}
+
+/// A CDXML document as the object tree a CDX file holds. `None` for one that is none, or is nested
+/// deeper than any that ChemDraw writes.
 pub fn cdxml_document(xml: &str) -> Option<CdxObject> {
+    if too_deep(xml) {
+        return None;
+    }
     let mut doc = cdx_file_rs::cdxml::parse_cdxml(&cdx_table::widths_from_cdxml(xml)).ok().map(CdxObject::from)?;
     imply_flags(&mut doc);
     Some(doc)
