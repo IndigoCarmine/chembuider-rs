@@ -76,7 +76,7 @@ fn bound(obj: &CdxObject) -> Option<(u32, Vec<u32>)> {
     let label = obj.tag == OBJ_CHEMICAL_PROPERTY
         && obj.prop_int(PROP_CHEMICAL_PROPERTY_TYPE) == Some(CHEMICAL_PROPERTY_LABEL as i32);
     let basis = obj.prop(PROP_BASIS_OBJECTS).filter(|_| label)?;
-    let ids = basis.chunks_exact(4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let ids = basis.as_chunks::<4>().0.iter().map(|b| u32::from_le_bytes(*b)).collect();
     Some((obj.prop_u32(PROP_CHEMICAL_PROPERTY_DISPLAY_ID)?, ids))
 }
 

@@ -3,6 +3,7 @@ pub mod analysis;
 mod appearance_tests;
 pub mod bond_menu;
 pub(crate) mod chemdraw_look;
+mod compound;
 mod conditions;
 #[cfg(test)]
 mod curly_tests;
@@ -374,6 +375,8 @@ pub struct TextEditState {
     pub pending_selection: Option<std::ops::Range<usize>>,
     /// Symbol typing: what is typed goes into ChemDraw's Symbol font (Ctrl+G).
     pub symbol: bool,
+    /// An atom of the structure that a new text is to be the name of.
+    pub names: Option<u32>,
 }
 
 impl TextEditState {
@@ -387,6 +390,7 @@ impl TextEditState {
             selection: None,
             pending_selection: None,
             symbol: false,
+            names: None,
         }
     }
 }
@@ -449,6 +453,10 @@ pub struct ChemStructEditor {
     /// ([`label_chain::resolve_label_on`](crate::label_chain::resolve_label_on)). The editor
     /// only sets it; a host that tells the user takes it (`Option::take`) after `show`.
     pub unexpanded_label: Option<String>,
+
+    /// What there is to tell of the named structures and their labels: why an edit was not made, or what
+    /// became of a name. The editor only adds to it; a host that tells the user takes them after `show`.
+    pub compound_notices: Vec<crate::molecule::CompoundNotice>,
 
     /// Keystrokes (key and text events) this frame could not take in their place, handed on to
     /// the start of the next frame, ahead of anything typed since.
@@ -581,6 +589,8 @@ pub struct ChemStructEditor {
 
     /// Set while [`text_edit`](Self::text_edit) is the box of an arrow's conditions.
     conditions: Option<conditions::Conditions>,
+    /// The drawing as its named structures were last brought up to date with it.
+    seen: Option<compound::Seen>,
 
     /// A reaction-table cell being typed into, while its box is open.
     pub table_edit: Option<TableCellEdit>,
@@ -629,6 +639,8 @@ impl Default for ChemStructEditor {
             config: Config::default(),
             label_edit: None,
             unexpanded_label: None,
+            compound_notices: Vec::new(),
+            seen: None,
             carried_keys: Vec::new(),
             undo_stack: VecDeque::new(),
             redo_stack: VecDeque::new(),
@@ -762,9 +774,9 @@ impl ChemStructEditor {
             }
             keep_newest(&mut self.undo_targets, self.undo_stack.len());
             let redo = (std::mem::take(&mut self.redo_stack), std::mem::take(&mut self.redo_targets));
-            // Only the frames, and what is placed on arrows, can undo the step again.
+            // Only the frames, what is placed on arrows and the labels can undo the step again.
             let steps = self.undo_stack.len();
-            self.given_up = self.lays_out().then_some(layout::GivenUp { steps, oldest, redo });
+            self.given_up = (self.lays_out() || self.seen.is_some()).then_some(layout::GivenUp { steps, oldest, redo });
         }
     }
 
@@ -1420,6 +1432,7 @@ impl ChemStructEditor {
         self.selected_atoms = new.atoms.into_values().collect();
         self.selected_bonds.clear();
         self.selected_objects = new.objects.into_values().collect();
+        self.compound_notices.extend(new.notices);
         true
     }
 
@@ -2332,6 +2345,7 @@ impl ChemStructEditor {
                 }
             }
             None if blank => false,
+            None if edit.names.is_some() => edit.names.is_some_and(|atom| self.commit_name(atom, &edit, &text)),
             None => {
                 self.push_undo();
                 let id = self.molecule.add_text(edit.pos, self.styled_new_text(&text));
@@ -2636,7 +2650,7 @@ impl ChemStructEditor {
             .molecule
             .atoms
             .iter()
-            .filter(|a| element_of_label(&a.element).is_none())
+            .filter(|a| a.compound.is_some() || element_of_label(&a.element).is_none())
             .map(|a| (a.id, a.element.clone()))
             .collect();
         let mut unexpanded = Vec::new();
@@ -2888,7 +2902,11 @@ impl ChemStructEditor {
         });
         let Some(edit) = self.text_edit.as_mut() else { return false };
         let box_id = egui::Id::unique("chembuilder_page_text_box");
-        if let Some(sel) = edit.pending_selection.take() {
+        // egui forgets the selection of a box it lays out for the first time: it is made once that has the
+        // keyboard.
+        if edit.pending_selection.is_some() && !ui.memory(|m| m.has_focus(box_id)) {
+            ui.ctx().request_repaint();
+        } else if let Some(sel) = edit.pending_selection.take() {
             let mut state = egui::TextEdit::load_state(ui.ctx(), box_id).unwrap_or_default();
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
                 egui::text::CCursor::new(sel.start),

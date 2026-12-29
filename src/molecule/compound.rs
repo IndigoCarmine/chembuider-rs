@@ -73,6 +73,8 @@ pub enum CompoundNotice {
     /// A label was not changed as it would have been: it can be bonded to nothing, and has no
     /// element or charge.
     LabelIsWhole(String),
+    /// A structure can have no label of its own in it.
+    InItself(String),
     /// The name is another compound's.
     NameTaken(String),
     /// That is no name (it is empty, too long, or a list).

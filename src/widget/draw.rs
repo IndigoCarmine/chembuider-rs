@@ -3,7 +3,7 @@ use super::scene::{self, MoleculeScene, RenderTransform};
 use crate::molecule::layout::DropMark;
 use crate::render::egui as render;
 use crate::render::{DisplayList, Item, Layer, Tag};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 // Display rules (label text, folded hydrogens, valence warnings) live in `molecule::depict`.
 pub use crate::molecule::depict::{AtomLabel, is_folded_h, is_valence_invalid};
@@ -68,15 +68,32 @@ pub fn structure_scene(
 /// Paint the structures of `list` back to front: drop shadows, the page's shapes, ring fills and bonds (hovered or
 /// selected bonds tinted), the label cuts, then each atom's rings and label.
 pub fn draw_structures(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
-    let tint = |tag| bond_tint(editor, tag);
+    let source = editor.pointed_source();
+    let in_source =
+        |id: u32| !source.is_empty() && editor.molecule.bond_by_id(id).is_some_and(|b| source.contains(&b.begin));
+    let tint = |tag| match tag {
+        // What the label under the pointer stands for.
+        Tag::Bond(id) if in_source(id) => Some(POINTED),
+        tag => bond_tint(editor, tag),
+    };
     render::paint_shadows(painter, list);
     render::paint_layer(painter, list, Layer::Shape, tint);
     render::paint_layer(painter, list, Layer::RingFill, tint);
     render::paint_layer(painter, list, Layer::LowLabel, tint);
     render::paint_layer(painter, list, Layer::Bond, tint);
     render::paint_cuts(painter, list);
-    draw_atom_labels(editor, painter, center, list);
+    draw_atom_labels(editor, painter, center, list, &source);
     render::paint_layer(painter, list, Layer::ShapeOver, tint);
+}
+
+/// The colour of what is pointed at.
+const POINTED: egui::Color32 = egui::Color32::from_rgb(50, 180, 50);
+
+/// The mark beside a label whose structure is not on the page: a ring struck through. On the screen alone.
+fn draw_unlinked(painter: &egui::Painter, at: egui::Pos2, z: f32) {
+    let (r, stroke) = (3.5 * z, egui::Stroke::new(1.2 * z, egui::Color32::from_rgb(214, 110, 0)));
+    painter.circle_stroke(at, r, stroke);
+    painter.line_segment([at + egui::vec2(-r, r) * 1.3, at + egui::vec2(r, -r) * 1.3], stroke);
 }
 
 /// A hovered bond is tinted green, and so is the bond a context menu is open on; a bond
@@ -96,7 +113,13 @@ fn bond_tint(editor: &ChemStructEditor, tag: Tag) -> Option<egui::Color32> {
 
 /// Each drawn atom's rings (hotspot, selection, hover, over-valence), then its label from
 /// `list`, atom by atom.
-fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: egui::Pos2, list: &DisplayList) {
+fn draw_atom_labels(
+    editor: &ChemStructEditor,
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    list: &DisplayList,
+    source: &HashSet<u32>,
+) {
     let labels: HashMap<u32, &Item> = list
         .items
         .iter()
@@ -115,7 +138,7 @@ fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: 
             continue;
         }
         let sp = editor.mol_to_screen(atom.pos, center);
-        let is_hovered = editor.hovered_atom == Some(atom.id);
+        let is_hovered = editor.hovered_atom == Some(atom.id) || source.contains(&atom.id);
         let is_selected = editor.selected_atoms.contains(&atom.id);
         let is_hotspot = editor.hotspot_atom == Some(atom.id);
 
@@ -135,6 +158,10 @@ fn draw_atom_labels(editor: &ChemStructEditor, painter: &egui::Painter, center: 
 
         if let Some(label) = labels.get(&atom.id) {
             render::paint_item(painter, label, |_| None);
+        }
+        if editor.molecule.compound_of_label(atom.id).is_some_and(|c| !editor.molecule.is_linked(c)) {
+            let right = editor.last_label_rects.get(&atom.id).map_or(sp, |r| r.right_top());
+            draw_unlinked(painter, right + egui::vec2(3.0, -1.0) * z, z);
         }
     }
 }

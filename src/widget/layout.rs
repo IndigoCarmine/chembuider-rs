@@ -236,7 +236,15 @@ impl ChemStructEditor {
     ///
     /// [`show`](Self::show) does this. A host calls it after a change of its own that it goes on
     /// from before the next frame.
+    ///
+    /// The named structures and their labels are brought up to date first
+    /// ([`Molecule::update_compounds`]).
     pub fn update_layouts(&mut self) -> bool {
+        let named = self.update_compounds();
+        self.lay_out_again() | named
+    }
+
+    fn lay_out_again(&mut self) -> bool {
         if !self.lays_out() {
             self.unplaced = false;
             self.settled = None;
@@ -300,7 +308,7 @@ impl ChemStructEditor {
 
     /// Take the last undo step back, which turned out to change nothing, with all it did to the
     /// history.
-    fn drop_step(&mut self) {
+    pub(super) fn drop_step(&mut self) {
         let given_up = self.given_up.take().filter(|g| g.steps == self.undo_stack.len());
         self.undo_stack.pop_back();
         self.undo_targets.pop_back();
@@ -332,6 +340,7 @@ impl ChemStructEditor {
 
     /// Take the drawing as it is as laid out.
     pub(super) fn settle(&mut self) {
+        self.see_compounds();
         self.settled =
             self.lays_out().then(|| Settled { molecule: self.molecule.clone(), edits: self.edits, boxes: None });
     }

@@ -1277,6 +1277,13 @@ pub(crate) fn write_label(editor: &mut ChemStructEditor, atoms: &[u32], typed: &
     }
     let ion = typed_ion(typed);
     for &id in atoms {
+        // The names of the drawing go before anything else they read as.
+        if editor.write_compound_label(id, typed).is_some() {
+            continue;
+        }
+        if let Some(a) = editor.molecule.atom_by_id_mut(id) {
+            a.compound = None;
+        }
         rewrite_atom(editor, id, |a| {
             if let Some((element, charge)) = &ion {
                 // A lone ion (`Fe2+`) is the element with that charge, which the label then shows as
@@ -2520,6 +2527,14 @@ pub(crate) fn label_reading(editor: &ChemStructEditor, atom_id: u32) -> Option<c
     crate::label_chain::resolve_label_on(&editor.config, &atom.element, Some(bonds))
 }
 
+/// Whether [`expand_label`] has something to put in the place of the label of `atom_id`.
+pub(crate) fn is_expandable(editor: &ChemStructEditor, atom_id: u32) -> bool {
+    match editor.molecule.compound_of_label(atom_id) {
+        Some(c) => editor.molecule.compound_structure(c.id).is_some(),
+        None => label_reading(editor, atom_id).is_some(),
+    }
+}
+
 /// Replace an atom whose element text matches a known fragment name with the
 /// full fragment structure, preserving all bonds to the rest of the molecule.
 ///
@@ -2527,6 +2542,9 @@ pub(crate) fn label_reading(editor: &ChemStructEditor, atom_id: u32) -> Option<c
 /// [`label_chain`](crate::label_chain), which welds such a chain into one fragment so the
 /// insertion below is the same either way.
 pub(crate) fn expand_label(editor: &mut ChemStructEditor, atom_id: u32) -> bool {
+    if editor.molecule.compound_of_label(atom_id).is_some() {
+        return editor.expand_compound(atom_id);
+    }
     let Some(frag) = label_reading(editor, atom_id) else { return false };
 
     // Change attach atom's element to match fragment's root atom
