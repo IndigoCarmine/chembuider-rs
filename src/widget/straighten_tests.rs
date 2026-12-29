@@ -315,6 +315,10 @@ fn a_scheme_is_put_straight_as_well() {
     editor.molecule.add_arrow([6.0, 0.0], [10.0, 0.0], crate::molecule::ArrowKind::Reaction);
     let first = editor.molecule.add_atom("C".into(), [14.0, 0.0], 0);
     editor.molecule.insert_fragment(&Fragment::benzene(), first, 0.2, false);
+    // Nothing of the toluene is in it: it would lie as that does.
+    for a in editor.molecule.atoms.iter_mut().skip(7) {
+        a.element = "N".into();
+    }
     let mol = &editor.molecule;
     let product = mol.bonds.iter().skip(7).min_by(|a, b| slant(mol, a.id).total_cmp(&slant(mol, b.id)));
     bonds.push(product.unwrap().id);

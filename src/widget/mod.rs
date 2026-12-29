@@ -34,6 +34,8 @@ pub(crate) mod tools;
 pub mod view;
 
 #[cfg(test)]
+mod align_tests;
+#[cfg(test)]
 mod ring_fusion_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod straighten_tests;
@@ -1570,8 +1572,9 @@ impl ChemStructEditor {
     }
 
     /// Clean up the reaction scheme on the page (Ctrl+Shift+K): every arrow stays where it is,
-    /// each structure is redrawn by the 2-D cleanup and turned as [`straighten`](Self::straighten)
-    /// says, and the structures, `+` signs and other
+    /// each structure is redrawn by the 2-D cleanup and turned: the first reactant as
+    /// [`straighten`](Self::straighten) says, the product and the other reactants to lie like it
+    /// ([`align_reactions`](Self::align_reactions)). The structures, `+` signs and other
     /// text are centred on the arrows' height and spaced evenly in their left-to-right order.
     /// Conditions over and under an arrow stay with it; a caption under a structure goes with
     /// it. See [`Molecule::cleanup_reaction_scheme`].
@@ -1588,13 +1591,39 @@ impl ChemStructEditor {
         self.cancel_cleanup();
         let mut ruler = layout::Ruler::new(&self.config.style);
         let mut cleaned = self.molecule.clone();
-        let changed = cleaned.cleanup_reaction_scheme_straightened(self.straighten, |mol| ruler.measure(mol));
+        let changed = cleaned.cleanup_reaction_scheme_turned(self.straighten, true, |mol| ruler.measure(mol));
         if !changed || cleaned == self.molecule {
             return false;
         }
         self.push_undo();
         self.molecule = cleaned;
         true
+    }
+
+    /// Lay the structures of the reactions drawn alike, as one undo step: the product is turned until
+    /// the part it has in common with the first reactant lies as in that, then each other reactant as
+    /// its part of the product does ([`Molecule::align_reaction`]). Nothing is redrawn; what would
+    /// overlap after is moved apart along the page.
+    ///
+    /// It is for the reaction and equilibrium arrows selected, or all when none is. Returns how many
+    /// structures lie by another now, and whether any was turned for it; `None` when there is no such
+    /// arrow with structures on both sides.
+    pub fn align_reactions(&mut self) -> Option<(usize, bool)> {
+        let arrows = self.molecule.objects.iter().filter(|o| o.as_arrow().is_some()).map(PageObject::id);
+        let arrows: Vec<u32> = arrows.collect();
+        let mut chosen = arrows.clone();
+        chosen.retain(|id| self.selected_objects.contains(id));
+        self.cancel_cleanup();
+        let mut ruler = layout::Ruler::new(&self.config.style);
+        let mut turned = self.molecule.clone();
+        let of = if chosen.is_empty() { &arrows } else { &chosen };
+        let aligned = turned.align_and_part(of, |mol| ruler.measure(mol))?;
+        let changed = turned != self.molecule;
+        if changed {
+            self.push_undo();
+            self.molecule = turned;
+        }
+        Some((aligned.len(), changed))
     }
 
     /// Replace the engine that [`toggle_cleanup`](Self::toggle_cleanup) starts runs from.

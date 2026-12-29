@@ -326,7 +326,7 @@ pub(crate) fn riding_on(arrow: &PageArrow, b: &Bounds) -> Option<f32> {
 }
 
 /// Whether `caption` starts just under `structure` and is centred within its width.
-fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
+pub(crate) fn caption_of(structure: &Bounds, caption: &Bounds) -> bool {
     let x = caption.center()[0];
     let drop = caption.min[1] - structure.max[1];
     x >= structure.min[0] && x <= structure.max[0] && (-0.1..=CAPTION_REACH).contains(&drop)
@@ -356,14 +356,17 @@ impl Molecule {
     ///
     /// Returns `false`, changing nothing, when the page has no arrow to line things up on.
     pub fn cleanup_reaction_scheme(&mut self, measure: impl FnMut(&Molecule) -> Extents) -> bool {
-        self.cleanup_reaction_scheme_straightened(Straighten::Off, measure)
+        self.cleanup_reaction_scheme_turned(Straighten::Off, false, measure)
     }
 
-    /// [`cleanup_reaction_scheme`](Self::cleanup_reaction_scheme), each structure turned as
-    /// `straighten` says once it is redrawn, before the room it takes is measured.
-    pub fn cleanup_reaction_scheme_straightened(
+    /// [`cleanup_reaction_scheme`](Self::cleanup_reaction_scheme), the structures turned once they
+    /// are redrawn, before the room they take is measured. With `align` those of each reaction are
+    /// laid alike ([`align_reaction`](Self::align_reaction)); the first reactant, and what has no
+    /// counterpart, is turned as `straighten` says.
+    pub fn cleanup_reaction_scheme_turned(
         &mut self,
         straighten: Straighten,
+        align: bool,
         mut measure: impl FnMut(&Molecule) -> Extents,
     ) -> bool {
         let arrows: Vec<usize> =
@@ -410,9 +413,6 @@ impl Molecule {
         for group in &groups {
             let mut redrawn = self.substructure(group);
             cleanup_2d(&mut redrawn);
-            if let Some(turn) = turns.iter().find(|t| t.is_of(group)) {
-                turn.apply(&mut redrawn);
-            }
             let old = Bounds::around(group.iter().filter_map(|&id| self.atom_by_id(id)).map(|a| a.pos));
             let new = Bounds::around(redrawn.atoms.iter().map(|a| a.pos));
             let (Some(old), Some(new)) = (old, new) else { continue };
@@ -424,6 +424,34 @@ impl Molecule {
                     // Laid out flat anew: a depth from a 3D turn no longer fits it.
                     atom.z = None;
                 }
+            }
+        }
+
+        // Turned about their middles, which are then back where they were.
+        let put_straight = |mol: &mut Molecule, group: &[u32]| {
+            if let Some(turn) = turns.iter().find(|t| t.is_of(group)) {
+                turn.apply(mol);
+            }
+        };
+        let middle = |mol: &Molecule, group: &[u32]| {
+            Bounds::around(group.iter().filter_map(|&id| mol.atom_by_id(id)).map(|a| a.pos)).map(|b| b.center())
+        };
+        let middles: Vec<_> = groups.iter().map(|g| middle(self, g)).collect();
+        let mut settled: HashSet<u32> = HashSet::new();
+        if align {
+            let ids: Vec<u32> = arrows.iter().map(|&i| self.objects[i].id()).collect();
+            let aligned = self.align_reactions(&ids, None, |mol, first| {
+                put_straight(mol, first);
+                settled.extend(first);
+            });
+            settled.extend(aligned.iter().flatten());
+        }
+        for (group, was) in groups.iter().zip(middles) {
+            if !settled.contains(&group[0]) {
+                put_straight(self, group);
+            }
+            if let (Some(was), Some(now)) = (was, middle(self, group)) {
+                self.translate_atoms(group, [was[0] - now[0], was[1] - now[1]]);
             }
         }
 

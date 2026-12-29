@@ -1,3 +1,4 @@
+pub mod align;
 pub mod bracket;
 pub mod canonical;
 pub mod cdx;

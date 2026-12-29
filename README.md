@@ -30,6 +30,9 @@ for a complete one.
   freezes the UI) and can be cancelled. Each structure is then turned so that the bond that was
   nearest to level is exactly level (`ChemStructEditor::straighten`: or upright, or not at all); one
   bond selected is that bond instead.
+- **Reactions laid alike** — the product is turned until its part in common with the first reactant
+  lies as that does, and the other reactants as their parts of it (`align_reactions()`, and part of
+  the reaction clean-up).
 - **Valence hints** — over-bonded atoms are flagged with a red dashed circle.
 - **Export** — Tripos **MOL2** via `molecule::mol2::to_mol2_string`, and canonical **SMILES**
   via `molecule::smiles::to_smiles` (Kekulé, deterministic, no stereochemistry).
