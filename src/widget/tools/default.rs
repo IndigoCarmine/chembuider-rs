@@ -97,7 +97,9 @@ pub(crate) fn on_drag_start(
 /// The keys, the same in every tool.
 ///
 /// What a drawing key acts on, in order:
-///  1. the atom under the pointer (change its element, attach a fragment);
+///  1. the second attachment position of what the last key drew, until the pointer moves, a button
+///     is pressed, or a key takes the aim off it (an arrow, Space, Tab, Escape); else the atom
+///     under the pointer (change its element, attach a fragment);
 ///  2. else, for a key with a bond shortcut, the bond under the pointer, ahead of the element the
 ///     key may also name (`w` on a bond is a wedge, not an N on top of it);
 ///  3. else, for a key that names an element, a new atom at the pointer, ahead of a stale
@@ -144,6 +146,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
         if !(ctrl || alt) {
             // A press like any other, it ends a ring repeat.
             editor.ring_repeat = None;
+            editor.onward = None;
             interact::walk_keyboard_target(editor, dx, dy, shift);
         }
         return KeyFlow::Continue;
@@ -160,6 +163,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
             return KeyFlow::Continue;
         }
         "Escape" => {
+            editor.onward = None;
             editor.selected_atoms.clear();
             editor.selected_bonds.clear();
             editor.selected_objects.clear();
@@ -180,6 +184,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
             return KeyFlow::Continue;
         }
         "Space" | "Tab" => {
+            editor.onward = None;
             editor.hotspot_atom = None;
             editor.hotspot_bond = None;
             return KeyFlow::Continue;
@@ -225,7 +230,12 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
     }
 
     if let Some(atom_id) = editor.hovered_atom {
-        interact::press_on_atoms(editor, atom_id, key, target);
+        // Held there by the last key, a pointer has not aimed at the atom: the ring key pressed
+        // again goes on as it does without one.
+        match repeat.filter(|_| editor.onward_atom(editor.hover_screen).is_some()) {
+            Some(repeat) => _ = interact::press_on_atom(editor, repeat, key, target, Aim::Repeat),
+            None => interact::press_on_atoms(editor, atom_id, key, target),
+        }
         return KeyFlow::Continue;
     }
     let on_bond = editor.hovered_bond.is_some() && interact::is_bond_key(editor, key);

@@ -426,6 +426,9 @@ pub struct ChemStructEditor {
     /// Set while the next press of a ring key would go on from where a ring left off.
     ring_repeat: Option<RingRepeat>,
 
+    /// Set while the keys build on what the last one drew, though the pointer rests elsewhere.
+    onward: Option<Onward>,
+
     /// Loaded keyboard/fragment configuration (from JSON).
     pub config: Config,
 
@@ -499,6 +502,9 @@ pub struct ChemStructEditor {
     /// Where the pointer was over the canvas (screen coordinates) at the end of the last frame:
     /// where it still was when this frame's first events came in.
     pointer_screen: Option<egui::Pos2>,
+    /// Where the pointer is taken to be over the canvas now ([`Self::hover_at`]): for a key, where
+    /// it was at the press.
+    hover_screen: Option<egui::Pos2>,
 
     /// Active background cleanup computation, if any (None when idle).
     pub cleanup_job: Option<crate::molecule::cleanup::CleanupJob>,
@@ -593,6 +599,7 @@ impl Default for ChemStructEditor {
             hotspot_atom: None,
             hotspot_bond: None,
             ring_repeat: None,
+            onward: None,
             config: Config::default(),
             label_edit: None,
             unexpanded_label: None,
@@ -612,6 +619,7 @@ impl Default for ChemStructEditor {
             last_mouse_mol: [0.0; 2],
             pointer_active: false,
             pointer_screen: None,
+            hover_screen: None,
             cleanup_job: None,
             cleanup_engine: Box::new(crate::molecule::cleanup::DefaultCleanupEngine),
             #[cfg(windows)]
@@ -644,6 +652,26 @@ pub(crate) struct KeyboardTarget {
     atom: Option<u32>,
     bond: Option<u32>,
     ring_repeat: Option<RingRepeat>,
+    onward: Option<Onward>,
+}
+
+/// The atom the keys act on ahead of the one under the pointer: the second attachment position of
+/// what the last key drew ([`Fragment::next_attach_idx`](crate::molecule::fragment::Fragment)).
+///
+/// It holds while the pointer rests where it was at that press, give or take a hand's tremble
+/// ([`Onward::STILL`]). While it does it *is* [`ChemStructEditor::hovered_atom`], so all that
+/// asks what is pointed at, the marks on the canvas included, sees the atom the next key acts on.
+#[derive(Debug, Clone)]
+pub(crate) struct Onward {
+    atom: u32,
+    /// Where the pointer was at the press (screen).
+    at: egui::Pos2,
+}
+
+impl Onward {
+    /// How far (points) the pointer may stray and still count as resting: as far as egui lets it
+    /// go during a click.
+    const STILL: f32 = 6.0;
 }
 
 /// Where pressing a ring key again goes on from: the hotspot the ring left, or if that has no room
@@ -697,7 +725,12 @@ impl ChemStructEditor {
     }
 
     pub(crate) fn keyboard_target(&self) -> KeyboardTarget {
-        KeyboardTarget { atom: self.hotspot_atom, bond: self.hotspot_bond, ring_repeat: self.ring_repeat.clone() }
+        KeyboardTarget {
+            atom: self.hotspot_atom,
+            bond: self.hotspot_bond,
+            ring_repeat: self.ring_repeat.clone(),
+            onward: self.onward.clone(),
+        }
     }
 
     /// Aim the keyboard at `target`, or at as much of it as the drawing still has.
@@ -705,6 +738,30 @@ impl ChemStructEditor {
         self.hotspot_atom = target.atom.filter(|&id| self.molecule.atom_by_id(id).is_some());
         self.hotspot_bond = target.bond.filter(|&id| self.molecule.bond_by_id(id).is_some());
         self.ring_repeat = target.ring_repeat;
+        self.onward = target.onward;
+    }
+
+    /// Let the keys go on from `atom`, the second attachment position of what one has just drawn:
+    /// the hotspot moves there, and with a pointer over the canvas so does what it points at,
+    /// until it moves.
+    pub(crate) fn go_on_from(&mut self, atom: u32) {
+        self.hotspot_atom = Some(atom);
+        self.onward = self.hover_screen.map(|at| Onward { atom, at });
+    }
+
+    /// The atom held under a pointer at `at` by [`Self::go_on_from`], if any.
+    pub(crate) fn onward_atom(&self, at: Option<egui::Pos2>) -> Option<u32> {
+        let held = self.onward.as_ref()?;
+        let still = at?.distance(held.at) <= Onward::STILL;
+        (still && self.molecule.atom_by_id(held.atom).is_some()).then_some(held.atom)
+    }
+
+    /// Let the keys act on the atom under the pointer again, though it has not moved since one
+    /// drew something with a second attachment position
+    /// ([`Fragment::next_attach_idx`](crate::molecule::fragment::Fragment)). For a host that
+    /// presses keys on the user's behalf, for a tool of its own.
+    pub fn aim_at_pointer(&mut self) {
+        self.onward = None;
     }
 
     /// Put the drawing back to before the last undo step without undoing it, for a host that makes
@@ -1086,7 +1143,7 @@ impl ChemStructEditor {
             })
             .collect();
 
-        let def = FragmentDef { name: name.to_string(), atoms, bonds, attach_idx };
+        let def = FragmentDef { name: name.to_string(), atoms, bonds, attach_idx, next_attach_idx: None };
 
         std::fs::create_dir_all("fragments").map_err(|e| e.to_string())?;
         let path = format!("fragments/{}.json", name);
@@ -2779,6 +2836,7 @@ impl ChemStructEditor {
     /// coordinates over the canvas, or for no pointer.
     pub(crate) fn hover_at(&mut self, mouse_pos: Option<egui::Pos2>, center: egui::Pos2) {
         self.pointer_active = mouse_pos.is_some();
+        self.hover_screen = mouse_pos;
         if let Some(mouse_pos) = mouse_pos {
             self.last_mouse_mol = self.screen_to_mol(mouse_pos, center);
             self.hovered_atom = self.hit_test_atom(mouse_pos, center);
@@ -2793,6 +2851,12 @@ impl ChemStructEditor {
             };
         } else {
             self.hovered_atom = None;
+            self.hovered_bond = None;
+            self.hovered_object = None;
+        }
+        // The keys build on what the last one drew until the pointer moves.
+        if let Some(atom) = self.onward_atom(mouse_pos) {
+            self.hovered_atom = Some(atom);
             self.hovered_bond = None;
             self.hovered_object = None;
         }
@@ -2909,6 +2973,10 @@ impl ChemStructEditor {
         // `hover_pos()` is None in keyboard-only use. Never substitute a position for it: the
         // editor would hover whatever is drawn there and route keys to it.
         let mouse_pos = response.hover_pos().filter(|p| rect.contains(*p));
+        // A press of a button is on what is there.
+        if ui.input(|i| i.pointer.any_pressed()) {
+            self.onward = None;
+        }
         self.hover_at(mouse_pos, center);
         // Selected objects that undo, redo or deletion removed are no longer selected.
         if !self.selected_objects.is_empty() {
@@ -2968,6 +3036,10 @@ impl ChemStructEditor {
         let own_undo = self.text_edit.is_some() || self.table_edit.is_some() || self.rotate_edit.is_some();
         let did_undo = undo_pressed && !own_undo && self.undo();
         let did_redo = redo_pressed && !own_undo && self.redo();
+        if did_undo || did_redo {
+            // The keys are aimed as they were then, ahead of the pointer or not.
+            self.hover_at(mouse_pos, center);
+        }
 
         // Copy/paste only act on the canvas when no text field has focus.
         let editing_text = text_input;
@@ -3194,6 +3266,10 @@ impl ChemStructEditor {
         let laid_out = self.update_layouts();
         // Next frame's keys start out from here (see `interact::hover_at_key`).
         self.pointer_screen = mouse_pos;
+        // The pointer has moved, or left: it points for itself again, also once it is back.
+        if self.onward_atom(mouse_pos).is_none() {
+            self.onward = None;
+        }
 
         // A drag with another button than the tools' (`PrimaryDrag`) pans, whatever the tool,
         // after the tool handler so the tool sees this frame's pre-pan view.

@@ -351,6 +351,9 @@ fn ring_with_nh() -> (egui::Context, ChemStructEditor, u32) {
     frame(&ctx, &mut editor, vec![button(mid(), false)]);
     let n = editor.molecule.atoms[0].id;
     key(&ctx, &mut editor, "6");
+    // Off and on again: the ring has taken the keys on to another of its atoms.
+    point(&ctx, &mut editor, mid() + egui::vec2(20.0, 0.0));
+    point(&ctx, &mut editor, mid());
     key(&ctx, &mut editor, "n");
     assert_eq!(editor.molecule.atom_by_id(n).unwrap().element, "N");
     (ctx, editor, n)
@@ -502,6 +505,210 @@ fn a_bond_tool_drag_from_another_element_still_draws_a_bond() {
     assert_eq!(element(&editor, first), "C");
     let hung = editor.molecule.neighbor_atom_ids(first).into_iter().filter(|&id| element(&editor, id) == "O");
     assert_eq!(hung.count(), 1);
+}
+
+// ── The second attachment position: keys typed one after the other ───────────
+
+/// The drawing after `keys`, one frame each, with the pointer at rest on the first atom of a
+/// benzene, and that atom. `Tool` is of no matter.
+fn typed_on_ring(keys: &[&str]) -> (egui::Context, ChemStructEditor, u32) {
+    let (ctx, mut editor, first) = ring_and_element("C");
+    point(&ctx, &mut editor, mid());
+    for k in keys {
+        key(&ctx, &mut editor, k);
+    }
+    (ctx, editor, first)
+}
+
+fn typed_smiles(editor: &ChemStructEditor) -> String {
+    crate::molecule::smiles::to_smiles(&editor.molecule)
+}
+
+/// The atoms bonded to `id` that are not on the benzene, by element.
+fn hung_on(editor: &ChemStructEditor, id: u32) -> Vec<(u32, String)> {
+    let ring: Vec<u32> = editor.molecule.atoms.iter().take(6).map(|a| a.id).collect();
+    let near = editor.molecule.neighbor_atom_ids(id).into_iter().filter(|n| !ring.contains(n));
+    near.map(|n| (n, element(editor, n).to_string())).collect()
+}
+
+/// `1` `q` with the pointer still is a methoxy group on the ring: the `q` is on the new atom.
+#[test]
+fn keys_build_on_what_the_last_one_drew() {
+    let (_, editor, first) = typed_on_ring(&["1", "q"]);
+    assert_eq!(element(&editor, first), "C");
+    let [(oxygen, o)] = &hung_on(&editor, first)[..] else { panic!("one substituent") };
+    assert_eq!(o, "O");
+    let methyl: Vec<_> = hung_on(&editor, *oxygen);
+    assert_eq!(methyl.iter().map(|m| m.1.as_str()).collect::<Vec<_>>(), ["C"]);
+    assert_eq!(editor.molecule.atoms.len(), 8);
+    assert_eq!(editor.hovered_atom, Some(*oxygen), "the one marked is the one the next key acts on");
+    assert_eq!(editor.undo_stack.len(), 2);
+}
+
+/// Chains go on from their ends, and `1` `1` is a longer chain, not two branches.
+#[test]
+fn chain_keys_go_on_from_the_end() {
+    for (keys, n) in [(&["Z", "z"][..], 6), (&["1", "1"], 2), (&["e", "e"], 2), (&["1", "Z"], 5)] {
+        let (_, editor, first) = typed_on_ring(keys);
+        let mut from = first;
+        let mut seen = 0;
+        while let [(next, _)] = hung_on(&editor, from).into_iter().filter(|(n, _)| *n > from).collect::<Vec<_>>()[..] {
+            from = next;
+            seen += 1;
+        }
+        assert_eq!((seen, editor.molecule.atoms.len()), (n, 6 + n), "{keys:?}");
+        assert_eq!(editor.hovered_atom, Some(from), "{keys:?}");
+    }
+}
+
+/// A label is written on the new atom, and the `x` after it expands that.
+#[test]
+fn the_label_box_and_x_follow() {
+    let (ctx, mut editor, first) = typed_on_ring(&["1", "`"]);
+    let [(new, _)] = hung_on(&editor, first)[..] else { panic!("one substituent") };
+    assert_eq!(editor.label_edit.as_ref().map(|(id, _)| *id), Some(new));
+    frame(&ctx, &mut editor, vec![egui::Event::Text("Et".into())]);
+    key(&ctx, &mut editor, "Enter");
+    frame(&ctx, &mut editor, Vec::new());
+    assert_eq!((element(&editor, new), element(&editor, first)), ("Et", "C"));
+    key(&ctx, &mut editor, "x");
+    assert_eq!((element(&editor, new), editor.molecule.atoms.len()), ("C", 8));
+}
+
+/// What has no second position leaves the target where it was: `2` twice on a sulfur is a sulfone.
+#[test]
+fn a_terminal_group_leaves_the_target() {
+    let ctx = egui::Context::default();
+    let mut editor = ChemStructEditor::default();
+    let s = editor.molecule.add_atom("S".to_string(), [0.0, 0.0], 0);
+    let c = editor.molecule.add_atom("C".to_string(), [-1.5, 0.0], 0);
+    editor.molecule.add_bond(c, s, BondOrder::Single);
+    point(&ctx, &mut editor, mid());
+    key(&ctx, &mut editor, "2");
+    key(&ctx, &mut editor, "2");
+    let oxygens = editor.molecule.neighbor_atom_ids(s).into_iter().filter(|&n| element(&editor, n) == "O");
+    assert_eq!(oxygens.count(), 2);
+    assert_eq!(editor.hovered_atom, Some(s));
+}
+
+/// A tremble of the hand is no move; a real one gives the pointer its say again, and so do the
+/// keys and clicks that aim.
+#[test]
+fn the_pointer_takes_the_target_back_when_it_moves() {
+    let (ctx, mut editor, first) = typed_on_ring(&["1"]);
+    let [(new, _)] = hung_on(&editor, first)[..] else { panic!("one substituent") };
+    for by in [egui::vec2(3.0, 0.0), egui::vec2(-2.0, 5.0), egui::vec2(0.0, -5.9)] {
+        frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(mid() + by)]);
+        assert_eq!(editor.hovered_atom, Some(new), "{by}");
+    }
+    frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(mid() + egui::vec2(7.0, 0.0))]);
+    assert_eq!(editor.hovered_atom, Some(first));
+    frame(&ctx, &mut editor, vec![egui::Event::PointerMoved(mid())]);
+    assert_eq!(editor.hovered_atom, Some(first), "and it does not go back");
+
+    for aim in ["Space", "Tab", "Escape", "ArrowLeft"] {
+        let (ctx, mut editor, first) = typed_on_ring(&["1", aim, "o"]);
+        frame(&ctx, &mut editor, Vec::new());
+        assert_eq!(element(&editor, first), "O", "{aim}: the atom under the pointer");
+    }
+    let (ctx, mut editor, first) = typed_on_ring(&["1"]);
+    frame(&ctx, &mut editor, vec![button(mid(), true)]);
+    assert_eq!(editor.hovered_atom, Some(first), "a press");
+}
+
+/// Keys that come in one frame act as those in many, also with the pointer moving on after them.
+#[test]
+fn keys_of_one_frame_build_on_as_well() {
+    let (ctx, mut editor, _) = ring_and_element("C");
+    point(&ctx, &mut editor, mid());
+    let away = mid() + egui::vec2(0.0, 200.0);
+    let mut events = Vec::new();
+    for k in ["1", "q"] {
+        events.extend(chord(k).0);
+    }
+    events.push(egui::Event::PointerMoved(away));
+    frame(&ctx, &mut editor, events);
+    let (_, slowly, _) = typed_on_ring(&["1", "q"]);
+    assert_eq!(typed_smiles(&editor), typed_smiles(&slowly));
+    assert_eq!(editor.hovered_atom, None);
+
+    let (ctx, mut editor, _) = typed_on_ring(&["1"]);
+    let mut events = chord("q").0;
+    events.push(egui::Event::PointerMoved(away));
+    frame(&ctx, &mut editor, events);
+    assert_eq!(typed_smiles(&editor), typed_smiles(&slowly), "the move came after the q");
+}
+
+/// Undo takes back one key, and the next acts where that one did.
+#[test]
+fn undo_aims_where_the_key_undone_was_aimed() {
+    let (ctx, mut editor, first) = typed_on_ring(&["1", "q", "Ctrl+Z"]);
+    let [(new, _)] = hung_on(&editor, first)[..] else { panic!("one substituent") };
+    key(&ctx, &mut editor, "o");
+    assert_eq!((element(&editor, new), element(&editor, first)), ("O", "C"));
+
+    let (ctx, mut editor, first) = typed_on_ring(&["1", "Ctrl+Z"]);
+    assert_eq!(editor.molecule.atoms.len(), 6);
+    key(&ctx, &mut editor, "o");
+    assert_eq!(element(&editor, first), "O");
+}
+
+/// A ring key pressed again goes on as it does from the keyboard alone.
+#[test]
+fn a_ring_key_repeats_with_the_pointer_still() {
+    for k in ["a", "6", "5"] {
+        let mut drawn = Vec::new();
+        for pointer in [true, false] {
+            let ctx = egui::Context::default();
+            let mut editor = ChemStructEditor::default();
+            let first = editor.molecule.add_atom("C".to_string(), [0.0, 0.0], 0);
+            if pointer {
+                point(&ctx, &mut editor, mid());
+            } else {
+                editor.hotspot_atom = Some(first);
+                frame(&ctx, &mut editor, Vec::new());
+            }
+            for _ in 0..4 {
+                key(&ctx, &mut editor, k);
+            }
+            drawn.push(editor.molecule.clone());
+        }
+        assert_eq!(drawn[0], drawn[1], "{k}");
+        assert!(drawn[0].atoms.len() > 12, "{k}: {} atoms", drawn[0].atoms.len());
+    }
+}
+
+/// With several atoms selected a key acts on all of them again, as it did.
+#[test]
+fn keys_on_a_selection_stay_on_it() {
+    let (ctx, mut editor, first) = ring_and_element("C");
+    let ring: Vec<u32> = editor.molecule.atoms.iter().map(|a| a.id).collect();
+    editor.selected_atoms.extend([ring[0], ring[2]]);
+    point(&ctx, &mut editor, mid());
+    key(&ctx, &mut editor, "1");
+    assert_eq!(editor.molecule.atoms.len(), 8);
+    assert_eq!(editor.hovered_atom, Some(first));
+}
+
+/// A fragment of the user's own goes on from the atom it says; with none, or one it has not, the
+/// keys stay where they were.
+#[test]
+fn a_users_fragment_says_where_the_keys_go_on() {
+    for (index, on) in [(None, None), (Some(1), Some(1)), (Some(2), Some(2)), (Some(9), None)] {
+        let (ctx, mut editor, first) = ring_and_element("C");
+        let mut own = editor.config.fragments.iter().find(|f| f.name == "Pr").unwrap().clone();
+        own.next_attach_idx = index;
+        *editor.config.fragments.iter_mut().find(|f| f.name == "Et").unwrap() =
+            crate::config::FragmentDef { name: "Et".to_string(), ..own };
+        point(&ctx, &mut editor, mid());
+        key(&ctx, &mut editor, "e");
+        let drawn: Vec<u32> =
+            std::iter::once(first).chain(editor.molecule.atoms.iter().skip(6).map(|a| a.id)).collect();
+        assert_eq!(editor.hovered_atom, Some(drawn[on.unwrap_or(0)]), "{index:?}");
+        if let Some(on) = on {
+            assert_eq!(editor.hotspot_atom, Some(drawn[on]), "{index:?}");
+        }
+    }
 }
 
 // ── The 3D rotation tool ─────────────────────────────────────────────────────

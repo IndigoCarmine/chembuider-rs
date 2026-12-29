@@ -129,6 +129,11 @@ clean-up where it is. See
 Over a bond, a key that has a meaning on bonds acts on the bond (`w` wedge, `h` hashed wedge, `b` bold,
 `d` dashed; a wedge is narrow at the atom nearer the pointer) even where it also names an element.
 
+Keys typed one after the other build on: a fragment can have a second attachment position
+(`next_attach_idx` in its JSON, optional), and after a key has drawn it the next one acts there,
+ahead of the atom under the pointer, until the pointer moves. Chains, `e` and rings have one: with
+the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone.
+
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
 selected whole is not written over: there the key acts on the one atom.

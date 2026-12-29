@@ -288,7 +288,7 @@ impl ChemStructEditor {
     }
 
     /// Switch to `tool`. What was in progress with the old one ends: a drag is given up, and the
-    /// keyboard's bond target and ring repeat are dropped. Hosts should switch tools with this;
+    /// keyboard's bond target, ring repeat and hold on what it last drew are dropped. Hosts should switch tools with this;
     /// a `tool` written directly still has its old drag given up on the next frame.
     pub fn set_tool(&mut self, tool: Tool) {
         if self.tool == tool {
@@ -297,6 +297,7 @@ impl ChemStructEditor {
         let _ = self.abort_gesture();
         self.hotspot_bond = None;
         self.ring_repeat = None;
+        self.onward = None;
         self.tool = tool;
     }
 }

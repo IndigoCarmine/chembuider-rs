@@ -194,6 +194,7 @@ fn element_atom(symbol: &str) -> Option<Fragment> {
         atoms: vec![FragAtom { element: symbol.to_string(), pos: [0.0, 0.0], charge: 0 }],
         bonds: Vec::new(),
         attach_idx: 0,
+        next_attach_idx: None,
     })
 }
 
@@ -307,7 +308,7 @@ pub fn compose(parts: &[Fragment]) -> Option<Fragment> {
         cursor = [exit_pos[0] + LINK_LENGTH * next.cos(), exit_pos[1] + LINK_LENGTH * next.sin()];
     }
 
-    Some(Fragment { name: String::new(), atoms, bonds, attach_idx })
+    Some(Fragment { name: String::new(), atoms, bonds, attach_idx, next_attach_idx: None })
 }
 
 /// Direction of the `k`-th link of the zigzag backbone.
@@ -447,6 +448,7 @@ mod tests {
             atoms: vec![FragAtomDef { element: "C".into(), pos: [0.0, 0.0], charge: 0 }],
             bonds: Vec::<FragBondDef>::new(),
             attach_idx: 0,
+            next_attach_idx: None,
         }
     }
 

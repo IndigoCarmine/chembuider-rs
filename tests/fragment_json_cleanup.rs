@@ -57,6 +57,7 @@ fn every_fragment_on_disk_matches_its_embedded_copy() {
         let want = want.to_fragment();
 
         let same = got.attach_idx == want.attach_idx
+            && got.next_attach_idx == want.next_attach_idx
             && got.atoms.len() == want.atoms.len()
             && got.bonds.len() == want.bonds.len()
             && got.atoms.iter().zip(&want.atoms).all(|(a, b)| {
@@ -138,10 +139,12 @@ fn load_cleanup_save_roundtrip() {
         let frag = Fragment::load(&path).unwrap_or_else(|e| panic!("load {name}: {e}"));
         assert!(!frag.atoms.is_empty(), "{name}: fragment has atoms");
         assert!(frag.attach_idx < frag.atoms.len(), "{name}: attach_idx in range");
+        assert_eq!(frag.next_attach(), frag.next_attach_idx, "{name}: next_attach_idx in range");
 
         let mut mol = frag.to_molecule();
         cleanup_2d(&mut mol);
-        let cleaned = Fragment::from_molecule(&mol, frag.attach_idx);
+        let mut cleaned = Fragment::from_molecule(&mol, frag.attach_idx);
+        cleaned.next_attach_idx = frag.next_attach_idx;
 
         // Cleanup relaxes coordinates but must preserve topology exactly.
         assert_eq!(cleaned.atoms.len(), frag.atoms.len(), "{name}: atom count preserved");

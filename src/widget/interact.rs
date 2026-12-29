@@ -1129,6 +1129,8 @@ pub(crate) struct Hover {
     /// The pointer in molecule coordinates, if one is over the canvas. With none,
     /// `last_mouse_mol` is the keyboard's insertion cursor, which the arrows move, and is left be.
     mouse_mol: Option<[f32; 2]>,
+    /// The atom is one the last key drew, not one under the pointer.
+    held: bool,
 }
 
 impl Hover {
@@ -1138,6 +1140,7 @@ impl Hover {
             bond: editor.hovered_bond,
             object: editor.hovered_object,
             mouse_mol: editor.pointer_active.then_some(editor.last_mouse_mol),
+            held: editor.onward_atom(editor.hover_screen).is_some(),
         }
     }
 
@@ -1149,15 +1152,17 @@ impl Hover {
     }
 
     /// Put this hover back, for the pointer `at`. If what it is on has gone (a key deleted it),
-    /// the hover is on what is there now, as it will be in the next frame.
+    /// the hover is on what is there now, as it will be in the next frame. So it is where a key
+    /// has drawn something for the next to build on, or has let go of that.
     pub(crate) fn restore(self, editor: &mut ChemStructEditor, at: Option<egui::Pos2>, center: egui::Pos2) {
-        if !self.is_there(&editor.molecule) {
+        if self.held || editor.onward_atom(at).is_some() || !self.is_there(&editor.molecule) {
             editor.hover_at(at, center);
             return;
         }
         editor.hovered_atom = self.atom;
         editor.hovered_bond = self.bond;
         editor.hovered_object = self.object;
+        editor.hover_screen = at;
         editor.pointer_active = self.mouse_mol.is_some();
         if let Some(mouse_mol) = self.mouse_mol {
             editor.last_mouse_mol = mouse_mol;
@@ -1237,7 +1242,8 @@ pub(crate) fn walk_keyboard_target(editor: &mut ChemStructEditor, dx: f32, dy: f
 }
 
 /// Press `key` on atom `atom_id` as one undo step, if it changes anything, with `target` as where
-/// undo goes back to aiming. Returns whether it did.
+/// undo goes back to aiming. Returns whether it did. The keys then go on from the second attachment
+/// position of what was drawn, if it has one.
 pub(crate) fn press_on_atom(
     editor: &mut ChemStructEditor,
     atom_id: u32,
@@ -1246,10 +1252,13 @@ pub(crate) fn press_on_atom(
     aim: Aim,
 ) -> bool {
     let before = (editor.molecule.clone(), target);
-    let outcome = dispatch_atom_key(editor, atom_id, key, aim);
+    let (outcome, next) = dispatch_atom_key(editor, atom_id, key, aim);
     let modified = outcome != KeyOutcome::Nothing;
     if modified {
         push_undo_of(editor, before);
+    }
+    if let Some(next) = next {
+        editor.go_on_from(next);
     }
     aim_ring_repeat(editor, outcome, key);
     modified
@@ -1328,7 +1337,7 @@ fn press_on_each(editor: &mut ChemStructEditor, targets: &[u32], aimed: u32, key
     let untouched = (editor.molecule.clone(), editor.selected_atoms.clone(), editor.hotspot_atom);
     for &id in targets {
         let before = editor.molecule.clone();
-        let pressed = dispatch_atom_key(editor, id, key, Aim::User) != KeyOutcome::Nothing;
+        let pressed = dispatch_atom_key(editor, id, key, Aim::User).0 != KeyOutcome::Nothing;
         if !pressed || !grew_clear(&before, &editor.molecule, id) {
             (editor.molecule, editor.selected_atoms, editor.hotspot_atom) = untouched;
             return false;
@@ -1411,7 +1420,7 @@ fn would_draw_ring(editor: &mut ChemStructEditor, bond_id: u32, key: &str) -> bo
 /// [`would_draw_ring`], for `key` on atom `atom_id`.
 fn would_draw_ring_at_atom(editor: &mut ChemStructEditor, atom_id: u32, key: &str) -> bool {
     editor.molecule.atom_by_id(atom_id).is_some()
-        && try_press(editor, |editor| dispatch_atom_key(editor, atom_id, key, Aim::Repeat))
+        && try_press(editor, |editor| dispatch_atom_key(editor, atom_id, key, Aim::Repeat).0)
 }
 
 /// Whether `press` adds a ring, leaving everything as it found it.
@@ -1460,7 +1469,10 @@ pub(crate) fn take_ring_repeat(editor: &mut ChemStructEditor, key: &str) -> Opti
 
 // --- Config-driven dispatch ---
 
-fn dispatch_atom_key(editor: &mut ChemStructEditor, atom_id: u32, key: &str, aim: Aim) -> KeyOutcome {
+/// What `key` does to atom `atom_id`, and the atom the next key is to go on from, if what it drew
+/// has a second attachment position ([`Fragment::next_attach`](crate::molecule::fragment::Fragment::next_attach);
+/// a chain has its far end).
+fn dispatch_atom_key(editor: &mut ChemStructEditor, atom_id: u32, key: &str, aim: Aim) -> (KeyOutcome, Option<u32>) {
     let actions: Vec<AtomAction> = editor
         .config
         .atom_shortcuts
@@ -1475,7 +1487,7 @@ fn dispatch_atom_key(editor: &mut ChemStructEditor, atom_id: u32, key: &str, aim
             return apply_atom_action(editor, atom_id, resolved, aim);
         }
     }
-    KeyOutcome::Nothing
+    (KeyOutcome::Nothing, None)
 }
 
 /// How a press came to be on the atom it is on.
@@ -1535,8 +1547,15 @@ fn is_heteroatom(element: &str) -> bool {
 }
 
 /// Apply `action` to an atom. A ring with nowhere to go at that atom leaves everything as it was.
-fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: ResolvedAtomAction, aim: Aim) -> KeyOutcome {
+/// Returns what [`dispatch_atom_key`] does.
+fn apply_atom_action(
+    editor: &mut ChemStructEditor,
+    atom_id: u32,
+    action: ResolvedAtomAction,
+    aim: Aim,
+) -> (KeyOutcome, Option<u32>) {
     let mut outcome = KeyOutcome::Edited;
+    let mut next = None;
     match action {
         ResolvedAtomAction::InsertFragment(frag) => {
             // A single-atom fragment changes the element in place: Br on a C makes Br, not C-Br.
@@ -1573,6 +1592,7 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
                 // Detect best orientation: angle + flip to keep ring bulk away from existing bonds
                 let (angle, flip) = editor.best_fragment_placement(atom_id, &frag);
                 let on_ring = crate::molecule::fragment::ring_membership(&frag);
+                let places = editor.molecule.fragment_placement(&frag, atom_id, angle, flip);
                 let new_ids = if !on_ring[frag.attach_idx] {
                     editor.molecule.insert_fragment(&frag, atom_id, angle, flip)
                 } else if let Some(new_ids) =
@@ -1583,8 +1603,9 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
                     let drawn = draw_ring_at_atom(editor, &frag, atom_id, angle, flip, aim);
                     let Some(atoms) = drawn else {
                         editor.molecule = before;
-                        return KeyOutcome::Nothing;
+                        return (KeyOutcome::Nothing, None);
                     };
+                    next = frag.next_attach().map(|i| atoms[i]);
                     outcome = KeyOutcome::RingDrawn(atoms.clone());
                     let mut new_ids: Vec<u32> = Vec::new();
                     for id in atoms {
@@ -1608,10 +1629,16 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
                     let alive = new_ids.iter().rev().copied().find(|&id| editor.molecule.atom_by_id(id).is_some());
                     editor.hotspot_atom = Some(alive.unwrap_or(atom_id));
                 }
+                // Off its rings the fragment is where it was placed.
+                if outcome == KeyOutcome::Edited && !new_ids.is_empty() {
+                    let place = frag.next_attach().and_then(|i| places.get(i).copied());
+                    next =
+                        place.and_then(|p| editor.molecule.find_atom_near(p, crate::molecule::Molecule::SNAP_RADIUS));
+                }
             }
         }
         ResolvedAtomAction::ExtendChain(n, _zigzag) => {
-            extend_chain(editor, atom_id, n);
+            next = extend_chain(editor, atom_id, n);
         }
         ResolvedAtomAction::ModifyCharge(delta) => {
             if let Some(atom) = editor.molecule.atom_by_id_mut(atom_id) {
@@ -1619,7 +1646,11 @@ fn apply_atom_action(editor: &mut ChemStructEditor, atom_id: u32, action: Resolv
             }
         }
     }
-    outcome
+    // Taken off again to make room, or hidden in a label, it is no place to go on from.
+    let next = next.filter(|&id| {
+        editor.molecule.atom_by_id(id).is_some() && !crate::molecule::depict::is_folded_h(&editor.molecule, id)
+    });
+    (outcome, next)
 }
 
 fn apply_bond_action(editor: &mut ChemStructEditor, bond_id: u32, action: &BondAction) -> KeyOutcome {
@@ -1678,8 +1709,8 @@ pub(crate) fn apply_selection_action(editor: &mut ChemStructEditor, action: &Sel
 // --- Geometric helpers ---
 
 /// Extend a chain of `n` carbons from `from_atom_id`, using best angle each step.
-/// Snaps to existing atoms when the computed position is within SNAP_RADIUS.
-fn extend_chain(editor: &mut ChemStructEditor, from_atom_id: u32, n: usize) {
+/// Snaps to existing atoms when the computed position is within SNAP_RADIUS. Returns the far end.
+fn extend_chain(editor: &mut ChemStructEditor, from_atom_id: u32, n: usize) -> Option<u32> {
     let snap = crate::molecule::Molecule::SNAP_RADIUS;
     let mut current = from_atom_id;
     for _ in 0..n {
@@ -1702,6 +1733,7 @@ fn extend_chain(editor: &mut ChemStructEditor, from_atom_id: u32, n: usize) {
         current = new_id;
     }
     editor.hotspot_atom = Some(current);
+    (current != from_atom_id).then_some(current)
 }
 
 /// Fuse an n-membered ring onto a bond, sharing that bond as one edge.
