@@ -34,8 +34,11 @@
 //! * In the item of its substance, but not behind a condition or as a yield (`NaOH, rt, 95%`,
 //!   `NaOH (95% yield)`).
 //! * Behind the solvent, where it can only be of what is in it: `nBuLi in hexanes (2.5 M, 1.1 eq)`.
+//! * But a solution that is described to its end stands in the reaction's solvent: `nBuLi (2.5 M in hexanes,
+//!   1.1 eq) in THF (5 mL)`.
 //! * An item of amounts alone (`2 eq` after a comma or on a line of its own) is of the substance of the item
-//!   just before it; but not of the last of a list, nor of a line with several.
+//!   just before it; but not of the last of a list, nor of a line with several, nor in a list that begins with
+//!   an amount.
 //! * In a mixture, what only one part can have (`4 M HCl/dioxane`), or a number for each
 //!   (`Pd(OAc)2/PPh3 (5 mol%/10 mol%)`). `CuI/phen (10 mol%)` does not say of which.
 //! * One number: no range, bound, sum or product (`2-3 eq`, `>2 eq`, `2 x 1.5 eq`), and no `1,125`.
@@ -1101,6 +1104,8 @@ struct Segment {
     ratio: Option<Vec<f64>>,
     /// Written after an "in".
     within: bool,
+    /// Written after an "and" or a "+".
+    joined: bool,
     /// "cat." stands there.
     catalyst: bool,
     /// The name is the number of a compound.
@@ -1121,18 +1126,15 @@ impl Segment {
         if self.condition && !self.words.is_empty() {
             return;
         }
+        // `KOH (3 eq) 90%`: the yield, as in an item of its own.
+        let apart = self.said && said.unit == Unit::Percent;
         self.said |= !self.words.is_empty();
         if said.mixed || said.unit == Unit::Times {
             self.says.push(Say::Junk);
         } else if !said.each.is_empty() {
             self.each = Some((said.each.clone(), said.unit));
         } else {
-            self.says.push(Say::Amount {
-                unit: said.unit,
-                value: said.value,
-                before: self.words.is_empty(),
-                apart: false,
-            });
+            self.says.push(Say::Amount { unit: said.unit, value: said.value, before: self.words.is_empty(), apart });
         }
     }
 
@@ -1445,6 +1447,7 @@ fn scan(chars: &[char], depth: usize) -> Vec<Segment> {
                 | "dispersion" | "suspension" | "飽和" | "濃" | "希" => Some(Say::Strength),
                 "v/v" | "v:v" | "w/v" | "by volume" => Some(Say::ByVolume),
                 "w/w" | "by weight" => Some(Say::ByWeight),
+                "each" | "各" => Some(Say::Each),
                 _ => None,
             });
             at = end;
@@ -1457,6 +1460,7 @@ fn scan(chars: &[char], depth: usize) -> Vec<Segment> {
                 done.push(std::mem::take(&mut now));
             }
             now.within = within.is_some();
+            now.joined = ["and", "&", "+", "plus"].contains(&string(&chars[at..end]).to_lowercase().as_str());
             at = end;
             continue;
         }
@@ -1754,8 +1758,8 @@ fn mixture(name: &str) -> Option<Vec<WrittenReagent>> {
     None
 }
 
-/// The substances a segment names, and what else its words say of them. `sole`: it is all there is.
-fn substances(segment: &Segment, sole: bool) -> (Vec<WrittenReagent>, Vec<Say>) {
+/// The substances a segment names, and what else its words say of them.
+fn substances(segment: &Segment) -> (Vec<WrittenReagent>, Vec<Say>) {
     let name = segment.words.join(" ");
     // The sign of an ion stays: `Cl-`.
     let name = name.trim_matches(|c: char| c.is_whitespace() || ".:=*".contains(c));
@@ -1789,10 +1793,8 @@ fn substances(segment: &Segment, sole: bool) -> (Vec<WrittenReagent>, Vec<Say>) 
         && let Some(known) = substance(rest)
         && (name.contains(' ') || ((2..7).contains(&n) && rest != "O2"))
     {
-        // Beside others it is as often the number of a step.
-        let unit = Unit::Equivalents;
-        let count = Say::Amount { unit, value: Some(n as f64), before: true, apart: false };
-        return (vec![known], if sole { vec![count] } else { Vec::new() });
+        // Or it is the number of a step or a compound.
+        return one(known);
     }
     if let Some((last, rest)) =
         segment.words.split_last().filter(|(last, rest)| last.starts_with('(') && !rest.is_empty())
@@ -1958,6 +1960,30 @@ impl Entry {
             self.says.push(Say::Junk);
             return Some(Vec::new());
         }
+        if self.says.iter().any(of_solution) {
+            // `nBuLi (2.5 M in hexanes, 1.1 eq) in THF (5 mL)`: a solution that is described to its end, in the
+            // solvent of the reaction. Without a solvent or an amount of its own this may be what it is in.
+            let named = |s: &Say| matches!(s, Say::In(_) | Say::Aqueous | Say::Solution);
+            let measured = |s: &Say| s.is_equivalents() || matches!(s.unit(), Some(Unit::Mass(_)));
+            let volumes = [&self.says, &tail].iter().all(|says| says.iter().any(Say::is_volume));
+            // `NaOMe (2 eq) 25% in MeOH` goes on about the solution.
+            let goes_on = matches!(self.says.last(), Some(Say::Amount { unit: Unit::Percent, apart: true, .. }));
+            if !goes_on && (self.says.iter().any(|s| named(s) || measured(s)) || volumes) {
+                let equivalents = self.says.iter().any(Say::is_equivalents);
+                let only_volume = tail.iter().all(|s| s.is_volume() || s.is_concentration() || s.unit().is_none());
+                let (theirs, others): (Vec<Say>, Vec<Say>) = tail.into_iter().partition(Say::is_volume);
+                self.says.extend(others.into_iter().filter(|s| s.is_equivalents() && !equivalents));
+                return Some(if only_volume { theirs } else { Vec::new() });
+            }
+        }
+        let before = |s: &Say| s.is_concentration() && matches!(s, Say::Amount { before: true, .. });
+        if self.says.iter().any(Say::is_concentration)
+            && !self.says.iter().any(before)
+            && tail.iter().any(Say::is_volume)
+        {
+            // `nBuLi (2.5 M) in THF (5 mL)`: so much of either.
+            return Some(Vec::new());
+        }
         if self.says.iter().any(Say::is_concentration) {
             self.says.push(Say::In(name));
             self.says.extend(tail);
@@ -2003,6 +2029,16 @@ impl Entry {
     }
 }
 
+/// `K2CO3 and KI (2 eq each)`, `2 eq each of K2CO3 and KI`: of both, if the other has no amount of its own.
+fn share_each(entries: &mut [Entry], entry: &mut Entry, line: usize) {
+    let Some(other) = entries.last_mut().filter(|e| e.line == line && !e.within) else { return };
+    let (from, to) = if entry.says.contains(&Say::Each) { (entry, other) } else { (other, entry) };
+    if from.says.contains(&Say::Each) && !to.has_amount() && !to.says.contains(&Say::Junk) {
+        let theirs = |s: &&Say| !(s.is_concentration() || s.is_percent()) && (s.unit().is_some() || **s == Say::Each);
+        to.says.extend(from.says.iter().filter(theirs).cloned());
+    }
+}
+
 /// So many moles, or equivalents of them, in a litre.
 fn molarity_of(say: &Say) -> Option<f64> {
     match say {
@@ -2017,13 +2053,18 @@ fn molarity_of(say: &Say) -> Option<f64> {
 struct Apart {
     items: Vec<Vec<Say>>,
     line: usize,
+    /// The list began with an amount: each may stand before its substance.
+    first: bool,
 }
 
 impl Apart {
     /// Give them to the last of `entries`, if it is that one's: what stands in a line of its own is of a
     /// line with one substance, and a list of amounts is not of the last of a list of substances.
     fn give(&mut self, entries: &mut [Entry]) {
-        let items = std::mem::take(&mut self.items);
+        let mut items = std::mem::take(&mut self.items);
+        if self.first {
+            items.clear();
+        }
         let Some(last) = entries.last().filter(|_| !items.is_empty()) else { return };
         let line = last.line;
         let in_line = entries.iter().rev().take_while(|e| e.line == line).count();
@@ -2058,9 +2099,7 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
     let mut apart = Apart::default();
     // The item before was a number: a compound's, if an amount follows.
     let mut number: Option<String> = None;
-    let items = split_in_lines(&normalized(text));
-    let sole = items.len() == 1;
-    for (line, item) in items {
+    for (line, item) in split_in_lines(&normalized(text)) {
         if item.len() > LONGEST_ITEM {
             apart.give(&mut entries);
             entries.push(Entry::new(vec![WrittenReagent::unknown(string(&item[..40]) + "…")], Vec::new(), line));
@@ -2103,7 +2142,11 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
             number = is_compound_number(&word).then_some(word);
             if condition {
                 apart.give(&mut entries);
-                (open, parted) = (false, true);
+                (open, parted, apart.first) = (false, true, false);
+            } else if !open && (parted || entries.is_empty()) {
+                // `1.2 eq, HATU, 3 eq, DIPEA`; but how concentrated the reaction is may stand anywhere.
+                let measured = |s: &Say| s.is_equivalents() || s.is_volume() || matches!(s.unit(), Some(Unit::Mass(_)));
+                apart.first |= said.each.is_some() || said.says.iter().any(measured);
             } else if open && said.has_amount() {
                 if apart.items.is_empty() {
                     apart.line = line;
@@ -2140,7 +2183,6 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
             }
         }
         (open, number) = (false, None);
-        let sole = sole && segments.len() == 1;
         // The segment before named something, and is the last entry.
         let mut before = false;
         // `0.1 M in DMF`, `5 mL in DMF`: what is said behind that is not clear of what.
@@ -2153,7 +2195,7 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
             }
             let (within, condition, solution) = (segment.within, segment.condition, within_solvent && segment.within);
             within_solvent = false;
-            let (names, more) = substances(&segment, sole);
+            let (names, more) = substances(&segment);
             // An oil is no name of the table.
             let in_oil = within && OILS.contains(&segment.words.join(" ").as_str());
             if names.is_empty() {
@@ -2176,6 +2218,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
                         continue;
                     }
                 }
+            } else if segment.joined && before {
+                share_each(&mut entries, &mut entry, line);
             } else if in_oil {
                 continue;
             } else if solution {
