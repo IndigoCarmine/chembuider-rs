@@ -351,3 +351,135 @@ fn hostile_insides_are_bounded() {
     let read = read_cdx(&molecule_to_cdx_document(&bonded)).unwrap().molecule;
     assert!(labels(&read).is_empty());
 }
+
+/// `1` drawn, an arrow, and `text` over it.
+fn with_text(text: &str) -> (Molecule, u32) {
+    let mut m = Molecule::default();
+    let atoms = {
+        let drawn = crate::molecule::smiles::read::parse_laid_out("CCO").unwrap().mol;
+        let new = m.insert(&drawn, [0.0, -20.0]);
+        drawn.atoms.iter().map(|a| new.atoms[&a.id]).collect::<Vec<_>>()
+    };
+    let caption = m.add_text(m.caption_place(atoms[0]), "1");
+    m.name_compound(atoms[0], "1", Some(caption)).unwrap();
+    m.add_arrow([0.0, 0.0], [20.0, 0.0], crate::molecule::ArrowKind::Reaction);
+    let id = m.add_text([0.5, -1.0], text);
+    (m, id)
+}
+
+/// The text over the arrow, which is the last.
+fn over(m: &Molecule) -> String {
+    m.objects.iter().filter_map(PageObject::as_text).next_back().unwrap().text.clone()
+}
+
+#[test]
+fn labels_in_a_text_come_back_from_a_file() {
+    use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
+    for text in [
+        "{#:1} (1.2 eq), K_2CO_3",
+        "1 h, {#:1}, **{#:1}** in THF\n//t//BuOH, {#:1}",
+        "80 °C, {#:1} 触媒, 25%",
+        "{@Georgia:x }{#:{@Georgia:1}}{@Georgia: y}",
+    ] {
+        let (m, _) = with_text(text);
+        let text = over(&m);
+        let cdx = molecule_to_cdx_document(&m);
+        let read = read_cdx(&cdx).unwrap().molecule;
+        assert_eq!(over(&read), text);
+        assert_eq!(over(&read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule), text);
+        let merged = merge_into_cdx(&cdx, &read);
+        let again = read_cdx(&merged).unwrap().molecule;
+        assert_eq!((over(&again), again.labels_lost()), (text.clone(), 0));
+        // Taken off, no tag is left.
+        let mut none = again.clone();
+        for o in &mut none.objects {
+            if let PageObject::Text(t) = o {
+                t.unlabel(|_| false);
+            }
+        }
+        let file = merge_into_cdx(&merged, &none);
+        assert!(!over(&read_cdx(&file).unwrap().molecule).contains("{#:"), "{text}");
+    }
+}
+
+/// The text of a file is the same with labels and without: its characters, its fonts and its place.
+#[test]
+fn a_label_changes_nothing_of_a_text_in_a_file() {
+    use crate::molecule::cdx::{cdxml_document, molecule_to_cdxml};
+    fn texts(o: &CdxObject, out: &mut Vec<Vec<(u16, Vec<u8>)>>) {
+        if o.tag == OBJ_TEXT {
+            out.push(o.props.clone());
+        }
+        o.children.iter().for_each(|c| texts(c, out));
+    }
+    let read = |text: &str| {
+        let mut out = Vec::new();
+        texts(&cdxml_document(&molecule_to_cdxml(&with_text(text).0)).unwrap(), &mut out);
+        out
+    };
+    assert_eq!(read("**{#:1} (1.2** eq), K_2CO_3"), read("**1 (1.2** eq), K_2CO_3"));
+}
+
+/// What another program changed: a label is one still only where that is certain, and what is not is counted.
+#[test]
+fn a_label_in_a_changed_text_is_found_only_where_that_is_certain() {
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    for (was, now, want, lost) in [
+        ("{#:1} (1.2 eq), K2CO3", "1 (1.2 eq), Cs2CO3", "{#:1} (1.2 eq), Cs2CO3", 0),
+        ("{#:1} (1.2 eq), K2CO3", "NaH, 1 (1.2 eq), K2CO3", "NaH, {#:1} (1.2 eq), K2CO3", 0),
+        ("{#:1} (1.2 eq), K2CO3", "1 (1.5 eq), K2CO3", "1 (1.5 eq), K2CO3", 1),
+        ("{#:1}, K2CO3", "1 h, K2CO3", "1 h, K2CO3", 1),
+        ("{#:1}, K2CO3", "K2CO3", "K2CO3", 1),
+        ("{#:1}, K2CO3", "1, 1, K2CO3", "1, 1, K2CO3", 1),
+        ("{#:1}, 1, K2CO3", "1, 1, THF", "1, 1, THF", 1),
+        ("{#:1}, NaH, {#:1} (2 eq)", "2, NaH, 1 (2 eq)", "2, NaH, {#:1} (2 eq)", 1),
+    ] {
+        let xml = molecule_to_cdxml(&with_text(was).0);
+        let plain = was.replace("{#:1}", "1");
+        let at = xml.find(&format!(">{plain}<")).expect("one run") + 1;
+        let read = read_cdxml(&format!("{}{now}{}", &xml[..at], &xml[at + plain.len()..])).unwrap().molecule;
+        assert_eq!((over(&read), read.labels_lost()), (want.to_owned(), lost), "{was} -> {now}");
+    }
+}
+
+/// A structure called something else in ChemDraw is called so by its labels in texts, too.
+#[test]
+fn a_name_changed_in_chemdraw_goes_into_the_labels_of_the_texts() {
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let xml = molecule_to_cdxml(&with_text("{#:1} (1.2 eq)").0);
+    let at = xml.find(">1<").unwrap() + 1;
+    let read = read_cdxml(&format!("{}7{}", &xml[..at], &xml[at + 1..])).unwrap().molecule;
+    assert_eq!((read.compounds()[0].name.as_str(), over(&read).as_str()), ("7", "{#:7} (1.2 eq)"));
+}
+
+#[test]
+fn a_tag_of_a_text_that_does_not_hold_is_dropped() {
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let xml = molecule_to_cdxml(&with_text("{#:1} (1.2 eq)").0);
+    let at = xml.find(" at=0").unwrap();
+    for bad in
+        [" at=", " at=5", " at=0,0,0,0", " at=18446744073709551615", " at=-1,x", " ta=0", " at=99999999999999999999999"]
+    {
+        let read = read_cdxml(&format!("{}{bad}{}", &xml[..at], &xml[at + 5..])).unwrap().molecule;
+        let text = over(&read);
+        assert_eq!(text.replace("{#:1}", "1"), "1 (1.2 eq)", "{bad}");
+        assert_eq!(text.contains("{#:"), bad.contains("0,0"), "{bad}: {text}");
+    }
+    let many = (0..200_000).map(|_| "0").collect::<Vec<_>>().join(",");
+    let start = std::time::Instant::now();
+    read_cdxml(&format!("{} at={many}{}", &xml[..at], &xml[at + 5..])).unwrap();
+    assert!(start.elapsed().as_secs() < 20);
+    // Many in one text, and many names, take no longer than as many characters do.
+    let (mut m, text) = with_text(&vec!["{#:1}"; 20_000].join(" 1 eq, "));
+    for k in 2..300 {
+        let a = m.add_atom("C".into(), [k as f32 * 4.0, 60.0], 0);
+        m.name_compound(a, &format!("n{k}"), None).unwrap();
+    }
+    if let Some(PageObject::Text(t)) = m.object_by_id_mut(text) {
+        (2..300).for_each(|k| t.text += &format!(", {{#:n{k}}}"));
+    }
+    let start = std::time::Instant::now();
+    let read = read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule;
+    assert_eq!(over(&read), over(&m));
+    assert!(start.elapsed().as_secs() < 60, "{:?}", start.elapsed());
+}

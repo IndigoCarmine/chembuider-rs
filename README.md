@@ -159,7 +159,8 @@ ChemDraw files have the positions only.
 
 A structure can be given a name (`name_structure()` opens the text box under it) and be used by it:
 `place_label()` puts a label on the page that is read as that structure wherever the chemistry counts, and
-follows its edits (`molecule::compound`). Its name in the text at an arrow (`1 (1.2 eq), K2CO3`) is read so too. For chemistry of your own read `Molecule::resolve_compounds()`.
+follows its edits (`molecule::compound`). In a text it is a label only where it is marked as one (`FormatChange::Label`, like bold;
+`{#:1} (1.2 eq), K2CO3` in the markup), never because of what it says. For chemistry of your own read `Molecule::resolve_compounds()`.
 A label takes no bonds; `ChemStructEditor::compound_notices` says why an edit was not made. CDX and CDXML
 files have the structure inside the label.
 
@@ -211,6 +212,7 @@ a lightweight markup:
 | `**text**`      | bold                                  |
 | `//text//`      | italic                                |
 | `\x`            | literal `x` (escape)                  |
+| `{#:2a}`        | the label of a structure of the drawing |
 
 So `CO_2Et` renders as CO₂Et and `//t//Bu` as *t*Bu. The renderer is exported for host apps:
 

@@ -1148,6 +1148,34 @@ fn text_lines(
     out
 }
 
+/// Where the labels in `t` are on the screen, and the name each says.
+pub(super) fn label_rects(
+    t: &PageText,
+    style: &StyleConfig,
+    xf: RenderTransform,
+    mut layout: impl FnMut(LayoutJob) -> Arc<egui::Galley>,
+) -> Vec<(Rect, String)> {
+    let size = style.label_size * xf.visual_scale;
+    let text_style = RichTextStyle::drawing(size, Color32::BLACK);
+    let anchor = xf.apply(t.pos);
+    let mut out = Vec::new();
+    for (k, line) in t.text.split('\n').map(RichText::parse).enumerate() {
+        let labels = line.labels();
+        if labels.is_empty() {
+            continue;
+        }
+        let whole = line.layout_with(&text_style, &mut layout);
+        let x = anchor.x - super::text_format::along_line(t.align) * whole.size().x;
+        let y = anchor.y + k as f32 * size * TEXT_LINE_HEIGHT - whole.baseline();
+        for (range, name) in labels {
+            let mut to = |end: usize| line.part(0..end).layout_with(&text_style, &mut layout).size().x;
+            let (from, to) = (to(range.start), to(range.end));
+            out.push((Rect::from_min_max(Pos2::new(x + from, y), Pos2::new(x + to, y + whole.size().y)), name));
+        }
+    }
+    out
+}
+
 /// Shafts and heads of an arrow from `tail` to `head` (pixels), lines `width` wide. A head never
 /// takes more than half the arrow, so a short arrow still shows a shaft. Each head is filled as
 /// two triangles (tip, barb, notch), since the notched head is not convex.

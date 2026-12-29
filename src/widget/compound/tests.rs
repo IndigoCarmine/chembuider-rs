@@ -239,43 +239,226 @@ fn a_chain_does_not_grow_into_a_label() {
     assert_eq!(b.e.compound_notices, [CompoundNotice::LabelIsWhole("1".into())]);
 }
 
+/// A name that is only typed is no label: `S` is sulfur.
 #[test]
-fn a_name_in_the_label_box_makes_a_label() {
-    let (mut b, atoms, _) = Bench::new();
+fn a_name_typed_in_the_label_box_is_no_label() {
+    let (mut b, _, label) = Bench::new();
     let lone = b.e.molecule.add_atom("C".into(), [8.0, -6.0], 0);
     b.frame(vec![]);
-    let write = |b: &mut Bench, atom: u32, text: &str| {
+    for (atom, typed) in [(lone, "1"), (label, "N")] {
         b.point(b.atom(atom));
         b.key("`");
-        b.type_text(text);
+        b.type_text(typed);
         b.key("Enter");
-    };
-    let steps = b.e.undo_stack.len();
-    write(&mut b, lone, "1");
-    assert_eq!(b.e.undo_stack.len(), steps + 1);
-    assert_eq!(b.formula(lone), "C2H6O");
-    // Over it an element, and it is that.
-    write(&mut b, lone, "N");
-    assert_eq!((b.e.molecule.atom_by_id(lone).unwrap().compound, b.e.compound_notices.len()), (None, 0));
-    // On an atom with bonds it is refused, unless it reads as something else.
-    write(&mut b, atoms[2], "1");
-    assert_eq!(std::mem::take(&mut b.e.compound_notices), [CompoundNotice::InItself("1".into())]);
-    let bonded = b.put("CC", [2.0, -1.0]);
+        let a = b.e.molecule.atom_by_id(atom).unwrap();
+        assert_eq!((a.element.as_str(), a.compound), (typed, None));
+    }
+    assert_eq!(b.e.compound_notices, []);
+}
+
+/// `1` drawn, and the box over an arrow open in which `text` was typed.
+fn typing(text: &str) -> Bench {
+    let (mut b, ..) = Bench::new();
+    b.e.molecule.add_arrow([-6.0, 5.5], [6.0, 5.5], ArrowKind::Reaction);
     b.frame(vec![]);
-    write(&mut b, bonded[0], "1");
-    assert_eq!(std::mem::take(&mut b.e.compound_notices), [CompoundNotice::LabelIsWhole("1".into())]);
-    assert_eq!(b.e.molecule.atom_by_id(bonded[0]).unwrap().element, "C");
-    assert_eq!(b.e.molecule.atom_by_id(atoms[2]).unwrap().element, "O");
+    b.point(b.at([0.0, 5.5]));
+    b.key("`");
+    b.frame(vec![]);
+    b.type_text(text);
+    assert_eq!(b.boxed(), text);
+    b
+}
+
+impl Bench {
+    fn boxed(&self) -> String {
+        self.e.text_edit.as_ref().expect("the box is open").text.clone()
+    }
+
+    /// Select the characters `range` of the markup.
+    fn select(&mut self, range: std::ops::Range<usize>) {
+        let edit = self.e.text_edit.as_mut().unwrap();
+        (edit.selection, edit.pending_selection) = (Some(range.clone()), Some(range));
+        self.frame(vec![]);
+    }
+
+    fn mark(&mut self, on: bool) {
+        self.e.apply_text_format(FormatChange::Label(on));
+        self.frame(vec![]);
+    }
+
+    fn written(&self) -> Vec<(String, bool)> {
+        let arrow = self.e.molecule.objects.iter().find_map(PageObject::as_arrow).unwrap();
+        self.e.molecule.written_reagents(arrow).into_iter().map(|w| (w.name, w.compound.is_some())).collect()
+    }
+}
+
+#[test]
+fn a_name_is_marked_as_a_label_like_bold() {
+    let mut b = typing("1 (1.2 eq), K2CO3");
+    assert!(!b.e.can_mark_label() && b.e.can_insert_label(), "nothing is selected");
+    b.select(0..3);
+    assert!(!b.e.can_mark_label(), "`1 (` is no name");
+    b.mark(true);
+    assert_eq!(b.boxed(), "1 (1.2 eq), K2CO3");
+    // With the space behind it, as a double-click may take.
+    b.select(0..2);
+    assert!(b.e.can_mark_label());
+    b.mark(true);
+    assert_eq!(b.boxed(), "{#:1} (1.2 eq), K2CO3");
+    assert!(b.e.text_format().style.label);
+    b.mark(false);
+    assert_eq!(b.boxed(), "1 (1.2 eq), K2CO3");
+    b.mark(true);
+    // Bold over all of it goes through it, and leaves it.
+    b.select(0..b.boxed().chars().count());
+    b.e.apply_text_format(FormatChange::Bold(true));
+    assert_eq!(b.boxed(), "**{#:1} (1.2 eq), K2CO3**");
+    b.e.apply_text_format(FormatChange::Bold(false));
+    b.e.new_text_style = SpanStyle::default();
+    let steps = b.e.undo_stack.len();
+    b.key("Enter");
+    assert_eq!(b.e.undo_stack.len(), steps + 1, "one step");
+    assert_eq!(b.written(), [("1".into(), true), ("K2CO3".into(), false)]);
+    b.e.undo();
+    assert!(b.written().is_empty());
+    b.e.redo();
+    // Whole texts, with no box open.
+    let text = b.e.molecule.add_text([20.0, 20.0], "1");
+    b.e.selected_objects = [text].into();
+    assert!(b.e.can_mark_label());
+    assert!(b.e.apply_text_format(FormatChange::Label(true)));
+    assert_eq!(b.e.molecule.object_by_id(text).unwrap().as_text().unwrap().text, "{#:1}");
+}
+
+#[test]
+fn typed_text_is_no_label_however_it_is_typed() {
+    for typed in ["1", "{#:1}", "1 (1 eq)"] {
+        let mut b = typing("");
+        for c in typed.chars() {
+            b.type_text(&c.to_string());
+        }
+        b.key("Enter");
+        assert!(b.written().iter().all(|(_, label)| !label), "{typed}: {:?}", b.written());
+    }
+}
+
+/// What is typed beside a label is not of it, and what is changed in one makes it text.
+#[test]
+fn a_label_is_one_as_long_as_it_says_the_name() {
+    let marked = || {
+        let mut b = typing("1, NaH");
+        b.select(0..1);
+        b.mark(true);
+        assert_eq!(b.boxed(), "{#:1}, NaH");
+        b
+    };
+    for (cursor, typed, want) in [
+        (0, "2", "2{#:1}, NaH"),
+        (3, "2", "2{#:1}, NaH"),
+        (4, "2", "{#:1}2, NaH"),
+        (5, "a", "{#:1}a, NaH"),
+        (5, " (1 eq)", "{#:1} (1 eq), NaH"),
+        (5, " {#:1}", "{#:1} {#:1}, NaH"),
+    ] {
+        let mut b = marked();
+        b.select(cursor..cursor);
+        b.type_text(typed);
+        assert_eq!(b.boxed(), want, "{typed:?} at {cursor}");
+        // And the next goes behind that.
+        b.frame(vec![]);
+        b.type_text("z");
+        assert_eq!(
+            b.boxed().find('z'),
+            want.find(typed).map(|at| at + typed.len()),
+            "{typed:?} at {cursor}: {}",
+            b.boxed()
+        );
+    }
+    let mut b = marked();
+    b.select(4..4);
+    b.key("Backspace");
+    assert_eq!(b.boxed().trim_start_matches("{#:}"), ", NaH");
+    // Over the name another, and it is text.
+    let mut b = marked();
+    b.select(3..4);
+    b.type_text("7");
+    assert_eq!(b.boxed(), "7, NaH");
+    // With the cursor behind a label the button takes it off.
+    let mut b = marked();
+    b.select(4..4);
+    assert!(b.e.text_format().style.label);
+    b.mark(false);
+    assert_eq!(b.boxed(), "1, NaH");
+}
+
+#[test]
+fn a_label_is_put_in_from_the_list() {
+    let mut b = typing("aldehyde, NaH");
+    let id = b.e.molecule.compounds()[0].id;
+    b.select(0..8);
+    assert!(!b.e.can_mark_label());
+    assert!(b.e.insert_label(id));
+    b.frame(vec![]);
+    assert_eq!(b.boxed(), "{#:1}, NaH");
+    b.type_text(" (1 eq)");
+    assert_eq!(b.boxed(), "{#:1} (1 eq), NaH");
+    b.key("Enter");
+    assert_eq!(b.written(), [("1".into(), true), ("NaH".into(), false)]);
+    // Not into the name of a structure.
     let caption = b.e.molecule.compounds()[0].caption.unwrap();
-    b.e.push_undo();
-    if let Some(PageObject::Text(t)) = b.e.molecule.object_by_id_mut(caption) {
-        t.text = "S".into();
+    b.e.edit_text(caption);
+    b.frame(vec![]);
+    assert!(!b.e.can_insert_label() && !b.e.insert_label(id));
+    b.select(0..1);
+    b.mark(true);
+    assert_eq!(b.boxed(), "1");
+}
+
+/// A label in a text shows on the screen alone: the drawing is drawn, exported and measured as without.
+#[test]
+fn a_label_in_a_text_is_in_no_picture() {
+    let mut b = typing("1 (1.2 eq)");
+    b.select(0..1);
+    b.mark(true);
+    b.key("Enter");
+    let marked = b.e.molecule.clone();
+    let mut plain = marked.clone();
+    for o in &mut plain.objects {
+        if let PageObject::Text(t) = o {
+            t.text = t.text.replace("{#:1}", "1");
+        }
+    }
+    assert_ne!(marked, plain);
+    let svg =
+        |m: &Molecule| crate::molecule::svg::molecule_to_svg_with(m, &Default::default(), &Default::default()).unwrap();
+    assert_eq!(svg(&marked), svg(&plain));
+    // Pointed at, it tells which structure it is of.
+    let text = marked.objects.iter().rev().find_map(PageObject::as_text).unwrap().id;
+    b.e.hovered_object = Some(text);
+    assert_eq!(b.e.pointed_source().len(), 3);
+}
+
+/// A text typed so long that it is no more at its arrow is told of, where a table showed what it says.
+#[test]
+fn a_text_that_leaves_its_arrow_is_told() {
+    let mut b = typing("NaH");
+    b.key("Enter");
+    let text = b.e.molecule.objects.iter().rev().find_map(PageObject::as_text).unwrap().id;
+    b.e.molecule.on_arrows.clear();
+    if let Some(PageObject::Text(t)) = b.e.molecule.object_by_id_mut(text) {
+        (t.align, t.pos[0]) = (TextAlign::Left, -1.0);
     }
     b.frame(vec![]);
-    write(&mut b, atoms[2], "S");
-    assert_eq!((b.e.molecule.atom_by_id(atoms[2]).unwrap().compound, b.e.compound_notices.len()), (None, 0));
-    write(&mut b, lone, "S");
-    assert!(b.e.molecule.atom_by_id(lone).unwrap().compound.is_some(), "the drawing's own names go first");
+    let table = crate::molecule::reaction_table::new_table(&b.e.molecule, None).unwrap();
+    b.e.molecule.push_object(PageObject::Table(table));
+    assert_eq!(b.written().len(), 1);
+    b.e.edit_text(text);
+    b.frame(vec![]);
+    let end = b.boxed().len();
+    b.select(end..end);
+    b.type_text(", K2CO3, 1,4-dioxane, 80 °C, overnight");
+    b.key("Enter");
+    assert_eq!(b.e.compound_notices, [CompoundNotice::OffArrow]);
 }
 
 #[test]
@@ -402,7 +585,7 @@ fn crowded(names: bool) -> Bench {
             b.put("CC(=O)Nc1ccccc1", [-8.0, y]);
         }
         let arrow = b.e.molecule.add_arrow([0.0, y], [10.0, y], ArrowKind::Reaction);
-        b.e.molecule.add_text([0.5, y - 0.6], format!("{} (1.2 eq), K2CO3", (k + 7) % 40 + 1));
+        b.e.molecule.add_text([0.5, y - 0.6], format!("{{#:{}}} (1.2 eq), K2CO3", (k + 7) % 40 + 1));
         b.put("CC=O", [14.0, y]);
         let table = crate::molecule::reaction_table::new_table(&b.e.molecule, Some(arrow)).unwrap();
         b.e.molecule.push_object(PageObject::Table(table));

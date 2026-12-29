@@ -2329,6 +2329,7 @@ impl ChemStructEditor {
                     true
                 } else if current.text != text || current.align != edit.align {
                     let was = PageObject::Text(current.clone());
+                    let at_arrow = self.is_at_arrow(id);
                     self.push_undo();
                     if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                         t.text = text;
@@ -2339,6 +2340,7 @@ impl ChemStructEditor {
                     if let Some(conditions) = conditions {
                         self.keep_off_arrow(conditions, id, &was);
                     }
+                    self.tell_off_arrow(id, at_arrow);
                     true
                 } else {
                     false
@@ -2919,7 +2921,11 @@ impl ChemStructEditor {
         let keeps_tab = self.conditions.is_some();
         let area =
             egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
-                let output = egui::TextEdit::multiline(&mut edit.text)
+                let mut lay_out = compound::box_layouter(size);
+                let labels = rich_text::has_labels(&edit.text);
+                let text_box = egui::TextEdit::multiline(&mut edit.text);
+                let text_box = if labels { text_box.layouter(&mut lay_out) } else { text_box };
+                let output = text_box
                     .id(box_id)
                     .desired_width(width)
                     .align(egui::Align2([halign, egui::Align::TOP]))
@@ -2948,8 +2954,11 @@ impl ChemStructEditor {
         if !popup {
             response.request_focus();
         }
-        if symbol && self.text_edit.as_ref().is_some_and(|e| e.text != before) {
-            self.symbol_typed(&before);
+        if self.text_edit.as_ref().is_some_and(|e| e.text != before) {
+            self.typed_by_labels(&before);
+            if symbol {
+                self.symbol_typed(&before);
+            }
         }
         let (enter, escape) =
             ui.input(|i| (i.key_pressed(egui::Key::Enter) && !i.modifiers.shift, i.key_pressed(egui::Key::Escape)));

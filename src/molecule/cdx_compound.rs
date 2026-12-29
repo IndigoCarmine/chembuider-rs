@@ -13,15 +13,18 @@
 //! `%XX`. The key ties a label to its structure. As with the other tags
 //! ([`super::cdx_appearance`]), one with `v=` anything but 1 is ignored.
 //!
-//! **A text at an arrow** that names a compound has the tag too. Where neither the structure nor a label of it is
-//! on the page, a third word `structure=…` is the structure, as JSON written like the name.
+//! **A text** with labels has a tag for each compound: with `at=…`, the characters its labels begin at. The first has
+//! all of the text, too, as `text=…`. Where neither the structure nor a label of it as an atom is on the page,
+//! `structure=…` is the structure, as JSON. Both are written like the name. The text itself is as without.
 //!
 //! **Reading** does not need the application's own copy of the drawing:
 //! - A label with the key of a structure on the page is that one's, and the structure as it is there
 //!   is what counts, also where it was changed since.
 //! - Any other label has the structure inside it, by itself. So has a Fragment node of another program that
 //!   is bonded to nothing.
-//! - What the texts say now goes before the names in the tags.
+//! - What the texts under the structures say now goes before the names in the tags.
+//! - A label in a text that was changed is one still where the item between two commas that it is in is the same
+//!   and there is one such only. Any other is text, and counted ([`Molecule::labels_lost`]).
 //! - A structure copied in ChemDraw has the tag twice: the one bound to its name is it, or else the first.
 
 use std::collections::{HashMap, HashSet};
@@ -33,7 +36,7 @@ use super::cdx_appearance::{is_tag_named, object_tag, tag_value, without_known_v
 use super::cdx_codec::CdxObject;
 use super::cdx_colors::ColorTable;
 use super::cdx_fonts::{self, FontTable};
-use super::compound::{Found, compound_name};
+use super::compound::{Found, Runs, compound_name};
 use super::{Molecule, PageObject};
 use crate::widget::rich_text::RichText;
 
@@ -54,7 +57,12 @@ pub(crate) const PROP_CHEMICAL_PROPERTY_IS_ACTIVE: u16 = 0x0BB2;
 pub(crate) const CHEMICAL_PROPERTY_LABEL: u32 = 22;
 
 fn tag_text(key: &str, name: &str) -> String {
-    format!("key={key} name={}", cdx::encode_tag_text(name).replace(' ', "%20"))
+    format!("key={key} name={}", word_of(name))
+}
+
+/// `text` as one word of a tag.
+fn word_of(text: &str) -> String {
+    cdx::encode_tag_text(text).replace(' ', "%20")
 }
 
 /// The key and the name of the compound `obj` is tagged with.
@@ -178,7 +186,7 @@ fn inside(
 /// The chemical properties that bind the names of `mol`'s compounds to their structures. `objects` is what
 /// its page objects were written as, in their order.
 ///
-/// The texts at the arrows that name compounds are tagged with them.
+/// The texts with labels are tagged with their compounds.
 pub(crate) fn bind_names(
     mol: &Molecule,
     objects: &mut [CdxObject],
@@ -194,17 +202,26 @@ pub(crate) fn bind_names(
     let written = objects.iter().filter(|o| o.tag == OBJ_TEXT).map(|o| o.id);
     let text_of: HashMap<u32, u32> = texts.zip(written).collect();
     let labelled: HashSet<u32> = mol.atoms.iter().filter_map(|a| a.compound).collect();
-    for text in mol.arrow_texts() {
+    for text in mol.objects.iter().filter_map(PageObject::as_text) {
+        let mut at: HashMap<String, Vec<String>> = HashMap::new();
+        for (range, name) in text.labels() {
+            at.entry(name).or_default().push(range.start.to_string());
+        }
+        let mut said = Some(text.rich().chars().collect::<String>());
         let Some(object) = text_of.get(&text.id).and_then(|id| objects.iter_mut().find(|o| o.id == *id)) else {
             continue;
         };
         for c in mol.compounds_named(text).into_iter().filter_map(|id| mol.compound_by_id(id)) {
             let mut value = tag_text(&c.key, &c.name);
+            value += &format!(" at={}", at.get(&c.name).map_or_else(String::new, |at| at.join(",")));
+            if let Some(said) = said.take() {
+                value += &format!(" text={}", word_of(&said));
+            }
             if !mol.is_linked(c)
                 && !labelled.contains(&c.id)
                 && let Some(json) = c.snapshot.as_deref().and_then(|s| serde_json::to_string(s).ok())
             {
-                value += &format!(" structure={}", cdx::encode_tag_text(&json).replace(' ', "%20"));
+                value += &format!(" structure={}", word_of(&json));
             }
             *next += 1;
             object.children.push(object_tag(*next, COMPOUND_TAG, Some(&value)));
@@ -323,16 +340,28 @@ impl Reader {
         let pages: Vec<&CdxObject> = pages.collect();
         let mut texts = Vec::new();
         pages.iter().for_each(|page| tagged_texts(page, &mut texts));
+        let word_in = |value: &str, key: &str| {
+            value.split_whitespace().find_map(|w| Some(w.strip_prefix(key)?.strip_prefix('=')?.to_owned()))
+        };
+        let mut said: HashMap<u32, Arc<str>> = HashMap::new();
+        for (text, value) in &texts {
+            if let Some(was) = word_in(value, "text") {
+                said.entry(*text).or_insert_with(|| cdx::decode_tag_text(&was).into());
+            }
+        }
         let texts: Vec<Found> = texts
             .into_iter()
             .filter_map(|(text, value)| {
-                let word = |key: &str| value.split_whitespace().find_map(|w| w.strip_prefix(key)?.strip_prefix('='));
-                let inside = word("structure").and_then(|s| serde_json::from_str(&cdx::decode_tag_text(s)).ok());
-                let name = cdx::decode_tag_text(word("name")?);
+                let word = |key: &str| word_in(&value, key);
+                let inside = word("structure").and_then(|s| serde_json::from_str(&cdx::decode_tag_text(&s)).ok());
+                let name = cdx::decode_tag_text(&word("name")?);
+                let at = word("at")?.split(',').filter_map(|at| at.parse().ok()).collect();
+                let runs = Runs { at, was: said.get(&text)?.clone() };
                 Some(Found::Text {
                     text: *object_of.get(&text)?,
-                    key: word("key")?.to_owned(),
+                    key: word("key")?,
                     name,
+                    runs,
                     inside: inside.map(Arc::new),
                 })
             })

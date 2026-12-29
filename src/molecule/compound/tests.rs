@@ -242,7 +242,6 @@ fn a_label_can_be_nothing_but_one() {
     let more = put(&mut m, "O", [50.0, 0.0]);
     assert_eq!(m.can_name(more[0], "1"), Err(CompoundNotice::NameTaken("1".into())));
     assert_eq!(m.next_compound_name(), "2");
-    assert!(!m.make_compound_label(atoms[0], id), "a compound is no label of itself");
     // One bonded all the same is not read as its structure.
     m.add_bond(more[0], label, BondOrder::Single);
     assert!(m.resolve_compounds().owner.is_empty());
@@ -537,7 +536,7 @@ fn text_over_arrow(text: &str) -> (Molecule, Vec<u32>, u32, u32) {
 #[test]
 fn a_name_in_the_text_at_an_arrow_is_the_structure_as_it_is_now() {
     use crate::molecule::reaction_table::{TableState, new_table};
-    let (mut m, atoms, arrow, text) = text_over_arrow("1 (1.2 eq), K2CO3");
+    let (mut m, atoms, arrow, text) = text_over_arrow("{#:1} (1.2 eq), K2CO3");
     let table = new_table(&m, Some(arrow)).unwrap();
     let column = |m: &Molecule| {
         let state = TableState::of(m, &table);
@@ -555,7 +554,7 @@ fn a_name_in_the_text_at_an_arrow_is_the_structure_as_it_is_now() {
         }
     })
     .unwrap();
-    assert_eq!(m.object_by_id(text).unwrap().as_text().unwrap().text, "2a (1.2 eq), K2CO3");
+    assert_eq!(m.object_by_id(text).unwrap().as_text().unwrap().text, "{#:2a} (1.2 eq), K2CO3");
     assert_eq!(column(&m).0, "C2H6S");
     // Deleted, it is what it was.
     edit(&mut m, |m| atoms.iter().for_each(|&a| m.remove_atom(a))).unwrap();
@@ -568,14 +567,14 @@ fn a_name_in_the_text_at_an_arrow_is_the_structure_as_it_is_now() {
 
 #[test]
 fn a_text_put_into_another_drawing_means_what_it_meant() {
-    let (m, _, arrow, text) = text_over_arrow("1 (1.2 eq)");
+    let (m, _, arrow, text) = text_over_arrow("{#:1} (1.2 eq)");
     let part = m.part(&HashSet::new(), &[arrow, text].into());
     let written = |m: &Molecule, arrow: u32| {
         let arrow = m.object_by_id(arrow).unwrap().as_arrow().unwrap();
         m.written_reagents(arrow)[0].formula.as_ref().unwrap().plain()
     };
     assert_eq!(written(&part, arrow), "C2H6O");
-    let (mut other, _, theirs, _) = text_over_arrow("1 (3 eq)");
+    let (mut other, _, theirs, _) = text_over_arrow("{#:1} (3 eq)");
     let source = other.compounds[0].source[2];
     other.atom_by_id_mut(source).unwrap().element = "N".into();
     let new = other.insert(&part, [0.0, 30.0]);
@@ -594,7 +593,7 @@ fn a_text_put_into_another_drawing_means_what_it_meant() {
 #[test]
 fn the_structure_a_text_names_is_in_the_file_where_it_is_nowhere_else() {
     use crate::molecule::cdx::{merge_into_cdx, molecule_to_cdx_document, molecule_to_cdxml, read_cdx, read_cdxml};
-    let (mut m, atoms, ..) = text_over_arrow("1 (1.2 eq), K2CO3");
+    let (mut m, atoms, ..) = text_over_arrow("{#:1} (1.2 eq), K2CO3");
     let reads = |m: &Molecule| {
         let arrow = m.objects.iter().find_map(PageObject::as_arrow).unwrap();
         m.written_reagents(arrow).iter().map(|w| w.formula.as_ref().map(|f| f.plain())).collect::<Vec<_>>()
@@ -660,7 +659,7 @@ fn a_reagent_near_a_structure_is_not_taken_for_its_name() {
     m.add_arrow([0.0, 0.0], [12.0, 0.0], ArrowKind::Reaction);
     put(&mut m, "CC=O", [15.0, 0.0]);
     let low = m.caption_place(atoms[0]);
-    let text = m.add_text([low[0], -1.0], "1");
+    let text = m.add_text([low[0], -1.0], "{#:1}");
     if let Some(PageObject::Text(t)) = m.object_by_id_mut(text) {
         t.align = crate::molecule::TextAlign::Center;
     }
@@ -798,8 +797,8 @@ fn typed_values_follow_the_compound_through_names() {
     let smiles = ["CC", "CCC", "CCCC", "CCCCC"];
     let ids: Vec<u32> =
         smiles.iter().zip(1..).map(|(s, k)| named(&mut m, s, &k.to_string(), [k as f32 * 12.0, -30.0]).1).collect();
-    let text = m.add_text([0.5, -1.0], "1 (1.1 eq), 2 (1.2 eq), 3, K2CO3 (2 eq)");
-    m.add_text([0.5, 1.4], "4 in THF, rt, 12 h");
+    let text = m.add_text([0.5, -1.0], "{#:1} (1.1 eq), {#:2} (1.2 eq), {#:3}, K2CO3 (2 eq)");
+    m.add_text([0.5, 1.4], "{#:4} in THF, rt, 12 h");
     let mut table = new_table(&m, Some(arrow)).unwrap();
     let row = REACTANT_ROWS.iter().position(|r| *r == "Sample Mass").unwrap();
     let formulas = ["C2H6", "C3H8", "C4H10", "C5H12"];
@@ -815,16 +814,12 @@ fn typed_values_follow_the_compound_through_names() {
     }
     m.push_object(PageObject::Table(table));
     // Names that are numbers, times, elements, reagents and what is in a longer name; and back and forth.
-    let pool = ["1", "2", "3", "4", "9", "2a", "3h", "C", "Pd", "S2", "rac-4", "12", "A"];
-    // `3` by itself cannot be `3h` where that is the time.
-    let time = if conditions::A_TIME_ALONE_IS_THE_NAME { "3h" } else { "3y" };
-    let pool = pool.map(|name| if name == "3h" { time } else { name });
+    let pool = ["1", "2", "3", "4", "9", "2a", "3h", "C", "Pd", "S2", "rac-4", "12", "A", "THF", "80 °C", "K2CO3"];
     let mut seed = 7u32;
     let mut random = |n: usize| {
         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
         (seed >> 16) as usize % n
     };
-    let mut refused = 0;
     for step in 0..400 {
         let (id, name) = (ids[random(4)], pool[random(pool.len())]);
         let caption = m.compound_by_id(id).unwrap().caption.unwrap();
@@ -834,10 +829,7 @@ fn typed_values_follow_the_compound_through_names() {
             }
         })
         .unwrap();
-        if told.iter().any(|n| matches!(n, CompoundNotice::NotInText { .. })) {
-            refused += 1;
-            break;
-        }
+        assert!(told.iter().all(|n| matches!(n, CompoundNotice::NameTaken(_))), "{told:?}");
         if step % 40 == 0 {
             use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
             m = saved(&m);
@@ -853,31 +845,93 @@ fn typed_values_follow_the_compound_through_names() {
             assert_eq!(mass_of(&m, table, formula), Some(10 * (k as u32 + 1)), "step {step}: {formula} in {text:?}");
         }
     }
-    assert_eq!(refused, 0, "every one of these can be written there");
 }
 
-/// What a name cannot be written as is told, and the text and the values stay.
+fn text_of(m: &Molecule, id: u32) -> String {
+    m.object_by_id(id).unwrap().as_text().unwrap().text.clone()
+}
+
+fn write(m: &mut Molecule, id: u32, text: &str) {
+    if let Some(PageObject::Text(t)) = m.object_by_id_mut(id) {
+        t.text = text.into();
+    }
+}
+
+/// A new name is written in every label, on an arrow or not, and nowhere else, whatever it would read as.
 #[test]
-fn a_name_that_cannot_be_written_in_a_text_is_told() {
-    let (mut m, _, _, text) = text_over_arrow("1, 3 h, K2CO3");
+fn a_new_name_is_written_in_the_labels_alone() {
+    let (mut m, _, arrow, text) = text_over_arrow("{#:1} 3 h, 1 (1 eq), **{#:1}** in THF, {@Georgia:x{#:1}}");
+    let note = m.add_text([0.0, 40.0], "from 1\nand {#:1}");
     let caption = m.compounds[0].caption.unwrap();
-    let call = |m: &mut Molecule, name: &str| {
-        edit(m, |m| match m.object_by_id_mut(caption) {
-            Some(PageObject::Text(t)) => t.text = name.into(),
-            _ => unreachable!(),
-        })
-        .unwrap()
+    let id = m.compounds[0].id;
+    for name in ["3h", "2a", "S", "rt", "x_1", "K2CO3"] {
+        assert_eq!(edit(&mut m, |m| write(m, caption, &label_of(name))).unwrap(), []);
+        let set = label_of(name);
+        assert_eq!(
+            text_of(&m, text),
+            format!("{{#:{set}}} 3 h, 1 (1 eq), **{{#:{set}}}** in THF, {{@Georgia:x}}{{#:{{@Georgia:{set}}}}}")
+        );
+        assert_eq!(text_of(&m, note), format!("from 1\nand {{#:{set}}}"));
+        let written = m.written_reagents(m.object_by_id(arrow).unwrap().as_arrow().unwrap());
+        assert!(written.iter().any(|w| w.compound == Some(id)), "{name}: {written:?}");
+    }
+}
+
+/// A text that a new name makes longer is of its arrow still.
+#[test]
+fn a_longer_name_leaves_a_text_at_its_arrow() {
+    use crate::molecule::TextAlign;
+    for align in [TextAlign::Left, TextAlign::Right] {
+        let (mut m, _, arrow, text) = text_over_arrow("{#:1}, K2CO3, NaH");
+        let x = if align == TextAlign::Left { 5.5 } else { 4.5 };
+        if let Some(PageObject::Text(t)) = m.object_by_id_mut(text) {
+            (t.align, t.pos[0]) = (align, x);
+        }
+        let reads = |m: &Molecule| m.written_reagents(m.object_by_id(arrow).unwrap().as_arrow().unwrap()).len();
+        assert_eq!(reads(&m), 3);
+        let caption = m.compounds[0].caption.unwrap();
+        edit(&mut m, |m| write(m, caption, "a-rather-long-name-of-a-compound")).unwrap();
+        assert_eq!(reads(&m), 3, "{align:?}");
+    }
+}
+
+/// Only what is marked, and is the name of a structure, is a label.
+#[test]
+fn what_is_marked_and_no_name_is_text() {
+    let (mut m, _, arrow, text) = text_over_arrow("1, {#:5}, S, {#:1}");
+    let reads = |m: &Molecule| {
+        let read = m.written_reagents(m.object_by_id(arrow).unwrap().as_arrow().unwrap());
+        read.into_iter().map(|w| (w.name, w.compound.is_some())).collect::<Vec<_>>()
     };
-    let reads = |m: &Molecule| m.object_by_id(text).unwrap().as_text().unwrap().text.clone();
-    assert_eq!(call(&mut m, "2a"), []);
-    assert_eq!(reads(&m), "2a, 3 h, K2CO3");
-    edit(&mut m, |m| match m.object_by_id_mut(text) {
-        Some(PageObject::Text(t)) => t.text = "2a 3 h, K2CO3".into(),
-        _ => unreachable!(),
-    })
-    .unwrap();
-    assert_eq!(call(&mut m, "3h"), [CompoundNotice::NotInText { old: "2a".into(), new: "3h".into() }]);
-    assert_eq!(reads(&m), "2a 3 h, K2CO3");
+    assert_eq!(reads(&m), [("S".into(), false), ("1".into(), true)]);
+    assert_eq!(text_of(&saved(&m), text), "1, 5, S, {#:1}");
+    edit(&mut m, |m| _ = m.add_text([0.0, 50.0], "x")).unwrap();
+    assert_eq!(text_of(&m, text), "1, 5, S, {#:1}");
+    // A label in a text keeps the structure, as one that is an atom does; and is the same with no structures at all.
+    let source = m.compounds[0].source.clone();
+    edit(&mut m, |m| source.iter().for_each(|&a| m.remove_atom(a))).unwrap();
+    assert_eq!((m.compounds.len(), reads(&m).len()), (1, 2));
+    edit(&mut m, |m| write(m, text, "1, S")).unwrap();
+    assert!(m.compounds.is_empty());
+    // One that comes into a drawing whose 1 is another, and is no label where it was, is none here.
+    let mut other = Molecule::default();
+    named(&mut other, "CCN", "1", [0.0, 0.0]);
+    let mut lone = Molecule::default();
+    let text = lone.add_text([0.0, 0.0], "{#:1}");
+    let new = other.insert(&lone, [0.0, 30.0]);
+    assert_eq!(text_of(&other, new.objects[&text]), "1");
+}
+
+/// A copied text is of the structure it was of, called what that is called now.
+#[test]
+fn a_pasted_label_in_a_text_is_called_what_it_is_called_here() {
+    let (mut m, _, arrow, text) = text_over_arrow("{#:1} (1 eq)");
+    let part = m.part(&HashSet::new(), &[arrow, text].into());
+    let caption = m.compounds[0].caption.unwrap();
+    edit(&mut m, |m| write(m, caption, "2a")).unwrap();
+    let new = m.insert(&part, [0.0, 30.0]);
+    assert_eq!(text_of(&m, new.objects[&text]), "{#:2a} (1 eq)");
+    assert_eq!(m.compounds.len(), 1);
 }
 
 /// A pasted table goes on by the compounds that came with it.
@@ -886,13 +940,13 @@ fn values_of_a_pasted_table_go_with_its_compounds() {
     use crate::molecule::reaction_table::{TableState, edit_cell, new_table};
     use crate::reaction::{BlockKind, CellRef, REACTANT_ROWS};
     let row = REACTANT_ROWS.iter().position(|r| *r == "Sample Mass").unwrap();
-    let (mut m, _, arrow, text) = text_over_arrow("1 (1.2 eq)");
+    let (mut m, _, arrow, text) = text_over_arrow("{#:1} (1.2 eq)");
     let table = new_table(&m, Some(arrow)).unwrap();
     let table = edit_cell(&m, &table, CellRef::new(BlockKind::Reactants, 1, row), "50 mg").unwrap().unwrap();
     let table = m.push_object(PageObject::Table(table));
     let part = m.part(&HashSet::new(), &[arrow, text, table].into());
     // Where 1 is another, and the copy of the compound gets a key of its own.
-    let (mut other, _, _, _) = text_over_arrow("1 (3 eq)");
+    let (mut other, _, _, _) = text_over_arrow("{#:1} (3 eq)");
     let source = other.compounds[0].source[2];
     other.atom_by_id_mut(source).unwrap().element = "N".into();
     other.compounds[0].key = m.compounds[0].key.clone();

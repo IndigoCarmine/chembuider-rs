@@ -19,6 +19,7 @@
 //!
 //! | `{@Font:text}`  | `text` in the font family `Font`         |
 //! | `{@Font,12:text}` | … at 12 pt; `{@,12:text}` size only    |
+//! | `{#:2a}`        | the label of a structure of the drawing  |
 //!
 //! Groups nest (`^{a_b}`, `{@Symbol:a_{2}}`), and bold/italic toggles apply inside groups. A
 //! marker that cannot start a valid construct (a trailing `^`, a single `*`, a `{@` with no `:`)
@@ -29,6 +30,11 @@
 //! A font group names a family and/or a size in points (the text's base size counts as
 //! [`BASE_POINTS`]). Inside the family name `\` escapes `: , { } \`. `Symbol` text is kept as
 //! typed (`{@Symbol:p}`) and shown as Greek; see [`fonts`].
+//!
+//! # Labels
+//!
+//! Text marked as a label ([`SpanStyle::label`]) stands for the structure of that name
+//! ([`crate::molecule::compound`]). It is a style like bold, and nothing of it is drawn or exported.
 
 use std::sync::Arc;
 
@@ -79,6 +85,18 @@ pub struct SpanStyle {
     /// The size in points ([`BASE_POINTS`] is the base size); `None` is the base size.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<f32>,
+    /// The text is the name of a structure of the drawing, and stands for it. See the
+    /// [module docs](self#labels).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub label: bool,
+}
+
+/// What opens the group of a label.
+const LABEL_OPEN: &str = "{#:";
+
+/// Whether the markup `text` has anything marked as a label.
+pub fn has_labels(text: &str) -> bool {
+    text.contains(LABEL_OPEN)
 }
 
 impl SpanStyle {
@@ -186,6 +204,7 @@ impl RichText {
         enum Frame {
             Script(Script),
             Font(Option<FontName>, Option<f32>),
+            Label,
         }
         let mut out = Self::new();
         let mut map: Vec<usize> = Vec::new();
@@ -200,7 +219,8 @@ impl RichText {
                 .unwrap_or_default();
             let font = frames.iter().rev().find_map(|f| if let Frame::Font(Some(n), _) = f { Some(*n) } else { None });
             let size = frames.iter().rev().find_map(|f| if let Frame::Font(_, s) = f { *s } else { None });
-            SpanStyle { bold, italic, script, color: None, font, size }
+            let label = frames.iter().any(|f| matches!(f, Frame::Label));
+            SpanStyle { bold, italic, script, color: None, font, size, label }
         };
         // Flush the accumulated literal run under the *current* style.
         macro_rules! flush {
@@ -266,6 +286,11 @@ impl RichText {
                         }
                     }
                 }
+                '{' if next == Some('#') && chars.get(i + 2) == Some(&':') => {
+                    flush!();
+                    frames.push(Frame::Label);
+                    i += 2;
+                }
                 '{' if next == Some('@') => match parse_font_spec(&chars, i + 2) {
                     Some((font, size, end)) => {
                         flush!();
@@ -299,6 +324,76 @@ impl RichText {
 
     pub fn char_count(&self) -> usize {
         self.spans.iter().map(|s| s.text.chars().count()).sum()
+    }
+
+    /// The text with nothing of it marked as a label.
+    pub fn unmarked(self) -> Self {
+        if !self.spans.iter().any(|s| s.style.label) {
+            return self;
+        }
+        self.spans.into_iter().fold(Self::new(), |out, s| out.span(s.text, SpanStyle { label: false, ..s.style }))
+    }
+
+    /// The characters `range` alone.
+    pub(crate) fn part(&self, range: std::ops::Range<usize>) -> Self {
+        let mut out = Self::new();
+        let mut at = 0;
+        for span in &self.spans {
+            let own: String =
+                span.text.chars().enumerate().filter(|(k, _)| range.contains(&(at + k))).map(|(_, c)| c).collect();
+            at += span.text.chars().count();
+            out = out.span(own, span.style);
+        }
+        out
+    }
+
+    /// Each run marked as a label: where it is in the [`chars`](Self::chars), and what it says.
+    pub fn labels(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        let mut out: Vec<(std::ops::Range<usize>, String)> = Vec::new();
+        let mut at = 0;
+        for span in &self.spans {
+            let end = at + span.text.chars().count();
+            if span.style.label && end > at {
+                match out.last_mut().filter(|(range, _)| range.end == at) {
+                    Some((range, text)) => {
+                        range.end = end;
+                        text.push_str(&span.text);
+                    }
+                    None => out.push((at..end, span.text.clone())),
+                }
+            }
+            at = end;
+        }
+        out
+    }
+
+    /// The text with each of the characters `labels` (in order, apart) marked as a label that says the name beside
+    /// it, styled as the first of them, or with `None` as text again.
+    pub(crate) fn with_labels(&self, labels: &[(std::ops::Range<usize>, Option<String>)]) -> Self {
+        let mut out = Self::new();
+        let mut rest = labels.iter().peekable();
+        let mut at = 0;
+        for span in &self.spans {
+            let mut own = String::new();
+            for c in span.text.chars() {
+                while rest.next_if(|(range, _)| range.end <= at).is_some() {}
+                match rest.peek().filter(|(range, _)| range.contains(&at)) {
+                    Some((range, name)) => {
+                        out = out.span(std::mem::take(&mut own), span.style);
+                        let style = SpanStyle { label: name.is_some(), ..span.style };
+                        match name {
+                            Some(name) if at == range.start => out = out.span(name.as_str(), style),
+                            Some(_) => {}
+                            None => out = out.span(c.to_string(), style),
+                        }
+                    }
+                    None => own.push(c),
+                }
+                at += 1;
+            }
+            out = out.span(own, span.style);
+        }
+        out
     }
 
     /// The style of every character in `range` (character indices of [`chars`](Self::chars)).
@@ -359,8 +454,30 @@ impl RichText {
         let reserved = |c: char| matches!(c, '\\' | '*' | '/' | '^' | '_' | '{' | '}');
         // The font group open around the current span, if any.
         let mut group: Option<(Option<FontName>, Option<f32>)> = None;
+        // Around a label is what is bold and italic, and in it its font.
+        let mut label = false;
         for span in self.spans.iter().filter(|s| !s.text.is_empty()) {
             let style = &span.style;
+            if style.label != label {
+                if group.take().is_some() {
+                    out.push('}');
+                }
+                if label {
+                    out.push('}');
+                }
+                if style.bold != bold {
+                    out.push_str("**");
+                    bold = style.bold;
+                }
+                if style.italic != italic {
+                    out.push_str("//");
+                    italic = style.italic;
+                }
+                if style.label {
+                    out.push_str(LABEL_OPEN);
+                }
+                label = style.label;
+            }
             let want = (style.font.is_some() || style.size.is_some()).then_some((style.font, style.size));
             if want != group {
                 if group.is_some() {
@@ -403,6 +520,9 @@ impl RichText {
         }
         // Close whatever is still open, so the string stands on its own.
         if group.is_some() {
+            out.push('}');
+        }
+        if label {
             out.push('}');
         }
         if bold {

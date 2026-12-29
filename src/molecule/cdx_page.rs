@@ -27,7 +27,7 @@ use super::cdx_fonts::{self, FontTable};
 use super::cdx_shape::object::SHAPE_TAG;
 use super::cdx_table::{self, OBJ_STOICHIOMETRY_GRID};
 use super::page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
-use crate::widget::rich_text::RichText;
+use crate::widget::rich_text::{RichText, has_labels};
 use crate::widget::scene::{
     ARROW_HEAD_CENTER, ARROW_HEAD_HALF_WIDTH, ARROW_HEAD_LENGTH, ARROW_SHAFT_SPACING, TEXT_LINE_HEIGHT,
     arrow_primitives,
@@ -667,7 +667,9 @@ pub(crate) fn write_objects(
                 let at = cdx_point(t.pos, shift);
                 let was = cdx_point(read.pos, (0.0, 0.0));
                 let obj = &mut cdx_objects[0];
-                if t.text != read.text || t.align != read.align || t.color != read.color {
+                // Labels are in a tag, and change nothing of it.
+                let same = t.text == read.text || (has_labels(&t.text) && t.lines() == read.lines());
+                if !same || t.align != read.align || t.color != read.color {
                     set_text_content(obj, t, at, fonts, colors);
                 } else if !same_point(at, was) {
                     // Only moved: keep ChemDraw's own text (fonts, colours) and shift its box.

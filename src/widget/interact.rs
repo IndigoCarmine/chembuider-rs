@@ -1277,10 +1277,6 @@ pub(crate) fn write_label(editor: &mut ChemStructEditor, atoms: &[u32], typed: &
     }
     let ion = typed_ion(typed);
     for &id in atoms {
-        // The names of the drawing go before anything else they read as.
-        if editor.write_compound_label(id, typed).is_some() {
-            continue;
-        }
         if let Some(a) = editor.molecule.atom_by_id_mut(id) {
             a.compound = None;
         }

@@ -1,4 +1,5 @@
 use super::ChemStructEditor;
+use super::rich_text::has_labels;
 use super::scene::{self, MoleculeScene, RenderTransform};
 use crate::molecule::layout::DropMark;
 use crate::render::egui as render;
@@ -177,6 +178,27 @@ fn draw_atom_labels(
 const SELECTED: egui::Color32 = egui::Color32::from_rgb(80, 130, 255);
 const HOVERED: egui::Color32 = egui::Color32::from_rgb(50, 180, 50);
 
+/// The labels in the text `t`: a ground under each while the text is pointed at, and the mark of those whose
+/// structure is not on the page.
+fn draw_text_labels(
+    editor: &ChemStructEditor,
+    painter: &egui::Painter,
+    t: &crate::molecule::PageText,
+    xf: scene::RenderTransform,
+    hovered: bool,
+) {
+    let rects = scene::label_rects(t, &editor.config.style, xf, |job| painter.layout_job(job));
+    for (rect, name) in rects {
+        let Some(compound) = editor.molecule.compound_in(t.id, &name) else { continue };
+        if hovered {
+            painter.rect_filled(rect.expand(1.0), 2.0, super::compound::LABEL_COLOR.gamma_multiply(0.25));
+        }
+        if !editor.molecule.is_linked(compound) {
+            draw_unlinked(painter, rect.center_top() + egui::vec2(0.0, -2.0) * editor.zoom, editor.zoom);
+        }
+    }
+}
+
 /// Paint the page objects from the shared scene (the geometry the image export draws), tinted
 /// when hovered or selected, with the end handles of a lone selected arrow and the arrow being
 /// drawn. Returns the screen rect of every text and table painted, and every table's cells,
@@ -243,6 +265,11 @@ pub fn draw_page_objects(editor: &ChemStructEditor, painter: &egui::Painter, cen
                 painter.rect_stroke(obj.rect.expand(3.0), 2.0, stroke, egui::StrokeKind::Outside);
             }
             continue;
+        }
+        if let PageObject::Text(t) = object
+            && has_labels(&t.text)
+        {
+            draw_text_labels(editor, painter, t, xf, hovered);
         }
         paint(&obj, color);
         if let PageObject::Bracket(_) = object {

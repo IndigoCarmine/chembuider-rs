@@ -55,13 +55,10 @@ use super::written_formula::{is_metal, written_formula};
 use crate::molecule::PageText;
 use crate::widget::fonts::display_text;
 
-/// The names of the drawing's own compounds, which go before what is read here.
-#[path = "written_names.rs"]
-mod names;
-#[cfg(test)]
-pub(crate) use names::A_TIME_ALONE_IS_THE_NAME;
-pub use names::{Named, read_conditions_with};
-pub(crate) use names::{Spelled, mentions, rewritten};
+/// The labels of the drawing's own structures.
+#[path = "written_labels.rs"]
+mod labels;
+pub use labels::{Named, read_conditions_with};
 
 /// What is written of an item's quantity, in the units of [`Reactant`](super::Reactant).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -1632,7 +1629,7 @@ fn sum(parts: Vec<(usize, MolecularFormula)>) -> Option<MolecularFormula> {
 
 /// The one substance `name` is, if that is known.
 fn substance(name: &str) -> Option<WrittenReagent> {
-    if let Some(own) = names::substance(name) {
+    if let Some(own) = labels::substance(name) {
         return Some(own);
     }
     let written = |formula, kind| WrittenReagent { formula, kind, ..WrittenReagent::unknown(name.to_string()) };
@@ -2269,8 +2266,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
 /// Whether `text`, which stands where the caption of a drawn structure would, is a list of conditions and none:
 /// it has two entries or more, substances, temperatures and times, one of them a substance that is known, and
 /// none that is unknown or may be the structure itself, of the formula `drawn`.
-pub fn is_list(text: &str, drawn: &MolecularFormula, names: &[Named]) -> bool {
-    let read = read_conditions_with(text, names);
+pub fn is_list(text: &str, drawn: &MolecularFormula, labels: &[(std::ops::Range<usize>, Named)]) -> bool {
+    let read = read_conditions_with(text, labels);
     let others = read.iter().all(|r| r.formula.as_ref().is_some_and(|f| f != drawn));
     // A yield is found in a caption, too.
     let condition = |item: &Vec<char>| {

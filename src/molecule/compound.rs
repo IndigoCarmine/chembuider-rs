@@ -3,7 +3,8 @@
 //!
 //! A [`Compound`] is a named structure ([`Compound::source`]). An atom that refers to one
 //! ([`Atom::compound`]) is its **label**: drawn as the name, and read as the structure wherever the
-//! chemistry counts ([`Molecule::resolve_compounds`]). Nothing worked out from the structure is kept,
+//! chemistry counts ([`Molecule::resolve_compounds`]). So is what is marked as one in a text
+//! ([`SpanStyle::label`](crate::widget::rich_text::SpanStyle::label)), and nothing else in it, whatever it says. Nothing worked out from the structure is kept,
 //! so a label follows an edit of its source at once.
 //!
 //! - **The source on the page is what counts.** [`Compound::snapshot`] is only for a compound without
@@ -19,6 +20,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, Hasher};
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -30,8 +32,8 @@ use super::page::{PageObject, PageText};
 use super::reaction_cleanup::Bounds;
 use super::{Atom, CurlyEnd, Molecule};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{self, Named, Spelled, plain_text};
-use crate::widget::rich_text::RichText;
+use crate::reaction::conditions::{Named, plain_text};
+use crate::widget::rich_text::{RichText, has_labels};
 
 /// The most characters a name has.
 pub const MAX_COMPOUND_NAME: usize = 32;
@@ -62,7 +64,7 @@ pub struct Compound {
     /// The structure of one that is not on the page.
     #[serde(skip_serializing_if = "Option::is_none", serialize_with = "write_snapshot")]
     pub snapshot: Option<Arc<Molecule>>,
-    /// The texts whose name for it means this one, where another compound has the same name.
+    /// The texts whose labels of the name mean this one, where another compound has the same name.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub texts: Vec<u32>,
 }
@@ -77,8 +79,6 @@ pub enum CompoundNotice {
     /// A label was not changed as it would have been: it can be bonded to nothing, and has no
     /// element or charge.
     LabelIsWhole(String),
-    /// A structure can have no label of its own in it.
-    InItself(String),
     /// The name is another compound's.
     NameTaken(String),
     /// That is no name (it is empty, too long, or a list).
@@ -96,9 +96,9 @@ pub enum CompoundNotice {
     /// Two named structures are one now, which has the name `kept`. The labels of `lost` stand for
     /// what it was.
     Joined { kept: String, lost: String },
-    /// The compound called `old` is `new` now, but in a text at an arrow that could not be written: there it would
-    /// read as something else (`2a 3 h` as `3h 3 h`). The text is as it was, and names it no more.
-    NotInText { old: String, new: String },
+    /// A text that was at an arrow is so wide now that it is no longer, and its substances are not in the reaction
+    /// table.
+    OffArrow,
     /// The labels there were of this name, whose structure was gone, stand for the structure that was
     /// given it.
     Relinked(String),
@@ -228,8 +228,65 @@ pub(super) enum Found {
     Source { atom: u32, key: String, name: String, caption: Option<u32> },
     /// A label: the key and the name it is tagged with, what it reads, and the structure inside it.
     Label { atom: u32, tag: Option<(String, String)>, text: Option<String>, inside: Option<Arc<Molecule>> },
-    /// A text at an arrow that names one, with the structure if that is nowhere else.
-    Text { text: u32, key: String, name: String, inside: Option<Arc<Molecule>> },
+    /// A text with labels of one, with the structure if that is nowhere else.
+    Text { text: u32, key: String, name: String, runs: Runs, inside: Option<Arc<Molecule>> },
+}
+
+/// Where in a text of a ChemDraw document the labels of one name are.
+pub(super) struct Runs {
+    /// The first character of each.
+    pub at: Vec<usize>,
+    /// What the text said then.
+    pub was: Arc<str>,
+}
+
+impl Runs {
+    /// Where the labels `name` are in `now`, where that is certain: the text is the same, or what stands
+    /// between two commas is, and there is one such only.
+    fn found(&self, name: &str, now: &str) -> Vec<Range<usize>> {
+        let label: Vec<char> = name.chars().collect();
+        let (was, is): (Vec<char>, Vec<char>) = (self.was.chars().collect(), now.chars().collect());
+        let (then, there) = (items(&was), items(&is));
+        // Where each item is, of those there are once.
+        fn once<'a>(all: &[(usize, &'a [char])]) -> HashMap<&'a [char], Option<usize>> {
+            let mut out = HashMap::new();
+            for (at, item) in all {
+                out.entry(*item).and_modify(|place| *place = None).or_insert(Some(*at));
+            }
+            out
+        }
+        let (once_then, once_there) = (once(&then), once(&there));
+        let same = was == is;
+        let place = |at: usize| {
+            let end = at.checked_add(label.len())?;
+            if was.get(at..end)? != label {
+                return None;
+            }
+            if same {
+                return Some(at..end);
+            }
+            let (from, item) = then[..then.partition_point(|(from, _)| *from <= at)].last()?;
+            if end > from + item.len() || once_then.get(item)?.is_none() {
+                return None;
+            }
+            let from = (*once_there.get(item)?)? + (at - from);
+            Some(from..from + label.len())
+        };
+        self.at.iter().filter_map(|&at| place(at)).collect()
+    }
+}
+
+/// What stands between the commas, semicolons and line breaks of `text`, without the spaces around it, and where.
+fn items(text: &[char]) -> Vec<(usize, &[char])> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for item in text.split(|c| ",;\n".contains(*c)) {
+        let from = item.iter().take_while(|c| c.is_whitespace()).count();
+        let end = item.len() - item[from..].iter().rev().take_while(|c| c.is_whitespace()).count();
+        out.push((at + from, &item[from..end]));
+        at += item.len() + 1;
+    }
+    out
 }
 
 impl Molecule {
@@ -248,32 +305,35 @@ impl Molecule {
         named().find(|c| self.is_linked(c)).or_else(|| named().next())
     }
 
-    /// What the names in `texts` mean: each compound with a name of its own, or else the one that these texts are
-    /// of, or [the first](Self::compound_named).
-    pub(crate) fn names_in(&self, texts: &[&PageText]) -> Vec<Named> {
-        if self.compounds.is_empty() || texts.is_empty() {
-            return Vec::new();
-        }
-        // Only those that are there at all: what each stands for has to be worked out.
-        let said = Spelled::new(&texts.iter().map(|t| plain_text(t)).collect::<Vec<_>>().join("\n"));
-        let mut seen: HashSet<&str> = HashSet::new();
-        let names = self.compounds.iter().filter(|c| said.has(&c.name));
-        let names = names.filter(|c| seen.insert(&c.name)).filter_map(|c| {
-            let own = self.compounds.iter().find(|o| o.name == c.name && texts.iter().any(|t| o.texts.contains(&t.id)));
-            let c = own.or_else(|| self.compound_named(&c.name))?;
-            let structure = self.compound_structure(c.id)?;
-            Some(Named::new(c.id, &c.name, MolecularFormula::of(&structure)))
-        });
-        names.collect()
+    /// The compound that a label `name` in text `text` is of: where several have the name the one the text is
+    /// [said](Compound::texts) to mean, or else [the first](Self::compound_named).
+    pub fn compound_in(&self, text: u32, name: &str) -> Option<&Compound> {
+        let own = self.compounds.iter().find(|c| c.name == name && c.texts.contains(&text));
+        own.or_else(|| self.compound_named(name))
     }
 
-    /// The compounds that `text` names, read as the text at an arrow.
-    pub(super) fn compounds_named(&self, text: &PageText) -> Vec<u32> {
+    /// The labels in `text`: where each is in its characters, and the structure it stands for.
+    pub(crate) fn labels_in(&self, text: &PageText) -> Vec<(Range<usize>, Named)> {
         if self.compounds.is_empty() {
             return Vec::new();
         }
-        let read = conditions::read_conditions_with(&plain_text(text), &self.names_in(&[text]));
-        read.into_iter().filter_map(|r| r.compound).collect()
+        let mut of: HashMap<String, Option<Named>> = HashMap::new();
+        let mut named = |name: &str| {
+            let of = of.entry(name.to_owned()).or_insert_with(|| {
+                let c = self.compound_in(text.id, name)?;
+                let formula = MolecularFormula::of(&*self.compound_structure(c.id)?);
+                Some(Named { id: c.id, name: c.name.clone(), formula })
+            });
+            of.clone()
+        };
+        text.labels().into_iter().filter_map(|(range, name)| Some((range, named(&name)?))).collect()
+    }
+
+    /// The compounds that `text` has labels of, each once.
+    pub fn compounds_named(&self, text: &PageText) -> Vec<u32> {
+        let mut told = HashSet::new();
+        let names = text.labels().into_iter().map(|(_, name)| name).filter(|name| told.insert(name.clone()));
+        names.filter_map(|name| self.compound_in(text.id, &name)).map(|c| c.id).collect()
     }
 
     /// The compound that atom `label` is the label of.
@@ -294,6 +354,12 @@ impl Molecule {
     /// ordinary text now.
     pub fn names_left_out(&self) -> usize {
         self.names_left_out
+    }
+
+    /// How many labels in texts of the file the drawing was read from were not found again, as another program had
+    /// changed the text: they are ordinary text now.
+    pub fn labels_lost(&self) -> usize {
+        self.labels_lost
     }
 
     /// Whether any atom is a label.
@@ -485,14 +551,13 @@ impl Molecule {
     }
 
     /// Of the compounds, those that are in a part of the drawing with the atoms `atoms` and the objects
-    /// `objects`: the ones that are there whole, and those with a label there or named in a text there that is
-    /// at an arrow.
+    /// `objects`: the ones that are there whole, and those with a label there, in a text too.
     pub(super) fn compounds_in(&self, atoms: &[Atom], objects: &HashSet<u32>) -> Vec<Compound> {
         if self.compounds.is_empty() {
             return Vec::new();
         }
         let there: HashSet<u32> = atoms.iter().map(|a| a.id).collect();
-        let texts = self.arrow_texts().into_iter().filter(|t| objects.contains(&t.id));
+        let texts = self.objects.iter().filter_map(PageObject::as_text).filter(|t| objects.contains(&t.id));
         let named: Vec<(u32, u32)> =
             texts.flat_map(|t| self.compounds_named(t).into_iter().map(|c| (c, t.id))).collect();
         let used = atoms.iter().filter_map(|a| a.compound).chain(named.iter().map(|n| n.0));
@@ -563,11 +628,11 @@ impl Molecule {
     ) -> Result<(u32, Option<CompoundNotice>), CompoundNotice> {
         self.can_name(atom, name)?;
         if let Some(id) = self.compound_with(atom).map(|c| c.id) {
-            let notice = self.rename(id, name);
+            self.rename(id, name);
             if let Some(c) = self.compounds.iter_mut().find(|c| c.id == id) {
                 c.caption = caption.or(c.caption);
             }
-            return Ok((id, notice));
+            return Ok((id, None));
         }
         let first = self.connected_atoms(atom).into_iter().min().unwrap_or(atom);
         if let Some(c) = self.compounds.iter_mut().find(|c| c.name == name) {
@@ -575,7 +640,9 @@ impl Molecule {
             let c = c.clone();
             let source = self.compound_source(&c);
             self.compounds.iter_mut().filter(|o| o.id == c.id).for_each(|o| o.source = source.clone());
-            let labelled = self.atoms.iter().any(|a| a.compound == Some(c.id));
+            let in_text = |t: &PageText| self.compounds_named(t).contains(&c.id);
+            let labelled = self.atoms.iter().any(|a| a.compound == Some(c.id))
+                || self.objects.iter().filter_map(PageObject::as_text).any(in_text);
             return Ok((c.id, labelled.then(|| CompoundNotice::Relinked(name.to_owned()))));
         }
         let id = self.alloc_id();
@@ -588,17 +655,18 @@ impl Molecule {
         Ok((id, None))
     }
 
-    /// Have compound `id` be called `name`, by its labels and in the texts at the arrows too.
-    fn rename(&mut self, id: u32, name: &str) -> Option<CompoundNotice> {
-        let old = self.compound_by_id(id).map(|c| c.name.clone()).filter(|old| old != name)?;
+    /// Have compound `id` be called `name`, by all its labels.
+    fn rename(&mut self, id: u32, name: &str) {
+        if self.compound_by_id(id).is_none_or(|c| c.name == name) {
+            return;
+        }
         self.tie_written_entries();
-        let everywhere = self.rename_at_arrows(id, name);
-        let c = self.compounds.iter_mut().find(|c| c.id == id)?;
+        self.rename_in_texts(id, name);
+        let Some(c) = self.compounds.iter_mut().find(|c| c.id == id) else { return };
         c.name = name.to_owned();
         for a in self.atoms.iter_mut().filter(|a| a.compound == Some(id)) {
             a.element = label_of(name);
         }
-        (!everywhere).then(|| CompoundNotice::NotInText { old, new: name.to_owned() })
     }
 
     /// Put a label of compound `id` at `at`; the new atom.
@@ -607,19 +675,6 @@ impl Molecule {
         let atom = self.add_atom(label, at, 0);
         self.atoms.last_mut()?.compound = Some(id);
         Some(atom)
-    }
-
-    /// Make atom `atom` the label of compound `id`. False when it cannot be: it is bonded, or is what the
-    /// compound stands for.
-    pub fn make_compound_label(&mut self, atom: u32, id: u32) -> bool {
-        let Some(c) = self.compound_by_id(id) else { return false };
-        let label = label_of(&c.name);
-        if self.is_bonded(atom) || self.compound_with(atom).is_some() {
-            return false;
-        }
-        let Some(a) = self.atom_by_id_mut(atom) else { return false };
-        (a.element, a.charge, a.compound) = (label, 0, Some(id));
-        true
     }
 
     /// Bring the compounds up to date with what was drawn since `before`: their structures and names, and
@@ -675,7 +730,8 @@ impl Molecule {
 
         self.captions_with_sources(before);
         notices.extend(self.read_captions(before));
-        self.drop_unused_compounds(before);
+        self.drop_unused_compounds();
+        self.unmark_no_labels();
         Ok(notices)
     }
 
@@ -740,7 +796,7 @@ impl Molecule {
                     CompoundNotice::NameTaken(new)
                 }
                 Some(new) => {
-                    notices.extend(self.rename(id, &new));
+                    self.rename(id, &new);
                     continue;
                 }
                 None => CompoundNotice::BadName(plain_text(text)),
@@ -757,15 +813,21 @@ impl Molecule {
         notices
     }
 
-    /// Forget the compounds that nothing says any more: no text under a structure, no label, and no
-    /// other text than the one that was its name.
-    fn drop_unused_compounds(&mut self, before: &Molecule) {
-        let labelled: HashSet<u32> = self.atoms.iter().filter_map(|a| a.compound).collect();
-        let captions: HashSet<u32> = self.compounds.iter().chain(&before.compounds).filter_map(|c| c.caption).collect();
-        let texts = self.objects.iter().filter_map(PageObject::as_text).filter(|t| !captions.contains(&t.id));
-        let texts: Vec<String> = texts.map(plain_text).collect();
-        self.compounds
-            .retain(|c| c.caption.is_some() || labelled.contains(&c.id) || texts.iter().any(|t| names(t, &c.name)));
+    /// Forget the compounds that nothing says any more: no text under a structure, and no label.
+    fn drop_unused_compounds(&mut self) {
+        let texts = self.objects.iter().filter_map(PageObject::as_text).flat_map(|t| self.compounds_named(t));
+        let labelled: HashSet<u32> = self.atoms.iter().filter_map(|a| a.compound).chain(texts).collect();
+        self.compounds.retain(|c| c.caption.is_some() || labelled.contains(&c.id));
+    }
+
+    /// Have what is marked as a label in a text, and is the name of nothing, be ordinary text.
+    fn unmark_no_labels(&mut self) {
+        let names: HashSet<String> = self.compounds.iter().map(|c| c.name.clone()).collect();
+        for o in &mut self.objects {
+            if let PageObject::Text(t) = o {
+                t.unlabel(|name| names.contains(name));
+            }
+        }
     }
 
     /// Read no more names than [`MOST_COMPOUNDS`], and keep how many there were beyond that.
@@ -779,6 +841,7 @@ impl Molecule {
     pub(super) fn check_compounds(&mut self) {
         if self.compounds.is_empty() {
             self.atoms.iter_mut().for_each(|a| a.compound = None);
+            self.unmark_no_labels();
             return;
         }
         let mut new_keys = Keys::default();
@@ -825,6 +888,7 @@ impl Molecule {
         let left: HashSet<u32> = compounds.iter().map(|c| c.id).collect();
         self.atoms.iter_mut().for_each(|a| a.compound = a.compound.filter(|id| left.contains(id)));
         self.compounds = compounds;
+        self.unmark_no_labels();
     }
 
     /// Make compounds of what was `found` of them in a ChemDraw document this drawing was read from, the
@@ -854,6 +918,7 @@ impl Molecule {
             self.arrow_texts().iter().map(|t| t.id).chain(self.all_on_arrows().1.iter().copied()).collect();
         let mut named: HashSet<usize> = HashSet::new();
         let mut captions: HashSet<u32> = HashSet::new();
+        let mut marks: HashMap<u32, Vec<(Range<usize>, String)>> = HashMap::new();
         for found in found {
             match found {
                 Found::Source { atom, key, name, caption } => {
@@ -935,9 +1000,11 @@ impl Molecule {
                     let a = &mut self.atoms[k];
                     (a.element, a.charge, a.compound) = (label_of(&compounds[at].name), 0, Some(compounds[at].id));
                 }
-                Found::Text { text, key, name, inside } => {
-                    let names_it = |t: &PageText| names(&plain_text(t), &name);
-                    if !self.object_by_id(text).and_then(PageObject::as_text).is_some_and(names_it) {
+                Found::Text { text, key, name, runs, inside } => {
+                    let Some(t) = self.object_by_id(text).and_then(PageObject::as_text) else { continue };
+                    let places = runs.found(&name, &t.rich().chars().collect::<String>());
+                    self.labels_lost += runs.at.len() - places.len();
+                    if places.is_empty() {
                         continue;
                     }
                     let at = match (by_key.get(&key).copied(), inside) {
@@ -962,6 +1029,8 @@ impl Molecule {
                         }
                         _ => continue,
                     };
+                    let own = compounds[at].name.clone();
+                    marks.entry(text).or_default().extend(places.into_iter().map(|place| (place, own.clone())));
                     // Said only where the name alone does not tell.
                     let several = by_name.get(&compounds[at].name).is_some_and(|all| all.len() > 1);
                     if several && !compounds[at].texts.contains(&text) {
@@ -971,6 +1040,13 @@ impl Molecule {
             }
         }
         self.compounds = compounds;
+        for (text, mut labels) in marks {
+            labels.sort_by_key(|(range, _)| range.start);
+            labels.dedup_by(|b, a| b.0.start < a.0.end);
+            if let Some(PageObject::Text(t)) = self.object_by_id_mut(text) {
+                t.relabel(&labels);
+            }
+        }
         self.limit_compounds();
         self.check_compounds();
     }
@@ -992,6 +1068,13 @@ impl Molecule {
         objects: &HashMap<u32, u32>,
     ) -> Vec<CompoundNotice> {
         let mut notices = Vec::new();
+        // Nothing that is no label there is one here.
+        let theirs = other.objects.iter().filter_map(PageObject::as_text).filter(|t| has_labels(&t.text));
+        for t in theirs {
+            if let Some(PageObject::Text(own)) = objects.get(&t.id).and_then(|&id| self.object_by_id_mut(id)) {
+                own.unlabel(|name| other.compound_in(t.id, name).is_some());
+            }
+        }
         if other.compounds.is_empty() {
             if other.atoms.iter().all(|a| a.compound.is_none()) {
                 return notices;
@@ -1008,8 +1091,9 @@ impl Molecule {
         let mut is: HashMap<u32, u32> = HashMap::new();
         // What the texts here mean stays so when another of the name comes.
         let said: Vec<(u32, u32)> = self
-            .arrow_texts()
-            .into_iter()
+            .objects
+            .iter()
+            .filter_map(PageObject::as_text)
             .filter(|t| !objects.values().any(|new| *new == t.id))
             .flat_map(|t| self.compounds_named(t).into_iter().map(|c| (c, t.id)))
             .collect();
@@ -1074,6 +1158,28 @@ impl Molecule {
         for a in self.atoms.iter_mut().filter(|a| new.contains(&a.id)) {
             a.compound = a.compound.and_then(|id| is.get(&id).copied());
         }
+        // So are the labels in the texts, called what it is called here.
+        for t in other.objects.iter().filter_map(PageObject::as_text).filter(|t| has_labels(&t.text)) {
+            let mut labels = Vec::new();
+            for (range, name) in t.labels() {
+                let own = other.compound_in(t.id, &name).and_then(|c| self.compound_by_id(*is.get(&c.id)?));
+                labels.extend(own.map(|own| (range, own.name.clone(), own.id)));
+            }
+            let Some(&text) = objects.get(&t.id) else { continue };
+            for id in labels.iter().map(|l| l.2).collect::<HashSet<u32>>() {
+                let Some(name) = self.compound_by_id(id).map(|c| c.name.clone()) else { continue };
+                let several = self.compounds.iter().filter(|c| c.name == name).count() > 1;
+                if let Some(own) = self.compounds.iter_mut().find(|c| c.id == id)
+                    && several
+                    && !own.texts.contains(&text)
+                {
+                    own.texts.push(text);
+                }
+            }
+            if let Some(PageObject::Text(own)) = self.object_by_id_mut(text) {
+                own.relabel(&labels.into_iter().map(|(range, name, _)| (range, name)).collect::<Vec<_>>());
+            }
+        }
         // One that was renamed since the copy is called what it is called here.
         for id in is.into_values().collect::<HashSet<u32>>() {
             let Some(name) = self.compound_by_id(id).map(|c| c.name.clone()) else { continue };
@@ -1106,13 +1212,6 @@ fn only_a_structure(snapshot: Arc<Molecule>) -> Option<Arc<Molecule>> {
     let mut m = m.structure_alone(&all);
     m.atoms.iter_mut().for_each(|a| a.compound = None);
     Some(Arc::new(m))
-}
-
-/// Whether `text` has `name` in it as a word of its own.
-pub(crate) fn names(text: &str, name: &str) -> bool {
-    let word = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-    text.match_indices(name)
-        .any(|(at, _)| !word(text[..at].chars().next_back()) && !word(text[at + name.len()..].chars().next()))
 }
 
 /// Read the compounds of a saved drawing one by one: one that does not read is left out, and the drawing

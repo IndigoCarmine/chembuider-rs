@@ -14,9 +14,7 @@ use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{
-    Amounts, Named, WrittenReagent, identity, is_list, mentions, plain_text, read_conditions_with, rewritten,
-};
+use crate::reaction::conditions::{Amounts, WrittenReagent, identity, is_list, plain_text, read_conditions_with};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -245,12 +243,19 @@ impl Molecule {
     /// caption of a structure is neither; but between a structure over the arrow and the shaft a list of
     /// conditions ([`is_list`](crate::reaction::conditions::is_list)) is no caption.
     ///
-    /// A compound of the drawing ([`super::compound`]) is read by its name, as the structure it is now.
+    /// A label in them ([`super::compound`]) is read as the structure it stands for, as that is now.
     pub fn written_reagents(&self, arrow: &PageArrow) -> Vec<WrittenReagent> {
-        let texts = self.texts_at(arrow);
-        let names = self.names_in(&texts);
-        let texts: Vec<String> = texts.into_iter().map(plain_text).collect();
-        read_conditions_with(&texts.join("\n"), &names)
+        let mut labels = Vec::new();
+        let mut all = String::new();
+        let mut from = 0;
+        for text in self.texts_at(arrow) {
+            let plain = plain_text(text);
+            labels.extend(self.labels_in(text).into_iter().map(|(r, named)| (r.start + from..r.end + from, named)));
+            from += plain.chars().count() + 1;
+            all += &plain;
+            all.push('\n');
+        }
+        read_conditions_with(all.trim_end_matches('\n'), &labels)
     }
 
     /// The texts over and under `arrow` that say what is there.
@@ -286,7 +291,7 @@ impl Molecule {
                         let further = riding_on(arrow, bounds).is_some_and(|s| s * off > 0.0 && s.abs() > off.abs());
                         further && {
                             let drawn = MolecularFormula::of(&self.substructure(atoms));
-                            is_list(&plain_text(text), &drawn, &self.names_in(&[text]))
+                            is_list(&plain_text(text), &drawn, &self.labels_in(text))
                         }
                     })
                 }
@@ -450,40 +455,43 @@ impl Molecule {
         }
     }
 
-    /// Write `new` where the texts at the arrows name compound `id`, whose name is about to be that. Whether that
-    /// could be done everywhere: a text that would not name it so is left as it is.
-    pub(super) fn rename_at_arrows(&mut self, id: u32, new: &str) -> bool {
-        let mut texts: Vec<(u32, String)> = Vec::new();
-        let mut everywhere = true;
-        for arrow in self.arrows() {
-            let at = self.texts_at(arrow);
-            let names = self.names_in(&at);
-            for text in at {
-                let plain = plain_text(text);
-                let was = mentions(&plain, &names);
-                let spans: Vec<_> = was.iter().filter(|(of, _)| *of == id).map(|(_, span)| span.clone()).collect();
-                if spans.is_empty() {
-                    continue;
-                }
-                let written = rewritten(&text.text, &spans, new);
-                let formula =
-                    |id: u32| self.compound_structure(id).map(|s| MolecularFormula::of(&s)).unwrap_or_default();
-                let renamed = Named::new(id, new, formula(id));
-                let now: Vec<Named> = names.iter().filter(|n| n.id != id).cloned().chain([renamed]).collect();
-                let reads = mentions(&plain_text(&PageText { text: written.clone(), ..text.clone() }), &now);
-                if reads.iter().map(|(of, _)| of).eq(was.iter().map(|(of, _)| of)) {
-                    texts.push((text.id, written));
-                } else {
-                    everywhere = false;
-                }
+    /// Call compound `id`, which is `old` still, `new` wherever a text has a label of it. A text at an arrow that
+    /// grows so far that it would be no more keeps its middle.
+    pub(super) fn rename_in_texts(&mut self, id: u32, new: &str) {
+        let mut texts: Vec<(u32, Vec<_>)> = Vec::new();
+        for t in self.objects.iter().filter_map(PageObject::as_text) {
+            let own = |name: &str| self.compound_in(t.id, name).is_some_and(|c| c.id == id);
+            let ranges: Vec<_> = t.labels().into_iter().filter(|(_, name)| own(name)).map(|(range, _)| range).collect();
+            if !ranges.is_empty() {
+                texts.push((t.id, ranges));
             }
         }
-        for (id, new) in texts {
-            if let Some(PageObject::Text(t)) = self.object_by_id_mut(id) {
-                t.text = new;
+        if texts.is_empty() {
+            return;
+        }
+        let at_arrows = |m: &Self| m.arrow_texts().iter().map(|t| t.id).collect::<HashSet<u32>>();
+        let before = at_arrows(self);
+        let mut grown: Vec<(u32, f32)> = Vec::new();
+        for (text, ranges) in texts {
+            let Some(PageObject::Text(t)) = self.object_by_id_mut(text) else { continue };
+            let was = super::cdx_page::text_width(t);
+            t.relabel(&ranges.into_iter().map(|range| (range, new.to_owned())).collect::<Vec<_>>());
+            let by = super::cdx_page::text_width(t) - was;
+            grown.push((
+                text,
+                match t.align {
+                    TextAlign::Left => -by / 2.0,
+                    TextAlign::Center => 0.0,
+                    TextAlign::Right => by / 2.0,
+                },
+            ));
+        }
+        let after = at_arrows(self);
+        for (text, by) in grown.into_iter().filter(|(id, _)| before.contains(id) && !after.contains(id)) {
+            if let Some(PageObject::Text(t)) = self.object_by_id_mut(text) {
+                t.pos[0] += by;
             }
         }
-        everywhere
     }
 }
 
