@@ -150,8 +150,11 @@ Any text, structure or symbol can be placed over or under a straight arrow: let 
 the shaft and its box is `arrow_gap` points (5) clear of it, several on one side one further out than the
 other; a gap less than the arrow's head reaches out is counted from the head for what would touch that. It
 stays so when the arrow is moved, turned or made longer, when it changes itself and when things are cleaned
-up, until it is dragged away or `take_off_arrow()` is called. In a layout frame it is part of the arrow's
-cell: the row leaves room for it. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
+up, until it is dragged away, bonded to a structure that is on no arrow, or `take_off_arrow()` is called.
+In a layout frame it is part of the arrow's cell: the row leaves room for it, and off the arrow, or when
+that is deleted, it is a member of the row. A drawing keeps the gap it has (`placed_arrow_gap()`); a new
+`arrow_gap` is for drawings with nothing placed yet, and `set_arrow_gap()` changes what is placed too. A "+"
+and a box round something placed are not placed by a drag. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
 ChemDraw files have the positions only.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all

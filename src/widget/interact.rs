@@ -754,8 +754,98 @@ pub(crate) const MOVE_KNOB_RADIUS: f32 = 6.0;
 /// it, are from it: clear of where it is grabbed.
 const KNOB_SPACING: f32 = 24.0;
 
-/// With more atoms than this on the page no place is looked for all over the canvas: it takes too long.
-const MOST_IN_WAY: usize = 400;
+/// How wide and high the squares are that the canvas is divided into to find what is at a point (pixels).
+const SQUARE: f32 = 32.0;
+
+/// Something on screen that no knob may be over.
+#[derive(Debug, Clone, Copy)]
+enum InWay {
+    /// About a point, so far.
+    Point(egui::Pos2, f32),
+    Room(egui::Rect),
+}
+
+impl InWay {
+    fn rect(&self) -> egui::Rect {
+        match *self {
+            InWay::Point(p, radius) => egui::Rect::from_center_size(p, egui::Vec2::splat(2.0 * radius)),
+            InWay::Room(r) => r,
+        }
+    }
+
+    fn is_at(&self, p: egui::Pos2) -> bool {
+        match *self {
+            InWay::Point(q, radius) => q.distance_sq(p) < radius * radius,
+            InWay::Room(r) => r.contains(p),
+        }
+    }
+}
+
+/// What is in the way on `canvas`, by the squares it reaches into: a point is tried against what is near
+/// it alone, however much there is.
+struct Squares {
+    canvas: egui::Rect,
+    columns: usize,
+    squares: Vec<Vec<InWay>>,
+}
+
+impl Squares {
+    fn new(canvas: egui::Rect, all: &[InWay]) -> Self {
+        let count = |length: f32| (length / SQUARE) as usize + 1;
+        let (columns, rows) = (count(canvas.width()), count(canvas.height()));
+        let mut squares = Self { canvas, columns, squares: vec![Vec::new(); columns * rows] };
+        for one in all {
+            let r = one.rect().intersect(canvas);
+            if !r.is_negative() {
+                let ((left, top), (right, bottom)) = (squares.square(r.min), squares.square(r.max));
+                for y in top..=bottom {
+                    (left..=right).for_each(|x| squares.squares[y * columns + x].push(*one));
+                }
+            }
+        }
+        squares
+    }
+
+    fn square(&self, p: egui::Pos2) -> (usize, usize) {
+        let by = (p - self.canvas.min) / SQUARE;
+        (by.x as usize, by.y as usize)
+    }
+
+    /// Whether `p` is on the canvas and nothing is there.
+    fn is_free(&self, p: egui::Pos2) -> bool {
+        let (x, y) = self.square(p);
+        self.canvas.contains(p) && !self.squares[y * self.columns + x].iter().any(|one| one.is_at(p))
+    }
+
+    /// The free place for the knobs, which are at `offsets` from it, that is nearest to `over`, a place away
+    /// from `room`, the selection's, counting as longer for that. Those looked at are half a knob's room
+    /// apart; the search goes outward from `over` and ends with the first found that none can beat.
+    fn nearest(&self, over: egui::Pos2, room: egui::Rect, offsets: &[egui::Vec2]) -> Option<egui::Pos2> {
+        let step = ROTATE_HANDLE_GAP / 2.0;
+        let c = self.canvas;
+        let most = [c.width(), c.height()].map(|length| (length / step) as i32);
+        let start = [over.x - c.left(), over.y - c.top()].map(|by| (by / step).round() as i32);
+        let mut best: Option<(f32, egui::Pos2)> = None;
+        for ring in 0..=most[0].max(most[1]) {
+            if best.is_some_and(|(far, _)| far <= (ring as f32 - 0.5) * step) {
+                break;
+            }
+            for y in (start[1] - ring).max(0)..=(start[1] + ring).min(most[1]) {
+                // All of the ring's first and last line, the two ends of the others.
+                let whole = (y - start[1]).abs() == ring;
+                let by = if whole { 1 } else { 2 * ring as usize };
+                for x in (start[0] - ring..=start[0] + ring).step_by(by.max(1)).filter(|x| (0..=most[0]).contains(x)) {
+                    let at = c.min + step * egui::vec2(x as f32, y as f32);
+                    let far = at.distance(over) + 2.0 * (room.distance_to_pos(at) - ROTATE_HANDLE_GAP).max(0.0);
+                    if best.is_none_or(|(least, _)| far < least) && offsets.iter().all(|k| self.is_free(at + *k)) {
+                        best = Some((far, at));
+                    }
+                }
+            }
+        }
+        best.map(|(_, at)| at)
+    }
+}
 
 /// The knobs of the selection, on screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -839,8 +929,15 @@ pub(crate) fn knobs(editor: &ChemStructEditor, center: egui::Pos2) -> Knobs {
     // What the knobs may not be over, as far as each is clicked, and a knob itself.
     let hit = ROTATE_HANDLE_HIT;
     let handle = super::NODE_HIT_RADIUS_PX * 0.7;
-    let mut points: Vec<(egui::Pos2, f32)> = Vec::new();
-    let mut add = |p: [f32; 2], radius: f32| points.push((editor.mol_to_screen(p, center), radius + hit));
+    let canvas = editor.canvas.map(|r| r.shrink(hit + 1.0));
+    let mut in_way: Vec<InWay> = Vec::new();
+    // Off the canvas is no knob.
+    let mut take = |one: InWay| {
+        if canvas.is_none_or(|c| c.intersects(one.rect())) {
+            in_way.push(one);
+        }
+    };
+    let mut add = |p: [f32; 2], radius: f32| take(InWay::Point(editor.mol_to_screen(p, center), radius + hit));
     let shown =
         |a: &&crate::molecule::Atom| !(a.group_h && crate::molecule::depict::is_folded_h(&editor.molecule, a.id));
     editor.molecule.atoms.iter().filter(shown).for_each(|a| add(a.pos, super::NODE_HIT_RADIUS_PX));
@@ -853,15 +950,13 @@ pub(crate) fn knobs(editor: &ChemStructEditor, center: egui::Pos2) -> Knobs {
         let bends = h.knots.iter().map(|k| k.1).chain(h.controls.iter().map(|k| k.1));
         bends.chain([h.head, h.tail]).for_each(|p| add(p, handle));
     }
-    let rects: Vec<egui::Rect> =
-        editor.last_label_rects.values().chain(editor.last_object_rects.values()).map(|r| r.expand(hit)).collect();
-    let canvas = editor.canvas.map(|r| r.shrink(hit + 1.0));
+    let rects = editor.last_label_rects.values().chain(editor.last_object_rects.values());
+    rects.for_each(|r| take(InWay::Room(r.expand(hit))));
     let free = |at: egui::Pos2| {
-        offsets.iter().map(|by| at + *by).all(|k| {
-            canvas.is_none_or(|c| c.contains(k))
-                && points.iter().all(|(p, radius)| p.distance(k) >= *radius)
-                && !rects.iter().any(|r| r.contains(k))
-        })
+        offsets
+            .iter()
+            .map(|by| at + *by)
+            .all(|k| canvas.is_none_or(|c| c.contains(k)) && !in_way.iter().any(|one| one.is_at(k)))
     };
     // Along the page within the canvas, if the middle is off it.
     let (left, right) =
@@ -873,17 +968,12 @@ pub(crate) fn knobs(editor: &ChemStructEditor, center: egui::Pos2) -> Knobs {
     let (at, stem) = match places.into_iter().find(|(at, _)| free(*at)) {
         Some((at, foot)) => (at, Some([foot, at])),
         // The selection is about as large as the canvas or partly off it, or crowded: the free place on
-        // the canvas nearest to over it, if one is soon found, else over it all the same.
+        // the canvas nearest to over it, else over it all the same.
         None => {
             let (over, _) = above(1.0);
             let over = canvas.map_or(over, |c| egui::pos2(over.x, over.y.max(c.top()).min(c.bottom())));
-            let step = ROTATE_HANDLE_GAP / 2.0;
-            let grid = canvas.filter(|_| points.len() <= MOST_IN_WAY).into_iter().flat_map(|c| {
-                let along =
-                    |from: f32, to: f32| (0..=((to - from) / step) as usize).map(move |k| from + step * k as f32);
-                along(c.top(), c.bottom()).flat_map(move |y| along(c.left(), c.right()).map(move |x| egui::pos2(x, y)))
-            });
-            let near = grid.filter(|at| free(*at)).min_by(|a, b| a.distance_sq(over).total_cmp(&b.distance_sq(over)));
+            let near = canvas.filter(|c| c.is_positive());
+            let near = near.and_then(|c| Squares::new(c, &in_way).nearest(over, room, &offsets));
             (near.unwrap_or(over), None)
         }
     };
@@ -3214,6 +3304,39 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// On a page of thousands of atoms the knobs are over none of them, and near the selection where there
+    /// is room near it.
+    #[test]
+    fn the_knobs_are_clear_of_atoms_on_a_large_page() {
+        let canvas = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 480.0));
+        for zoom in [0.6, 1.0] {
+            let mut editor = ChemStructEditor { tool: crate::Tool::Select, zoom, ..Default::default() };
+            // Rows of atoms all over the page, but for a hole of about 5 x 3 bonds right of the middle.
+            let hole = |p: [f32; 2]| (3.0..10.0).contains(&p[0]) && p[1].abs() < 3.0;
+            for k in 0..70 {
+                for l in 0..60 {
+                    let p = [(k - 35) as f32 * 1.5, (l - 30) as f32 * 1.3];
+                    if !hole(p) {
+                        let id = editor.molecule.add_atom("C".into(), p, 0);
+                        if p[0].abs() < 1.6 && p[1].abs() < 1.4 {
+                            editor.selected_atoms.insert(id);
+                        }
+                    }
+                }
+            }
+            assert!(editor.molecule.atoms.len() > 4000 && editor.selected_atoms.len() == 9);
+            let k = on_canvas(&mut editor);
+            let selection = egui::Rect::from_center_size(egui::Pos2::ZERO, egui::vec2(3.0, 2.6));
+            for p in [k.rotate.unwrap(), k.shift.unwrap()] {
+                assert!(canvas.contains(p));
+                assert_eq!(editor.hit_test_atom(p, MID), None, "zoom {zoom}: {p:?}");
+                let at = editor.screen_to_mol(p, MID);
+                let far = selection.distance_to_pos(at.into());
+                assert!(far < 4.0, "zoom {zoom}: in the room beside it, not {at:?}");
             }
         }
     }

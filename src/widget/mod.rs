@@ -525,7 +525,8 @@ pub struct ChemStructEditor {
     /// alone is that bond instead (see [`toggle_cleanup`](Self::toggle_cleanup)).
     pub straighten: crate::molecule::Straighten,
 
-    /// How far off the shaft what is placed over or under an arrow from now on is, in points
+    /// How far off the shaft what is placed over or under an arrow is, in points, in a drawing that has
+    /// nothing placed yet; one that has keeps to [its own gap](Self::placed_arrow_gap)
     /// ([`place_on_arrow`](Self::place_on_arrow), [`set_arrow_gap`](Self::set_arrow_gap)).
     pub arrow_gap: f32,
 
@@ -1203,11 +1204,11 @@ impl ChemStructEditor {
 
     /// What a copy takes: the selection as a drawing of its own ([`Molecule::part`]; a selected
     /// bond brings its two atoms), or the whole drawing when nothing is selected. `None` when
-    /// there is nothing to copy. A selected layout frame is copied with all it lays out.
+    /// there is nothing to copy. A selected layout frame is copied with all it lays out,
+    /// what is on its arrows too.
     pub fn copied_part(&self) -> Option<Molecule> {
         if let Some(frame) = self.selected_layout() {
-            let atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
-            let objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            let (atoms, objects) = self.molecule.things_in_layout(frame);
             return Some(self.molecule.part(&atoms, &objects));
         }
         let nothing =
@@ -2001,8 +2002,7 @@ impl ChemStructEditor {
     /// selected.
     pub fn delete_copied(&mut self) -> bool {
         if let Some(frame) = self.selected_layout().cloned() {
-            self.selected_atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
-            self.selected_objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            (self.selected_atoms, self.selected_objects) = self.molecule.things_in_layout(&frame);
         }
         self.delete_selection()
     }

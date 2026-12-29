@@ -654,6 +654,28 @@ impl Molecule {
         self.layouts.retain(|f| !f.cells.is_empty());
     }
 
+    /// Make `what`, which was on arrow `arrow`, members of the frame the arrow is in: next to it on the side
+    /// of its tail, so that a reagent stays among the reactants; in its place, if it is gone. Nothing
+    /// changes where the arrow is in no frame. Nothing moves yet.
+    pub(crate) fn put_beside_in_layout(&mut self, arrow: u32, what: Vec<LayoutCell>) {
+        let gone = self.object_by_id(arrow).is_none();
+        let shaft = self.object_by_id(arrow).and_then(super::on_arrow::straight);
+        for frame in &mut self.layouts {
+            let Some(at) = frame.cells.iter().position(|c| c.objects.contains(&arrow)) else { continue };
+            let along = frame.along();
+            let back = shaft.as_ref().is_some_and(|a| a.head[along] < a.tail[along]);
+            let mut pieces: Vec<Vec<LayoutCell>> = frame.cells.iter().map(|c| vec![c.clone()]).collect();
+            if gone {
+                pieces[at][0].objects.retain(|&o| o != arrow);
+            }
+            let from = if back { 1 } else { 0 };
+            pieces[at].splice(from..from, what);
+            pieces[at].retain(|c| !c.is_empty());
+            frame.replace_cells(pieces);
+            return;
+        }
+    }
+
     /// Put the structures with an atom in `atoms`, each with the captions under it, and the page
     /// objects `objects` in a new frame of `kind` in their present order, its top left corner
     /// where theirs is. They leave the frames they were in. The new frame's id, or `None` when
@@ -714,6 +736,15 @@ impl Molecule {
         let columns = (cells.len() as f32).sqrt().ceil().max(1.0) as u32;
         self.layouts.push(LayoutFrame { id, kind, columns, pos, cells, ..Default::default() });
         Some(id)
+    }
+
+    /// All that `frame` lays out: the atoms and page objects of its cells, and what is on its arrows.
+    pub(crate) fn things_in_layout(&self, frame: &LayoutFrame) -> (HashSet<u32>, HashSet<u32>) {
+        let own: HashSet<u32> = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+        let on_arrows = || self.on_arrows.iter().filter(|on| own.contains(&on.arrow)).map(|on| &on.what);
+        let atoms = frame.cells.iter().chain(on_arrows()).flat_map(|c| c.atoms.iter().copied()).collect();
+        let objects = on_arrows().flat_map(|c| c.objects.iter().copied()).chain(own.iter().copied()).collect();
+        (atoms, objects)
     }
 
     /// The atoms and page objects of the frames, each structure whole: what has to be measured
@@ -828,10 +859,10 @@ impl Molecule {
         self.layouts = layouts;
     }
 
-    /// Have what hangs on the structures of the frames, and on those placed on arrows, follow those moved since `before` by
-    /// themselves (pushed by the arrow keys, turned, cleaned up): their captions, the free ends of
-    /// their curly arrows, and the texts on an arrow. What was moved too, or by itself, stays where
-    /// it was put.
+    /// Have what hangs on the structures of the frames, and on those placed on arrows, follow those
+    /// moved since `before` by themselves (pushed by the arrow keys, turned, cleaned up): their
+    /// captions, the free ends of their curly arrows, and the texts on an arrow. What was moved too,
+    /// or by itself, stays where it was put.
     ///
     /// It goes as far as the middle of the foot of its structure, over the atoms there are in both
     /// drawings. So a structure moved as a whole takes it along by as much; one turned or drawn
@@ -846,8 +877,9 @@ impl Molecule {
             o.and_then(PageObject::as_arrow).map(|a| [0, 1].map(|k| (a.tail[k] + a.head[k]) * 0.5))
         };
         let mut moves: HashMap<u32, [f32; 2]> = HashMap::new();
-        let on_arrows = before.on_arrows.iter().map(|on| &on.what);
-        for cell in before.layouts.iter().flat_map(|f| &f.cells).chain(on_arrows) {
+        let on_arrows: Vec<LayoutCell> =
+            before.on_arrows.iter().flat_map(|on| before.pieces(&on.what, &Extents::default())).collect();
+        for cell in before.layouts.iter().flat_map(|f| &f.cells).chain(&on_arrows) {
             let both: Vec<_> = self.drawn_atoms(&cell.atoms).filter_map(|a| Some((*was.get(&a.id)?, a.pos))).collect();
             let ends = if cell.atoms.is_empty() {
                 let of = |&o: &u32| Some((middle(before.object_by_id(o))?, middle(self.object_by_id(o))?));
@@ -950,7 +982,7 @@ impl Molecule {
         all
     }
 
-    /// Give what is in a cell and back where it was in `before`, but for rounding, its position
+    /// Give what is in a cell, or on an arrow, and back where it was in `before`, but for rounding, its position
     /// there exactly: a structure dragged a little within its place leaves the drawing as it was.
     pub(crate) fn snap_layouts_to(&mut self, before: &Molecule) {
         let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < SETTLED && (a[1] - b[1]).abs() < SETTLED;
@@ -971,9 +1003,9 @@ impl Molecule {
                 atom.pos = p;
             }
         }
-        let mut objects: HashSet<u32> =
-            self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.objects.clone()).collect();
-        let atoms: HashSet<u32> = self.layouts.iter().flat_map(|f| &f.cells).flat_map(|c| c.atoms.clone()).collect();
+        let cells = || self.layouts.iter().flat_map(|f| &f.cells).chain(self.on_arrows.iter().map(|on| &on.what));
+        let mut objects: HashSet<u32> = cells().flat_map(|c| c.objects.clone()).collect();
+        let atoms: HashSet<u32> = cells().flat_map(|c| c.atoms.clone()).collect();
         objects.extend(self.objects.iter().filter(|o| self.is_on(o, &atoms)).map(PageObject::id));
         for o in self.objects.iter_mut().filter(|o| objects.contains(&o.id())) {
             let old = before.object_by_id(o.id());

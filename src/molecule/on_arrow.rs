@@ -7,14 +7,20 @@
 //! give way as they grow. What only lies there, put by hand or by a version that did not know this, is
 //! left alone: what is placed goes round it.
 //!
+//! What is bonded to a structure that is on no arrow is part of that, and on the arrow no more. A structure
+//! cut in two stays as it was drawn, and can be taken off by halves.
+//!
 //! In a layout frame they are no cells of their own but part of their arrow's: the row makes room for
-//! them, and the frame is drawn round them ([`super::layout`]).
+//! them, and the frame is drawn round them ([`super::layout`]). Off the arrow, or left by one that is
+//! deleted, they are cells.
 //!
 //! It is saved with the drawing. A ChemDraw file has the positions only.
 
 use std::collections::HashSet;
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 
 use super::Molecule;
 use super::cdx_shape::object::ArrowShape;
@@ -45,7 +51,7 @@ pub enum ArrowSide {
 }
 
 /// A structure (with its captions) or a page object placed over or under an arrow.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnArrow {
     /// The arrow's id: a reaction arrow, or a straight one among the shapes.
@@ -53,7 +59,15 @@ pub struct OnArrow {
     pub side: ArrowSide,
     /// The room between the shaft and it, or between the one before it and it, in points.
     pub gap: f32,
+    /// A structure cut in two is one still, in its place as it was drawn, until one of its
+    /// pieces is moved.
     pub what: LayoutCell,
+}
+
+impl Default for OnArrow {
+    fn default() -> Self {
+        Self { arrow: 0, side: ArrowSide::default(), gap: DEFAULT_ARROW_GAP, what: LayoutCell::default() }
+    }
 }
 
 /// The straight arrow `object` is, as a plain one from its tail to its head: a reaction or
@@ -129,6 +143,11 @@ impl Molecule {
         (0..self.on_arrows.len()).filter(|&k| touched(&self.on_arrows[k])).collect()
     }
 
+    /// The gap of what is on the arrows, that of the one placed last; `None` with nothing there.
+    pub(crate) fn placed_gap(&self) -> Option<f32> {
+        self.on_arrows.last().map(|on| on.gap)
+    }
+
     /// All the atoms, and all the page objects, that are on an arrow.
     pub(crate) fn all_on_arrows(&self) -> (HashSet<u32>, HashSet<u32>) {
         let what = || self.on_arrows.iter().map(|on| &on.what);
@@ -158,6 +177,92 @@ impl Molecule {
         self.on_arrows.retain(|on| !on.what.is_empty());
     }
 
+    /// The structures `what` is made of, a cell each, with the captions that are under it, or else under
+    /// none: more than one of a structure that has been cut in two. `extents` may be empty; the captions
+    /// are then told by their positions.
+    pub(crate) fn pieces(&self, what: &LayoutCell, extents: &Extents) -> Vec<LayoutCell> {
+        let own: HashSet<u32> = what.atoms.iter().copied().collect();
+        let mut pieces: Vec<LayoutCell> = Vec::new();
+        if !own.is_empty() {
+            let parts = self.structures().into_iter().map(|s| s.into_iter().filter(|a| own.contains(a)).collect());
+            pieces.extend(parts.map(|atoms| LayoutCell { atoms, objects: Vec::new() }).filter(|c| !c.is_empty()));
+        }
+        if pieces.len() < 2 {
+            return vec![what.clone()];
+        }
+        let bodies: Vec<Bounds> = pieces.iter().map(|c| self.cell_box(c, extents).body).collect();
+        let largest = (0..pieces.len()).max_by_key(|&k| pieces[k].atoms.len()).unwrap_or(0);
+        for &o in &what.objects {
+            let text = self.cell_box(&LayoutCell { atoms: Vec::new(), objects: vec![o] }, extents).outer;
+            let under = Self::captioned(&text, bodies.iter().copied().enumerate());
+            pieces[under.unwrap_or(largest)].objects.push(o);
+        }
+        pieces
+    }
+
+    /// Have the structures on the arrows that have been bonded, since `before`, to one that was on none be
+    /// part of that: they are on no arrow any more, nor are their captions.
+    pub(crate) fn release_joined(&mut self, before: &Molecule) {
+        if self.on_arrows.is_empty() || before.on_arrows.is_empty() || self.bonds == before.bonds {
+            return;
+        }
+        let (placed, _) = before.all_on_arrows();
+        let free: HashSet<u32> = before.atoms.iter().map(|a| a.id).filter(|a| !placed.contains(a)).collect();
+        let joined = self.structures().into_iter().filter(|s| {
+            let has = |ids: &HashSet<u32>| s.iter().any(|a| ids.contains(a));
+            has(&placed) && has(&free)
+        });
+        let joined: HashSet<u32> = joined.flatten().collect();
+        if joined.is_empty() {
+            return;
+        }
+        let pieces = before.on_arrows.iter().flat_map(|on| before.pieces(&on.what, &Extents::default()));
+        let captions = pieces.filter(|c| c.atoms.iter().any(|a| joined.contains(a))).flat_map(|c| c.objects).collect();
+        self.take_off_arrows(&joined, &captions);
+    }
+
+    /// Put the captions of structures on the arrows that have been moved since `before` without their
+    /// structure back under it.
+    pub(crate) fn captions_back(&mut self, before: &Molecule) {
+        let mut back: Vec<PageObject> = Vec::new();
+        for on in self.on_arrows.iter().filter(|on| !on.what.atoms.is_empty() && !on.what.objects.is_empty()) {
+            let of = |mol: &Molecule, a: u32| mol.atom_by_id(a).map(|a| a.pos);
+            if on.what.atoms.iter().any(|&a| of(self, a) != of(before, a)) {
+                continue;
+            }
+            let first = on.what.atoms[0];
+            let Some(was) = before.on_arrows.iter().find(|on| on.what.atoms.contains(&first)) else { continue };
+            for id in on.what.objects.iter().filter(|o| was.what.objects.contains(o)) {
+                let (Some(PageObject::Text(now)), Some(PageObject::Text(then))) =
+                    (self.object_by_id(*id), before.object_by_id(*id))
+                else {
+                    continue;
+                };
+                if now.pos != then.pos && *then == (super::PageText { pos: then.pos, ..now.clone() }) {
+                    back.push(PageObject::Text(then.clone()));
+                }
+            }
+        }
+        for o in back {
+            if let Some(slot) = self.object_by_id_mut(o.id()) {
+                *slot = o;
+            }
+        }
+    }
+
+    /// Have what is on the arrows listed as in `before`, if it is the same: in the same order on each side
+    /// of each arrow.
+    pub(crate) fn keep_arrow_order(&mut self, before: &Molecule) {
+        let sorted = |mol: &Molecule| {
+            let mut on = mol.on_arrows.clone();
+            on.sort_by_key(|on| (on.arrow, on.side == ArrowSide::Below));
+            on
+        };
+        if self.on_arrows != before.on_arrows && sorted(self) == sorted(before) {
+            self.on_arrows = before.on_arrows.clone();
+        }
+    }
+
     /// Drop what does not hold: an arrow that is gone, what is gone or is in a layout frame or on two
     /// arrows. For what is saved, and what is read.
     pub(super) fn check_on_arrows(&mut self) {
@@ -184,7 +289,8 @@ impl Molecule {
     }
 
     /// Bring what is on the arrows up to date with the drawing: atoms drawn onto a structure go with
-    /// it, what was deleted goes. A structure joined to one in a layout frame is that one's.
+    /// it, what was deleted goes. A structure joined to one in a layout frame is that one's. What was on an
+    /// arrow of a layout frame that is gone, or is no straight one any more, takes its place there.
     pub(crate) fn refresh_on_arrows(&mut self) {
         if self.on_arrows.is_empty() {
             return;
@@ -196,6 +302,18 @@ impl Molecule {
             let own: HashSet<u32> = on.what.atoms.drain(..).collect();
             let whole = structures.iter().filter(|s| s.iter().any(|a| own.contains(a)));
             on.what.atoms.extend(whole.filter(|s| !s.iter().any(|a| framed.contains(a))).flatten());
+        }
+        let mut left: Vec<(u32, Vec<LayoutCell>)> = Vec::new();
+        for on in self.on_arrows.iter().filter(|on| self.object_by_id(on.arrow).and_then(straight).is_none()) {
+            match left.iter_mut().find(|(arrow, _)| *arrow == on.arrow) {
+                Some((_, what)) => what.push(on.what.clone()),
+                None => left.push((on.arrow, vec![on.what.clone()])),
+            }
+        }
+        self.on_arrows.retain(|on| !left.iter().any(|(arrow, _)| *arrow == on.arrow));
+        for (arrow, what) in left {
+            let pieces = what.iter().flat_map(|c| self.pieces(c, &Extents::default())).collect();
+            self.put_beside_in_layout(arrow, pieces);
         }
         self.check_on_arrows();
     }
@@ -272,12 +390,13 @@ impl Molecule {
         let texts: Vec<u32> = texts.filter(|t| !placed_objects.contains(t)).collect();
         let objects: HashSet<u32> = texts.iter().chain(&placed_objects).copied().collect();
         let extents = measure(&self.part(&atoms, &objects));
-        let mut lying: Vec<Bounds> = structures
+        // Each with something of it, to know it by.
+        let mut lying: Vec<(u32, Bounds)> = structures
             .into_iter()
             .filter(|s| !placed_atoms.contains(&s[0]))
-            .map(|atoms| self.cell_box(&LayoutCell { atoms, objects: Vec::new() }, &extents).body)
+            .map(|atoms| (atoms[0], self.cell_box(&LayoutCell { atoms, objects: Vec::new() }, &extents).body))
             .collect();
-        lying.extend(texts.iter().filter_map(|t| extents.objects.get(t).copied()));
+        lying.extend(texts.iter().filter_map(|t| Some((*t, *extents.objects.get(t)?))));
 
         let mut moved = false;
         for id in arrows {
@@ -289,11 +408,17 @@ impl Molecule {
             // Only the end of a plain arrow is as wide as its head.
             let pointed = matches!(&object, PageObject::Arrow(a) if a.kind == ArrowKind::Reaction);
             let clear = if pointed { length(&arrow) * 0.5 - HEAD * wide } else { 0.0 };
+            // The other members of its layout frame are in no way: the frame has them make room.
+            let cells = self.layouts.iter().map(|f| &f.cells).find(|c| c.iter().any(|c| c.objects.contains(&id)));
+            let others = cells.into_iter().flatten().filter(|c| !c.objects.contains(&id));
+            let members: HashSet<u32> = others.flat_map(|c| c.atoms.iter().chain(&c.objects)).copied().collect();
             for side in [ArrowSide::Above, ArrowSide::Below] {
                 let n = out(&arrow, side);
                 // How far out the stretch along `n` that each thing lying there takes is.
                 let in_way: Vec<(Bounds, f32)> = lying
                     .iter()
+                    .filter(|(own, _)| !members.contains(own))
+                    .map(|(_, b)| b)
                     .filter(|b| riding_on(&arrow, b).is_some() && off(&arrow, n, b.center()) > 0.0)
                     .map(|b| (*b, off(&arrow, n, b.center()) + reach(b, n)))
                     .collect();
@@ -355,8 +480,25 @@ pub(crate) fn drop_on(arrow: &PageArrow, there: &[(ArrowSide, Bounds)], b: &Boun
         .then(|| (side, there().filter(|(there, _)| *there < middle).count()))
 }
 
-/// Read what a file says is on its arrows, each by itself: one that does not make sense is left out.
-pub(super) fn read_on_arrows<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<OnArrow>, D::Error> {
-    let each = Vec::<serde_json::Value>::deserialize(d)?;
-    Ok(each.into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect())
+/// Read what a file says is on its arrows as far as it makes sense: a value that is none is the usual, and
+/// what has no arrow is left out. Damage here costs no more than this.
+pub(super) fn read_on_arrows<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<OnArrow>, D::Error> {
+    fn read<T: DeserializeOwned>(from: &Value, key: &str) -> Option<T> {
+        from.get(key).and_then(|v| T::deserialize(v).ok())
+    }
+    let ids = |from: &Value, key: &str| -> Vec<u32> {
+        let list: Vec<Value> = read(from, key).unwrap_or_default();
+        list.iter().filter_map(|v| u32::deserialize(v).ok()).collect()
+    };
+    let on = |v: &Value| {
+        let what = v.get("what")?;
+        Some(OnArrow {
+            arrow: read(v, "arrow")?,
+            side: read(v, "side").unwrap_or_default(),
+            gap: read(v, "gap").unwrap_or(DEFAULT_ARROW_GAP),
+            what: LayoutCell { atoms: ids(what, "atoms"), objects: ids(what, "objects") },
+        })
+    };
+    let all = Value::deserialize(from)?;
+    Ok(all.as_array().into_iter().flatten().filter_map(on).collect())
 }

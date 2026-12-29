@@ -145,7 +145,8 @@ impl Molecule {
 
     /// Put `other` into this drawing, moved by `delta`, under new ids. An empty drawing without
     /// shapes takes on how the ChemDraw document `other` came from draws; one with something in
-    /// it stays as it is drawn, and what is put in is drawn like it.
+    /// it stays as it is drawn, and what is put in is drawn like it: what is on its arrows too has the
+    /// gap of what is on the arrows here.
     pub fn insert(&mut self, other: &Molecule, delta: [f32; 2]) -> Inserted {
         let empty = self.draws_nothing();
         let moved = |p: [f32; 2]| [p[0] + delta[0], p[1] + delta[1]];
@@ -222,12 +223,14 @@ impl Molecule {
         }
 
         let of = |ids: &[u32], new: &HashMap<u32, u32>| ids.iter().filter_map(|id| new.get(id).copied()).collect();
+        // All that is on this drawing's arrows is as far off them.
+        let gap = self.placed_gap();
         for on in &other.on_arrows {
             let what = LayoutCell { atoms: of(&on.what.atoms, &atoms), objects: of(&on.what.objects, &objects) };
             if let Some(&arrow) = objects.get(&on.arrow)
                 && !what.is_empty()
             {
-                self.on_arrows.push(OnArrow { arrow, what, ..on.clone() });
+                self.on_arrows.push(OnArrow { arrow, what, gap: gap.unwrap_or(on.gap), ..on.clone() });
             }
         }
         for frame in &other.layouts {
