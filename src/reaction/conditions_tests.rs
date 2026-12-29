@@ -1302,3 +1302,89 @@ fn names_are_written_anew_where_they_stand() {
         assert_eq!(rewritten(markup, &spans, new), want, "{markup}");
     }
 }
+
+/// Whatever is written, names are found and written anew in it, and are the same compounds then.
+#[test]
+fn any_text_is_searched_and_rewritten() {
+    let pieces = [
+        "1",
+        "2a",
+        "C",
+        "Pd",
+        "3h",
+        "/",
+        " ",
+        " ",
+        ", ",
+        ";",
+        "\n",
+        "(",
+        ")",
+        "[",
+        "}",
+        "{",
+        "**",
+        "//",
+        "_",
+        "^",
+        "\\",
+        "\u{2103}",
+        "\u{2212}",
+        "\u{ff11}",
+        "THF",
+        "NaH",
+        "(1.2 eq)",
+        "5 mol%",
+        "h",
+        "in",
+        " and ",
+        "+",
+        "\u{b7}",
+        "\u{1401}",
+        "\u{89e6}\u{5a92}",
+        "rt",
+        "-",
+        "'",
+        ".",
+    ];
+    let formula = MolecularFormula::parse("C9H10O").unwrap();
+    let names: Vec<Named> =
+        ["1", "2a", "C", "Pd", "3h"].iter().zip(1..).map(|(n, id)| Named::new(id, n, formula.clone())).collect();
+    let mut seed = 99u64;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    let plain = |markup: &str| {
+        let mut m = crate::molecule::Molecule::default();
+        let id = m.add_text([0.0, 0.0], markup);
+        plain_text(m.object_by_id(id).unwrap().as_text().unwrap())
+    };
+    let mut found = 0;
+    for _ in 0..10_000 {
+        let markup: String = (0..1 + random(9)).map(|_| pieces[random(pieces.len())]).collect();
+        let text = plain(&markup);
+        let read = read_conditions_with(&text, &names);
+        assert!(
+            read.iter().all(|r| !r.name.chars().any(|c| ('\u{1402}'..='\u{166c}').contains(&c))),
+            "{markup:?}: {read:?}"
+        );
+        let was = mentions(&text, &names);
+        let chars: Vec<char> = text.chars().collect();
+        let mut last = 0;
+        for (id, span) in &was {
+            assert!(last <= span.start && span.end <= chars.len(), "{markup:?}");
+            last = span.end;
+            let own: String = normalized(&chars[span.clone()].iter().collect::<String>()).into_iter().collect();
+            assert_eq!(own, ["1", "2a", "C", "Pd", "3h"][*id as usize - 1], "{markup:?}");
+            assert!(read.iter().any(|r| r.compound == Some(*id)), "{markup:?}: {read:?}");
+        }
+        found += was.len();
+        let spans: Vec<_> = was.iter().map(|(_, span)| span.clone()).collect();
+        let new = plain(&rewritten(&markup, &spans, "Zz9"));
+        let mut want = chars;
+        spans.iter().rev().for_each(|s| drop(want.splice(s.clone(), "Zz9".chars())));
+        assert_eq!(new, want.into_iter().collect::<String>(), "{markup:?}");
+    }
+    assert!(found > 500, "{found}");
+}
