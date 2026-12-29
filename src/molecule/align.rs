@@ -447,10 +447,11 @@ impl Molecule {
         extents: Option<&Extents>,
     ) -> Vec<Vec<u32>> {
         let Some(reference) = self.reference(reactants, products) else { return Vec::new() };
-        self.lay_by(reference, reactants, products, fixed, extents).structures
+        self.lay_by(reference, reactants, products, fixed, extents, &mut |_, _| {}).structures
     }
 
-    /// [`align_reaction`](Self::align_reaction) by `reference`.
+    /// [`align_reaction`](Self::align_reaction) by `reference`. `settle` is given the reactants that are
+    /// laid by nothing, before another product is laid by one of them.
     fn lay_by(
         &mut self,
         reference: Reference,
@@ -458,6 +459,7 @@ impl Molecule {
         products: &[Vec<u32>],
         fixed: &HashSet<u32>,
         extents: Option<&Extents>,
+        settle: &mut impl FnMut(&mut Molecule, &[u32]),
     ) -> Laid {
         let mut laid = Laid::default();
         let is_fixed = |s: &[u32]| s.iter().any(|a| fixed.contains(a));
@@ -476,6 +478,13 @@ impl Molecule {
             if !is_fixed(reactant) {
                 let alike = self.turn_like(reactant, found.pairs.iter().copied(), extents);
                 laid.add(reactant, alike);
+            }
+        }
+        if products.len() > 1 {
+            for (_, r) in reactants.iter().enumerate().filter(|(n, r)| *n != first && !is_fixed(r)) {
+                if !laid.structures.contains(r) {
+                    settle(self, r);
+                }
             }
         }
         for (n, other) in products.iter().enumerate() {
@@ -513,7 +522,7 @@ impl Molecule {
         let mut fixed: HashSet<u32> = HashSet::new();
         let mut laid = Laid::default();
         /// The reactant a step goes by.
-        fn first<'a>((sides, reference): &'a (TableColumns, Option<Reference>)) -> &'a Vec<u32> {
+        fn first((sides, reference): &(TableColumns, Option<Reference>)) -> &Vec<u32> {
             &sides.reactants[reference.as_ref().map_or(0, |r| r.reactant)]
         }
         while !steps.is_empty() {
@@ -534,7 +543,7 @@ impl Molecule {
                     None => continue,
                 }
             }
-            let done = self.lay_by(reference, &reactants, &products, &fixed, extents);
+            let done = self.lay_by(reference, &reactants, &products, &fixed, extents, &mut settle);
             fixed.extend(done.structures.iter().flatten());
             laid.structures.extend(done.structures);
             laid.unlike += done.unlike;

@@ -252,6 +252,30 @@ fn first_overlap(p: &Page) -> Option<(usize, usize)> {
     pairs.into_iter().find(|&(i, j)| rooms[i].overlaps(&rooms[j]))
 }
 
+/// Put `sketch` where `at` first is clear of all there is, out from `t`. Returns that `t`.
+fn put_clear(p: &mut Page, sketch: &Sketch, degrees: f32, mut t: f32, by: f32, at: impl Fn(f32) -> [f32; 2]) -> f32 {
+    // Boxes with room for a label and an arrow's head, as measuring every try takes long.
+    let room = |points: &mut dyn Iterator<Item = [f32; 2]>| {
+        let b = Bounds::around(points).unwrap();
+        Bounds::new(b.min.map(|v| v - 0.8), b.max.map(|v| v + 0.8))
+    };
+    let mol = &p.editor.molecule;
+    let atoms = p.ids.iter().map(|ids| room(&mut ids.values().map(|id| mol.atom_by_id(*id).unwrap().pos)));
+    let there: Vec<Bounds> = atoms.chain(mol.objects.iter().map(|o| room(&mut o.key_points().into_iter()))).collect();
+    loop {
+        put(p, sketch, degrees, [0.5; 2], at(t));
+        let ids: Vec<u32> = p.ids.last().unwrap().values().copied().collect();
+        let mol = &mut p.editor.molecule;
+        let own = room(&mut ids.iter().map(|id| mol.atom_by_id(*id).unwrap().pos));
+        if there.iter().all(|b| !b.overlaps(&own)) {
+            return t;
+        }
+        ids.into_iter().for_each(|id| mol.remove_atom(id));
+        p.ids.pop();
+        t += by;
+    }
+}
+
 /// With an arrow down the page, or at any slant, what gives way does so along the arrow: it is still
 /// beyond the arrow's end, on nothing else, and read as part of the reaction.
 #[test]
@@ -274,6 +298,7 @@ fn what_gives_way_stays_in_the_reaction() {
         let once = p.editor.molecule.clone();
         let again = p.editor.align_reactions().unwrap();
         assert_eq!((again, &p.editor.molecule), (super::Aligned { changed: false, ..aligned }, &once), "{what}");
+
         aligned.changed
     };
     let empty = || Page { editor: ChemStructEditor::default(), ids: Vec::new() };
@@ -295,24 +320,14 @@ fn what_gives_way_stays_in_the_reaction() {
             for aside in [-1.0, 0.0, 1.0] {
                 for more in [false, true] {
                     let mut p = empty();
-                    // The nearest place clear of the arrow, on its line or to a side of it.
-                    let away = |p: &mut Page, sketch: &Sketch, degrees: f32, way: f32| {
-                        let end = if way > 0.0 { 4.0 } else { 0.0 };
-                        for k in 0.. {
-                            put(p, sketch, degrees, [0.5; 2], on(end + way * (0.5 + 0.25 * k as f32), aside));
-                            if first_overlap(p).is_none() {
-                                return;
-                            }
-                            let ids: Vec<u32> = p.ids.pop().unwrap().into_values().collect();
-                            ids.into_iter().for_each(|id| p.editor.molecule.remove_atom(id));
-                        }
-                    };
                     p.editor.molecule.add_arrow([0.0, 0.0], on(4.0, 0.0), ArrowKind::Reaction);
-                    away(&mut p, &chain(7), first, -1.0);
+                    // The nearest place clear of the arrow, on its line or to a side of it.
+                    let at = |t: f32| on(t, aside);
+                    let t = put_clear(&mut p, &chain(7), first, -0.5, -0.25, at);
                     if more {
-                        away(&mut p, &reagent, 20.0, -1.0);
+                        put_clear(&mut p, &reagent, 20.0, t, -0.25, at);
                     }
-                    away(&mut p, &chain(7), second, 1.0);
+                    put_clear(&mut p, &chain(7), second, 4.5, 0.25, at);
                     seen += usize::from(check(p, &format!("{slant}, {first}, {second}, {aside}, {more}")));
                 }
             }
@@ -561,6 +576,95 @@ fn the_reaction_clean_up_lays_alike() {
         let moved = once.atoms.iter().zip(&p.editor.molecule.atoms);
         let most = moved.map(|(a, b)| (a.pos[0] - b.pos[0]).hypot(a.pos[1] - b.pos[1])).fold(0.0, f32::max);
         assert!(most < 0.02, "{straighten:?}: {most} the second time");
+    }
+}
+
+/// Whatever way the arrow runs, a second clean-up changes nothing: the first leaves every structure
+/// where it is read as part of the reaction still, and laid alike.
+#[test]
+fn the_reaction_clean_up_is_done_at_once_at_any_slant() {
+    let mut wrong = Vec::new();
+    for slant in (-90..=180).step_by(10).chain([5, 15, 25, 35, 45, 135]) {
+        let (sin, cos) = (slant as f32).to_radians().sin_cos();
+        for (space, length) in [(1.5, 4.0), (3.0, 6.0)] {
+            for others in 0..=2 {
+                let mut p = Page { editor: ChemStructEditor::default(), ids: Vec::new() };
+                p.editor.molecule.add_arrow([0.0, 0.0], [length * cos, length * sin], ArrowKind::Reaction);
+                let at = |t: f32| [t * cos, t * sin];
+                let mut t = 0.0;
+                let reactants = [(boronic_acid(), 77.0), (bromoanisole(), 12.0), (triethylamine(), 30.0)];
+                for (sketch, degrees) in reactants.into_iter().take(others + 1) {
+                    t = put_clear(&mut p, &sketch, degrees, t, -0.25, at) - space;
+                }
+                put_clear(&mut p, &methoxybiphenyl(), -48.0, length, 0.25, at);
+                let what = format!("{slant} degrees, {space}, {} reactants", others + 1);
+                let sides = |p: &Page| {
+                    let mol = &p.editor.molecule;
+                    let mut sides = mol.reaction_sides(mol.objects.iter().find_map(PageObject::as_arrow));
+                    sides.reactants.sort();
+                    sides
+                };
+                let was = sides(&p);
+                assert_eq!((was.reactants.len(), was.products.len()), (others + 1, 1), "{what}");
+                assert!(p.editor.cleanup_reaction(), "{what}");
+                let once = p.editor.molecule.clone();
+                if sides(&p) != was {
+                    wrong.push(format!("{what}: read otherwise"));
+                }
+                if let Some(two) = first_overlap(&p) {
+                    wrong.push(format!("{what}: {two:?} overlap"));
+                }
+                p.editor.cleanup_reaction();
+                let moved = once.atoms.iter().zip(&p.editor.molecule.atoms);
+                let most = moved.map(|(a, b)| (a.pos[0] - b.pos[0]).hypot(a.pos[1] - b.pos[1])).fold(0.0, f32::max);
+                if most > 0.02 {
+                    wrong.push(format!("{what}: {most} the second time"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// What goes in and comes out again is laid as it is once cleaned up, not as it was drawn.
+#[test]
+fn the_reaction_clean_up_lays_a_second_product_at_once() {
+    let mut p = page(vec![
+        vec![(bromoanisole(), 12.0), (boronic_acid(), 77.0), (triethylamine(), 40.0)],
+        vec![(methoxybiphenyl(), -48.0), (triethylamine(), -70.0)],
+    ]);
+    assert!(p.editor.cleanup_reaction());
+    let once = p.editor.molecule.clone();
+    p.editor.cleanup_reaction();
+    for (a, b) in once.atoms.iter().zip(&p.editor.molecule.atoms) {
+        assert!((a.pos[0] - b.pos[0]).hypot(a.pos[1] - b.pos[1]) < 0.02, "{a:?} {b:?}");
+    }
+}
+
+/// Of steps whose arrows run at different slants the clean-up loses nothing either.
+#[test]
+fn the_reaction_clean_up_keeps_each_step_of_a_bent_scheme() {
+    for slants in [[0, 40], [30, 0], [35, -35], [-20, 70], [80, 20], [45, 45]] {
+        let mut p = Page { editor: ChemStructEditor::default(), ids: Vec::new() };
+        let mut at = [0.0, 0.0];
+        put(&mut p, &bromoanisole(), 12.0, [0.5; 2], at);
+        for (slant, product) in slants.into_iter().zip([-48.0, 70.0]) {
+            let (sin, cos) = (slant as f32).to_radians().sin_cos();
+            let on = |from: [f32; 2], t: f32| [from[0] + t * cos, from[1] + t * sin];
+            let tail = on(at, 7.0);
+            p.editor.molecule.add_arrow(tail, on(tail, 4.0), ArrowKind::Reaction);
+            at = on(tail, 11.0);
+            put(&mut p, &methoxybiphenyl(), product, [0.5; 2], at);
+        }
+        let read = |p: &Page| {
+            let arrows = p.editor.molecule.objects.iter().filter_map(PageObject::as_arrow);
+            arrows.map(|a| p.editor.molecule.reaction_sides(Some(a))).collect::<Vec<_>>()
+        };
+        let was = read(&p);
+        assert!(was.iter().all(|s| !s.reactants.is_empty() && !s.products.is_empty()), "{slants:?}: {was:?}");
+        p.editor.cleanup_reaction();
+        assert_eq!(read(&p), was, "{slants:?}");
+        assert_eq!(first_overlap(&p), None, "{slants:?}");
     }
 }
 
