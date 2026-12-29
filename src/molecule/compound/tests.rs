@@ -691,22 +691,38 @@ fn names_beyond_what_is_read_are_counted() {
     assert_eq!((read.compounds.len(), read.names_left_out()), (MOST_COMPOUNDS, 5));
 }
 
-/// Reading takes as long as there are labels, not the square of it.
+/// Telling whose the labels of a file are takes as long as there are labels, not the square of it: eight times as
+/// many take eight times as long, and would take 64 times.
 #[test]
-fn many_labels_are_read_in_step_with_their_number() {
-    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
-    let mut m = Molecule::default();
-    let (_, id) = named(&mut m, "CO", "1", [0.0, -5.0]);
-    for k in 0..16_000 {
-        m.add_compound_label(id, [(k % 200) as f32 * 3.0, (k / 200) as f32 * 3.0]).unwrap();
-    }
-    let xml = molecule_to_cdxml(&m);
-    let start = std::time::Instant::now();
-    let read = read_cdxml(&xml).unwrap().molecule;
-    let took = start.elapsed();
-    eprintln!("read in {took:?}");
-    assert_eq!(read.atoms.iter().filter(|a| a.compound.is_some()).count(), 16_000);
-    assert!(took.as_secs() < 8, "{took:?}");
+fn many_labels_are_told_in_step_with_their_number() {
+    let mut structure = Molecule::default();
+    put(&mut structure, "CO", [0.0, 0.0]);
+    let inside = Arc::new(structure);
+    let took = |n: usize| {
+        let once = |_| {
+            // With as many structures beside them.
+            let mut m = Molecule::default();
+            for k in 0..n {
+                let pair = [0.0, 1.5].map(|x| m.add_atom("C".into(), [k as f32 * 3.0 + x, 9.0], 0));
+                m.push_bond(pair[0], pair[1], BondOrder::Single, BondStereo::None);
+            }
+            let label = |k: usize| Found::Label {
+                atom: m.add_atom("1".into(), [k as f32 * 3.0, 0.0], 0),
+                tag: Some(("0123456789abcdef".into(), "1".into())),
+                text: Some("1".into()),
+                inside: Some(inside.clone()),
+            };
+            let found = (0..n).map(label).collect();
+            let start = std::time::Instant::now();
+            m.adopt_compounds(found);
+            let took = start.elapsed();
+            assert_eq!(m.atoms.iter().filter(|a| a.compound.is_some()).count(), n);
+            took
+        };
+        (0..3).map(once).min().unwrap().as_secs_f64()
+    };
+    let times = took(16_000) / took(2_000);
+    assert!(times < 28.0, "{times} times as long");
 }
 
 /// A structure with a group in brackets, twice, is the same in its own column and in its label's.
