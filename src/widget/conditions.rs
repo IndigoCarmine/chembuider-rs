@@ -198,7 +198,7 @@ impl ChemStructEditor {
             t.align = TextAlign::Center;
         }
         let what = LayoutCell { objects: vec![id], ..Default::default() };
-        mol.put_on_arrow(arrow, side, self.arrow_gap, usize::MAX, vec![what]);
+        mol.put_on_arrow(arrow, side, self.gap_here(), usize::MAX, vec![what]);
         let mut ruler = Ruler::new(&self.config.style);
         mol.place_on_arrows(&mut |mol| ruler.measure(mol));
         mol.object_by_id(id).and_then(PageObject::as_text).map(|t| t.pos)

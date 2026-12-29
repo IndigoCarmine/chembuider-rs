@@ -14,11 +14,12 @@
 //! | keys | drawing shortcuts, Delete, arrows; Escape aborts a drag, else clears the selection | — |
 //!
 //! Not overridable by tools: a layout frame's border, where nothing drawn is under the pointer (a
-//! click selects the frame, a drag moves it); the rotation handle and flip button, Alt+drag rotation, Ctrl+drag
+//! click selects the frame, a drag moves it); the selection's knobs (the curved arrow turns it, the round one
+//! moves it as Shift+drag does) and flip button, Alt+drag rotation, Ctrl+drag
 //! (⌘+drag) rectangle selection, middle/right-button pan and wheel zoom. A right-button drag pans
 //! only past egui's drag threshold, so a right click stays a click (the host's context menu).
-//! A drag's modifiers are read at its start, in this order: rotation handle or Alt (with atoms
-//! selected), Ctrl, Shift, and only then the tool.
+//! A drag's modifiers are read at its start, in this order: rotation arrow or Alt (with atoms
+//! selected), the round knob, Ctrl, Shift, and only then the tool.
 //!
 //! Undo steps are taken here, not by the tools: each click, each key and each whole drag is one
 //! step if it changed the drawing.
@@ -175,7 +176,7 @@ pub(crate) enum Gesture {
     Erase { at: egui::Pos2 },
     /// Moving atom `atom`, with the whole selection when it is part of it.
     MoveAtom { atom: u32 },
-    /// Moving the whole selection, from wherever the drag started (a Shift+drag).
+    /// Moving the whole selection, from wherever the drag started (a Shift+drag), or by its round knob.
     MoveSelection,
     /// Moving page objects, or an arrow's end, or drawing a new arrow.
     Object(ObjectDrag),
@@ -369,10 +370,10 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
     let at = response.interact_pointer_pos().or_else(|| cx.ui.input(|i| i.pointer.latest_pos()));
     let drag = PrimaryDrag::of(response, cx.ui);
 
-    // The selection's rotation handle and flip button, whatever the tool.
-    let handle = interact::rotation_handle(editor, cx.center);
+    // The selection's knobs and flip button, whatever the tool.
+    let interact::Knobs { rotate: handle, shift: knob, flip: flip_at, .. } = interact::knobs(editor, cx.center);
     let on_handle = |p: egui::Pos2| handle.is_some_and(|h| h.distance(p) <= interact::ROTATE_HANDLE_HIT);
-    let flip_at = interact::flip_button(editor, cx.center);
+    let on_knob = |p: egui::Pos2| knob.is_some_and(|k| k.distance(p) <= interact::ROTATE_HANDLE_HIT);
     let on_flip = |p: egui::Pos2| flip_at.is_some_and(|f| f.distance(p) <= interact::ROTATE_HANDLE_HIT);
     let rotating = editor.rotate_drag().is_some();
     let hover = cx.ui.input(|i| i.pointer.hover_pos());
@@ -383,7 +384,10 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         cx.ui.ctx().set_cursor_icon(if rotating { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
     } else if hover.is_some_and(on_flip) {
         cx.ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-    } else if editor.hovered_layout.is_some() || matches!(editor.gesture(), Some(Gesture::MoveLayout { .. })) {
+    } else if hover.is_some_and(on_knob)
+        || editor.hovered_layout.is_some()
+        || matches!(editor.gesture(), Some(Gesture::MoveSelection | Gesture::MoveLayout { .. }))
+    {
         cx.ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
     } else if editor.tool == Tool::Rotate3D && hover.is_some_and(|p| response.rect.contains(p)) {
         let turning = matches!(editor.gesture(), Some(Gesture::Rotate3D(_)));
@@ -411,6 +415,8 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
             if response.double_clicked() {
                 editor.open_rotate_input();
             }
+        } else if on_knob(at) {
+            // The knob is for dragging: a click on it is for nothing that may be under it.
         } else if interact::curly_handle_at(editor, at, cx.center).is_some()
             || (response.double_clicked() && is_curly_at(editor, at, cx.center))
         {
@@ -463,8 +469,11 @@ fn pointer_input(editor: &mut ChemStructEditor, cx: &Cx, tool: &dyn ToolBehavior
         let selected = [&editor.selected_atoms, &editor.selected_bonds, &editor.selected_objects].map(HashSet::clone);
         let target = editor.keyboard_target();
         let by_handle = on_handle(origin);
-        let gesture = if by_handle || (cx.held().turn && !editor.selected_atoms.is_empty()) {
+        let gesture = if by_handle || (cx.held().turn && !on_knob(origin) && !editor.selected_atoms.is_empty()) {
             Some(Gesture::Rotate(interact::start_rotation(editor, cx.center, origin, at, handle, by_handle)))
+        } else if on_knob(origin) {
+            // The round knob is a Shift+drag without the Shift.
+            Some(Gesture::MoveSelection)
         } else if cx.held().select {
             // Ctrl+drag selects by a rectangle in every tool, from wherever it starts, as in the
             // app's 3D view.

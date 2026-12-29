@@ -88,7 +88,7 @@ fragments (`Config::embedded()`). To load user shortcuts/fragments from disk ins
 
 | Tool | Actions |
 | --- | --- |
-| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · `Ctrl`+`A` (`⌘`+`A` on macOS) for everything · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move, or `Shift`-drag (in any tool but Arrow and Curly arrow) to move the selection from wherever the drag starts · drag the handle above the selection to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the handle) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the handle) to flip the selection over the one bond that leaves it · `Delete` to remove |
+| **Select** | Click / lasso-drag to select · `Ctrl`-drag (`⌘` on macOS) a rectangle, in any tool, to add what it encloses to the selection · double-click for the whole molecule · `Ctrl`+`A` (`⌘`+`A` on macOS) for everything · double-click empty canvas to fit the whole drawing to the view (in every tool but Bond, Arrow and Text, whose click there draws) · drag to move, or `Shift`-drag (in any tool but Arrow and Curly arrow) to move the selection from wherever the drag starts · drag the round knob above the selection to move it, as `Shift`-drag does · drag the curved arrow beside it to rotate in 15° steps (`Shift`: freely), or `Alt`-drag to rotate · `Ctrl`+`R` (or double-click the curved arrow) to type an angle · `Ctrl`+`Shift`+`F` (or the button left of the curved arrow) to flip the selection over the one bond that leaves it · `Delete` to remove |
 | **Bond** | Click an atom of another element than the chosen one to make it that element, or one of the same element to extend a chain · drag atom→atom to draw a bond · click a bond to cycle single/double/triple |
 | **Eraser** | Click an atom or bond to remove it; drag to remove everything the pointer passes over |
 | **Shape** | Drag or click to draw what no other tool does: resonance, retrosynthesis and other arrows, chemical symbols (a click on an atom puts a lone pair beside it), shapes, orbitals, TLC plates · drag the handles of a selected one to reshape it (see `ShapeKind` and `PageShape`) |
@@ -150,8 +150,11 @@ Any text, structure or symbol can be placed over or under a straight arrow: let 
 the shaft and its box is `arrow_gap` points (5) clear of it, several on one side one further out than the
 other; a gap less than the arrow's head reaches out is counted from the head for what would touch that. It
 stays so when the arrow is moved, turned or made longer, when it changes itself and when things are cleaned
-up, until it is dragged away or `take_off_arrow()` is called. In a layout frame it is part of the arrow's
-cell: the row leaves room for it. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
+up, until it is dragged away, bonded to a structure that is on no arrow, or `take_off_arrow()` is called.
+In a layout frame it is part of the arrow's cell: the row leaves room for it, and off the arrow, or when
+that is deleted, it is a member of the row. A drawing keeps the gap it has (`placed_arrow_gap()`); a new
+`arrow_gap` is for drawings with nothing placed yet, and `set_arrow_gap()` changes what is placed too. A "+"
+and a box round something placed are not placed by a drag. `Molecule`'s JSON keeps it (`on_arrows`, left out when there is none);
 ChemDraw files have the positions only.
 
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all

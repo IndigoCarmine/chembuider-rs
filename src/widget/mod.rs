@@ -525,7 +525,8 @@ pub struct ChemStructEditor {
     /// alone is that bond instead (see [`toggle_cleanup`](Self::toggle_cleanup)).
     pub straighten: crate::molecule::Straighten,
 
-    /// How far off the shaft what is placed over or under an arrow from now on is, in points
+    /// How far off the shaft what is placed over or under an arrow is, in points, in a drawing that has
+    /// nothing placed yet; one that has keeps to [its own gap](Self::placed_arrow_gap)
     /// ([`place_on_arrow`](Self::place_on_arrow), [`set_arrow_gap`](Self::set_arrow_gap)).
     pub arrow_gap: f32,
 
@@ -556,6 +557,8 @@ pub struct ChemStructEditor {
     /// Screen rects of the atom labels painted last frame, so a wide label ("CO2Et") is
     /// clickable over its whole text. One frame of lag is fine: hover runs before drawing.
     last_label_rects: std::collections::HashMap<u32, egui::Rect>,
+    /// Where the canvas is on screen, once it has been shown.
+    canvas: Option<egui::Rect>,
 
     /// Set by [`request_fit`](Self::request_fit); the next `ui()` fits the view and clears it.
     fit_requested: bool,
@@ -656,6 +659,7 @@ impl Default for ChemStructEditor {
             rotate_edit: None,
             rotate_last_text: "90".to_string(),
             last_label_rects: std::collections::HashMap::new(),
+            canvas: None,
             fit_requested: false,
             reveal_pasted: None,
             context_bond: None,
@@ -1200,11 +1204,11 @@ impl ChemStructEditor {
 
     /// What a copy takes: the selection as a drawing of its own ([`Molecule::part`]; a selected
     /// bond brings its two atoms), or the whole drawing when nothing is selected. `None` when
-    /// there is nothing to copy. A selected layout frame is copied with all it lays out.
+    /// there is nothing to copy. A selected layout frame is copied with all it lays out,
+    /// what is on its arrows too.
     pub fn copied_part(&self) -> Option<Molecule> {
         if let Some(frame) = self.selected_layout() {
-            let atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
-            let objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            let (atoms, objects) = self.molecule.things_in_layout(frame);
             return Some(self.molecule.part(&atoms, &objects));
         }
         let nothing =
@@ -1876,7 +1880,7 @@ impl ChemStructEditor {
         };
         let box_id = canvas_id.with("rotate_edit_box");
         let opening = std::mem::take(&mut edit.focus);
-        // Beside the rotation handle.
+        // Beside the rotation arrow.
         let pos = top + egui::vec2(14.0, -(interact::ROTATE_HANDLE_GAP + 14.0));
         let text = &mut edit.text;
         let (response, sizing) = egui::Area::new(egui::Id::unique("rotate_edit_area"))
@@ -1998,8 +2002,7 @@ impl ChemStructEditor {
     /// selected.
     pub fn delete_copied(&mut self) -> bool {
         if let Some(frame) = self.selected_layout().cloned() {
-            self.selected_atoms = frame.cells.iter().flat_map(|c| c.atoms.iter().copied()).collect();
-            self.selected_objects = frame.cells.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            (self.selected_atoms, self.selected_objects) = self.molecule.things_in_layout(&frame);
         }
         self.delete_selection()
     }
@@ -3174,6 +3177,7 @@ impl ChemStructEditor {
         fonts::install(ui.ctx());
         let (rect, response) = ui.allocate_exact_size(ui.available_size(), egui::Sense::click_and_drag());
         let center = rect.center();
+        self.canvas = Some(rect);
         let painter = ui.painter_at(rect);
 
         // Keystrokes last frame handed on (see `carried_keys`) come first.

@@ -15,6 +15,9 @@
 //! elsewhere it is in none. A text let go under a structure is its
 //! caption. What is in a frame and moves with all the rest of it moves the frame.
 //!
+//! What is on an arrow ([`crate::molecule::on_arrow`]) and dragged away is off it; the caption of a
+//! structure there, dragged without it, goes back.
+//!
 //! **Other moves** (the arrow keys, a turn, a cleanup) take nothing out of a frame: a structure
 //! goes back to its place, what hangs on it with it ([`Molecule::captions_follow`]).
 
@@ -270,10 +273,12 @@ impl ChemStructEditor {
             let at = |m: &Molecule, id: u32| m.object_by_id(id).and_then(|o| o.as_text()).map(|t| t.pos);
             let texts = self.molecule.objects.iter().filter(|o| o.as_text().is_some()).map(PageObject::id);
             let fresh = texts.filter(|&id| at(&before, id) != at(&self.molecule, id)).collect();
+            self.molecule.release_joined(&before);
+            self.molecule.captions_back(&before);
             self.molecule.captions_follow(&before);
             self.molecule.carry_layouts(&before);
             self.lay_out(&fresh);
-            self.molecule.snap_layouts_to(&before);
+            self.settle_near(&before);
         } else {
             self.lay_out(&HashSet::new());
         }
@@ -281,10 +286,16 @@ impl ChemStructEditor {
         if self.undo_stack.back() == Some(&self.molecule) {
             self.drop_step();
         }
+        self.molecule != edit
+    }
+
+    /// Take the drawing just laid out as it was `before`, as far as only rounding is between them.
+    pub(super) fn settle_near(&mut self, before: &Molecule) {
+        self.molecule.snap_layouts_to(before);
+        self.molecule.keep_arrow_order(before);
         if let Some(settled) = &mut self.settled {
             settled.molecule = self.molecule.clone();
         }
-        self.molecule != edit
     }
 
     /// Take the last undo step back, which turned out to change nothing, with all it did to the
@@ -371,9 +382,10 @@ impl ChemStructEditor {
         // A structure drawn over an arrow is no neighbour of it.
         let arrows = self.molecule.objects.iter().filter(|o| self.selected_objects.contains(&o.id()));
         let arrows: Vec<(u32, PageArrow)> = arrows.filter_map(|o| Some((o.id(), straight(o)?))).collect();
+        let gap = self.gap_here();
         for (arrow, shaft) in arrows {
             for (side, what) in self.molecule.lying_on(&shaft, &extents) {
-                self.molecule.put_on_arrow(arrow, side, self.arrow_gap, usize::MAX, vec![what]);
+                self.molecule.put_on_arrow(arrow, side, gap, usize::MAX, vec![what]);
             }
         }
         let Some(id) = self.molecule.add_layout_of(kind, &atoms, &self.selected_objects, &extents) else {
@@ -591,20 +603,31 @@ impl CellDrag {
         // What is on an arrow goes along with it, and is off it when dragged away by itself.
         let mut held: HashSet<u32> = HashSet::new();
         for on in &mol.on_arrows {
-            let what = &on.what;
             let along = objects.contains(&on.arrow);
-            let dragged = if what.atoms.is_empty() {
-                what.objects.iter().any(|o| objects.contains(o))
-            } else {
-                whole(&what.atoms)
+            let is_dragged = |what: &LayoutCell| {
+                if what.atoms.is_empty() {
+                    what.objects.iter().any(|o| objects.contains(o))
+                } else {
+                    whole(&what.atoms)
+                }
             };
-            if along || dragged {
-                drag.riders.atoms.extend(what.atoms.iter().filter(|a| !atoms.contains(a)));
-                drag.riders.objects.extend(what.objects.iter().filter(|o| !objects.contains(o)));
+            // A structure cut in two is dragged off by halves.
+            let mut pieces = mol.pieces(&on.what, &extents);
+            if pieces.iter().all(is_dragged) {
+                pieces = vec![on.what.clone()];
             }
-            held.extend(what.atoms.iter().chain(&what.objects));
-            if dragged && !along {
-                drag.units.push((what.clone(), mol.cell_box(what, &extents).body));
+            for what in pieces {
+                let dragged = is_dragged(&what);
+                if along || dragged {
+                    drag.riders.atoms.extend(what.atoms.iter().filter(|a| !atoms.contains(a)));
+                    drag.riders.objects.extend(what.objects.iter().filter(|o| !objects.contains(o)));
+                }
+                // A caption dragged without its structure is no unit: it goes back (`captions_back`).
+                held.extend(what.atoms.iter().chain(&what.objects));
+                if dragged && !along {
+                    let body = mol.cell_box(&what, &extents).body;
+                    drag.units.push((what, body));
+                }
             }
         }
 
@@ -788,6 +811,7 @@ impl CellDrag {
         if self.units.is_empty() {
             return;
         }
+        let gap = editor.gap_here();
         let mol = &mut editor.molecule;
         let drop = self.drop.take();
         // A grid takes in what leaves one of its slots knowing which.
@@ -835,7 +859,7 @@ impl CellDrag {
             }
             Some(Drop::OnArrow(ArrowDrop { arrow, side, at, .. })) => {
                 let what = self.units.into_iter().map(|(cell, _)| cell).collect();
-                mol.put_on_arrow(arrow, side, editor.arrow_gap, at, what);
+                mol.put_on_arrow(arrow, side, gap, at, what);
                 editor.unplaced = true;
             }
             Some(Drop::Back { .. }) | None => {}

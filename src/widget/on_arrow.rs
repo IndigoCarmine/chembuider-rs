@@ -28,9 +28,10 @@ impl ChemStructEditor {
 
     /// Place the structures the selection touches (each with its captions) and the selected texts,
     /// symbols and shapes over or under an arrow: centred on its shaft,
-    /// [`arrow_gap`](Self::arrow_gap) clear of it, one further out than the other as they are now, after
-    /// what is there. They stay so, however the arrow or they change, until they are dragged away or
-    /// [taken off](Self::take_off_arrow). One undo step.
+    /// one further out than the other as they are now, after what is there. They stay so, however the
+    /// arrow or they change, until they are dragged away or [taken off](Self::take_off_arrow). They are as
+    /// far off it as what is on the drawing's arrows already ([`placed_arrow_gap`](Self::placed_arrow_gap)),
+    /// else [`arrow_gap`](Self::arrow_gap). One undo step; none where they are there already.
     ///
     /// The arrow is the one selected, else the one they are on already, else as for
     /// [`edit_conditions_from_menu`](Self::edit_conditions_from_menu).
@@ -40,8 +41,8 @@ impl ChemStructEditor {
         let extents = Ruler::new(&self.config.style).measure(mol);
         let mut what: Vec<LayoutCell> = Vec::new();
         for structure in mol.structures().into_iter().filter(|s| s.iter().any(|a| atoms.contains(a))) {
-            let on = mol.on_arrows.iter().map(|on| &on.what);
-            let mut cells = mol.layouts.iter().flat_map(|f| &f.cells).chain(on);
+            let on: Vec<LayoutCell> = mol.on_arrows.iter().flat_map(|on| mol.pieces(&on.what, &extents)).collect();
+            let mut cells = mol.layouts.iter().flat_map(|f| &f.cells).chain(&on);
             let captions = match cells.find(|c| c.atoms.contains(&structure[0])) {
                 Some(cell) => cell.objects.clone(),
                 None => mol.captions_under(&structure, &extents),
@@ -67,33 +68,47 @@ impl ChemStructEditor {
         let n = out(&arrow, side);
         let far = |c: &LayoutCell| off(&arrow, n, mol.cell_box(c, &extents).outer.center());
         what.sort_by(|a, b| far(a).total_cmp(&far(b)));
-        let count = what.len();
+        let (count, gap) = (what.len(), self.gap_here());
         self.cancel_cleanup();
         let before = self.molecule.clone();
-        self.molecule.put_on_arrow(id, side, self.arrow_gap, usize::MAX, what);
+        self.molecule.put_on_arrow(id, side, gap, usize::MAX, what);
         self.lay_out_as_step(before);
         Ok(count)
     }
 
     /// Have what is selected, or with an arrow selected all that is on it, be placed on no arrow any more.
-    /// It stays where it is. One undo step; false when nothing of it is on one.
+    /// It stays where it is; what was on an arrow in a layout frame is a member of the frame from then on,
+    /// next to the arrow's tail, as it would be in the way there. Of a structure cut in two, that is the
+    /// half that is selected. One undo step; false when nothing of it is on one.
     pub fn take_off_arrow(&mut self) -> bool {
-        let (mut atoms, mut objects) = self.selected_things();
-        for on in self.molecule.on_arrows.iter().filter(|on| self.selected_objects.contains(&on.arrow)) {
-            atoms.extend(&on.what.atoms);
-            objects.extend(&on.what.objects);
+        let (atoms, objects) = self.selected_things();
+        let mol = &self.molecule;
+        let extents = Ruler::new(&self.config.style).measure(mol);
+        let mut off: Vec<(u32, Vec<LayoutCell>)> = Vec::new();
+        for on in &mol.on_arrows {
+            let mut pieces = mol.pieces(&on.what, &extents);
+            pieces.retain(|c| {
+                self.selected_objects.contains(&on.arrow)
+                    || c.atoms.iter().any(|a| atoms.contains(a))
+                    || c.objects.iter().any(|o| objects.contains(o))
+            });
+            match off.iter_mut().find(|(arrow, _)| *arrow == on.arrow) {
+                Some((_, all)) => all.extend(pieces),
+                None => off.push((on.arrow, pieces)),
+            }
         }
-        for k in self.molecule.on_arrow_with(&atoms, &objects) {
-            atoms.extend(&self.molecule.on_arrows[k].what.atoms);
-            objects.extend(&self.molecule.on_arrows[k].what.objects);
-        }
-        let mut without = self.molecule.clone();
-        without.take_off_arrows(&atoms, &objects);
-        if without == self.molecule {
+        off.retain(|(_, pieces)| !pieces.is_empty());
+        if off.is_empty() {
             return false;
         }
         self.cancel_cleanup();
-        let before = std::mem::replace(&mut self.molecule, without);
+        let before = self.molecule.clone();
+        for (arrow, pieces) in off {
+            let atoms = pieces.iter().flat_map(|c| c.atoms.iter().copied()).collect();
+            let objects = pieces.iter().flat_map(|c| c.objects.iter().copied()).collect();
+            self.molecule.take_off_arrows(&atoms, &objects);
+            self.molecule.put_beside_in_layout(arrow, pieces);
+        }
         self.lay_out_as_step(before);
         true
     }
@@ -106,6 +121,18 @@ impl ChemStructEditor {
         let (atoms, objects) = self.selected_things();
         self.molecule.on_arrows.iter().any(|on| self.selected_objects.contains(&on.arrow))
             || !self.molecule.on_arrow_with(&atoms, &objects).is_empty()
+    }
+
+    /// The gap of what is on the arrows of this drawing (of the one placed last, should they differ), in
+    /// points; `None` with nothing there.
+    pub fn placed_arrow_gap(&self) -> Option<f32> {
+        self.molecule.placed_gap()
+    }
+
+    /// The gap that what is placed next has: that of what is on the arrows of this drawing, so that they
+    /// are alike, else [`arrow_gap`](Self::arrow_gap).
+    pub(super) fn gap_here(&self) -> f32 {
+        self.placed_arrow_gap().unwrap_or(self.arrow_gap)
     }
 
     /// Set [`arrow_gap`](Self::arrow_gap), for what is on the arrows of this drawing too: one undo step if
@@ -125,9 +152,13 @@ impl ChemStructEditor {
         true
     }
 
+    /// Lay out what was changed since `before`, as an undo step if anything is changed then.
     fn lay_out_as_step(&mut self, before: Molecule) {
         self.lay_out(&HashSet::new());
-        self.record_layout_step(before);
+        self.settle_near(&before);
+        if self.molecule != before {
+            self.record_layout_step(before);
+        }
     }
 
     /// The atoms and page objects selected; of brackets and bonds, their atoms.
@@ -141,7 +172,7 @@ impl ChemStructEditor {
     /// The new text `id` is the conditions `of` an arrow: it is placed there.
     pub(super) fn put_conditions(&mut self, of: Conditions, id: u32) {
         let what = LayoutCell { objects: vec![id], ..Default::default() };
-        self.molecule.put_on_arrow(of.arrow, of.side, self.arrow_gap, usize::MAX, vec![what]);
+        self.molecule.put_on_arrow(of.arrow, of.side, self.gap_here(), usize::MAX, vec![what]);
         self.unplaced = true;
     }
 
@@ -189,18 +220,45 @@ impl ArrowDrop {
             return None;
         }
         let shapes = atoms.is_empty() && dragged().all(|o| o.as_shape().is_some());
+        // A "+" belongs between the structures.
+        if atoms.is_empty() && dragged().all(|o| o.as_text().is_some_and(|t| t.text.trim() == "+")) {
+            return None;
+        }
+        // Nor is a box put round what is on an arrow, or dragged with what is in it, a thing on the arrow.
+        let encloses = |outer: &Bounds, inner: &Bounds| {
+            // A text's box is higher than its letters, which the box is drawn round.
+            let slack = (inner.max[1] - inner.min[1]).min(inner.max[0] - inner.min[0]) * 0.25;
+            (0..2).all(|k| outer.min[k] <= inner.min[k] + slack && outer.max[k] >= inner.max[k] - slack)
+                && (0..2).any(|k| outer.max[k] - outer.min[k] > inner.max[k] - inner.min[k])
+        };
+        let is_shape = |c: &LayoutCell| {
+            c.atoms.is_empty() && c.objects.iter().all(|o| mol.object_by_id(*o).is_some_and(|o| o.as_shape().is_some()))
+        };
+        let others = |k: usize| units.iter().enumerate().filter(move |(j, _)| *j != k).map(|(_, (_, b))| *b);
+        let placed: Vec<Bounds> = (mol.on_arrows.iter().map(|on| &on.what))
+            .filter(|c| !c.atoms.iter().any(|a| atoms.contains(a)) && !c.objects.iter().any(|o| objects.contains(o)))
+            .map(|c| mol.cell_box(c, extents).outer)
+            .collect();
+        let round_a_thing = |(k, (c, b)): (usize, &(LayoutCell, Bounds))| {
+            is_shape(c) && placed.iter().copied().chain(others(k)).any(|inner| encloses(b, &inner))
+        };
+        if units.iter().enumerate().any(round_a_thing) {
+            return None;
+        }
         // A box or a bracket put round the arrow is not on it.
         let round = |a: &PageArrow| {
             shapes && [a.tail, a.head].iter().all(|p| (0..2).all(|k| (b.min[k]..=b.max[k]).contains(&p[k])))
         };
         let place = |o: &PageObject| {
             let arrow = straight(o).filter(|a| !round(a))?;
-            let own = |c: &LayoutCell| {
-                c.atoms.iter().any(|a| atoms.contains(a)) || c.objects.iter().any(|o| objects.contains(o))
+            let staying = |c: &LayoutCell| LayoutCell {
+                atoms: c.atoms.iter().copied().filter(|a| !atoms.contains(a)).collect(),
+                objects: c.objects.iter().copied().filter(|o| !objects.contains(o)).collect(),
             };
             let there: Vec<(ArrowSide, Bounds)> = (mol.on_arrow(o.id()))
-                .filter(|on| !own(&on.what))
-                .map(|on| (on.side, mol.cell_box(&on.what, extents).outer))
+                .map(|on| (on.side, staying(&on.what)))
+                .filter(|(_, what)| !what.is_empty())
+                .map(|(side, what)| (side, mol.cell_box(&what, extents).outer))
                 .collect();
             let (side, at) = drop_on(&arrow, &there, &b)?;
             let beside = |b: &Bounds| across(&arrow, b).is_some_and(|(t, ..)| (0.0..=length(&arrow)).contains(&t));
@@ -218,7 +276,7 @@ impl ArrowDrop {
         }
         // As it will be.
         let mut then = mol.clone();
-        then.put_on_arrow(arrow, side, editor.arrow_gap, at, units.iter().map(|(c, _)| c.clone()).collect());
+        then.put_on_arrow(arrow, side, editor.gap_here(), at, units.iter().map(|(c, _)| c.clone()).collect());
         let mut ruler = Ruler::new(&editor.config.style);
         then.place_on_arrows(&mut |mol| ruler.measure(mol));
         let extents = ruler.measure(&then.part(&atoms, &objects));

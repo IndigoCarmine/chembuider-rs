@@ -586,3 +586,406 @@ fn what_only_lies_there_is_left_alone() {
     assert_eq!(b.room(et), was);
     assert!((b.stands(x, Above)[1] - b.stands(et, Above)[2] - DEFAULT_ARROW_GAP).abs() < NEAR, "beyond it");
 }
+
+impl Bench {
+    /// The reaction in a frame, a row; its frame.
+    fn framed(tail: [f32; 2], head: [f32; 2]) -> (Self, u32) {
+        let mut b = Self::new(tail, head);
+        b.e.selected_atoms = b.e.molecule.atoms.iter().map(|a| a.id).collect();
+        b.e.selected_objects = [b.arrow].into();
+        let frame = b.e.add_layout(LayoutKind::Row).unwrap();
+        b.frame(vec![]);
+        b.select(&[]);
+        (b, frame)
+    }
+
+    /// Select `id` and place it on `side`.
+    fn place(&mut self, id: u32, side: ArrowSide) {
+        self.select(&[id]);
+        assert_eq!(self.e.place_on_arrow(side), Ok(1));
+        self.frame(vec![]);
+        self.select(&[]);
+    }
+
+    /// The text that says `s`.
+    fn says(&self, s: &str) -> u32 {
+        let mut texts = self.e.molecule.objects.iter().filter(|o| o.as_text().is_some_and(|t| t.text == s));
+        texts.next().unwrap().id()
+    }
+
+    fn pos(&self, atom: u32) -> [f32; 2] {
+        self.e.molecule.atom_by_id(atom).unwrap().pos
+    }
+
+    /// Nothing of the drawing's structures and texts, nor the arrow, is over another.
+    #[track_caller]
+    fn assert_apart(&self) {
+        let m = &self.e.molecule;
+        let ids = m.structures().into_iter().map(|s| s[0]).chain(m.objects.iter().map(PageObject::id));
+        let rooms: Vec<(u32, Bounds)> = ids.map(|id| (id, self.room(id))).collect();
+        for (k, (a, room)) in rooms.iter().enumerate() {
+            for (b, other) in &rooms[k + 1..] {
+                assert!(!room.overlaps(other), "{a} {room:?}, {b} {other:?}");
+            }
+        }
+    }
+}
+
+/// A frame copied, and cut, takes along what is on its arrow, typed and drawn, linked in the copy as it
+/// was; the cut leaves nothing, and is one step.
+#[test]
+fn a_copied_frame_has_what_is_on_its_arrow() {
+    let (mut b, frame) = Bench::framed([-1.0, 0.0], [1.0, 0.0]);
+    b.select(&[b.arrow]);
+    b.key("`");
+    b.frame(vec![egui::Event::Text("EtOH, reflux".into())]);
+    b.key("Enter");
+    let et = b.says("EtOH, reflux");
+    let x = chain(&mut b.e.molecule, 3, [-1.0, 6.0]);
+    b.place(x, Below);
+    let whole = b.e.molecule.clone();
+    for cut in [false, true] {
+        assert!(b.e.select_layout(frame));
+        let steps = b.e.undo_stack.len();
+        let copied = b.e.copy_to_string().unwrap();
+        if cut {
+            assert!(b.e.delete_copied());
+            b.frame(vec![]);
+            assert!(b.e.molecule.is_blank() && b.e.molecule.on_arrows.is_empty(), "{:?}", b.e.molecule);
+            assert_eq!(b.e.undo_stack.len(), steps + 1);
+            assert!(b.e.undo());
+            b.frame(vec![]);
+            assert_eq!(b.e.molecule, whole);
+            assert!(b.e.redo());
+            b.frame(vec![]);
+        }
+        let kept = b.e.molecule.objects.iter().map(PageObject::id).max().unwrap_or(0);
+        assert!(b.e.paste_from_string(&copied));
+        b.frame(vec![]);
+        let m = &b.e.molecule;
+        let copies = if cut { 1 } else { 2 };
+        assert_eq!((m.structures().len(), m.objects.len()), (3 * copies, 2 * copies));
+        assert_eq!((m.layouts.len(), m.on_arrows.len()), (copies, 2 * copies));
+        let arrows = m.objects.iter().filter(|o| o.as_arrow().is_some()).map(PageObject::id);
+        let was = b.arrow;
+        b.arrow = arrows.max().unwrap();
+        assert!(cut || b.arrow > kept);
+        let (over, under) = (b.on(Above), b.on(Below));
+        assert!(cut || (over[0] != et && under[0] != x));
+        b.assert_placed(&over, Above, DEFAULT_ARROW_GAP);
+        b.assert_placed(&under, Below, DEFAULT_ARROW_GAP);
+        b.arrow = was;
+        assert!(b.e.undo() && (!cut || b.e.undo()));
+        b.frame(vec![]);
+        assert_eq!(b.e.molecule, whole);
+    }
+}
+
+/// A structure on the arrow cut in two: each half is dragged off, or taken off, by itself, the other then
+/// in the middle.
+#[test]
+fn the_halves_of_a_structure_on_an_arrow_part() {
+    for by_drag in [true, false] {
+        for second in [false, true] {
+            let mut b = Bench::new([-4.0, 0.0], [4.0, 0.0]);
+            let first = chain(&mut b.e.molecule, 4, [-2.0, -5.0]);
+            b.place(first, Above);
+            let ids: Vec<u32> = (0..4).map(|k| first + k).collect();
+            assert!(ids.iter().all(|&a| b.e.molecule.atom_by_id(a).is_some()));
+            let middle = b.e.molecule.bond_between(ids[1], ids[2]).unwrap().id;
+            b.e.selected_bonds = [middle].into();
+            assert!(b.e.delete_selection());
+            b.frame(vec![]);
+            let (own, other) = if second { (ids[2], ids[0]) } else { (ids[0], ids[2]) };
+            b.select(&[own]);
+            let was = b.pos(own);
+            if by_drag {
+                b.drag(was, [was[0] + 0.5, was[1] - 5.0]);
+                let is = b.pos(own);
+                assert!((is[0] - was[0] - 0.5).abs() < 0.05 && (is[1] - was[1] + 5.0).abs() < 0.05, "{is:?}");
+            } else {
+                assert!(b.e.take_off_arrow());
+                b.frame(vec![]);
+                assert_eq!(b.pos(own), was, "it stays");
+            }
+            assert_eq!(b.on(Above).len(), 1);
+            if by_drag {
+                b.assert_placed(&[other], Above, DEFAULT_ARROW_GAP);
+            } else {
+                // In the middle, and clear of the half that lies there now.
+                assert!(b.stands(other, Above)[0].abs() < NEAR && !b.room(other).overlaps(&b.room(own)));
+            }
+            assert_eq!(b.e.molecule.on_arrows[0].what.atoms.len(), 2);
+            // Back on the arrow the half is one of two there.
+            let from = b.pos(own);
+            b.select(&[own]);
+            b.drag(from, [b.pos(own)[0], -2.6]);
+            assert_eq!(b.on(Above).len(), 2, "{by_drag} {second}");
+        }
+    }
+}
+
+/// The captions of a structure cut in two go with the half they are under.
+#[test]
+fn a_half_takes_its_own_caption() {
+    let mut b = Bench::new([-4.0, 0.0], [4.0, 0.0]);
+    let first = chain(&mut b.e.molecule, 4, [-2.0, 4.0]);
+    let (left, right) = (text(&mut b.e.molecule, "1", [-1.4, 5.8]), text(&mut b.e.molecule, "2", [1.3, 5.8]));
+    b.place(first, Below);
+    assert_eq!(b.e.molecule.on_arrows[0].what.objects.len(), 2, "both are its captions");
+    let middle = b.e.molecule.bond_between(first + 1, first + 2).unwrap().id;
+    b.e.selected_bonds = [middle].into();
+    b.e.delete_selection();
+    b.frame(vec![]);
+    let rel = |b: &Bench, t: u32, a: u32| {
+        let (c, p) = (b.room(t).center(), b.pos(a));
+        [c[0] - p[0], c[1] - p[1]]
+    };
+    let was = [rel(&b, left, first), rel(&b, right, first + 2)];
+    b.select(&[first]);
+    let from = b.pos(first);
+    b.drag(from, [from[0], from[1] + 5.0]);
+    for (is, was) in [rel(&b, left, first), rel(&b, right, first + 2)].into_iter().zip(was) {
+        assert!((0..2).all(|k| (is[k] - was[k]).abs() < 0.01), "{is:?} {was:?}");
+    }
+    assert_eq!(b.e.molecule.on_arrows[0].what.objects, [right]);
+}
+
+/// Bonded to a reactant or a product, what was on the arrow is part of that: it leaves the arrow and
+/// nothing moves. Atoms drawn onto it, and two on the arrow bonded, stay there.
+#[test]
+fn bonded_to_a_reactant_it_leaves_the_arrow() {
+    for product in [false, true] {
+        let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+        let far = b.e.molecule.atoms.iter().map(|a| a.id).collect::<Vec<_>>()[if product { 2 } else { 1 }];
+        let et = text(&mut b.e.molecule, "EtOH", [0.0, -5.0]);
+        let x = chain(&mut b.e.molecule, 3, [-1.0, -7.0]);
+        b.place(x, Above);
+        b.place(et, Below);
+        // Drawn on the canvas with the Bond tool, from atom to atom.
+        let was: Vec<_> = b.e.molecule.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        b.e.tool = Tool::Bond;
+        let from = b.pos(if product { x + 2 } else { x });
+        b.drag(from, b.pos(far));
+        assert_eq!(b.e.molecule.structures().len(), 2, "bonded");
+        let is: Vec<_> = b.e.molecule.atoms.iter().map(|a| (a.id, a.pos)).collect();
+        assert_eq!(is, was, "nothing jumps");
+        assert_eq!((b.on(Above), b.on(Below)), (vec![], vec![et]));
+        assert!(b.e.undo());
+        b.frame(vec![]);
+        assert_eq!(b.on(Above), [x]);
+    }
+    let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+    let (x, y) = (chain(&mut b.e.molecule, 2, [-1.0, -7.0]), chain(&mut b.e.molecule, 2, [-1.0, -4.0]));
+    b.select(&[x, y]);
+    b.e.place_on_arrow(Above).unwrap();
+    b.e.push_undo();
+    b.e.molecule.add_bond(x, y, BondOrder::Single);
+    b.frame(vec![]);
+    assert_eq!(b.on(Above).len(), 1, "one structure, on it still");
+}
+
+/// The caption of a structure on the arrow, moved by itself, goes back: neither is moved, and there is no
+/// step to undo.
+#[test]
+fn the_caption_alone_goes_back_under_its_structure() {
+    for side in [Above, Below] {
+        let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+        let x = chain(&mut b.e.molecule, 3, [-1.0, 5.0]);
+        let one = text(&mut b.e.molecule, "1", [0.6, 6.8]);
+        b.place(x, side);
+        assert_eq!(b.e.molecule.on_arrows[0].what.objects, [one]);
+        let (was, steps) = (b.e.molecule.clone(), b.e.undo_stack.len());
+        for by in [[3.0, 4.0], [0.4, 0.2], [-0.5, -6.0]] {
+            let from = b.room(one).center();
+            b.drag(from, [from[0] + by[0], from[1] + by[1]]);
+            assert_eq!(b.e.molecule, was, "{side:?} {by:?}");
+            assert_eq!(b.e.undo_stack.len(), steps);
+        }
+        b.select(&[one]);
+        b.key("Shift+ArrowDown");
+        assert_eq!(b.e.molecule, was, "{side:?} pushed");
+    }
+}
+
+/// A box drawn round what is on the arrow is not on it, however it is moved there; a "+" is not either.
+#[test]
+fn a_box_round_what_is_there_and_a_plus_are_not_put_on_an_arrow() {
+    for kind in [ShapeKind::Rectangle, ShapeKind::Ellipse] {
+        let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+        let et = text(&mut b.e.molecule, "EtOH", [0.0, -5.0]);
+        b.place(et, Above);
+        let was = b.room(et);
+        let room = |by: f32| ([was.min[0] - by, was.min[1] - by], [was.max[0] + by, was.max[1] + by]);
+        let (from, to) = room(0.6);
+        let shape = PageShape::new(kind, from, to, &b.e.molecule);
+        let shape = b.e.molecule.push_object(PageObject::Shape(shape));
+        b.frame(vec![]);
+        b.select(&[]);
+        let grab = [from[0] + (to[0] - from[0]) * (0.5 - 0.125_f32.sqrt()), from[1] + (to[1] - from[1]) * 0.1464];
+        let grab = if kind == ShapeKind::Ellipse { grab } else { [grab[0], from[1]] };
+        b.drag(grab, [grab[0] + 0.4, grab[1] - 0.2]);
+        assert_eq!(b.room(et), was, "{kind:?}");
+        assert_eq!(b.on(Above), [et]);
+        assert!(b.room(shape).center()[0] > was.center()[0] + 0.1, "{kind:?}: it was moved");
+        // The text with the box round it, dragged on together, is no stack of two.
+        b.select(&[shape, et]);
+        let c = b.room(et).center();
+        b.drag(c, [c[0] + 0.2, c[1] - 0.1]);
+        assert!(!b.on(Above).contains(&shape), "{kind:?}");
+        let (inner, outer) = (b.room(et), b.room(shape));
+        assert!((0..2).all(|k| outer.min[k] < inner.min[k] && outer.max[k] > inner.max[k]), "{kind:?}");
+    }
+
+    let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+    let plus = text(&mut b.e.molecule, "+", [0.0, -5.0]);
+    b.frame(vec![]);
+    let grab = b.room(plus).center();
+    b.pull(grab, [0.3, -0.9]);
+    assert_eq!(b.e.layout_drop_mark(), None);
+    let at = b.at([0.3, -0.9]);
+    b.button(at, false);
+    b.frame(vec![]);
+    let c = b.room(plus).center();
+    assert!(b.e.molecule.on_arrows.is_empty() && (c[0] - 0.3).abs() < 0.05 && (c[1] + 0.9).abs() < 0.05);
+    b.place(plus, Above);
+    b.assert_placed(&[plus], Above, DEFAULT_ARROW_GAP);
+}
+
+/// Taken off the arrow of a frame, or left by the arrow that is deleted, things are ordinary members of
+/// the row, on the arrow's reactant side: nothing is over anything.
+#[test]
+fn off_the_arrow_of_a_frame_it_is_in_the_row() {
+    for back in [false, true] {
+        for deleted in [false, true] {
+            let (tail, head) = if back { ([1.0, 0.0], [-1.0, 0.0]) } else { ([-1.0, 0.0], [1.0, 0.0]) };
+            let (mut b, _) = Bench::framed(tail, head);
+            let et = text(&mut b.e.molecule, "EtOH", [0.0, -6.0]);
+            let wide = chain(&mut b.e.molecule, 7, [-4.0, 6.0]);
+            let one = text(&mut b.e.molecule, "1", [0.0, 7.8]);
+            b.place(wide, Above);
+            b.place(et, Below);
+            let (before, steps) = (b.e.molecule.clone(), b.e.undo_stack.len());
+            b.select(&[b.arrow]);
+            assert!(if deleted { b.e.delete_selection() } else { b.e.take_off_arrow() });
+            b.frame(vec![]);
+            assert!(b.e.molecule.on_arrows.is_empty());
+            assert_eq!(b.e.undo_stack.len(), steps + 1);
+            let cells = &b.e.molecule.layouts[0].cells;
+            assert_eq!(cells.len(), if deleted { 4 } else { 5 });
+            let at = |id: u32| cells.iter().position(|c| c.atoms.contains(&id) || c.objects.contains(&id)).unwrap();
+            assert_eq!(at(one), at(wide), "with its caption");
+            if !deleted {
+                let (own, arrow) = (at(wide).min(at(et)), at(b.arrow));
+                assert_eq!(own, if back { arrow + 1 } else { arrow - 2 }, "before the tail");
+            }
+            b.assert_apart();
+            assert!(b.e.undo());
+            b.frame(vec![]);
+            assert_eq!(b.e.molecule, before);
+        }
+    }
+    // One of two: the other stays on the arrow.
+    let (mut b, _) = Bench::framed([-1.0, 0.0], [1.0, 0.0]);
+    let (et, x) = (text(&mut b.e.molecule, "EtOH", [0.0, -6.0]), chain(&mut b.e.molecule, 5, [-4.0, 6.0]));
+    b.place(et, Above);
+    b.place(x, Above);
+    b.select(&[et]);
+    assert!(b.e.take_off_arrow());
+    b.frame(vec![]);
+    b.assert_placed(&[x], Above, DEFAULT_ARROW_GAP);
+    assert_eq!(b.e.molecule.layouts[0].cells.len(), 4);
+    b.assert_apart();
+}
+
+/// Placed where it is already, by the command or by a drag a little off and back, is no step.
+#[test]
+fn placing_it_where_it_is_is_no_step() {
+    let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+    let (et, x) = (text(&mut b.e.molecule, "EtOH", [0.0, -6.0]), chain(&mut b.e.molecule, 3, [-4.0, 6.0]));
+    b.place(et, Above);
+    b.place(x, Below);
+    let (was, steps) = (b.e.molecule.clone(), b.e.undo_stack.len());
+    for (id, side) in [(et, Above), (x, Below)] {
+        b.place(id, side);
+        assert_eq!((&b.e.molecule, b.e.undo_stack.len()), (&was, steps), "{side:?}");
+        b.select(&[id]);
+        let grab = if id == et { b.room(id).center() } else { b.pos(id) };
+        b.drag(grab, [grab[0] + 0.3, grab[1] + 0.2]);
+        assert_eq!((&b.e.molecule, b.e.undo_stack.len()), (&was, steps), "{side:?} dragged");
+    }
+    // The inner of two goes out over the other: that is one.
+    let second = text(&mut b.e.molecule, "reflux", [0.0, -6.0]);
+    b.place(second, Above);
+    let steps = b.e.undo_stack.len();
+    b.place(et, Above);
+    b.assert_placed(&[second, et], Above, DEFAULT_ARROW_GAP);
+    assert_eq!(b.e.undo_stack.len(), steps + 1);
+}
+
+/// Damage in what a file says is on its arrows costs no more than that.
+#[test]
+fn damage_on_an_arrow_does_not_lose_the_drawing() {
+    let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+    let et = text(&mut b.e.molecule, "EtOH", [0.0, -5.0]);
+    b.place(et, Above);
+    let saved = serde_json::to_value(&b.e.molecule).unwrap();
+    let read = |on: serde_json::Value| {
+        let mut value = saved.clone();
+        value["on_arrows"] = on;
+        serde_json::from_value::<Molecule>(value).expect("the drawing").on_arrows
+    };
+    use serde_json::json;
+    for on in [json!(null), json!(3), json!("x"), json!({}), json!([null, 3, [], {}])] {
+        assert_eq!(read(on.clone()), [], "{on}");
+    }
+    let what = json!({"objects": [et, "no", -1]});
+    for gap in [json!({}), json!({"gap": null}), json!({"gap": "wide"})] {
+        let mut on = gap;
+        on["arrow"] = json!(b.arrow);
+        on["what"] = what.clone();
+        let read = read(json!([on]));
+        assert_eq!((read.len(), read[0].gap, read[0].side), (1, DEFAULT_ARROW_GAP, Above));
+        assert_eq!(read[0].what.objects, [et]);
+    }
+}
+
+/// A drawing keeps one gap: what is placed next, by the menu, by a drag, typed or pasted, has that of what
+/// is on its arrows, whatever the setting has become meanwhile; and that is what is said of it.
+#[test]
+fn a_drawing_keeps_its_own_gap() {
+    let mut b = Bench::new(LEVEL[0], LEVEL[1]);
+    let [one, two] = ["EtOH", "heat"].map(|s| text(&mut b.e.molecule, s, [0.0, -6.0]));
+    assert_eq!(b.e.placed_arrow_gap(), None);
+    b.e.arrow_gap = 8.0;
+    b.place(one, Above);
+    let was = b.e.molecule.clone();
+    b.e.arrow_gap = 3.0;
+    b.frame(vec![]);
+    assert_eq!((&b.e.molecule, b.e.placed_arrow_gap()), (&was, Some(8.0)), "the setting alone changes nothing");
+    b.place(two, Below);
+    b.assert_placed(&[two], Below, 8.0);
+    // The only one there from one side to the other.
+    b.select(&[one]);
+    b.e.delete_selection();
+    b.frame(vec![]);
+    let grab = b.room(two).center();
+    b.drag(grab, [0.2, -1.0]);
+    b.assert_placed(&[two], Above, 8.0);
+    b.select(&[b.arrow]);
+    b.key("`");
+    b.key("Tab");
+    b.frame(vec![egui::Event::Text("reflux".into())]);
+    b.key("Enter");
+    b.assert_placed(&[b.says("reflux")], Below, 8.0);
+
+    let copied = b.e.molecule.clone();
+    let mut other = Bench::new(LEVEL[0], LEVEL[1]);
+    let x = text(&mut other.e.molecule, "x", [0.0, -6.0]);
+    other.place(x, Above);
+    assert!(other.e.paste_drawing(&copied));
+    other.frame(vec![]);
+    assert!(other.e.molecule.on_arrows.len() == 3 && other.e.molecule.on_arrows.iter().all(|on| on.gap == 5.0));
+    assert!(other.e.set_arrow_gap(6.0));
+    assert_eq!(other.e.placed_arrow_gap(), Some(6.0));
+}
