@@ -618,6 +618,97 @@ fn the_structure_a_text_names_is_in_the_file_where_it_is_nowhere_else() {
     }
 }
 
+/// A copy of a source, older than what its label stands for now, brings no other structure to the label.
+#[test]
+fn an_old_copy_of_a_deleted_structure_does_not_change_its_label() {
+    let mut m = Molecule::default();
+    let (atoms, id) = named(&mut m, "CCO", "1", [0.0, 0.0]);
+    let label = m.add_compound_label(id, [30.0, 0.0]).unwrap();
+    let caption = m.compound_by_id(id).unwrap().caption.unwrap();
+    let old = m.part(&atoms.iter().copied().collect(), &[caption].into());
+    edit(&mut m, |m| m.atom_by_id_mut(atoms[2]).unwrap().element = "S".into()).unwrap();
+    let now = m.part(&atoms.iter().copied().collect(), &[caption].into());
+    edit(&mut m, |m| atoms.iter().for_each(|&a| m.remove_atom(a))).unwrap();
+    assert_eq!(formula(&m, &[label]), "C2H6S");
+
+    let mut with_old = m.clone();
+    let new = with_old.insert(&old, [0.0, 20.0]);
+    assert_eq!(formula(&with_old, &[label]), "C2H6S", "what it was last");
+    assert_eq!(new.notices, [CompoundNotice::KeptApart("1".into())]);
+    let pasted = with_old.compound_with(new.atoms[&atoms[0]]).expect("it has its name");
+    assert_eq!((pasted.name.as_str(), pasted.id == id), ("1", false));
+    assert_ne!(pasted.key, m.compound_by_id(id).unwrap().key);
+    // The same structure is it again, as after a cut.
+    let new = m.insert(&now, [0.0, 20.0]);
+    assert_eq!((new.notices, m.compounds.len()), (vec![], 1));
+    assert!(m.is_linked(&m.compounds[0]));
+}
+
+/// The text that an arrow is read by is no structure's name, however near it is.
+#[test]
+fn a_reagent_near_a_structure_is_not_taken_for_its_name() {
+    use crate::molecule::cdx::{cdxml_document, cdxml_of_document, molecule_to_cdxml, read_cdxml};
+    let mut m = Molecule::default();
+    let atoms = put(&mut m, "CCO", [5.0, -4.6]);
+    let (id, _) = m.name_compound(atoms[0], "1", None).unwrap();
+    m.add_compound_label(id, [-3.0, 0.0]).unwrap();
+    m.add_arrow([0.0, 0.0], [12.0, 0.0], ArrowKind::Reaction);
+    put(&mut m, "CC=O", [15.0, 0.0]);
+    let low = m.caption_place(atoms[0]);
+    let text = m.add_text([low[0], -1.0], "1");
+    if let Some(PageObject::Text(t)) = m.object_by_id_mut(text) {
+        t.align = crate::molecule::TextAlign::Center;
+    }
+    assert!((low[1] + 1.0).abs() < 2.0 * CAPTION_DROP, "near enough to be taken: {low:?}");
+    let reads = |m: &Molecule| {
+        let arrow = m.objects.iter().find_map(PageObject::as_arrow).unwrap();
+        m.written_reagents(arrow).iter().map(|w| w.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(reads(&m), ["1"]);
+    let doc = cdxml_document(&molecule_to_cdxml(&m)).unwrap();
+    let read = read_cdxml(&cdxml_of_document(&doc)).unwrap().molecule;
+    assert_eq!(read.compounds.iter().map(|c| c.caption).collect::<Vec<_>>(), [None]);
+    assert_eq!(reads(&read), ["1"]);
+}
+
+/// More names than are read are not left out without a word, nor by saving.
+#[test]
+fn names_beyond_what_is_read_are_counted() {
+    let mut m = Molecule::default();
+    for k in 0..MOST_COMPOUNDS + 5 {
+        let a = m.add_atom("C".into(), [k as f32 * 4.0, 0.0], 0);
+        let id = m.alloc_id();
+        let key = format!("{k:032x}");
+        let name = format!("n{k}");
+        m.compounds.push(Compound { id, key, name, caption: None, source: vec![a], snapshot: None, texts: vec![] });
+    }
+    assert_eq!(m.names_left_out(), 0);
+    let json = serde_json::to_string(&m).unwrap();
+    assert_eq!(json.matches("\"key\"").count(), MOST_COMPOUNDS + 5, "all are saved");
+    assert_eq!((saved(&m).compounds.len(), saved(&m).names_left_out()), (MOST_COMPOUNDS, 5));
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let read = read_cdxml(&molecule_to_cdxml(&m)).unwrap().molecule;
+    assert_eq!((read.compounds.len(), read.names_left_out()), (MOST_COMPOUNDS, 5));
+}
+
+/// Reading takes as long as there are labels, not the square of it.
+#[test]
+fn many_labels_are_read_in_step_with_their_number() {
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    let mut m = Molecule::default();
+    let (_, id) = named(&mut m, "CO", "1", [0.0, -5.0]);
+    for k in 0..16_000 {
+        m.add_compound_label(id, [(k % 200) as f32 * 3.0, (k / 200) as f32 * 3.0]).unwrap();
+    }
+    let xml = molecule_to_cdxml(&m);
+    let start = std::time::Instant::now();
+    let read = read_cdxml(&xml).unwrap().molecule;
+    let took = start.elapsed();
+    eprintln!("read in {took:?}");
+    assert_eq!(read.atoms.iter().filter(|a| a.compound.is_some()).count(), 16_000);
+    assert!(took.as_secs() < 8, "{took:?}");
+}
+
 /// A structure with a group in brackets, twice, is the same in its own column and in its label's.
 #[test]
 fn brackets_count_in_the_column_of_a_structure() {
@@ -645,5 +736,32 @@ fn brackets_count_in_the_column_of_a_structure() {
         let table = m.objects.iter().find_map(PageObject::as_table).unwrap();
         let mass = TableState::of(&m, table).reactants[0].sample_mass.unwrap();
         assert!((mass - 0.05).abs() < 1e-9, "{mass}");
+    }
+}
+
+/// What reading and writing many labels costs: as `idle_frames`.
+#[test]
+#[ignore = "it measures"]
+fn many_labels_cost() {
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    for n in [8_000, 32_000] {
+        let mut m = Molecule::default();
+        let (_, id) = named(&mut m, "C", "1", [0.0, -5.0]);
+        for k in 0..n {
+            m.add_compound_label(id, [(k % 200) as f32 * 3.0, (k / 200) as f32 * 3.0]).unwrap();
+        }
+        let timed = |what: &str, f: &mut dyn FnMut()| {
+            let start = std::time::Instant::now();
+            f();
+            eprintln!("{n} labels: {what} {:?}", start.elapsed());
+        };
+        let mut xml = String::new();
+        timed("written", &mut || xml = molecule_to_cdxml(&m));
+        timed("read", &mut || _ = read_cdxml(&xml).unwrap());
+        timed("resolved", &mut || _ = m.resolve_compounds());
+        let json = serde_json::to_string(&m).unwrap();
+        timed("read as JSON", &mut || _ = serde_json::from_str::<Molecule>(&json).unwrap());
+        let before = m.clone();
+        timed("after an edit", &mut || _ = m.update_compounds(&before));
     }
 }

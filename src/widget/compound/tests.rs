@@ -385,3 +385,36 @@ fn a_label_goes_on_an_arrow() {
     b.frame(vec![]);
     assert_eq!(b.e.molecule.on_arrow(arrow).next().unwrap().what.atoms.len(), 3);
 }
+
+/// What a frame costs in which nothing happens, with 40 names, labels, arrows and tables, and with as many
+/// structures in their place: `cargo test --release --lib idle_frames -- --ignored --nocapture`.
+#[test]
+#[ignore = "it measures"]
+fn idle_frames() {
+    let of = |names: bool| {
+        let mut b = Bench { ctx: egui::Context::default(), e: ChemStructEditor::default() };
+        for k in 0..40 {
+            let y = k as f32 * 12.0;
+            let atoms = b.put("CC(=O)Nc1ccccc1", [-30.0, y]);
+            if names {
+                let place = b.e.molecule.caption_place(atoms[0]);
+                let name = format!("{}", k + 1);
+                let caption = b.e.molecule.add_text(place, name.clone());
+                let (id, _) = b.e.molecule.name_compound(atoms[0], &name, Some(caption)).unwrap();
+                b.e.molecule.add_compound_label(id, [-8.0, y]).unwrap();
+            } else {
+                b.put("CC(=O)Nc1ccccc1", [-8.0, y]);
+            }
+            let arrow = b.e.molecule.add_arrow([0.0, y], [10.0, y], ArrowKind::Reaction);
+            b.e.molecule.add_text([0.5, y - 0.6], format!("{} (1.2 eq), K2CO3", (k + 7) % 40 + 1));
+            b.put("CC=O", [14.0, y]);
+            let table = crate::molecule::reaction_table::new_table(&b.e.molecule, Some(arrow)).unwrap();
+            b.e.molecule.push_object(PageObject::Table(table));
+        }
+        (0..5).for_each(|_| b.frame(vec![]));
+        let start = std::time::Instant::now();
+        (0..20).for_each(|_| b.frame(vec![]));
+        start.elapsed() / 20
+    };
+    eprintln!("with names {:?}, without {:?}", of(true), of(false));
+}

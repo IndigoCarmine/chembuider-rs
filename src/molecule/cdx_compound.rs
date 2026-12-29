@@ -103,10 +103,13 @@ pub(crate) fn embed(
     let mut at: HashMap<u32, usize> = HashMap::new();
     at.extend(fragments.iter().enumerate().map(|(k, f)| (f.id, k)));
     let fragment = |atom: u32| ids.fragment_of.get(&atom).and_then(|f| at.get(f)).copied();
-    for atom in mol.atoms.iter().filter(|a| a.compound.is_some()) {
-        let Some(compound) = mol.compound_of_label(atom.id) else { continue };
+    let compounds: HashMap<u32, &super::Compound> = mol.compounds.iter().map(|c| (c.id, c)).collect();
+    let mut structures: HashMap<u32, Option<Arc<Molecule>>> = HashMap::new();
+    for atom in &mol.atoms {
+        let Some(compound) = atom.compound.and_then(|id| compounds.get(&id)) else { continue };
         let (Some(k), Some(id)) = (fragment(atom.id), ids.node_of.get(&atom.id)) else { continue };
-        let Some(structure) = mol.compound_structure(compound.id) else { continue };
+        let structure = structures.entry(compound.id).or_insert_with(|| mol.compound_structure(compound.id));
+        let Some(structure) = structure else { continue };
         let Some(node) = fragments[k].children.iter_mut().find(|c| c.id == *id && c.tag == OBJ_NODE) else {
             continue;
         };
@@ -118,7 +121,7 @@ pub(crate) fn embed(
             let shown: String = RichText::parse(&atom.element).chars().collect();
             text.set(cdx::PROP_UTF8_TEXT, cdx_fonts::string_of(&runs, &shown, true));
         }
-        if let Some(inside) = inside(&structure, atom.pos, shift, next, colors, fonts) {
+        if let Some(inside) = inside(structure, atom.pos, shift, next, colors, fonts) {
             node.set(PROP_NODE_TYPE, NODE_FRAGMENT.to_le_bytes().to_vec());
             node.children.insert(0, inside);
         }

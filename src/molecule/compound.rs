@@ -136,6 +136,17 @@ fn label_of(name: &str) -> String {
     RichText::plain(name).to_compact_markup()
 }
 
+/// The letters and digits of `text` alone, to tell quickly which names cannot be in a text: the ways one can be
+/// typed (full width, lowered digits, other dashes) come to the same.
+fn letters(text: &str) -> String {
+    let plain = |c: char| match c {
+        '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
+        '\u{2080}'..='\u{2089}' => char::from(b'0' + (c as u32 - 0x2080) as u8),
+        c => c,
+    };
+    text.chars().map(plain).filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
 /// Whether the label `element` reads `name`, however it is set (bold, say).
 fn reads(element: &str, name: &str) -> bool {
     element == name || RichText::parse(element).chars().eq(name.chars())
@@ -235,8 +246,14 @@ impl Molecule {
     /// What the names in `texts` mean: each compound with a name of its own, or else the one that these texts are
     /// of, or [the first](Self::compound_named).
     pub(crate) fn names_in(&self, texts: &[&PageText]) -> Vec<Named> {
+        if self.compounds.is_empty() || texts.is_empty() {
+            return Vec::new();
+        }
+        // Only those that are there at all: what each stands for has to be worked out.
+        let said = letters(&texts.iter().map(|t| plain_text(t)).collect::<Vec<_>>().join("\n"));
         let mut seen: HashSet<&str> = HashSet::new();
-        let names = self.compounds.iter().filter(|c| seen.insert(&c.name)).filter_map(|c| {
+        let names = self.compounds.iter().filter(|c| said.contains(&letters(&c.name)));
+        let names = names.filter(|c| seen.insert(&c.name)).filter_map(|c| {
             let own = self.compounds.iter().find(|o| o.name == c.name && texts.iter().any(|t| o.texts.contains(&t.id)));
             let c = own.or_else(|| self.compound_named(&c.name))?;
             let structure = self.compound_structure(c.id)?;
@@ -266,6 +283,12 @@ impl Molecule {
         }
         let structure: HashSet<u32> = self.connected_atoms(atom).into_iter().collect();
         self.compounds.iter().find(|c| self.told_by(c).is_some_and(|a| structure.contains(&a)))
+    }
+
+    /// How many names of the file the drawing was read from were not read, being too many: their labels are
+    /// ordinary text now.
+    pub fn names_left_out(&self) -> usize {
+        self.names_left_out
     }
 
     /// Whether any atom is a label.
@@ -346,7 +369,8 @@ impl Molecule {
         let (mut atoms, mut bonds) = (0, 0);
         let mut owner = HashMap::new();
         let mut structures: HashMap<u32, Option<Arc<Molecule>>> = HashMap::new();
-        for label in self.atoms.iter().filter(|a| a.compound.is_some() && !self.is_bonded(a.id)) {
+        let bonded: HashSet<u32> = self.bonds.iter().flat_map(|b| [b.begin, b.end]).collect();
+        for label in self.atoms.iter().filter(|a| a.compound.is_some() && !bonded.contains(&a.id)) {
             let Some(id) = label.compound else { continue };
             let structure = structures.entry(id).or_insert_with(|| self.compound_structure(id));
             if let Some(structure) = structure
@@ -740,6 +764,12 @@ impl Molecule {
             .retain(|c| c.caption.is_some() || labelled.contains(&c.id) || texts.iter().any(|t| names(t, &c.name)));
     }
 
+    /// Read no more names than [`MOST_COMPOUNDS`], and keep how many there were beyond that.
+    pub(super) fn limit_compounds(&mut self) {
+        self.names_left_out = self.compounds.len().saturating_sub(MOST_COMPOUNDS);
+        self.compounds.truncate(MOST_COMPOUNDS);
+    }
+
     /// Drop what does not hold of the compounds, and of the labels: for what is saved, and what is read,
     /// which can say anything.
     pub(super) fn check_compounds(&mut self) {
@@ -751,11 +781,11 @@ impl Molecule {
         let texts: HashSet<u32> =
             self.objects.iter().filter_map(PageObject::as_text).filter(|t| !t.is_blank()).map(|t| t.id).collect();
         let bonded: HashSet<u32> = self.bonds.iter().flat_map(|b| [b.begin, b.end]).collect();
-        compounds.truncate(MOST_COMPOUNDS);
+        let mut named: HashMap<u32, &str> = HashMap::new();
+        compounds.iter().rev().for_each(|c| _ = named.insert(c.id, &c.name));
         for a in self.atoms.iter_mut().filter(|a| a.compound.is_some()) {
-            let of = compounds.iter().find(|c| Some(c.id) == a.compound);
-            let holds = |c: &Compound| a.charge == 0 && !bonded.contains(&a.id) && reads(&a.element, &c.name);
-            a.compound = of.filter(|c| holds(c)).map(|c| c.id);
+            let holds = |name: &&&str| a.charge == 0 && !bonded.contains(&a.id) && reads(&a.element, name);
+            a.compound = a.compound.filter(|id| named.get(id).filter(holds).is_some());
         }
         let labels: HashSet<u32> = self.atoms.iter().filter(|a| a.compound.is_some()).map(|a| a.id).collect();
         let mut structure: HashMap<u32, usize> = HashMap::new();
@@ -795,17 +825,43 @@ impl Molecule {
     /// Make compounds of what was `found` of them in a ChemDraw document this drawing was read from, the
     /// structures first.
     pub(super) fn adopt_compounds(&mut self, found: Vec<Found>) {
-        // By key: the compound, and what its labels read when it was written.
-        let mut by_key: HashMap<String, (u32, String)> = HashMap::new();
+        // Where each is among those adopted.
+        let mut by_key: HashMap<String, usize> = HashMap::new();
+        let mut by_name: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut compounds: Vec<Compound> = Vec::new();
+        // What each stands for, to compare what is inside the labels with.
+        let mut structures: Vec<Option<Arc<Molecule>>> = Vec::new();
+        let mut structure: HashMap<u32, usize> = HashMap::new();
+        for (k, atoms) in self.structures().into_iter().enumerate() {
+            structure.extend(atoms.into_iter().map(|a| (a, k)));
+        }
+        let bonded: HashSet<u32> = self.bonds.iter().flat_map(|b| [b.begin, b.end]).collect();
+        let place: HashMap<u32, usize> = self.atoms.iter().enumerate().map(|(k, a)| (a.id, k)).collect();
+        let reads: HashMap<u32, String> = self
+            .objects
+            .iter()
+            .filter_map(PageObject::as_text)
+            .filter_map(|t| Some((t.id, caption_name(t)?)))
+            .collect();
+        // What an arrow is read by is of the arrow, however near a structure it is.
+        let of_arrows: HashSet<u32> =
+            self.arrow_texts().iter().map(|t| t.id).chain(self.all_on_arrows().1.iter().copied()).collect();
+        let mut named: HashSet<usize> = HashSet::new();
+        let mut captions: HashSet<u32> = HashSet::new();
         for found in found {
             match found {
                 Found::Source { atom, key, name, caption } => {
-                    if by_key.contains_key(&key) || self.compound_with(atom).is_some() {
+                    let Some(&own) = structure.get(&atom) else { continue };
+                    if by_key.contains_key(&key) || !named.insert(own) {
                         continue;
                     }
-                    let text = |id: u32| self.object_by_id(id).and_then(PageObject::as_text).and_then(caption_name);
-                    let caption = caption.filter(|&id| text(id).is_some()).or_else(|| self.name_under(atom, &name));
-                    let now = caption.and_then(text).unwrap_or_else(|| name.clone());
+                    let free = |t: &u32| reads.contains_key(t) && !captions.contains(t);
+                    let caption = caption.filter(free).or_else(|| {
+                        let near = |t: &u32| free(t) && !of_arrows.contains(t) && reads[t] == name;
+                        self.name_under(atom, near)
+                    });
+                    captions.extend(caption);
+                    let now = caption.map_or_else(|| name.clone(), |t| reads[&t].clone());
                     let id = self.alloc_id();
                     let key_now = if is_key(&key) { key.clone() } else { new_key(self) };
                     let mut c = Compound {
@@ -818,81 +874,105 @@ impl Molecule {
                         texts: vec![],
                     };
                     c.source = self.compound_source(&c);
-                    self.compounds.push(c);
-                    by_key.insert(key, (id, name));
+                    by_key.insert(key, compounds.len());
+                    by_name.entry(c.name.clone()).or_default().push(compounds.len());
+                    structures.push(None);
+                    compounds.push(c);
                 }
                 Found::Label { atom, tag, text, inside } => {
-                    if self.is_bonded(atom) {
+                    let Some(&k) = place.get(&atom) else { continue };
+                    if bonded.contains(&atom) || structure.get(&atom).is_some_and(|s| named.contains(s)) {
                         continue;
                     }
                     // What was typed over it in ChemDraw is another label.
                     let tag = tag.filter(|(_, name)| text.as_ref().is_none_or(|text| text == name));
-                    let of_key = tag.as_ref().and_then(|(key, _)| by_key.get(key)).map(|(id, _)| *id);
-                    let linked = of_key.filter(|&id| self.compound_by_id(id).is_some_and(|c| self.is_linked(c)));
-                    let same = |c: &Compound| {
-                        let there = self.compound_structure(c.id);
-                        there.zip(inside.as_ref()).is_some_and(|(a, b)| same_drawing(&a, b))
+                    let of_key = tag.as_ref().and_then(|(key, _)| by_key.get(key)).copied();
+                    let mut same = |at: usize| {
+                        let c = &compounds[at];
+                        let there = structures[at].get_or_insert_with(|| match &c.snapshot {
+                            Some(last) => last.clone(),
+                            None => Arc::new(self.structure_alone(&c.source)),
+                        });
+                        inside.as_ref().is_some_and(|inside| Arc::ptr_eq(there, inside) || same_drawing(there, inside))
                     };
-                    let known = linked.or_else(|| {
-                        let by_key = of_key.filter(|&id| self.compound_by_id(id).is_some_and(same));
-                        by_key.or_else(|| {
-                            let name = text.as_deref()?;
-                            self.compounds.iter().find(|c| c.name == name && same(c)).map(|c| c.id)
-                        })
-                    });
-                    let id = match (known, inside, text.or_else(|| Some(tag.as_ref()?.1.clone()))) {
-                        (Some(id), ..) => id,
+                    let known = match of_key {
+                        Some(at) if !compounds[at].source.is_empty() || same(at) => Some(at),
+                        _ => text
+                            .as_ref()
+                            .and_then(|t| by_name.get(t))
+                            .and_then(|all| all.iter().copied().find(|&at| same(at))),
+                    };
+                    let name = text.or_else(|| Some(tag.as_ref()?.1.clone()));
+                    let at = match (known, inside, name) {
+                        (Some(at), ..) => at,
                         (None, Some(inside), Some(name)) => {
-                            let id = self.alloc_id();
                             let key = tag.map(|(key, _)| key).filter(|k| is_key(k) && !by_key.contains_key(k));
                             let key = key.unwrap_or_else(|| new_key(self));
-                            by_key.insert(key.clone(), (id, name.clone()));
+                            let id = self.alloc_id();
+                            by_key.insert(key.clone(), compounds.len());
+                            by_name.entry(name.clone()).or_default().push(compounds.len());
+                            structures.push(None);
                             let snapshot = Some(inside);
-                            let c = Compound { id, key, name, caption: None, source: vec![], snapshot, texts: vec![] };
-                            self.compounds.push(c);
-                            id
+                            compounds.push(Compound {
+                                id,
+                                key,
+                                name,
+                                caption: None,
+                                source: vec![],
+                                snapshot,
+                                texts: vec![],
+                            });
+                            compounds.len() - 1
                         }
                         _ => continue,
                     };
-                    self.make_compound_label(atom, id);
+                    let a = &mut self.atoms[k];
+                    (a.element, a.charge, a.compound) = (label_of(&compounds[at].name), 0, Some(compounds[at].id));
                 }
                 Found::Text { text, key, name, inside } => {
                     let names_it = |t: &PageText| names(&plain_text(t), &name);
                     if !self.object_by_id(text).and_then(PageObject::as_text).is_some_and(names_it) {
                         continue;
                     }
-                    let known = by_key.get(&key).map(|(id, _)| *id);
-                    let id = match (known, inside) {
-                        (Some(id), _) => id,
+                    let at = match (by_key.get(&key).copied(), inside) {
+                        (Some(at), _) => at,
                         (None, Some(inside)) if compound_name(&name).as_deref() == Some(name.as_str()) => {
                             let id = self.alloc_id();
-                            by_key.insert(key.clone(), (id, name.clone()));
+                            by_key.insert(key.clone(), compounds.len());
+                            by_name.entry(name.clone()).or_default().push(compounds.len());
+                            structures.push(None);
                             let key = if is_key(&key) { key } else { new_key(self) };
                             let snapshot = Some(inside);
-                            let c = Compound { id, key, name, caption: None, source: vec![], snapshot, texts: vec![] };
-                            self.compounds.push(c);
-                            id
+                            compounds.push(Compound {
+                                id,
+                                key,
+                                name,
+                                caption: None,
+                                source: vec![],
+                                snapshot,
+                                texts: vec![],
+                            });
+                            compounds.len() - 1
                         }
                         _ => continue,
                     };
                     // Said only where the name alone does not tell.
-                    let Some(name) = self.compound_by_id(id).map(|c| c.name.clone()) else { continue };
-                    let several = self.compounds.iter().filter(|c| c.name == name).count() > 1;
-                    for c in self.compounds.iter_mut().filter(|c| several && c.id == id && !c.texts.contains(&text)) {
-                        c.texts.push(text);
+                    let several = by_name.get(&compounds[at].name).is_some_and(|all| all.len() > 1);
+                    if several && !compounds[at].texts.contains(&text) {
+                        compounds[at].texts.push(text);
                     }
                 }
             }
         }
+        self.compounds = compounds;
+        self.limit_compounds();
         self.check_compounds();
     }
 
-    /// The text right under the structure that `atom` is in, when it reads `name`.
-    fn name_under(&self, atom: u32, name: &str) -> Option<u32> {
+    /// The text right under the structure that `atom` is in, of those that are `free` for its name.
+    fn name_under(&self, atom: u32, free: impl Fn(&u32) -> bool) -> Option<u32> {
         let at = self.caption_place(atom);
-        let taken = |t: &PageText| self.compounds.iter().any(|c| c.caption == Some(t.id));
-        let texts = self.objects.iter().filter_map(PageObject::as_text);
-        let texts = texts.filter(|t| caption_name(t).as_deref() == Some(name) && !taken(t));
+        let texts = self.objects.iter().filter_map(PageObject::as_text).filter(|t| free(&t.id));
         let near = texts.map(|t| ((t.pos[0] - at[0]).hypot(t.pos[1] - at[1]), t.id));
         near.filter(|(far, _)| *far <= 2.0 * CAPTION_DROP).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
     }
@@ -935,7 +1015,8 @@ impl Molecule {
                 mol.compound_structure(own.id).zip(theirs()).is_some_and(|(a, b)| same_drawing(&a, &b))
             };
             let by_key = self.compounds.iter().find(|own| own.key == c.key);
-            let here = by_key.filter(|own| self.is_linked(own) || !source.is_empty() || same(own, self));
+            // One whose structure is gone keeps what it was last: an older copy is another compound.
+            let here = by_key.filter(|own| self.is_linked(own) || same(own, self));
             let here = here.or_else(|| self.compounds.iter().find(|own| own.name == c.name && same(own, self)));
             let labelled = other.atoms.iter().any(|a| a.compound == Some(c.id)) || !texts.is_empty();
             if labelled && here.is_some_and(|own| self.is_linked(own) && !same(own, self)) {

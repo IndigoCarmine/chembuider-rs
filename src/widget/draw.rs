@@ -161,7 +161,11 @@ fn draw_atom_labels(
         if let Some(label) = labels.get(&atom.id) {
             render::paint_item(painter, label, |_| None);
         }
-        if editor.molecule.compound_of_label(atom.id).is_some_and(|c| !editor.molecule.is_linked(c)) {
+        if atom
+            .compound
+            .and_then(|id| editor.molecule.compound_by_id(id))
+            .is_some_and(|c| !editor.molecule.is_linked(c))
+        {
             let right = editor.last_label_rects.get(&atom.id).map_or(sp, |r| r.right_top());
             draw_unlinked(painter, right + egui::vec2(3.0, -1.0) * z, z);
         }

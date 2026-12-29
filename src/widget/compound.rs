@@ -80,6 +80,12 @@ impl ChemStructEditor {
         changed
     }
 
+    /// Something that is another after every edit, undo and redo: for a host to tell whether what it said of the
+    /// drawing is over.
+    pub fn change_mark(&self) -> (u64, usize, usize) {
+        (self.edits, self.undo_stack.len(), self.redo_stack.len())
+    }
+
     /// Take the compounds as up to date.
     pub(super) fn see_compounds(&mut self) {
         let any = !self.molecule.compounds().is_empty();

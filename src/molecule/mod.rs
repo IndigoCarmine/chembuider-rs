@@ -403,6 +403,8 @@ pub struct Molecule {
     pub(crate) on_arrows: Vec<OnArrow>,
     /// The structures that have a name, and what the labels among the atoms stand for ([`compound`]).
     pub(crate) compounds: Vec<Compound>,
+    /// How many more there were in the file it was read from ([`names_left_out`](Self::names_left_out)). Not saved.
+    pub(crate) names_left_out: usize,
     next_id: u32,
     /// The atoms a ring press drew and could not give a partner (phenalene's odd carbon), which
     /// the next ring may pair up ([`rekekulize`](Self::rekekulize)). Kept here so undo and redo
@@ -467,6 +469,7 @@ impl From<MoleculeData> for Molecule {
             layouts: d.layouts,
             on_arrows: d.on_arrows,
             compounds: d.compounds,
+            names_left_out: 0,
             chemdraw: kept_of(d.chemdraw, &d.atoms, &d.bonds),
             look: look_of(d.look, &d.atoms, &d.bonds).map(|l| cdx_look::Shared(std::sync::Arc::new(l))),
             name: d.name,
@@ -480,6 +483,7 @@ impl From<MoleculeData> for Molecule {
         };
         mol.check_layouts();
         mol.check_on_arrows();
+        mol.limit_compounds();
         mol.check_compounds();
         mol
     }
@@ -541,6 +545,7 @@ impl Default for Molecule {
             layouts: Vec::new(),
             on_arrows: Vec::new(),
             compounds: Vec::new(),
+            names_left_out: 0,
             next_id: 1,
             press_leftovers: BTreeSet::new(),
             chemdraw: cdx_kept::Kept::default(),
