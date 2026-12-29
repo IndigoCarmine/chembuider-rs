@@ -38,7 +38,8 @@ pub(crate) fn on_click(editor: &mut ChemStructEditor, _cx: &Cx, _at: egui::Pos2,
 }
 
 /// A double-click on an atom or bond selects its whole molecule; one on a text (or a bracket,
-/// for its label) edits it, one on a table's cell enters its value. One on empty canvas fits the
+/// for its label) edits it, one on a table's cell enters its value, one on a straight arrow opens
+/// the box of its conditions. One on empty canvas fits the
 /// view before it gets here (see [`ToolBehavior::draws_on_empty_click`]).
 pub(crate) fn on_double_click(editor: &mut ChemStructEditor, _cx: &Cx, at: egui::Pos2, hit: Hit) {
     let seed = match hit {
@@ -62,8 +63,8 @@ pub(crate) fn edit_object(editor: &mut ChemStructEditor, id: u32, at: egui::Pos2
         if let Some(cell) = editor.table_cell_at(id, at) {
             editor.edit_table_cell(id, cell);
         }
-    } else {
-        editor.edit_text(id);
+    } else if !editor.edit_text(id) {
+        editor.edit_conditions_of(id);
     }
 }
 
@@ -116,7 +117,8 @@ pub(crate) fn on_drag_start(
 /// Besides those: arrows walk the hotspot (Shift: aim at the bond that way), or with a selection
 /// and a modifier move or turn it (the configured selection shortcuts); Enter and `g` take the
 /// hovered atom as the hotspot (`g` also adds it to the selection); Space and Tab drop the
-/// hotspot; `x` expands a label; `` ` `` opens the label box; Delete removes the selection, or
+/// hotspot; `x` expands a label; `` ` `` opens the label box, or over an arrow (or with one selected
+/// and no atom to aim at) that of its conditions; Delete removes the selection, or
 /// else what is under the pointer, or the keyboard's target; Escape clears the selection (an
 /// Escape that gave up a drag or closed a box is spent on that, and does not reach here).
 pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> KeyFlow {
@@ -220,9 +222,21 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
         }
         // Open the label box.
         "`" => {
+            // Over an arrow, that of its conditions, ahead of an atom the keyboard was left on.
+            if editor.hovered_atom.is_none()
+                && let Some(id) = editor.arrow_under_pointer(cx.center)
+                && editor.edit_conditions_of(id)
+            {
+                interact::type_on_into_box(editor, cx.ui, k.index);
+                return KeyFlow::Stop;
+            }
             let aimed = editor.hovered_atom.or(editor.hotspot_atom);
             if let Some(atom_id) = aimed.or_else(|| interact::nearest_selected_target(editor)) {
                 interact::open_label_edit(editor, cx.ui, atom_id, k.index);
+                return KeyFlow::Stop;
+            }
+            if editor.edit_conditions() {
+                interact::type_on_into_box(editor, cx.ui, k.index);
                 return KeyFlow::Stop;
             }
         }

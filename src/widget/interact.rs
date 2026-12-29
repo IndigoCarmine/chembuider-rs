@@ -1050,6 +1050,11 @@ pub(crate) fn finish_arrow(editor: &mut ChemStructEditor, tail: [f32; 2], head: 
 pub(crate) fn open_label_edit(editor: &mut ChemStructEditor, ui: &egui::Ui, atom_id: u32, index: usize) {
     let current = editor.molecule.atom_by_id(atom_id).map(|a| a.element.clone()).unwrap_or_default();
     editor.label_edit = Some((atom_id, current));
+    type_on_into_box(editor, ui, index);
+}
+
+/// Hand what is typed in this frame after event `index`, which has opened a box, on to that box.
+pub(crate) fn type_on_into_box(editor: &mut ChemStructEditor, ui: &egui::Ui, index: usize) {
     // Whatever follows the backtick in this frame is the label's text, not more shortcuts. The
     // box first reads input next frame, so it gets them then (ahead of any keystrokes an undo
     // chord already handed on: they came later).

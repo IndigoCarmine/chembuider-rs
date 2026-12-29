@@ -30,6 +30,7 @@ impl ToolBehavior for Text {
                 let size = editor.config.style.label_size / SCALE_FACTOR;
                 let pos = editor.screen_to_mol(at, cx.center);
                 let align = editor.new_text_align;
+                editor.conditions = None;
                 editor.text_edit = Some(TextEditState { align, ..TextEditState::new([pos[0], pos[1] + size * 0.35]) });
             }
         }

@@ -3,6 +3,7 @@ pub mod analysis;
 mod appearance_tests;
 pub mod bond_menu;
 pub(crate) mod chemdraw_look;
+mod conditions;
 #[cfg(test)]
 mod curly_tests;
 pub mod draw;
@@ -556,6 +557,9 @@ pub struct ChemStructEditor {
     /// The page text being typed, while the text box is open. Keyboard input goes to it.
     pub text_edit: Option<TextEditState>,
 
+    /// Set while [`text_edit`](Self::text_edit) is the box of an arrow's conditions.
+    conditions: Option<conditions::Conditions>,
+
     /// A reaction-table cell being typed into, while its box is open.
     pub table_edit: Option<TableCellEdit>,
 
@@ -635,6 +639,7 @@ impl Default for ChemStructEditor {
             selected_objects: HashSet::new(),
             hovered_object: None,
             text_edit: None,
+            conditions: None,
             table_edit: None,
             last_object_rects: std::collections::HashMap::new(),
             last_table_cells: std::collections::HashMap::new(),
@@ -1895,6 +1900,7 @@ impl ChemStructEditor {
     /// Open the text box on page text `id` (as a double-click or the Text tool does). False
     /// when there is no such text.
     pub fn edit_text(&mut self, id: u32) -> bool {
+        self.conditions = None;
         match self.molecule.object_by_id(id) {
             Some(PageObject::Text(t)) => {
                 self.text_edit = Some(TextEditState {
@@ -2172,7 +2178,9 @@ impl ChemStructEditor {
     /// Close the text box, keeping what was typed: a new text is added, an edited one changed,
     /// and one left blank removed, each as one undo step. Returns whether the molecule changed.
     pub fn commit_text_edit(&mut self) -> bool {
+        self.follow_conditions();
         let Some(edit) = self.text_edit.take() else { return false };
+        let conditions = self.conditions.take();
         let text = edit.text.trim_end().to_string();
         let blank = text.trim().is_empty();
         match edit.id {
@@ -2197,12 +2205,16 @@ impl ChemStructEditor {
                     self.selected_objects.remove(&id);
                     true
                 } else if current.text != text || current.align != edit.align {
+                    let was = PageObject::Text(current.clone());
                     self.push_undo();
                     if let Some(PageObject::Text(t)) = self.molecule.object_by_id_mut(id) {
                         t.text = text;
                         if t.align != edit.align {
                             (t.align, t.pos) = (edit.align, edit.pos);
                         }
+                    }
+                    if let Some(conditions) = conditions {
+                        self.keep_off_arrow(conditions, id, &was);
                     }
                     true
                 } else {
@@ -2669,12 +2681,25 @@ impl ChemStructEditor {
     /// Enter (commit), Escape (cancel) or a click elsewhere (commit). Returns whether a commit
     /// changed the molecule.
     fn show_text_edit(&mut self, ui: &mut egui::Ui, center: egui::Pos2) -> bool {
-        let Some(edit) = self.text_edit.as_ref() else { return false };
+        let Some(edit) = self.text_edit.as_ref() else {
+            self.conditions = None;
+            return false;
+        };
         // An edited text that undo or a host removed has nothing left to edit.
         if edit.id.is_some_and(|id| self.molecule.object_by_id(id).is_none()) {
             self.text_edit = None;
+            self.conditions = None;
             return false;
         }
+        // egui lays a new box out before it takes any input: what is typed already waits a frame.
+        if let Some(conditions) = self.conditions.as_mut().filter(|c| !c.shown) {
+            conditions.shown = true;
+            self.hold_keys(ui, 0);
+        }
+        // Over and under an arrow Tab goes from one box to the other.
+        let popup = egui::Popup::is_any_open(ui.ctx());
+        let tab = if self.conditions.is_some() && !popup { self.take_tab(ui) } else { None };
+        let Some(edit) = self.text_edit.as_ref() else { return false };
         let size = self.config.style.label_size * self.zoom;
         let anchor = self.mol_to_screen(edit.pos, center);
         let width = (size * 12.0).max(120.0);
@@ -2713,6 +2738,7 @@ impl ChemStructEditor {
         }
         let before = edit.text.clone();
         let symbol = edit.symbol;
+        let keeps_tab = self.conditions.is_some();
         let area =
             egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
                 let output = egui::TextEdit::multiline(&mut edit.text)
@@ -2722,6 +2748,7 @@ impl ChemStructEditor {
                     .desired_rows(rows)
                     .font(egui::FontId::new(size, fonts::drawing_family()))
                     .hint_text("H_2O, 25 \u{b0}C")
+                    .lock_focus(keeps_tab)
                     .return_key(egui::KeyboardShortcut::new(egui::Modifiers::SHIFT, egui::Key::Enter))
                     .show(ui);
                 if let Some(range) = output.cursor_range {
@@ -2740,7 +2767,6 @@ impl ChemStructEditor {
         let response = area.inner;
         // While a popup is open (a host's font list, with its search box) it has the keyboard,
         // and its Enter and Escape are its own.
-        let popup = egui::Popup::is_any_open(ui.ctx());
         if !popup {
             response.request_focus();
         }
@@ -2759,13 +2785,67 @@ impl ChemStructEditor {
                 .is_some_and(|p| !area.response.rect.contains(p) && !keep.iter().any(|r| r.contains(p)));
         if escape {
             self.text_edit = None;
+            self.conditions = None;
             response.surrender_focus();
             false
         } else if enter || clicked_elsewhere {
             response.surrender_focus();
             self.commit_text_edit()
+        } else if let Some(back) = tab {
+            let changed = self.next_conditions(back);
+            if let Some(next) = &mut self.text_edit {
+                // The same box, for another text: the cursor goes to its end.
+                let end = next.text.chars().count();
+                next.pending_selection = Some(end..end);
+                ui.ctx().request_repaint();
+            } else {
+                response.surrender_focus();
+            }
+            changed
         } else {
+            if self.text_edit.as_ref().is_some_and(|e| e.text != before) {
+                self.follow_conditions();
+            }
             false
+        }
+    }
+
+    /// The first Tab of this frame, for a box that Tab goes on from: `Some(true)` with Shift. What
+    /// is typed after it is for the box that opens next, which gets it in the next frame
+    /// ([`carried_keys`](Self::carried_keys)).
+    fn take_tab(&mut self, ui: &egui::Ui) -> Option<bool> {
+        let tab = |e: &egui::Event| match e {
+            egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } => {
+                (!m.any() || m.shift_only()).then_some(m.shift)
+            }
+            _ => None,
+        };
+        let (at, back) = ui.ctx().input_mut(|i| {
+            let at = i.events.iter().position(|e| tab(e).is_some())?;
+            Some((at, tab(&i.events.remove(at))?))
+        })?;
+        self.hold_keys(ui, at);
+        Some(back)
+    }
+
+    /// Take what this frame's events from `from` on type, for the next frame to have first
+    /// ([`carried_keys`](Self::carried_keys)).
+    fn hold_keys(&mut self, ui: &egui::Ui, from: usize) {
+        let mut held = Vec::new();
+        ui.ctx().input_mut(|i| {
+            let mut k = 0;
+            i.events.retain(|e| {
+                let take = k >= from && matches!(e, egui::Event::Key { .. } | egui::Event::Text(_));
+                k += 1;
+                if take {
+                    held.push(e.clone());
+                }
+                !take
+            });
+        });
+        if !held.is_empty() {
+            self.carried_keys.splice(0..0, held);
+            ui.ctx().request_repaint();
         }
     }
 

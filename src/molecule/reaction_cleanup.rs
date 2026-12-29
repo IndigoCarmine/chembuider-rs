@@ -27,7 +27,7 @@ const MIN_GAP: f32 = 0.75;
 const DEFAULT_GAP: f32 = 1.0;
 /// How far from its shaft a text or structure may be and still ride on the arrow (as for the
 /// reagents of a reaction table).
-const REAGENT_REACH: f32 = 3.0;
+pub(crate) const REAGENT_REACH: f32 = 3.0;
 /// How far under a structure a text may start and still be its caption.
 pub(super) const CAPTION_REACH: f32 = 1.5;
 
@@ -297,7 +297,7 @@ fn arrow_frame(a: &PageArrow) -> Option<([f32; 2], [f32; 2], f32)> {
 
 /// `b` in `arrow`'s frame: how far its middle is along the shaft from the tail, and the range
 /// it covers across the shaft's line (toward the normal `n`). `None` for an arrow of no length.
-fn across(arrow: &PageArrow, b: &Bounds) -> Option<(f32, f32, f32)> {
+pub(crate) fn across(arrow: &PageArrow, b: &Bounds) -> Option<(f32, f32, f32)> {
     let (u, n, _) = arrow_frame(arrow)?;
     let project = |p: [f32; 2], axis: [f32; 2]| (p[0] - arrow.tail[0]) * axis[0] + (p[1] - arrow.tail[1]) * axis[1];
     let corners = [b.min, [b.max[0], b.min[1]], b.max, [b.min[0], b.max[1]]];

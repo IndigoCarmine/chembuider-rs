@@ -134,6 +134,10 @@ Keys typed one after the other build on: a fragment can have a second attachment
 ahead of the atom under the pointer, until the pointer moves. Chains, `e` and rings have one: with
 the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone.
 
+Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
+does a double-click with the Select tool; `edit_conditions()` for a host's menu). They are ordinary
+texts, centred on the arrow; the ones an arrow has are opened again.
+
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
 selected whole is not written over: there the key acts on the one atom.
