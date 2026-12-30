@@ -3,9 +3,7 @@
 //! the fragments here cannot change what the library's unit tests read.
 
 use chembuider_rs::config::{FragAtomDef, FragBondDef, FragmentDef};
-use chembuider_rs::reaction::{
-    FormulaGroup, MolecularFormula, fragment_groups, fragment_groups_with, set_formula_groups,
-};
+use chembuider_rs::reaction::{FormulaGroup, MolecularFormula, set_fragments};
 use chembuider_rs::{BondOrder, Config, Molecule};
 
 /// Methoxymethyl, `CH2-O-CH3`, attached by its CH2: no built-in fragment.
@@ -56,7 +54,7 @@ fn a_label_naming_a_user_fragment_has_a_formula_and_a_weight() {
     // Until the app registers the config's fragments, only the built-in ones are read.
     assert_eq!(read("MOM").1, None);
 
-    set_formula_groups(fragment_groups(&config.fragments));
+    set_fragments(&config.fragments, Vec::new());
 
     // CH3-CH2-O-CH3.
     assert_eq!(read("MOM"), ("C3H8O".to_string(), Some("60.10".to_string())));
@@ -119,7 +117,7 @@ fn label_and_drawn(config: &Config, label: &str) -> [(String, Option<String>); 2
 fn a_user_fragment_counts_as_it_expands() {
     let _turn = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
     let mut config = Config::embedded();
-    config.fragments.extend([
+    let own = [
         // Labels in it, and a fragment with labels in a fragment.
         fragment("Dend", &["TDP", "OMe"]),
         fragment("Outer", &["Dend", "Dend", "OC_{12}H_{25}"]),
@@ -139,8 +137,11 @@ fn a_user_fragment_counts_as_it_expands() {
         fragment("Ts", &["Ts"]),
         // More atoms than can be counted.
         fragment("Huge", &[&format!("Pd(OAc)_{{{}}}", usize::MAX / 2), "Dend"]),
-    ]);
-    set_formula_groups(fragment_groups(&config.fragments));
+    ];
+    // A file's fragment takes the place of a built-in one of its name.
+    config.fragments.retain(|f| own.iter().all(|o| o.name != f.name));
+    config.fragments.extend(own);
+    set_fragments(&config.fragments, Vec::new());
 
     for (label, formula, weight) in [
         ("TDP", "C43H80O3", "645.11"),
@@ -165,15 +166,67 @@ fn a_user_fragment_counts_as_it_expands() {
     assert_eq!(read("Linker").0, "C2H5R");
     assert_eq!(read("Zn(Linker)2").1, None);
 
-    // In a longer formula a name that spells elements is the elements: this
-    // `CO` is only that where it stands alone.
-    assert_eq!(read("CH2COOH"), ("C3H6O2".to_string(), Some("74.08".to_string())));
+    // In a longer label a name is the fragment wherever Expand takes it for that, also one that spells
+    // elements: `BOC` is no boron here, and this `CO` holds an X.
+    let expanded = |label: &str| {
+        let frag = chembuider_rs::label_chain::resolve_label_on(&config, label, Some(1)).unwrap();
+        frag.atoms.iter().map(|a| a.element.clone()).collect::<Vec<_>>()
+    };
+    assert!(expanded("NHBOC").contains(&"OtBu".to_string()));
+    assert_eq!(read("NHBOC"), ("C6H15NO2".to_string(), Some("133.19".to_string())));
+    assert!(expanded("CH2COOH").contains(&"X".to_string()));
+    assert_eq!(read("CH2COOH").1, None);
     // A ligand of the app's own, in a fragment.
     let ligand = FormulaGroup::written("dppf", &[], "C34H28FeP2").unwrap();
     config.fragments.push(fragment("Cat", &["Pd(dppf)Cl"]));
-    let mut groups = vec![ligand];
-    groups.extend(fragment_groups_with(&config.fragments, &groups));
-    set_formula_groups(groups);
+    set_fragments(&config.fragments, vec![ligand]);
     assert_eq!(read("Cat").0, "C36H33ClFeP2Pd");
+    // Its name is not taken apart, where Expand reads a C, an O and a D.
+    let cod = FormulaGroup::written("cod", &["COD"], "C8H12").unwrap();
+    assert_eq!(read("COD").0, "C2H5DX", "the fragment CO, and D");
+    set_fragments(&config.fragments, vec![cod]);
+    assert_eq!(read("COD").0, "C9H15");
+    set_fragments(&config.fragments, vec![FormulaGroup::written("dppf", &[], "C34H28FeP2").unwrap()]);
     assert!(read("Cat").1.is_some());
+}
+
+/// A user's fragment with two bonds or a double one keeps them all on its attachment atom, as when it is
+/// expanded; where that has no room the drawing does not say what there is, and nothing is weighed.
+#[test]
+fn a_user_fragment_has_the_bonds_it_is_drawn_with() {
+    let _turn = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut config = Config::embedded();
+    config.fragments.extend([
+        fragment("Dend", &["TDP"]),
+        fragment("Full", &["F", "F", "F"]),
+        // A phenyl with two bonds inside a fragment.
+        fragment("Bad", &["Mid"]),
+    ]);
+    let mut mid = fragment("Mid", &["Ph", "OMe"]);
+    // Me on the ring's own atom: C(-Ph-O-Me).
+    mid.bonds[1].begin = 1;
+    config.fragments.push(mid);
+    set_fragments(&config.fragments, Vec::new());
+    let on = |label: &str, orders: &[BondOrder]| {
+        let mut m = Molecule::default();
+        let x = m.add_atom(label.into(), [0.0, 0.0], 0);
+        for (k, order) in orders.iter().enumerate() {
+            let c = m.add_atom("C".into(), [1.5, k as f32], 0);
+            m.add_bond(x, c, order.clone());
+        }
+        let f = MolecularFormula::of(&m);
+        (f.plain(), f.weight().is_some())
+    };
+    let of = |text: &str, known: bool| (text.to_string(), known);
+    use BondOrder::{Double, Single};
+    // CH2 with one bond, CH with two.
+    assert_eq!(on("Dend", &[Single]), of("C44H82O3", true));
+    assert_eq!(on("Dend", &[Single, Single]), of("C45H84O3", true));
+    assert_eq!(on("Dend", &[Double]), of("C44H80O3", true));
+    assert_eq!(on("Full", &[Single]), of("C2H3F3", true));
+    assert_eq!(on("Full", &[Single, Single]), of("C2H6[Full]", false));
+    assert_eq!(on("Full", &[Double]), of("CH2[Full]", false));
+    for label in ["Mid", "Bad"] {
+        assert!(!on(label, &[Single]).1, "{label}: {:?}", on(label, &[Single]));
+    }
 }

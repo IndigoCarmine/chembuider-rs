@@ -12,8 +12,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::label_chain::expanded::{bonds_of, is_label};
 use crate::molecule::Molecule;
-use crate::molecule::depict::{displayed_h_count, is_folded_h};
+use crate::molecule::depict::{displayed_h_count, folded_h};
+use crate::molecule::lookup::{AtomLookup, MolIndex};
 use crate::widget::rich_text::{RichText, Script, SpanStyle};
 
 use super::label_formula::{GroupTable, LabelFormulaError, formula_groups};
@@ -129,9 +131,10 @@ impl MolecularFormula {
     /// unit labelled with a number as many times as it repeats; a unit labelled `n` once, so
     /// the formula is that of `n = 1` (see [`PolymerFormula`]). End groups always count.
     ///
-    /// An atom labelled with a written formula counts as the atoms it spells
-    /// ([`MolecularFormula::of_label`]). Any other label stays a symbol with no weight, as does
-    /// a whole formula whose counts overflow.
+    /// A label counts as what Expand puts in its place, with the bonds it has: `Bn` between two atoms is
+    /// PhCH. One that Expand does not read counts as the atoms it spells ([`MolecularFormula::of_label`]) if
+    /// it can have its bonds. Any other label is a symbol with no weight (`Ph` between two atoms is
+    /// `[Ph]`), as is a whole formula whose counts overflow.
     ///
     /// The label of a compound ([`crate::molecule::compound`]) counts as its structure does.
     pub fn of(mol: &Molecule) -> Self {
@@ -189,11 +192,11 @@ impl MolecularFormula {
     }
 
     /// [`MolecularFormula::of_label`] with the groups of `table`.
-    fn of_label_in(label: &str, table: &GroupTable) -> Result<Self, LabelFormulaError> {
+    pub(super) fn of_label_in(label: &str, table: &GroupTable) -> Result<Self, LabelFormulaError> {
         use crate::molecule::elements::GROUP_LABELS;
         // `Ac`, `Pr` and `Ts` are acetyl, propyl and tosyl in a label, never the elements.
         let element = atomic_weight(label).is_some() && !GROUP_LABELS.contains(&label);
-        if element || label.matches('{').count() > MAX_GROUP_DEPTH {
+        if element || !is_parsable(label) {
             return Err(LabelFormulaError::NotAFormula);
         }
         let rich = RichText::parse(label);
@@ -274,8 +277,28 @@ fn multiplicity(mol: &Molecule, id: u32) -> Option<usize> {
         .try_fold(1usize, |n, k| n.checked_mul(k))
 }
 
-/// Element counts of the atoms of `mol` that `keep` accepts (each with its hydrogens), the
-/// brackets taken into account as [`MolecularFormula::of`] says, already as a formula. When
+/// Whether the markup of `label` is one to parse: no more braces than any label has, for the work of the parser
+/// grows with them.
+pub(crate) fn is_parsable(label: &str) -> bool {
+    label.matches('{').count() <= MAX_GROUP_DEPTH
+}
+
+/// The symbol of a name that stands for nothing: itself, unless it is an element's.
+fn unknown(name: &str) -> String {
+    if atomic_weight(name).is_some() { bracketed(name) } else { name.to_string() }
+}
+
+/// The symbol of a name that is known, but not what it is here: `[Ph]`.
+fn bracketed(label: &str) -> String {
+    if !is_parsable(label) {
+        return format!("[{label}]");
+    }
+    let plain: String = RichText::parse(label).spans.iter().map(|s| s.text.as_str()).collect();
+    format!("[{plain}]")
+}
+
+/// Element counts of the atoms of `mol` that `keep` accepts (each with its hydrogens), its labels
+/// expanded with the bonds they have ([`expanded`](crate::label_chain::expanded)), the brackets taken into account as [`MolecularFormula::of`] says, already as a formula. When
 /// a count overflows, the formula is just [`UNCOUNTABLE`] — unknown, with no weight.
 fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> MolecularFormula {
     counts_in(mol, keep, &formula_groups())
@@ -283,24 +306,41 @@ fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> MolecularFormula {
 
 /// [`counts_of`] with labels read by the groups of `table`.
 pub(super) fn counts_in(mol: &Molecule, keep: impl Fn(u32) -> bool, table: &GroupTable) -> MolecularFormula {
+    let expanded = table.expanded(mol);
+    let full = MolIndex::new(&expanded.molecule);
     let counts = (|| {
         let has_brackets = mol.brackets().next().is_some();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for atom in &mol.atoms {
+        let mut bonds = None;
+        // The labels that are not expanded.
+        let left = || {
+            let labels = expanded.molecule.atoms.iter().filter(|a| is_label(&a.element));
+            labels.map(|a| a.id).collect::<HashSet<u32>>()
+        };
+        for atom in &expanded.molecule.atoms {
+            let drawn = expanded.in_drawing(atom.id);
             // Folded H is part of its neighbour's label; `displayed_h_count` already has it.
-            if is_folded_h(mol, atom.id) || !keep(atom.id) {
+            if folded_h(&full, atom.id) || !keep(drawn) {
                 continue;
             }
-            let times = if has_brackets { multiplicity(mol, atom.id)? } else { 1 };
+            let times = if has_brackets { multiplicity(mol, drawn)? } else { 1 };
             // A label that stands for nothing is not what its name spells (`C1`, `S2`).
             if atom.compound.is_some() {
-                let known = atomic_weight(&atom.element).is_some();
-                let name = if known { format!("[{}]", atom.element) } else { atom.element.clone() };
-                add(&mut counts, name, times)?;
+                add(&mut counts, unknown(&atom.element), times)?;
+                continue;
+            }
+            if is_label(&atom.element) && expanded.endless.contains(&atom.id) {
+                add(&mut counts, bracketed(&atom.element), times)?;
                 continue;
             }
             match MolecularFormula::of_label_in(&atom.element, table) {
                 Ok(label) => {
+                    let bonds = bonds.get_or_insert_with(|| bonds_of(&expanded.molecule, &left()));
+                    let own = bonds.get(&atom.id).copied().unwrap_or_default();
+                    if !table.holds(&atom.element, &label, atom.charge, own) {
+                        add(&mut counts, bracketed(&atom.element), times)?;
+                        continue;
+                    }
                     for (el, n) in label.counts {
                         add(&mut counts, el, n.checked_mul(times)?)?;
                     }
@@ -315,12 +355,12 @@ pub(super) fn counts_in(mol: &Molecule, keep: impl Fn(u32) -> bool, table: &Grou
                 Err(_) => {}
             }
             // Argon has no bonds: this is aryl, of which no weight is known.
-            if atom.element == "Ar" && !mol.bonds_for_atom(atom.id).is_empty() {
-                add(&mut counts, "[Ar]".to_string(), times)?;
+            if atom.element == "Ar" && !full.bonds_for_atom(atom.id).is_empty() {
+                add(&mut counts, bracketed("Ar"), times)?;
                 continue;
             }
             add(&mut counts, atom.element.clone(), times)?;
-            let h = displayed_h_count(mol, atom.id) as usize;
+            let h = displayed_h_count(&full, atom.id) as usize;
             if h > 0 {
                 add(&mut counts, "H".to_string(), h.checked_mul(times)?)?;
             }
@@ -845,6 +885,8 @@ mod tests {
     /// overflowing a small stack.
     #[test]
     fn deeply_nested_labels_are_unknown_without_recursion() {
+        // (Made here: what is to need no stack is the reading.)
+        formula_groups();
         let deep = format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000));
         let just_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH), ")".repeat(MAX_GROUP_DEPTH));
         let too_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH + 1), ")".repeat(MAX_GROUP_DEPTH + 1));
@@ -869,6 +911,36 @@ mod tests {
         assert_eq!(result.2.as_deref(), Some("C"), "nesting up to the limit still counts");
         assert_eq!(result.3, None, "one level more is refused");
         assert_eq!(MolecularFormula::parse("Ca((OH)2)3").map(|f| f.plain()).as_deref(), Some("CaH6O6"));
+    }
+
+    /// The same of a label with bonds, which is read as Expand reads it, and of one next to a label: names
+    /// from a file may be anything.
+    #[test]
+    fn hostile_labels_with_bonds_are_unknown_without_recursion() {
+        formula_groups();
+        let start = std::time::Instant::now();
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                for text in [
+                    format!("{}{}", "_{C".repeat(20_000), "}".repeat(20_000)),
+                    format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000)),
+                    "CH2OMe".repeat(20_000) + "q",
+                    "{".repeat(20_000),
+                    "//".repeat(20_000),
+                ] {
+                    let mut m = Molecule::default();
+                    let ids = [text.as_str(), "C", "q"].map(|l| m.add_atom(l.into(), [0.0, 0.0], 0));
+                    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                        m.add_bond(ids[a], ids[b], BondOrder::Double);
+                    }
+                    assert_eq!(MolecularFormula::of(&m).weight(), None);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
     }
 
     /// Markup groups nested past [`MAX_GROUP_DEPTH`] (`_{C_{C…}}`) leave a label unknown.

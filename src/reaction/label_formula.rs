@@ -5,7 +5,7 @@
 //!
 //! # Groups
 //!
-//! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_formula_groups`])
+//! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_fragments`])
 //! because [`MolecularFormula::of`] is called with nothing but a molecule. Until the app sets
 //! its own, they are the built-in fragments, counted as the substituent each expands into, down
 //! to the labels a fragment holds itself (the three `OC12H25` of `TDP`).
@@ -40,14 +40,18 @@
 //! an otherwise well-formed formula cannot be read, [`LabelFormulaError::UnknownGroup`] names it.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Arc, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use super::formula::{
-    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_in,
+    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_in, is_parsable,
 };
-use crate::config::FragmentDef;
-use crate::molecule::BondOrder;
+use super::written_formula::has_metal;
+use crate::config::{Config, FragmentDef};
+use crate::label_chain::expanded::{Bonds, Expanded, Expansion, expanded};
+use crate::label_chain::{Unexpanded, expansion_as_typed};
 use crate::molecule::elements::{GROUP_LABELS, atomic_number};
+use crate::molecule::{BondOrder, Molecule};
+use crate::widget::rich_text::RichText;
 
 /// An abbreviation a written formula may hold, and what it counts as.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +128,10 @@ pub fn fragment_groups_with(fragments: &[FragmentDef], others: &[FormulaGroup]) 
         })
         .collect();
     let symbol = |k: usize| named(k, MolecularFormula { counts: vec![(unknown(k), 1)] });
-    let table = GroupTable::new(others.iter().cloned().chain(with_aliases(own.iter().map(|&k| symbol(k)))).collect());
+    let table = GroupTable::new(
+        others.iter().cloned().chain(with_aliases(own.iter().map(|&k| symbol(k)))).collect(),
+        fragments,
+    );
 
     // Each fragment in the symbols of those it holds; then these, from the inside out.
     let mut formulas: Vec<Option<MolecularFormula>> = vec![None; fragments.len()];
@@ -213,7 +220,7 @@ impl std::fmt::Display for LabelFormulaError {
 // --- The process-wide table ---
 
 /// Groups indexed for reading.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GroupTable {
     groups: Vec<FormulaGroup>,
     /// Spelling → group. A later group takes a spelling an earlier one had.
@@ -226,11 +233,19 @@ pub struct GroupTable {
     whole: HashSet<String>,
     /// The longest spelling, in characters.
     longest: usize,
+    /// The fragments labels are expanded with.
+    names: Config,
+    /// What labels came to with so many bonds (`None`: not said how many). Reading one is slow, and formulas
+    /// are asked for in every frame.
+    read: Mutex<HashMap<(String, Option<i16>), Expansion>>,
 }
+
+/// The most labels remembered.
+const MOST_READ: usize = 4096;
 
 impl GroupTable {
     /// Index `groups`. Where two share a spelling, the later one has it.
-    pub fn new(groups: Vec<FormulaGroup>) -> Self {
+    pub fn new(groups: Vec<FormulaGroup>, fragments: &[FragmentDef]) -> Self {
         let mut exact: HashMap<String, usize> = HashMap::new();
         for (i, group) in groups.iter().enumerate() {
             for spelling in std::iter::once(&group.name).chain(&group.aliases) {
@@ -239,12 +254,108 @@ impl GroupTable {
         }
         let longest = exact.keys().map(|spelling| spelling.chars().count()).max().unwrap_or(0);
         let spelled = exact.keys().filter(|s| spells_elements(s) || !valid_name(s)).cloned().collect();
-        let mut table = Self { groups, exact, spelled, whole: HashSet::new(), longest };
+        let mut table = Self {
+            groups,
+            exact,
+            spelled,
+            whole: HashSet::new(),
+            longest,
+            names: Config::of_fragments(fragments.to_vec()),
+            read: Mutex::default(),
+        };
         let whole = |(spelling, &i): (&String, &usize)| {
             (!table.is_made_of_pieces(spelling, &table.groups[i].formula)).then(|| spelling.clone())
         };
         table.whole = table.exact.iter().filter_map(whole).collect();
         table
+    }
+
+    /// [`expansion_as_typed`], remembered. The name of a ligand is not taken apart: `COD` is no C, O and D.
+    fn expansion(&self, label: &str, bonds: Option<i16>) -> Expansion {
+        let key = (label.to_string(), bonds);
+        if let Some(known) = self.read.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return known.clone();
+        }
+        let expansion = Expansion::new(match !is_parsable(label) || self.is_ligand(label) {
+            true => Err(Unexpanded::Unread),
+            false => expansion_as_typed(&self.names, label, bonds),
+        });
+        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        if read.len() >= MOST_READ {
+            read.clear();
+        }
+        read.insert(key, expansion.clone());
+        expansion
+    }
+
+    /// Whether `label` is the name of a group that is a formula only.
+    fn is_ligand(&self, label: &str) -> bool {
+        let plain: String = RichText::parse(label).spans.iter().map(|s| s.text.as_str()).collect();
+        self.exact(&plain).is_some_and(|g| g.written)
+    }
+
+    /// `mol` with its labels expanded.
+    pub(super) fn expanded<'a>(&self, mol: &'a Molecule) -> Expanded<'a> {
+        // Expand gives an atom the charge of the fragment, and `NH2` between two atoms loses a hydrogen: not
+        // where it has the charge that makes room for both (R2NH2+).
+        let charged = |label: &str, charge: i8, bonds: i16| {
+            let written = || MolecularFormula::of_label_in(label, self);
+            let charge = self.making_room(label, charge);
+            charge != 0 && bonds > 1 && written().is_ok_and(|f| is_closed(&f, charge, bonds) == Some(true))
+        };
+        expanded(mol, |label, bonds| self.expansion(label, Some(bonds)), charged)
+    }
+
+    /// Whether `formula`, which is how `label` reads, is what a label that is not expanded stands for on an
+    /// atom of `charge` with `bonds`: never one with a hydrogen too many or too few.
+    ///
+    /// A bond to a metal takes nothing from it (`OAc` between two palladiums), nor has a label with a metal in
+    /// it a valence to go by. On one single bond it is as it is written, and with fewer bonds than there is
+    /// room for (a radical, `CH` with two). With more, or a double one, a ligand of the table or a known group
+    /// that has no room for them is not what the drawing says; what else there is must come to a closed
+    /// shell (`CH2CH2` does between two atoms, `C14H29` not).
+    pub(super) fn holds(&self, label: &str, formula: &MolecularFormula, charge: i8, bonds: Bonds) -> bool {
+        let open = bonds.valence - bonds.to_metal;
+        if open <= 0 {
+            return true;
+        }
+        let no_room = matches!(*self.expansion(label, Some(open)), Err(Unexpanded::NoRoom));
+        if open == 1 && !no_room {
+            return true;
+        }
+        if self.is_ligand(label) {
+            return false;
+        }
+        if has_metal(formula) {
+            return true;
+        }
+        let plain: String = RichText::parse(label).spans.iter().map(|s| s.text.as_str()).collect();
+        let elements = MolecularFormula::parse(&plain).as_ref() == Some(formula);
+        let charge = self.making_room(label, charge);
+        if charge == 0 {
+            let fits = |bonds| self.expansion(label, Some(bonds)).is_ok();
+            let too_many = no_room || (1..open).any(fits);
+            if !too_many && (open + 1..=MOST_BONDS).any(fits) {
+                return true;
+            }
+            if too_many && (no_room || !elements) {
+                return false;
+            }
+        }
+        match is_closed(formula, charge, open) {
+            Some(closed) => closed || (charge != 0 && elements && has_room(formula, charge, open)),
+            None => true,
+        }
+    }
+
+    /// `charge` where it gives the atom of `label` one more bond (N+, O+, B−), else 0.
+    fn making_room(&self, label: &str, charge: i8) -> i8 {
+        let first = match &*self.expansion(label, None) {
+            Ok(frag) => frag.atoms[frag.attach_idx].element.clone(),
+            Err(_) => label.chars().take(1).collect(),
+        };
+        let more = if charge > 0 { ["N", "O", "P", "S"].contains(&first.as_str()) } else { first == "B" };
+        if more { charge } else { 0 }
     }
 
     /// Whether `spelling` says what `formula` is made of: as shorter names and elements that come
@@ -319,7 +430,7 @@ fn is_element_token(symbol: &str) -> bool {
 
 static GROUPS: RwLock<Option<Arc<GroupTable>>> = RwLock::new(None);
 
-/// The groups labels are read with: those last given to [`set_formula_groups`], or the
+/// The groups labels are read with: those last given to [`set_fragments`], or the
 /// built-in fragments ([`fragment_groups`]) when none were.
 pub fn formula_groups() -> Arc<GroupTable> {
     if let Some(table) = GROUPS.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
@@ -327,16 +438,55 @@ pub fn formula_groups() -> Arc<GroupTable> {
     }
     static BUILT_IN: OnceLock<Arc<GroupTable>> = OnceLock::new();
     BUILT_IN
-        .get_or_init(|| Arc::new(GroupTable::new(fragment_groups(&crate::config::Config::embedded().fragments))))
+        .get_or_init(|| {
+            let fragments = Config::embedded().fragments;
+            Arc::new(GroupTable::new(fragment_groups(&fragments), &fragments))
+        })
         .clone()
 }
 
-/// Replace the groups every label formula is read with, for the whole process: an app calls
-/// this with its fragments ([`fragment_groups`]) and its formula-only groups
-/// ([`FormulaGroup::written`]) whenever they change. Where two groups share a spelling, the
-/// later one has it.
-pub fn set_formula_groups(groups: Vec<FormulaGroup>) {
-    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(GroupTable::new(groups)));
+/// Replace what every label is read with, for the whole process: an app calls this with its
+/// fragments, the user's too, and its formula-only groups ([`FormulaGroup::written`]) whenever they
+/// change. A fragment has a spelling both have.
+pub fn set_fragments(fragments: &[FragmentDef], mut written: Vec<FormulaGroup>) {
+    written.extend(fragment_groups_with(fragments, &written));
+    let table = Arc::new(GroupTable::new(written, fragments));
+    *GROUPS.write().unwrap_or_else(|e| e.into_inner()) = Some(table);
+}
+
+/// The most bonds of an atom that are tried for a label.
+const MOST_BONDS: i16 = 4;
+
+/// The valence of a non-metal, as far as pairs of electrons and hydrogens go.
+fn valence(element: &str) -> Option<i128> {
+    Some(match element {
+        "H" | "D" | "F" | "Cl" | "Br" | "I" => 1,
+        "O" | "S" | "Se" | "Te" => 2,
+        "B" | "N" | "P" | "As" => 3,
+        "C" | "Si" | "Ge" => 4,
+        _ => return None,
+    })
+}
+
+/// Whether the electrons of `formula` with `open` bond orders to something else and `charge` (one that
+/// makes room for a bond) pair up, and there is [room](has_room) for its hydrogens. `None` where there is
+/// an element without a valence to go by.
+fn is_closed(formula: &MolecularFormula, charge: i8, open: i16) -> Option<bool> {
+    let mut odd = open as i128 + charge as i128;
+    for (el, n) in &formula.counts {
+        odd += valence(el)? * (*n as i128 % 2);
+    }
+    Some(odd % 2 == 0 && has_room(formula, charge, open))
+}
+
+/// Whether `formula` has no more hydrogens and bonds than its atoms can have.
+fn has_room(formula: &MolecularFormula, charge: i8, open: i16) -> bool {
+    // Twice the rings and double bonds.
+    let mut room = 2 - open as i128 + (charge as i128).abs();
+    for (el, n) in &formula.counts {
+        room += (valence(el).unwrap_or(2) - 2) * *n as i128;
+    }
+    room >= 0
 }
 
 // --- Reading ---
@@ -587,7 +737,6 @@ fn read_run_of(run: &[char], table: &GroupTable, longest: usize) -> Result<Count
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::Config;
 
     /// The built-in fragments and a few ligands, as an app would register them.
     fn table() -> GroupTable {
@@ -604,7 +753,7 @@ mod tests {
             FormulaGroup::written("IPr", &[], "C27H36N2").unwrap(),
         ];
         groups.extend(fragment_groups(&Config::embedded().fragments));
-        GroupTable::new(groups)
+        GroupTable::new(groups, &Config::embedded().fragments)
     }
 
     fn read(text: &str) -> Result<String, LabelFormulaError> {
@@ -834,10 +983,11 @@ mod tests {
     #[test]
     fn long_labels_are_read_without_recursion() {
         let start = std::time::Instant::now();
+        // (Made here: what is to need no stack is the reading.)
+        let table = table();
         std::thread::Builder::new()
             .stack_size(64 * 1024)
-            .spawn(|| {
-                let table = table();
+            .spawn(move || {
                 assert!(parse_with_groups(&"CoCOCNOMe".repeat(2_000), &table).is_ok());
                 assert!(parse_with_groups(&format!("{}q", "CO".repeat(10_000)), &table).is_err());
                 assert!(parse_with_groups(&"(".repeat(20_000), &table).is_err());

@@ -623,7 +623,7 @@ impl Molecule {
 
     /// Add a bond the caller knows is not there yet (a reader that tracks its own bonds, where
     /// [`add_bond`](Self::add_bond)'s search through every bond would make reading quadratic).
-    fn push_bond(&mut self, begin: u32, end: u32, order: BondOrder, stereo: BondStereo) -> u32 {
+    pub(crate) fn push_bond(&mut self, begin: u32, end: u32, order: BondOrder, stereo: BondStereo) -> u32 {
         let id = self.alloc_id();
         self.bonds.push(Bond {
             id,

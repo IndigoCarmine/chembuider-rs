@@ -2541,36 +2541,13 @@ pub(crate) fn expand_label(editor: &mut ChemStructEditor, atom_id: u32) -> bool 
     if editor.molecule.compound_of_label(atom_id).is_some() {
         return editor.expand_compound(atom_id);
     }
-    let Some(frag) = label_reading(editor, atom_id) else { return false };
+    let Some(label) = editor.molecule.atom_by_id(atom_id).map(|a| a.element.as_str()) else { return false };
+    let bonds = editor.molecule.bond_order_sum(atom_id);
+    let Ok(frag) = crate::label_chain::expansion(&editor.config, label, bonds) else { return false };
 
     // Change attach atom's element to match fragment's root atom
     let root_elem = frag.atoms[frag.attach_idx].element.clone();
     let root_charge = frag.atoms[frag.attach_idx].charge;
-
-    // The label atom's bonds all go to the fragment's attach atom. When that atom has no room
-    // for them (`Ph` written between two carbons: the ipso carbon already has three bond orders
-    // in the ring), the expansion would be over-valent, so the label is left as it is, like a
-    // label with no reading. The fragment's own hydrogens do not count: an excess one is
-    // dropped below (`SiH3` on a silicon with two bonds).
-    if let Some(limit) = crate::molecule::charged_max_valence(&root_elem, root_charge) {
-        let internal: i16 = frag
-            .bonds
-            .iter()
-            .filter_map(|b| {
-                let other = if b.begin == frag.attach_idx {
-                    b.end
-                } else if b.end == frag.attach_idx {
-                    b.begin
-                } else {
-                    return None;
-                };
-                (frag.atoms.get(other)?.element != "H").then(|| b.order.valence())
-            })
-            .sum();
-        if editor.molecule.bond_order_sum(atom_id) + internal > limit {
-            return false;
-        }
-    }
     if let Some(atom) = editor.molecule.atom_by_id_mut(atom_id) {
         atom.element = root_elem;
         atom.charge = root_charge;
@@ -2798,6 +2775,167 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The order a digit is.
+    fn order_of(digit: char) -> BondOrder {
+        match digit {
+            '1' => BondOrder::Single,
+            '2' => BondOrder::Double,
+            _ => BondOrder::Triple,
+        }
+    }
+
+    /// The formula of a label is the one its drawing has once Expand has done all it can, or has no weight:
+    /// for every built-in fragment and spelling and for many condensed labels, with every number and order
+    /// of bonds, in brackets, and in one another.
+    #[test]
+    fn a_label_weighs_what_its_expansion_weighs_or_nothing() {
+        use crate::reaction::MolecularFormula;
+        let config = crate::config::Config::embedded();
+        let mut labels: Vec<String> = config.fragments.iter().map(|f| f.name.clone()).collect();
+        labels.extend(crate::label_chain::ALIASES.iter().map(|(alias, _)| alias.to_string()));
+        // Heads with what hangs on them, once to three times; and these behind a CH2.
+        for head in ["C", "CH", "CH2", "N", "NH", "O", "S", "SO2", "CO", "CO2", "PO", "Si"] {
+            for tail in ["", "H", "Me", "Ph", "OMe", "Boc", "TDP", "F"] {
+                for count in ["", "2", "3"] {
+                    labels.extend([format!("{head}{tail}{count}"), format!("CH2{head}{tail}{count}")]);
+                    labels.extend([format!("{head}({tail}){count}"), format!("{tail}{count}{head}")]);
+                }
+            }
+        }
+        labels.sort();
+        labels.dedup();
+        labels.retain(|l| crate::label_chain::expanded::is_label(l));
+        assert!(labels.len() > 900, "{}", labels.len());
+
+        /// What is wrong with `label`; and how often it was weighed.
+        fn check(label: &str) -> (Vec<String>, usize) {
+            let (mut wrong, mut weighed) = (Vec::new(), 0);
+            for (orders, bracket) in
+                [("1", 1), ("11", 1), ("111", 1), ("2", 1), ("21", 1), ("3", 1), ("1111", 1), ("1", 3), ("11", 2)]
+            {
+                let mut editor = ChemStructEditor::default();
+                let mol = &mut editor.molecule;
+                let x = mol.add_atom(label.to_string(), [0.0, 0.0], 0);
+                for (k, order) in orders.chars().enumerate() {
+                    // Far off, or what is put in could land on them.
+                    let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
+                    let c = mol.add_atom("C".into(), [99.0 * cos, 99.0 * sin], 0);
+                    mol.add_bond(x, c, order_of(order));
+                }
+                let around = mol.add_bracket(&[x].into(), crate::molecule::bracket::BracketUsage::MultipleGroup);
+                let around = around.unwrap();
+                let bracket_of = |mol: &mut crate::molecule::Molecule,
+                                  change: &dyn Fn(&mut crate::molecule::Bracket)| {
+                    if let Some(crate::molecule::PageObject::Bracket(b)) = mol.object_by_id_mut(around) {
+                        change(b);
+                    }
+                };
+                bracket_of(mol, &|b| b.label = bracket.to_string());
+                let before = mol.clone();
+                let counted = MolecularFormula::of(mol);
+                assert_eq!(*mol, before, "the drawing is as it was");
+
+                // Until there is nothing more to expand.
+                let mut left;
+                loop {
+                    let known = editor.molecule.atoms.len();
+                    left = !editor.expand_all_labels().is_empty();
+                    let new: Vec<u32> = editor.molecule.atoms.iter().skip(known).map(|a| a.id).collect();
+                    let more = !new.is_empty();
+                    bracket_of(&mut editor.molecule, &|b| b.atoms.extend(&new));
+                    if !more {
+                        break;
+                    }
+                }
+                let drawn = MolecularFormula::of(&editor.molecule);
+                match counted.weight() {
+                    Some(_) if counted == drawn => weighed += 1,
+                    // Not weighed, and Expand leaves something of it.
+                    None if left => {}
+                    _ => wrong.push(format!("{label} {orders} x{bracket}: {} for {}", counted.plain(), drawn.plain())),
+                }
+            }
+            (wrong, weighed)
+        }
+        let parts: Vec<(Vec<String>, usize)> = std::thread::scope(|scope| {
+            let part = |labels: &[String]| labels.iter().map(|l| check(l)).collect::<Vec<_>>();
+            let running: Vec<_> =
+                labels.chunks(labels.len().div_ceil(8)).map(|l| scope.spawn(move || part(l))).collect();
+            running.into_iter().flat_map(|r| r.join().unwrap()).collect()
+        });
+        let wrong: Vec<&String> = parts.iter().flat_map(|(wrong, _)| wrong).collect();
+        assert!(wrong.is_empty(), "{}: {:#?}", wrong.len(), &wrong[..wrong.len().min(40)]);
+        let weighed: usize = parts.iter().map(|(_, n)| n).sum();
+        assert!(weighed > 2500, "{weighed}");
+    }
+
+    /// What there is where a label has more bonds than one: on the atom Expand puts there, if it has room
+    /// for them; else the name alone, and no weight.
+    #[test]
+    fn a_label_counts_with_the_bonds_it_has() {
+        use crate::reaction::MolecularFormula;
+        let on = |label: &str, to: &str, charge: i8, orders: &str| {
+            let mut m = crate::molecule::Molecule::default();
+            let x = m.add_atom(label.into(), [0.0, 0.0], charge);
+            for (k, order) in orders.chars().enumerate() {
+                let c = m.add_atom(to.into(), [1.5, k as f32], 0);
+                m.add_bond(x, c, order_of(order));
+            }
+            let f = MolecularFormula::of(&m);
+            format!("{}{}", f.plain(), if f.weight().is_none() { " ?" } else { "" })
+        };
+        for (label, orders, formula) in [
+            // The ring's atom has no room for two: this was C8H11.
+            ("Ph", "11", "C2H6[Ph] ?"),
+            ("Ph", "2", "CH2[Ph] ?"),
+            ("TDP", "11", "C2H6[TDP] ?"),
+            ("OMe", "11", "C2H6[OMe] ?"),
+            ("CH_3", "11", "C2H6[CH3] ?"),
+            ("NHBoc", "11", "C2H6[NHBoc] ?"),
+            ("C14H29", "11", "C2H6[C14H29] ?"),
+            ("OC12H25", "11", "C2H6[OC12H25] ?"),
+            // These have.
+            ("Bn", "11", "C9H12"),
+            ("C12H25", "11", "C14H30"),
+            ("CH2", "11", "C3H8"),
+            ("NH", "11", "C2H7N"),
+            ("O", "11", "C2H6O"),
+            ("S", "11", "C2H6S"),
+            ("SO2", "11", "C2H6O2S"),
+            ("CO", "11", "C3H6O"),
+            ("CO_2", "11", "C3H6O2"),
+            ("CHMe", "11", "C4H10"),
+            ("NBoc", "11", "C7H15NO2"),
+            ("CH2CH2", "11", "C4H10"),
+            ("C6H4", "11", "C8H10"),
+            ("NHCO", "11", "C3H7NO"),
+            ("CH", "111", "C4H10"),
+            ("N", "111", "C3H9N"),
+            ("CH2", "2", "C2H4"),
+            ("NBoc", "2", "C6H11NO2"),
+            ("O", "2", "CH2O"),
+            ("PPh3", "2", "C19H17P"),
+            ("CH", "3", "C2H2"),
+            // Radicals and what is drawn without its charge are as they are written.
+            ("CH2", "1", "C2H5"),
+            ("CH", "11", "C3H7"),
+            ("PPh3", "1", "C19H18P"),
+        ] {
+            assert_eq!(on(label, "C", 0, orders), formula, "{label} {orders:?}");
+        }
+        // The charge makes the room.
+        assert_eq!(on("NH2", "C", 1, "11"), "C2H8N");
+        assert_eq!(on("NMe2", "C", 1, "11"), "C4H12N");
+        assert_eq!(on("NMe2", "C", 0, "11"), "C2H6[NMe2] ?");
+        assert_eq!(on("OH", "C", 1, "11"), "C2H7O");
+        assert_eq!(on("Ph", "C", 1, "11"), "C2H6[Ph] ?");
+        // A metal takes nothing of a ligand, however many bonds are drawn.
+        for (label, formula) in [("OAc", "C2H3O2Pd2"), ("OH", "HOPd2"), ("Ph", "C6H5Pd2"), ("PPh2", "C12H10PPd2")] {
+            assert_eq!(on(label, "Pd", 0, "11"), formula);
+            assert!(!on(label, "PdCl", 0, "11").ends_with('?'), "{label}");
+        }
     }
 
     /// Bond tool: dragging from an atom into empty space draws a bond to a new atom there.
