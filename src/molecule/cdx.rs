@@ -20,7 +20,7 @@ use super::lookup::{AtomLookup, MolIndex};
 use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
 use super::{
     cdx_appearance, cdx_bracket, cdx_colors, cdx_compound, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page,
-    cdx_shape, cdx_table,
+    cdx_shape, cdx_table, cdx_table_arrow,
 };
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
@@ -1460,6 +1460,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
+    cdx_table_arrow::link(&mut molecule, &pages().flat_map(cdx_page::page_objects).collect::<Vec<_>>(), &object_of);
     more.look.finish(&mut molecule);
     more.compounds.finish(&mut molecule, pages(), &atoms_of, &object_of);
     // What the text says is read with the drawing's names.

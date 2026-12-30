@@ -14,7 +14,9 @@ use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{Amounts, WrittenReagent, identity, is_list, plain_text, read_conditions_with};
+use crate::reaction::conditions::{
+    Amounts, Named, WrittenReagent, identity, is_list, plain_text, read_conditions_with,
+};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -123,6 +125,16 @@ fn along(arrow: &PageArrow, u: [f32; 2], n: [f32; 2], p: [f32; 2]) -> (f32, f32)
     (r[0] * u[0] + r[1] * u[1], r[0] * n[0] + r[1] * n[1])
 }
 
+/// How far `arrow` is from the top edge of `table`, all those below it farther than any above; one may lie
+/// `more` lower than others and be above it still.
+fn table_distance(table: &ReactionTable, arrow: &PageArrow, more: f32) -> f32 {
+    let at = table.pos;
+    let mid = [(arrow.tail[0] + arrow.head[0]) / 2.0, (arrow.tail[1] + arrow.head[1]) / 2.0];
+    // Arrows above the table come first; among them the closest.
+    let below = if mid[1] <= at[1] + 1.0 + more { 0.0 } else { 1e6 };
+    below + (mid[0] - at[0]).abs() * 0.25 + (mid[1] - at[1]).abs()
+}
+
 /// How far a structure is from an arrow's line.
 pub(super) struct OffLine {
     /// Of its near side, positive on the side of `normal`; 0 where the line crosses it.
@@ -159,24 +171,69 @@ impl Molecule {
         Placement { t_center: t_sum / atoms.len().max(1) as f32, s_min, s_max }
     }
 
-    fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
+    pub(super) fn arrows(&self) -> impl Iterator<Item = &PageArrow> {
         self.objects.iter().filter_map(PageObject::as_arrow)
     }
 
     /// The arrow whose reaction `table` describes: the one it names, else the arrow nearest to
-    /// the table's top edge (a table sits under its reaction). `None` when there is no arrow.
+    /// the table's top edge (a table sits under its reaction). `None` when there is no arrow, or the
+    /// table's is known to be gone ([`ReactionTable::ARROW_GONE`]).
     pub fn reaction_table_arrow(&self, table: &ReactionTable) -> Option<&PageArrow> {
         if let Some(a) = table.arrow.and_then(|id| self.object_by_id(id)).and_then(PageObject::as_arrow) {
             return Some(a);
         }
-        let at = table.pos;
-        let dist = |a: &PageArrow| {
-            let mid = [(a.tail[0] + a.head[0]) / 2.0, (a.tail[1] + a.head[1]) / 2.0];
-            // Arrows above the table come first; among them the closest.
-            let below = if mid[1] <= at[1] + 1.0 { 0.0 } else { 1e6 };
-            below + (mid[0] - at[0]).abs() * 0.25 + (mid[1] - at[1]).abs()
-        };
+        if table.arrow == Some(ReactionTable::ARROW_GONE) {
+            return None;
+        }
+        let dist = |a: &PageArrow| table_distance(table, a, 0.0);
         self.arrows().min_by(|a, b| dist(a).total_cmp(&dist(b)))
+    }
+
+    /// Whether `own` is the arrow nearest to `table` whatever the rounding of a file does to their positions.
+    pub(super) fn is_clearly_nearest(&self, table: &ReactionTable, own: &PageArrow) -> bool {
+        const ROUNDING: f32 = 0.01;
+        let far = table_distance(table, own, -ROUNDING) + ROUNDING;
+        self.arrows().filter(|a| a.id != own.id).all(|a| table_distance(table, a, ROUNDING) > far)
+    }
+
+    /// The structures that `table` has entries for, in their order: its columns where it has no arrow to go by.
+    pub(super) fn kept_columns(&self, table: &ReactionTable) -> TableColumns {
+        let all = structures(self);
+        let columns = |entries: &[TableEntry]| {
+            let mut out: Vec<Vec<u32>> = Vec::new();
+            for atom in entries.iter().filter_map(|e| e.atom) {
+                let structure = all.iter().find(|s| s.binary_search(&atom).is_ok());
+                out.extend(structure.filter(|s| !out.contains(s)).cloned());
+            }
+            out
+        };
+        TableColumns { reactants: columns(&table.reactants), products: columns(&table.products) }
+    }
+
+    /// The structures of the reaction that `table` is of, and its arrow.
+    fn table_sides(&self, table: &ReactionTable) -> (Option<&PageArrow>, Sides) {
+        if table.arrow == Some(ReactionTable::ARROW_GONE) {
+            let TableColumns { reactants, products } = self.kept_columns(table);
+            return (None, Sides { before: reactants, on: Vec::new(), after: products });
+        }
+        let arrow = self.reaction_table_arrow(table);
+        (arrow, self.sides(arrow))
+    }
+
+    /// The substances that `entries` are of, where there is no arrow whose text says them.
+    fn kept_reagents(&self, entries: &[WrittenEntry]) -> Vec<WrittenReagent> {
+        let reagent = |e: &WrittenEntry| {
+            let compound = self.compounds.iter().find(|c| Some(&c.key) == e.compound.as_ref());
+            let named = compound.and_then(|c| {
+                let formula = MolecularFormula::of(&*self.compound_structure(c.id)?);
+                Some((0..e.name.chars().count(), Named { id: c.id, name: e.name.clone(), formula }))
+            });
+            let mut read = read_conditions_with(&e.name, named.as_slice()).into_iter();
+            let one = read.next().filter(|one| one.name == e.name && read.next().is_none());
+            let known = one.unwrap_or_else(|| WrittenReagent::unknown(e.name.clone()));
+            WrittenReagent { amounts: Amounts::default(), compound: compound.map(|c| c.id), ..known }
+        };
+        entries.iter().map(reagent).collect()
     }
 
     /// Reactants (before the tail, or over/under the shaft) and products (after the head) of
@@ -307,7 +364,9 @@ impl Molecule {
     }
 
     pub fn reaction_table_columns(&self, table: &ReactionTable) -> TableColumns {
-        self.reaction_sides(self.reaction_table_arrow(table))
+        let (_, Sides { before: mut reactants, on, after: products }) = self.table_sides(table);
+        reactants.extend(on);
+        TableColumns { reactants, products }
     }
 
     /// A copy of the atoms `atoms` and the bonds among them: one structure on its own, to take
@@ -609,8 +668,7 @@ pub struct TableState {
 
 impl TableState {
     pub fn of(mol: &Molecule, table: &ReactionTable) -> Self {
-        let arrow = mol.reaction_table_arrow(table);
-        let Sides { before, on, after } = mol.sides(arrow);
+        let (arrow, Sides { before, on, after }) = mol.table_sides(table);
         let main = before.len();
         let columns = TableColumns { reactants: before.into_iter().chain(on).collect(), products: after };
         let mut reactants = match_entries(mol, &table.reactants, &columns.reactants);
@@ -623,6 +681,7 @@ impl TableState {
         }
         let written = match (&table.written, arrow) {
             (Some(_), Some(arrow)) => mol.written_reagents(arrow),
+            (Some(entries), None) if table.arrow == Some(ReactionTable::ARROW_GONE) => mol.kept_reagents(entries),
             _ => Vec::new(),
         };
         let keys = mol.written_keys(&written);

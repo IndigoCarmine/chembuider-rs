@@ -26,6 +26,7 @@ use super::cdx_curly;
 use super::cdx_fonts::{self, FontTable};
 use super::cdx_shape::object::SHAPE_TAG;
 use super::cdx_table::{self, OBJ_STOICHIOMETRY_GRID};
+use super::cdx_table_arrow::Marks;
 use super::page::{ArrowKind, ArrowLine, PageArrow, PageObject, PageText, ReactionTable, TextAlign};
 use crate::widget::rich_text::{RichText, has_labels};
 use crate::widget::scene::{
@@ -101,6 +102,13 @@ fn page_level<'a>(obj: &'a CdxObject, out: &mut Vec<&'a CdxObject>) {
             out.push(child);
         }
     }
+}
+
+/// The page-level objects of `page`.
+pub(crate) fn page_objects(page: &CdxObject) -> Vec<&CdxObject> {
+    let mut objects = Vec::new();
+    page_level(page, &mut objects);
+    objects
 }
 
 fn point_2d(obj: &CdxObject, tag: u16) -> Option<(f64, f64)> {
@@ -332,9 +340,7 @@ const PROP_STEP_ARROWS: u16 = 0x0C04;
 
 /// The reaction steps of `page` (inside its reaction schemes, looking inside groups).
 pub(crate) fn reaction_steps(page: &CdxObject) -> Vec<&CdxObject> {
-    let mut objects = Vec::new();
-    page_level(page, &mut objects);
-    objects
+    page_objects(page)
         .into_iter()
         .filter(|o| o.tag == OBJ_REACTION_SCHEME)
         .flat_map(|s| s.children.iter().filter(|c| c.tag == OBJ_REACTION_STEP))
@@ -646,6 +652,7 @@ pub(crate) fn write_objects(
     colors: &mut ColorTable,
 ) -> Vec<CdxObject> {
     let mut out = Vec::new();
+    let marks = Marks::of(mol);
     for object in &mol.objects {
         let original = object.source().and_then(|s| owned.remove(&s));
         match (object, original) {
@@ -661,6 +668,7 @@ pub(crate) fn write_objects(
                 if a.line != read.line {
                     cdx_objects.iter_mut().for_each(|o| set_line(o, a.line));
                 }
+                marks.mark_arrow(&mut cdx_objects, a, next);
                 out.extend(cdx_objects);
             }
             (PageObject::Text(t), Some((PageObject::Text(read), mut cdx_objects))) if cdx_objects.len() == 1 => {
@@ -693,16 +701,26 @@ pub(crate) fn write_objects(
                     }
                     let entries: Vec<_> = t.reactants.iter().chain(&t.products).collect();
                     cdx_table::relink_grid(grid, &entries, &ids.fragment_of);
+                    marks.mark_grid(grid, mol, t, next);
                     out.extend(cdx_objects);
                 } else {
-                    out.push(cdx_table::grid_object(cdx_objects[0].id, t, mol, at, &ids.fragment_of, next));
+                    let mut grid = cdx_table::grid_object(cdx_objects[0].id, t, mol, at, &ids.fragment_of, next);
+                    marks.mark_grid(&mut grid, mol, t, next);
+                    out.push(grid);
                 }
             }
-            (PageObject::Arrow(a), _) => out.extend(new_arrow(a, shift, next)),
+            (PageObject::Arrow(a), _) => {
+                let mut arrow = new_arrow(a, shift, next);
+                marks.mark_arrow(&mut arrow, a, next);
+                out.extend(arrow);
+            }
             (PageObject::Table(t), _) => {
                 *next += 1;
                 let id = *next;
-                out.push(cdx_table::grid_object(id, t, mol, cdx_point(t.pos, shift), &ids.fragment_of, next));
+                let at = cdx_point(t.pos, shift);
+                let mut grid = cdx_table::grid_object(id, t, mol, at, &ids.fragment_of, next);
+                marks.mark_grid(&mut grid, mol, t, next);
+                out.push(grid);
             }
             (PageObject::Text(t), _) => {
                 if !t.is_blank() {

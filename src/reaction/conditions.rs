@@ -104,7 +104,7 @@ pub struct WrittenReagent {
 }
 
 impl WrittenReagent {
-    fn unknown(name: String) -> Self {
+    pub(crate) fn unknown(name: String) -> Self {
         let amounts = Amounts::default();
         Self { name, formula: None, kind: Kind::Reagent, amounts, unclear: false, compound: None }
     }

@@ -225,7 +225,8 @@ pub struct ReactionTable {
     /// The table's top-left corner (where ChemDraw places the grid), in molecule units.
     pub pos: [f32; 2],
     /// The arrow ([`PageArrow::id`]) whose reaction the table describes. `None`, or an arrow
-    /// that is gone, means the reaction arrow nearest to the table.
+    /// that is gone, means the reaction arrow nearest to the table, but for
+    /// [`ARROW_GONE`](Self::ARROW_GONE).
     #[serde(default)]
     pub arrow: Option<u32>,
     #[serde(default)]
@@ -239,6 +240,13 @@ pub struct ReactionTable {
     /// The id of the ChemDraw stoichiometry grid this was read from; see [`PageArrow::source`].
     #[serde(default)]
     pub source: Option<u32>,
+}
+
+impl ReactionTable {
+    /// The [`arrow`](Self::arrow) of a table read from a file that says it had one, and which of those in the
+    /// file that is cannot be told: another program deleted it, say. The table is given to no other then. Its
+    /// columns are the ones it has entries for. No object has this id.
+    pub const ARROW_GONE: u32 = 0;
 }
 
 /// One free-form object on the page.

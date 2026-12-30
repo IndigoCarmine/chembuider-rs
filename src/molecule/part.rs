@@ -3,7 +3,7 @@
 //! objects, and how the ChemDraw document they were read from draws them.
 
 use super::curly::{self, CurlyEnd};
-use super::page::PageObject;
+use super::page::{PageObject, ReactionTable};
 use super::{Atom, Bond, CompoundNotice, LayoutCell, LayoutFrame, Molecule, OnArrow, cdx_look};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -52,7 +52,7 @@ impl Molecule {
         let kept: HashSet<u32> = part.objects.iter().map(PageObject::id).collect();
         for o in &mut part.objects {
             if let PageObject::Table(t) = o {
-                t.arrow = t.arrow.filter(|a| kept.contains(a));
+                t.arrow = t.arrow.filter(|a| kept.contains(a) || *a == ReactionTable::ARROW_GONE);
                 for e in t.reactants.iter_mut().chain(&mut t.products) {
                     e.atom = e.atom.filter(|a| atoms.contains(a));
                 }
@@ -196,7 +196,10 @@ impl Molecule {
                 PageObject::Text(t) => t.source = None,
                 PageObject::Table(t) => {
                     t.source = None;
-                    t.arrow = t.arrow.and_then(|id| objects.get(&id).copied());
+                    t.arrow = t.arrow.and_then(|id| match id {
+                        ReactionTable::ARROW_GONE => Some(id),
+                        id => objects.get(&id).copied(),
+                    });
                     for e in t.reactants.iter_mut().chain(&mut t.products) {
                         e.atom = e.atom.and_then(|id| atoms.get(&id).copied());
                         e.fragment = None;
