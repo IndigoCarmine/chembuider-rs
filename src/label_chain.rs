@@ -42,6 +42,9 @@
 mod condensed;
 pub(crate) mod expanded;
 
+pub(crate) use expanded::Bonds;
+pub use expanded::{ExpandedDrawing, expanded_drawing};
+
 pub(crate) use condensed::ALIASES;
 
 use crate::config::Config;
@@ -173,9 +176,32 @@ fn as_the_neutral_one(config: &Config, label: &str, frag: &Fragment, bonds: i16)
     !(expands && within(frag).1 > 0) && !(1..its_own).any(fits)
 }
 
-/// Why [`expansion`] leaves `label` as it is, if it does.
-pub(crate) fn why_not_expanded(config: &Config, label: &str, bonds: i16, charge: i8) -> Option<Unexpanded> {
-    expansion(config, label, bonds, charge).err()?;
+/// [`expansion`] where some of the bonds are to metals. A metal takes nothing of the hydrogens of what it is bonded
+/// to beside another atom: `OH` between two palladiums is a hydroxide, not an oxide. There is no such atom to
+/// put there with bonds that count, so a label that would lose a hydrogen to one stays.
+pub(crate) fn expansion_with(config: &Config, label: &str, bonds: Bonds, charge: i8) -> Result<Fragment, Unexpanded> {
+    let frag = expansion(config, label, bonds.valence, charge)?;
+    if bonds.to_metal > 0 && bonds.valence > 1 {
+        let without = (bonds.valence - bonds.to_metal).max(1);
+        let hydrogens = |frag: &Fragment, bonds: i16| {
+            let root = &frag.atoms[frag.attach_idx];
+            charged_valence(&root.element, root.charge).map_or(0, |v| (v - within(frag).0 - bonds).max(0))
+        };
+        let there = expansion(config, label, without, charge);
+        if there.is_ok_and(|other| hydrogens(&other, without) > hydrogens(&frag, bonds.valence)) {
+            return Err(Unexpanded::NoRoom);
+        }
+    }
+    Ok(frag)
+}
+
+/// Why [`expansion_with`] leaves `label` as it is, if it does.
+pub(crate) fn why_not_expanded(config: &Config, label: &str, with: Bonds, charge: i8) -> Option<Unexpanded> {
+    let why = expansion_with(config, label, with, charge).err()?;
+    let bonds = with.valence;
+    if expansion(config, label, bonds, charge).is_ok() {
+        return Some(why);
+    }
     let neutral = |bonds| expansion(config, label, bonds, 0);
     Some(match neutral(bonds) {
         Ok(_) => Unexpanded::Charge,
@@ -205,10 +231,13 @@ fn within(frag: &Fragment) -> (i16, i16) {
 fn with_room(frag: Option<Fragment>, bonds: i16) -> Result<Fragment, Unexpanded> {
     let frag = frag.ok_or(Unexpanded::Unknown)?;
     let root = &frag.atoms[frag.attach_idx];
-    match charged_max_valence(&root.element, root.charge) {
-        Some(limit) if bonds + within(&frag).0 > limit => Err(Unexpanded::NoRoom),
-        _ => Ok(frag),
-    }
+    let (heavy, hydrogens) = within(&frag);
+    let Some(limit) = charged_max_valence(&root.element, root.charge) else { return Ok(frag) };
+    // Sulfur and phosphorus have valences two by two. They keep the hydrogens of the group with more bonds, which
+    // must then come to one of these: `SH` between two atoms is none.
+    let expands = charged_valence(&root.element, root.charge) != Some(limit);
+    let odd = expands && hydrogens > 0 && bonds > 1 && (limit - bonds - heavy - hydrogens) % 2 != 0;
+    if bonds + heavy > limit || odd { Err(Unexpanded::NoRoom) } else { Ok(frag) }
 }
 
 /// The fragment `frag` with `charge` on its attachment atom, on an atom with `bonds`; see [`expansion`].

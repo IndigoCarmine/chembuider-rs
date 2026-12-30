@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use super::hetero::{self, Hetero};
 use crate::config::Config;
-use crate::label_chain::resolve_label;
+use crate::label_chain::expanded::{Expansion, expanded};
 use crate::molecule::elements::element_of_label;
 use crate::molecule::{BondOrder, BondStereo, Molecule, charged_valence};
 use crate::widget::rich_text::RichText;
@@ -507,6 +507,23 @@ pub(crate) struct Raw {
     marks: Vec<(usize, usize, Wedge)>,
 }
 
+#[cfg(test)]
+impl Raw {
+    /// The atoms and bonds as a drawing, places aside: to count what the namer reads.
+    pub fn to_molecule(&self) -> Molecule {
+        let mut mol = Molecule::default();
+        let ids: Vec<u32> =
+            self.label.iter().zip(&self.charge).map(|(l, &q)| mol.add_fragment_atom(l.clone(), [0.0; 2], q)).collect();
+        for &(a, b, order) in &self.bonds {
+            let order = [BondOrder::Single, BondOrder::Double, BondOrder::Triple, BondOrder::Quadruple]
+                [order as usize - 1]
+                .clone();
+            mol.add_bond(ids[a], ids[b], order);
+        }
+        mol
+    }
+}
+
 /// What a bond's stereo style says about a configuration, if anything.
 fn wedge_of(stereo: &BondStereo) -> Option<Wedge> {
     match stereo {
@@ -530,15 +547,25 @@ fn plain_text(label: &str) -> String {
 /// The atoms and bonds of one connected structure (`atoms` index `mol.atoms`), every
 /// abbreviation expanded into the atoms it stands for; [`to_graph`] makes its graph.
 pub(crate) fn expand(mol: &Molecule, atoms: &[usize], config: &Config) -> Result<Raw, Unsupported> {
-    let local: std::collections::HashMap<u32, usize> =
-        atoms.iter().enumerate().map(|(k, &i)| (mol.atoms[i].id, k)).collect();
+    let ids: Vec<u32> = atoms.iter().map(|&i| mol.atoms[i].id).collect();
+    // As Expand reads them: a label it leaves has no name either.
+    let structure = mol.substructure(&ids);
+    let expanded = expanded(&structure, |label, bonds, charge| {
+        Expansion::new(crate::label_chain::expansion_with(config, label, bonds, charge))
+    });
+    let mol = &*expanded.molecule;
+    if let Some(a) = mol.atoms.iter().find(|a| a.compound.is_some() || !is_atom_label(&a.element)) {
+        return Err(format!("unknown label \u{201c}{}\u{201d}", plain_text(&a.element)));
+    }
+    let drawn: std::collections::HashSet<u32> = ids.into_iter().collect();
+    let local: std::collections::HashMap<u32, usize> = mol.atoms.iter().enumerate().map(|(k, a)| (a.id, k)).collect();
     let mut raw = Raw {
-        label: atoms.iter().map(|&i| mol.atoms[i].element.clone()).collect(),
-        charge: atoms.iter().map(|&i| mol.atoms[i].charge).collect(),
+        label: mol.atoms.iter().map(|a| a.element.clone()).collect(),
+        charge: mol.atoms.iter().map(|a| a.charge).collect(),
         bonds: Vec::new(),
         // A hydrogen that came with a group label is drawn folded into the label, not where
         // its atom is.
-        pos: atoms.iter().map(|&i| (!mol.atoms[i].group_h).then_some(mol.atoms[i].pos)).collect(),
+        pos: mol.atoms.iter().map(|a| (!a.group_h && drawn.contains(&a.id)).then_some(a.pos)).collect(),
         marks: Vec::new(),
     };
     for b in &mol.bonds {
@@ -551,44 +578,7 @@ pub(crate) fn expand(mol: &Molecule, atoms: &[usize], config: &Config) -> Result
             }
         }
     }
-    expand_labels(&mut raw, config)?;
     Ok(raw)
-}
-
-/// Replace every abbreviation ("Ph", "OMe", "CO2Et", …) by the atoms it stands for.
-fn expand_labels(raw: &mut Raw, config: &Config) -> Result<(), Unsupported> {
-    // A fragment may itself contain labels; a few rounds settle any sane nesting.
-    for _ in 0..8 {
-        let Some(i) = (0..raw.label.len()).find(|&i| !is_atom_label(&raw.label[i])) else {
-            return Ok(());
-        };
-        let label = raw.label[i].clone();
-        let frag = resolve_label(config, &label)
-            .or_else(|| {
-                let plain = plain_text(&label);
-                (plain != label).then(|| resolve_label(config, &plain)).flatten()
-            })
-            .ok_or_else(|| format!("unknown label \u{201c}{label}\u{201d}"))?;
-        let root = &frag.atoms[frag.attach_idx];
-        raw.label[i] = root.element.clone();
-        raw.charge[i] = root.charge;
-        let mut map = vec![i; frag.atoms.len()];
-        for (k, fa) in frag.atoms.iter().enumerate() {
-            if k != frag.attach_idx {
-                map[k] = raw.label.len();
-                raw.label.push(fa.element.clone());
-                raw.charge.push(fa.charge);
-                raw.pos.push(None);
-            }
-        }
-        for fb in &frag.bonds {
-            raw.bonds.push((map[fb.begin], map[fb.end], order_value(&fb.order)));
-        }
-    }
-    match raw.label.iter().find(|l| !is_atom_label(l)) {
-        Some(l) => Err(format!("unknown label \u{201c}{l}\u{201d}")),
-        None => Ok(()),
-    }
 }
 
 /// An attachment point of a substituent group drawn on its own.
