@@ -425,8 +425,6 @@ fn table_of_names() {
 
 /// Structures outside the supported classes are refused, never misnamed.
 const UNSUPPORTED: &[(&str, &str)] = &[
-    ("C1CCC2CCCCC2C1", "more than one ring"),
-    ("C1=CC=C2C=CC=CC2=C1", "more than one ring"),
     ("C1=COCC1", "heterocycle"),
     ("O=C1NC=CC=C1", "heterocycle"),
     ("CSC", "sulfide"),
@@ -755,9 +753,8 @@ fn heterocycles() {
 #[test]
 fn unsupported_heterocycles_say_why() {
     let cases = [
-        // Fused heterocycles: indole, quinoline.
-        ("C1=CC=C2NC=CC2=C1", "more than one ring"),
-        ("C1=CC=C2N=CC=CC2=C1", "more than one ring"),
+        // Fused heterocycles outside the table: thieno[3,2-b]thiophene.
+        ("S1C=CC2=C1C=CS2", "more than one ring"),
         // Partly hydrogenated rings and exocyclic double bonds on mancude rings.
         ("C1=COCC1", "partly hydrogenated"),
         ("C1CC=CNC1", "partly hydrogenated"),
@@ -1543,12 +1540,13 @@ fn wikipedia_ring_examples() {
             "3,3-dimethyl-7-oxo-6-(2-phenylacetamido)-4-thia-1-azabicyclo[3.2.0]heptane-2-carboxylic acid",
         ),
     ]);
+    // The figure's bicycloundecene.
+    check_names(&[("C1CCC2CCCCC=C2C1", "2,3,4,4a,5,6,7,8-octahydro-1H-benzo[7]annulene")]);
     check_refused(&[
         // DBU: two fused rings of five or more members take a fusion name (P-52.2.4.1).
         ("C1CCC2=NCCCN2CC1", "fusion nomenclature"),
         // The replacement example's figure: an isomer of DBU with the C=N in the
         // seven-membered ring.
-        ("C1CCC2CCCCC=C2C1", "fusion nomenclature"),
         ("C1CCN2CCCCN=C2C1", "fusion nomenclature"),
     ]);
 }
@@ -1557,11 +1555,9 @@ fn wikipedia_ring_examples() {
 #[test]
 fn unsupported_ring_systems_say_why() {
     check_refused(&[
-        // Ortho-fused rings of five or more members: fusion names (decahydronaphthalene,
-        // octahydropentalene, indole).
-        ("C1CCC2CCCCC2C1", "fusion nomenclature"),
-        ("C1CC2CCCC2C1", "fusion nomenclature"),
-        ("C1=CC=C2NC=CC2=C1", "fusion nomenclature"),
+        // Ortho-fused rings of five or more members: fusion names constructed for
+        // the system (a 5-10 one).
+        ("C1CC2CCCCCCCC2C1", "fusion nomenclature"),
         // More than two rings: adamantane, a dispiro compound.
         ("C1C2CC3CC1CC(C2)C3", "more than two rings"),
         ("C1CC11CCC2(CC1)CC2", "more than two rings"),

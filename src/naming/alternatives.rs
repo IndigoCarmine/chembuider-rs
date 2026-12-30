@@ -113,10 +113,10 @@ fn glycerol(g: &Graph, p: &Perceived) -> Option<String> {
 }
 
 /// The one ring of a structure whose other atoms are `outside` in number: a monocycle (not
-/// part of a von Baeyer system), its atoms in cyclic order.
+/// part of a von Baeyer or fused system), its atoms in cyclic order.
 fn only_ring<'p>(g: &Graph, p: &'p Perceived, outside: usize) -> Option<&'p [usize]> {
     match &p.rings[..] {
-        [r] if r.poly.is_none() && g.len() == r.atoms.len() + outside => Some(&r.atoms),
+        [r] if r.poly.is_none() && r.fused.is_none() && g.len() == r.atoms.len() + outside => Some(&r.atoms),
         _ => None,
     }
 }
@@ -174,7 +174,7 @@ fn conjunctive(g: &Graph, p: &Perceived) -> Option<String> {
     let [r] = &p.rings[..] else {
         return None;
     };
-    if r.poly.is_some() || r.hetero.is_some() {
+    if r.poly.is_some() || r.fused.is_some() || r.hetero.is_some() {
         return None;
     }
     let ring = &r.atoms;
