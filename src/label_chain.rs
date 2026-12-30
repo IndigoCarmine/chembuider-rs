@@ -40,6 +40,7 @@
 //! entry itself if there is none. Each fragment's own bond orders and charges are kept.
 
 mod condensed;
+pub(crate) mod expanded;
 
 pub(crate) use condensed::ALIASES;
 
@@ -72,6 +73,17 @@ pub fn resolve_label(config: &Config, label: &str) -> Option<Fragment> {
 /// bonds and has no reading at a chain end, where it would come out as an aldehyde. An atom
 /// with no bond yet takes any group. Fragment names are not held to this.
 pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
+    resolve_as_typed(config, label, bonds).or_else(|| {
+        let plain = condensed::plain(label);
+        let mut frag =
+            (!condensed::splits(config, &plain)).then(|| condensed::fragment_but_for_case(config, &plain)).flatten()?;
+        frag.name = label.to_string();
+        Some(frag)
+    })
+}
+
+/// [`resolve_label_on`] with the case of the letters as it is: `ph` is nothing.
+fn resolve_as_typed(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
     // Exact name first.
     if let Some(frag) = config.resolve_fragment(label) {
         return Some(frag);
@@ -81,13 +93,54 @@ pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Opt
     let read = |text: &str, element_first: bool| {
         condensed::fragment_named(config, text).or_else(|| condensed::read(config, text, bonds, element_first))
     };
-    let mut frag = read(&plain, false)
-        .or_else(|| condensed::reversed(config, &plain).and_then(|text| read(&text, true)))
-        .or_else(|| {
-            (!condensed::splits(config, &plain)).then(|| condensed::fragment_but_for_case(config, &plain)).flatten()
-        })?;
+    let mut frag =
+        read(&plain, false).or_else(|| condensed::reversed(config, &plain).and_then(|text| read(&text, true)))?;
     frag.name = label.to_string();
     Some(frag)
+}
+
+/// Why a label is not expanded where it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Unexpanded {
+    /// It has no reading there.
+    Unread,
+    /// It is a fragment whose attachment atom has no room for the bonds.
+    NoRoom,
+}
+
+/// What Expand puts in the place of `label` on an atom whose bonds to the rest of the structure come to
+/// `bonds`. They all go to the fragment's attachment atom. When that has no room for them (`Ph` written
+/// between two carbons: the ipso carbon already has three bond orders in the ring), the expansion would
+/// be over-valent, so the label is left as it is, like a label with no reading. The fragment's own
+/// hydrogens do not count: one too many is dropped (`SiH3` on a silicon with two bonds).
+///
+/// Both the command and the formula of a label ([`expanded`]) go by this.
+pub(crate) fn expansion(config: &Config, label: &str, bonds: i16) -> Result<Fragment, Unexpanded> {
+    with_room(resolve_label_on(config, label, Some(bonds)), bonds)
+}
+
+/// [`expansion`] with the case of the letters as it is, and also where it is not said how many `bonds` there
+/// are (one, then).
+pub(crate) fn expansion_as_typed(config: &Config, label: &str, bonds: Option<i16>) -> Result<Fragment, Unexpanded> {
+    with_room(resolve_as_typed(config, label, bonds), bonds.unwrap_or(1))
+}
+
+fn with_room(frag: Option<Fragment>, bonds: i16) -> Result<Fragment, Unexpanded> {
+    let frag = frag.ok_or(Unexpanded::Unread)?;
+    let root = &frag.atoms[frag.attach_idx];
+    if let Some(limit) = crate::molecule::charged_max_valence(&root.element, root.charge) {
+        let other = |b: &FragBond| match frag.attach_idx {
+            at if b.begin == at => Some(b.end),
+            at if b.end == at => Some(b.begin),
+            _ => None,
+        };
+        let heavy = |b: &&FragBond| other(b).and_then(|i| frag.atoms.get(i)).is_some_and(|a| a.element != "H");
+        let internal: i16 = frag.bonds.iter().filter(heavy).map(|b| b.order.valence()).sum();
+        if bonds + internal > limit {
+            return Err(Unexpanded::NoRoom);
+        }
+    }
+    Ok(frag)
 }
 
 // --- Tokenizer ---

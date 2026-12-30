@@ -328,6 +328,17 @@ impl Config {
         cfg
     }
 
+    /// Nothing but these fragments, to read labels with.
+    pub(crate) fn of_fragments(fragments: Vec<FragmentDef>) -> Self {
+        Self {
+            atom_shortcuts: Vec::new(),
+            bond_shortcuts: Vec::new(),
+            selection_shortcuts: Vec::new(),
+            style: StyleConfig::default(),
+            fragments,
+        }
+    }
+
     /// [`Config::load_from`] the current working directory: `./chembuilder_config.json` and
     /// `./fragments/`. A program that keeps the user's settings in a directory of its own
     /// should call [`Config::load_from`] with that directory instead.

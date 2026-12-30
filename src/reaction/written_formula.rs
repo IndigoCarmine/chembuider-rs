@@ -183,7 +183,7 @@ const LONGEST: usize = 13;
 
 const NONMETALS: [&str; 16] = ["H", "D", "B", "C", "N", "O", "F", "Si", "P", "S", "Cl", "As", "Se", "Br", "Te", "I"];
 
-pub(super) fn is_metal(element: &str) -> bool {
+pub(crate) fn is_metal(element: &str) -> bool {
     atomic_weight(element).is_some() && !NONMETALS.contains(&element) && !GASES.contains(&element)
 }
 

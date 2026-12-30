@@ -68,7 +68,7 @@ pub use formula::{MolecularFormula, PolymerFormula, atomic_weight, molecular_wei
 pub use ion::{Adduct, ELECTRON_MASS, Ion, IonError};
 pub use isotopes::isotopes;
 pub(crate) use label_formula::formula_groups;
-pub use label_formula::{FormulaGroup, LabelFormulaError, fragment_groups, fragment_groups_with, set_formula_groups};
+pub use label_formula::{FormulaGroup, LabelFormulaError, fragment_groups, fragment_groups_with, set_fragments};
 pub use model::{Analysis, FILE_FORMAT, FILE_VERSION, Mass, Product, Reactant, Reaction, StructureRole};
 pub use properties::{FormulaAnalysis, IsotopePeak, REPORT_MIN_RELATIVE};
 pub use scheme::{Arrow, ArrowLabel, ReactionScheme, SchemeItem, SchemeLayout, SchemeStructure, StructureId};
@@ -80,3 +80,4 @@ pub use style::ReactionStyle;
 pub use table::{AnalysisTable, BlockKind, Cell, PRODUCT_ROWS, REACTANT_ROWS, TableBlock};
 pub use text::{Run, RunLayout};
 pub use view::{FigureLayout, ReactionView};
+pub(crate) use written_formula::is_metal;
