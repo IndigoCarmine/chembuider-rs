@@ -204,19 +204,10 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
         // Expand a label (e.g. "Bor") into its fragment.
         "x" | "X" => {
             if let Some(atom_id) = editor.hovered_atom.or(editor.hotspot_atom) {
-                // A label with no reading is reported (`unexpanded_label`), unless it is a plain
-                // element, which has nothing to expand.
-                let mut readable = interact::key_targets(editor, atom_id);
-                readable.retain(|&id| interact::is_expandable(editor, id));
-                if !readable.is_empty() {
-                    for id in readable {
-                        interact::expand_label(editor, id);
-                    }
-                } else if let Some(atom) = editor.molecule.atom_by_id(atom_id)
-                    && crate::molecule::elements::atomic_number(&atom.element).is_none()
-                {
-                    editor.unexpanded_label = Some(atom.element.clone());
-                }
+                // The one pointed at first: of those that stay, it is the one to tell of.
+                let mut targets = interact::key_targets(editor, atom_id);
+                targets.sort_by_key(|&id| id != atom_id);
+                interact::expand_labels(editor, &targets);
                 return KeyFlow::Continue;
             }
         }

@@ -235,10 +235,13 @@ pub struct GroupTable {
     longest: usize,
     /// The fragments labels are expanded with.
     names: Config,
-    /// What labels came to with so many bonds (`None`: not said how many). Reading one is slow, and formulas
+    /// What labels came to with so many bonds (`None`: not said how many) and a charge. Reading one is slow, and formulas
     /// are asked for in every frame.
-    read: Mutex<HashMap<(String, Option<i16>), Expansion>>,
+    read: Mutex<HashMap<ReadAs, Expansion>>,
 }
+
+/// A label with what its bonds come to and its charge.
+type ReadAs = (String, Option<i16>, i8);
 
 /// The most labels remembered.
 const MOST_READ: usize = 4096;
@@ -271,14 +274,14 @@ impl GroupTable {
     }
 
     /// [`expansion_as_typed`], remembered. The name of a ligand is not taken apart: `COD` is no C, O and D.
-    fn expansion(&self, label: &str, bonds: Option<i16>) -> Expansion {
-        let key = (label.to_string(), bonds);
+    fn expansion(&self, label: &str, bonds: Option<i16>, charge: i8) -> Expansion {
+        let key = (label.to_string(), bonds, charge);
         if let Some(known) = self.read.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return known.clone();
         }
         let expansion = Expansion::new(match !is_parsable(label) || self.is_ligand(label) {
-            true => Err(Unexpanded::Unread),
-            false => expansion_as_typed(&self.names, label, bonds),
+            true => Err(Unexpanded::Unknown),
+            false => expansion_as_typed(&self.names, label, bonds, charge),
         });
         let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         if read.len() >= MOST_READ {
@@ -296,14 +299,16 @@ impl GroupTable {
 
     /// `mol` with its labels expanded.
     pub(super) fn expanded<'a>(&self, mol: &'a Molecule) -> Expanded<'a> {
-        // Expand gives an atom the charge of the fragment, and `NH2` between two atoms loses a hydrogen: not
-        // where it has the charge that makes room for both (R2NH2+).
-        let charged = |label: &str, charge: i8, bonds: i16| {
-            let written = || MolecularFormula::of_label_in(label, self);
-            let charge = self.making_room(label, charge);
-            charge != 0 && bonds > 1 && written().is_ok_and(|f| is_closed(&f, charge, bonds) == Some(true))
-        };
-        expanded(mol, |label, bonds| self.expansion(label, Some(bonds)), charged)
+        expanded(mol, |label, bonds, charge| {
+            let expansion = self.expansion(label, Some(bonds), charge);
+            // A charge with no place takes nothing from what the label says without it: on one bond, or on as few
+            // as it has any reading for (`NMe` between two atoms).
+            let fits = |bonds| self.expansion(label, Some(bonds), 0).is_ok();
+            match charge != 0 && expansion.is_err() && !(1..bonds).any(fits) {
+                true => self.expansion(label, Some(bonds), 0),
+                false => expansion,
+            }
+        })
     }
 
     /// Whether `formula`, which is how `label` reads, is what a label that is not expanded stands for on an
@@ -319,7 +324,7 @@ impl GroupTable {
         if open <= 0 {
             return true;
         }
-        let no_room = matches!(*self.expansion(label, Some(open)), Err(Unexpanded::NoRoom));
+        let no_room = matches!(*self.expansion(label, Some(open), 0), Err(Unexpanded::NoRoom));
         if open == 1 && !no_room {
             return true;
         }
@@ -333,7 +338,7 @@ impl GroupTable {
         let elements = MolecularFormula::parse(&plain).as_ref() == Some(formula);
         let charge = self.making_room(label, charge);
         if charge == 0 {
-            let fits = |bonds| self.expansion(label, Some(bonds)).is_ok();
+            let fits = |bonds| self.expansion(label, Some(bonds), 0).is_ok();
             let too_many = no_room || (1..open).any(fits);
             if !too_many && (open + 1..=MOST_BONDS).any(fits) {
                 return true;
@@ -350,7 +355,7 @@ impl GroupTable {
 
     /// `charge` where it gives the atom of `label` one more bond (N+, O+, B−), else 0.
     fn making_room(&self, label: &str, charge: i8) -> i8 {
-        let first = match &*self.expansion(label, None) {
+        let first = match &*self.expansion(label, None, 0) {
             Ok(frag) => frag.atoms[frag.attach_idx].element.clone(),
             Err(_) => label.chars().take(1).collect(),
         };

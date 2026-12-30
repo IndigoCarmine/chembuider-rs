@@ -1,6 +1,7 @@
 use super::{ChemStructEditor, DEFAULT_BOND_LENGTH};
 use crate::config::{AtomAction, BondAction, ResolvedAtomAction, SelectionAction};
 use crate::input::{DrawingKey, InputMap};
+use crate::label_chain::Unexpanded;
 use crate::molecule::page::snap_direction;
 use crate::molecule::{
     ArrowKind, BondOrder, BondStereo, CurlyArrow, CurlyEnd, CurlyKind, PageArrow, PageObject, PageShape, ShapeKind,
@@ -2515,20 +2516,41 @@ fn keystrokes_after(ui: &egui::Ui, index: usize) -> Vec<egui::Event> {
 
 // --- ExpandLabel ---
 
-/// The fragment the label of `atom_id` expands into, read for the bonds the atom has
-/// ([`resolve_label_on`](crate::label_chain::resolve_label_on)); `None` when it has no reading.
-pub(crate) fn label_reading(editor: &ChemStructEditor, atom_id: u32) -> Option<crate::molecule::fragment::Fragment> {
+/// Why [`expand_label`] leaves the label of `atom_id` as it is; `None` when it does not, or there is no
+/// such atom.
+pub(crate) fn why_not_expanded(editor: &ChemStructEditor, atom_id: u32) -> Option<Unexpanded> {
+    if let Some(c) = editor.molecule.compound_of_label(atom_id) {
+        return editor.molecule.compound_structure(c.id).is_none().then_some(Unexpanded::Unknown);
+    }
     let atom = editor.molecule.atom_by_id(atom_id)?;
-    let bonds = editor.molecule.bond_order_sum(atom_id);
-    crate::label_chain::resolve_label_on(&editor.config, &atom.element, Some(bonds))
+    crate::label_chain::why_not_expanded(
+        &editor.config,
+        &atom.element,
+        editor.molecule.bond_order_sum(atom_id),
+        atom.charge,
+    )
 }
 
-/// Whether [`expand_label`] has something to put in the place of the label of `atom_id`.
-pub(crate) fn is_expandable(editor: &ChemStructEditor, atom_id: u32) -> bool {
-    match editor.molecule.compound_of_label(atom_id) {
-        Some(c) => editor.molecule.compound_structure(c.id).is_some(),
-        None => label_reading(editor, atom_id).is_some(),
+/// Expand the labels among `atoms`, and note those that stay ([`ChemStructEditor::unexpanded_labels`]). A plain
+/// element has nothing to expand.
+pub(crate) fn expand_labels(editor: &mut ChemStructEditor, atoms: &[u32]) {
+    editor.unexpanded_labels.clear();
+    for &id in atoms {
+        match why_not_expanded(editor, id) {
+            None => {
+                expand_label(editor, id);
+            }
+            Some(why) => {
+                let label = editor.molecule.atom_by_id(id).map(|a| a.element.clone()).unwrap_or_default();
+                let left = (label, why);
+                let element = crate::molecule::elements::atomic_number(&left.0).is_some();
+                if !element && !editor.unexpanded_labels.contains(&left) {
+                    editor.unexpanded_labels.push(left);
+                }
+            }
+        }
     }
+    editor.unexpanded_label = editor.unexpanded_labels.first().map(|(label, _)| label.clone());
 }
 
 /// Replace an atom whose element text matches a known fragment name with the
@@ -2541,11 +2563,12 @@ pub(crate) fn expand_label(editor: &mut ChemStructEditor, atom_id: u32) -> bool 
     if editor.molecule.compound_of_label(atom_id).is_some() {
         return editor.expand_compound(atom_id);
     }
-    let Some(label) = editor.molecule.atom_by_id(atom_id).map(|a| a.element.as_str()) else { return false };
+    let Some(atom) = editor.molecule.atom_by_id(atom_id) else { return false };
     let bonds = editor.molecule.bond_order_sum(atom_id);
-    let Ok(frag) = crate::label_chain::expansion(&editor.config, label, bonds) else { return false };
+    let expansion = crate::label_chain::expansion(&editor.config, &atom.element, bonds, atom.charge);
+    let Ok(frag) = expansion else { return false };
 
-    // Change attach atom's element to match fragment's root atom
+    // Change attach atom's element to match fragment's root atom, whose charge has the label's in it
     let root_elem = frag.atoms[frag.attach_idx].element.clone();
     let root_charge = frag.atoms[frag.attach_idx].charge;
     if let Some(atom) = editor.molecule.atom_by_id_mut(atom_id) {
@@ -2812,12 +2835,12 @@ mod tests {
         /// What is wrong with `label`; and how often it was weighed.
         fn check(label: &str) -> (Vec<String>, usize) {
             let (mut wrong, mut weighed) = (Vec::new(), 0);
-            for (orders, bracket) in
-                [("1", 1), ("11", 1), ("111", 1), ("2", 1), ("21", 1), ("3", 1), ("1111", 1), ("1", 3), ("11", 2)]
-            {
+            let bonds = ["1", "11", "111", "2", "21", "3", "1111"];
+            let cases = bonds.iter().flat_map(|orders| [0, 1, -1].map(|charge| (*orders, 1, charge)));
+            for (orders, bracket, charge) in cases.chain([("1", 3, 0), ("11", 2, 0), ("11", 2, 1), ("1", 1, 2)]) {
                 let mut editor = ChemStructEditor::default();
                 let mol = &mut editor.molecule;
-                let x = mol.add_atom(label.to_string(), [0.0, 0.0], 0);
+                let x = mol.add_atom(label.to_string(), [0.0, 0.0], charge);
                 for (k, order) in orders.chars().enumerate() {
                     // Far off, or what is put in could land on them.
                     let (sin, cos) = (k as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
@@ -2850,11 +2873,28 @@ mod tests {
                     }
                 }
                 let drawn = MolecularFormula::of(&editor.molecule);
+                let what = |of: &str| format!("{label} {orders} x{bracket} {charge:+}: {of}");
+                let net: i32 = editor.molecule.atoms.iter().map(|a| a.charge as i32).sum();
+                if net != charge as i32 {
+                    wrong.push(what(&format!("a net charge of {net:+}")));
+                }
+                // The charge brings no hydrogen the label does not have, and takes none but for a bond too many.
+                let expanded = editor.molecule.atom_by_id(x).unwrap().element != label;
+                if charge != 0 && expanded && bracket == 1 {
+                    let hydrogens = |f: &MolecularFormula| f.counts.iter().find(|(el, _)| el == "H").map_or(0, |h| h.1);
+                    let own = hydrogens(&MolecularFormula::of_label(label).unwrap());
+                    let around: usize = orders.chars().map(|o| 4 - o.to_digit(10).unwrap() as usize).sum();
+                    let now = hydrogens(&drawn);
+                    let spare = orders.chars().map(|o| o.to_digit(10).unwrap() as usize).sum::<usize>() - 1;
+                    if now > own + around || now + spare < own + around {
+                        wrong.push(what(&format!("{now} H for {own} and {around}")));
+                    }
+                }
                 match counted.weight() {
                     Some(_) if counted == drawn => weighed += 1,
                     // Not weighed, and Expand leaves something of it.
                     None if left => {}
-                    _ => wrong.push(format!("{label} {orders} x{bracket}: {} for {}", counted.plain(), drawn.plain())),
+                    _ => wrong.push(what(&format!("{} for {}", counted.plain(), drawn.plain()))),
                 }
             }
             (wrong, weighed)
@@ -2869,6 +2909,93 @@ mod tests {
         assert!(wrong.is_empty(), "{}: {:#?}", wrong.len(), &wrong[..wrong.len().min(40)]);
         let weighed: usize = parts.iter().map(|(_, n)| n).sum();
         assert!(weighed > 2500, "{weighed}");
+    }
+
+    /// The charge of a label is that of the atom Expand puts there, where that can have it with the bonds and
+    /// the hydrogens there are; else the label stays, and why is told.
+    #[test]
+    fn the_charge_of_a_label_survives_its_expansion() {
+        use crate::label_chain::Unexpanded::{Charge, NoRoom, Unknown};
+        use crate::reaction::MolecularFormula;
+        let on = |label: &str, charge: i8, orders: &str| {
+            let mut editor = ChemStructEditor::default();
+            let x = editor.molecule.add_atom(label.into(), [0.0, 0.0], charge);
+            for (k, order) in orders.chars().enumerate() {
+                let c = editor.molecule.add_atom("C".into(), [99.0, 99.0 * k as f32], 0);
+                editor.molecule.add_bond(x, c, order_of(order));
+            }
+            let why = why_not_expanded(&editor, x);
+            let done = expand_label(&mut editor, x);
+            let mol = &editor.molecule;
+            let root = mol.atom_by_id(x).unwrap();
+            assert!(!mol.atoms.iter().any(|a| crate::molecule::depict::is_valence_invalid(mol, a.id)), "{label}");
+            let net: i32 = mol.atoms.iter().map(|a| a.charge as i32).sum();
+            assert_eq!((done, net), (why.is_none(), charge as i32), "{label} {charge:+} {orders}");
+            (why, format!("{}{:+}", root.element, root.charge), MolecularFormula::of(mol).plain())
+        };
+        for (label, charge, orders, root, formula) in [
+            ("NH2", 1, "11", "N+1", "C2H8N"),
+            ("NMe2", 1, "11", "N+1", "C4H12N"),
+            ("NHMe", 1, "11", "N+1", "C3H10N"),
+            ("NH", 1, "111", "N+1", "C3H10N"),
+            ("NMe3", 1, "1", "N+1", "C4H12N"),
+            ("NH_3", 1, "1", "N+1", "CH6N"),
+            ("PPh3", 1, "1", "P+1", "C19H18P"),
+            ("NMe2", 1, "2", "N+1", "C3H8N"),
+            ("OH", 1, "11", "O+1", "C2H7O"),
+            ("OMe", 1, "11", "O+1", "C3H9O"),
+            ("SMe", 1, "11", "S+1", "C3H9S"),
+            ("BF3", -1, "1", "B-1", "CH3BF3"),
+            ("BH2", -1, "11", "B-1", "C2H8B"),
+            ("NH", -1, "1", "N-1", "CH4N"),
+            ("CH2", 1, "1", "C+1", "C2H5"),
+            ("CH2", -1, "1", "C-1", "C2H5"),
+            ("CO", 1, "1", "C+1", "C2H3O"),
+            // Alone, where the label is all of the ion.
+            ("NMe4", 1, "", "N+1", "C4H12N"),
+            ("OMe", -1, "", "O-1", "CH3O"),
+            ("OAc", -1, "", "O-1", "C2H3O2"),
+            ("OH", -1, "", "O-1", "HO"),
+            ("BF4", -1, "", "B-1", "BF4"),
+            // The charge of the fragment's own atom is made up for: N+ and O- of a nitro group.
+            ("NO2", -1, "", "N+0", "NO2"),
+            ("N3", -1, "", "N-1", "N3"),
+            // Its own charges stay as they are, of no matter to the label's.
+            ("NO2", 0, "1", "N+1", "CH3NO2"),
+            ("N3", 0, "1", "N+0", "CH3N3"),
+            // A metal has no valence to go by.
+            ("MgBr", 1, "", "Mg+1", "BrMg"),
+        ] {
+            assert_eq!(on(label, charge, orders), (None, root.into(), formula.into()), "{label} {charge:+} {orders}");
+        }
+        for (label, charge, orders, why) in [
+            // No room for the charge, or a hydrogen too few to fill it.
+            ("Ph", 1, "1", Charge),
+            ("Me", 1, "1", Charge),
+            ("NH2", 1, "1", Charge),
+            ("NH2", -1, "11", Charge),
+            ("OH", 1, "1", Charge),
+            ("NO2", 1, "1", Charge),
+            ("NO2", -1, "1", Charge),
+            ("N3", 1, "1", Charge),
+            ("Boc", -1, "1", Charge),
+            ("EtPh", 1, "1", Charge),
+            ("NMe", 1, "11", Charge),
+            // No peroxide, which there would be room for.
+            ("COOH", 1, "11", NoRoom),
+            ("Ph", 0, "11", NoRoom),
+            ("Ph", 1, "11", NoRoom),
+            ("OMe", 0, "11", NoRoom),
+            ("CH_3", 0, "11", NoRoom),
+            ("NHBoc", 0, "11", NoRoom),
+            ("NMe2", 0, "2", NoRoom),
+            ("TDP", 0, "2", NoRoom),
+            ("Qq", 0, "11", Unknown),
+            ("R", 1, "1", Unknown),
+            ("CO", 0, "1", Unknown),
+        ] {
+            assert_eq!(on(label, charge, orders).0, Some(why), "{label} {charge:+} {orders}");
+        }
     }
 
     /// What there is where a label has more bonds than one: on the atom Expand puts there, if it has room
@@ -2931,6 +3058,11 @@ mod tests {
         assert_eq!(on("NMe2", "C", 0, "11"), "C2H6[NMe2] ?");
         assert_eq!(on("OH", "C", 1, "11"), "C2H7O");
         assert_eq!(on("Ph", "C", 1, "11"), "C2H6[Ph] ?");
+        // One without a place takes nothing from the label.
+        assert_eq!(on("EtPh", "C", 1, "1"), "C9H12");
+        assert_eq!(on("NH2", "C", 1, "1"), "CH5N");
+        assert_eq!(on("NMe", "C", 1, "11"), "C3H9N");
+        assert_eq!(on("Me", "C", 1, "11"), "C2H6[Me] ?");
         // A metal takes nothing of a ligand, however many bonds are drawn.
         for (label, formula) in [("OAc", "C2H3O2Pd2"), ("OH", "HOPd2"), ("Ph", "C6H5Pd2"), ("PPh2", "C12H10PPd2")] {
             assert_eq!(on(label, "Pd", 0, "11"), formula);

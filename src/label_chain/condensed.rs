@@ -36,7 +36,7 @@
 use super::{element_atom, token_names};
 use crate::config::Config;
 use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
-use crate::molecule::{BondOrder, Molecule, charged_valence, max_valence, normal_valence};
+use crate::molecule::{BondOrder, Molecule, charged_max_valence, charged_valence, normal_valence};
 use std::f32::consts::{FRAC_PI_3, PI, TAU};
 
 /// Bond length of the layout, matching `widget::DEFAULT_BOND_LENGTH` and the fragment files.
@@ -220,8 +220,8 @@ fn unit_names(config: &Config) -> Vec<&str> {
         .filter(|def| def.atoms.len() > 1)
         .filter(|def| {
             let others: Vec<&str> = names.iter().copied().filter(|n| *n != def.name).collect();
-            read_with(config, &others, &def.name, None, true)
-                .is_some_and(|spelled| same_heavy_atoms(&spelled, &def.to_fragment()))
+            read_with(config, &others, &def.name, None, 0, true)
+                .is_some_and(|(spelled, _)| same_heavy_atoms(&spelled, &def.to_fragment()))
         })
         .map(|def| def.name.as_str())
         .collect();
@@ -418,6 +418,8 @@ fn steps(config: &Config, items: &[Item], out: &mut Vec<Step>) -> Option<()> {
 struct Node {
     kind: Kind,
     h: u8,
+    /// That of the label, on the first atom if it is an element.
+    charge: i8,
     parent: Option<usize>,
     children: Vec<usize>,
 }
@@ -497,12 +499,12 @@ fn accepts(nodes: &[Node], at: usize, copy: bool) -> bool {
     let node = &nodes[at];
     let has_parent = node.parent.is_some();
     match &node.kind {
-        Kind::Elem(e) => match max_valence(e) {
+        Kind::Elem(e) => match charged_max_valence(e, node.charge) {
             Some(max) => {
                 // The first atom keeps a bond for the structure it is written on — but a
                 // leading hydrogen is a molecule of its own (`HCl`).
                 let back = (has_parent || e != "H") as usize;
-                node.h as usize + node.children.len() + 1 + back <= max as usize
+                (node.h as usize + node.children.len() + 1 + back) as i16 <= max + (node.charge != 0) as i16
             }
             // No known valence: one bond onward, or several of one counted unit (`SnBu3`).
             None => node.children.is_empty() || copy,
@@ -524,7 +526,7 @@ fn orders(nodes: &[Node]) -> Option<Vec<i16>> {
         }
         let all_single = sum == node.children.len() as i16;
         let Kind::Elem(e) = &node.kind else { return all_single.then_some(1) };
-        let Some(valence) = normal_valence(e) else { return (all_single && node.h == 0).then_some(1) };
+        let Some(valence) = charged_valence(e, node.charge) else { return (all_single && node.h == 0).then_some(1) };
         // Sulfur and phosphorus reach their higher valences through terminal oxygens only.
         let oxo = node
             .children
@@ -539,7 +541,7 @@ fn orders(nodes: &[Node]) -> Option<Vec<i16>> {
             "P" => 2 * oxo.min(1),
             _ => 0,
         };
-        let left = valence as i16 + expanded - node.h as i16 - sum;
+        let left = valence + expanded - node.h as i16 - sum;
         let wanted = if node.parent.is_some() { 1..=3 } else { 0..=i16::MAX };
         wanted.contains(&left).then_some(left)
     }
@@ -555,6 +557,8 @@ struct Want {
     left: Option<i16>,
     /// The label is on an atom with no bonds, so it may be a molecule of its own (`HCl`).
     alone: bool,
+    /// The charge of the first atom.
+    charge: i8,
 }
 
 /// Whether the finished tree is a reading of the label, and its bond orders if so.
@@ -607,10 +611,11 @@ fn search(all: &[Step], at: usize, partial: Partial, want: Want, tried: &mut usi
             None
         }
         Step::Unit { kind, h, copy } => {
-            let node = |parent| Node { kind: kind.clone(), h: *h, parent, children: Vec::new() };
+            let node = |parent, charge| Node { kind: kind.clone(), h: *h, charge, parent, children: Vec::new() };
             if partial.nodes.is_empty() {
                 let mut next = partial;
-                next.nodes.push(node(None));
+                let element = matches!(kind, Kind::Elem(_));
+                next.nodes.push(node(None, if element { want.charge } else { 0 }));
                 next.stack.push(0);
                 return search(all, at + 1, next, want, tried);
             }
@@ -629,7 +634,7 @@ fn search(all: &[Step], at: usize, partial: Partial, want: Want, tried: &mut usi
                     next.stack.truncate(position + 1);
                 }
                 let id = next.nodes.len();
-                next.nodes.push(node(Some(anchor)));
+                next.nodes.push(node(Some(anchor), 0));
                 next.nodes[anchor].children.push(id);
                 next.stack.push(id);
                 next.last_anchor = Some(anchor);
@@ -651,8 +656,17 @@ fn search(all: &[Step], at: usize, partial: Partial, want: Want, tried: &mut usi
 ///
 /// `element_first`: the label must start with an element, whose valence then vouches for the
 /// reading. A reversed label is read so.
-pub(super) fn read(config: &Config, label: &str, bonds: Option<i16>, element_first: bool) -> Option<Fragment> {
-    read_with(config, &unit_names(config), label, bonds, element_first)
+///
+/// With a `charge` an element that comes first has it, and the valences it leaves are those of the ion; with no
+/// bonds, the label must then be all of it (`NMe4`). Also whether an element comes first.
+pub(super) fn read(
+    config: &Config,
+    label: &str,
+    bonds: Option<i16>,
+    charge: i8,
+    element_first: bool,
+) -> Option<(Fragment, bool)> {
+    read_with(config, &unit_names(config), label, bonds, charge, element_first)
 }
 
 /// [`read`] with `names` as the names a unit may be.
@@ -661,8 +675,9 @@ fn read_with(
     names: &[&str],
     label: &str,
     bonds: Option<i16>,
+    charge: i8,
     element_first: bool,
-) -> Option<Fragment> {
+) -> Option<(Fragment, bool)> {
     let lists: Vec<Vec<Step>> = items(names, label)
         .iter()
         .filter_map(|items| {
@@ -678,16 +693,20 @@ fn read_with(
         .collect();
     let drawn = bonds.filter(|b| *b > 0);
     let alone = bonds.unwrap_or(0) == 0;
-    let mut wants = vec![Want { left: Some(drawn.unwrap_or(1)), alone }];
-    if drawn.is_none() {
-        wants.push(Want { left: None, alone });
+    let ion = charge != 0 && bonds == Some(0);
+    let mut wants = vec![Want { left: Some(if ion { 0 } else { drawn.unwrap_or(1) }), alone, charge }];
+    if drawn.is_none() && !ion {
+        wants.push(Want { left: None, alone, charge });
     }
     let mut tried = 0;
     for want in wants {
         for all in &lists {
             if let Some((nodes, orders)) = search(all, 0, Partial::default(), want, &mut tried) {
                 let layout = Layout { nodes: &nodes, orders: &orders, atoms: Vec::new(), bonds: Vec::new() };
-                return layout.fragment();
+                let element = matches!(nodes[0].kind, Kind::Elem(_));
+                // An atom on its own shows no hydrogens (`NH4`).
+                let bare = ion && nodes.len() == 1;
+                return layout.fragment().filter(|_| !bare).map(|frag| (frag, element));
             }
         }
     }
@@ -773,7 +792,7 @@ impl Layout<'_> {
 
     fn place_atom(&mut self, at: usize, symbol: String, pos: [f32; 2], incoming: Option<f32>, depth: usize) -> usize {
         let index = self.atoms.len();
-        self.atoms.push(FragAtom { element: symbol, pos, charge: 0 });
+        self.atoms.push(FragAtom { element: symbol, pos, charge: self.nodes[at].charge });
         let children = self.nodes[at].children.clone();
         let count = children.len();
         let directions: Vec<f32> = match incoming {
