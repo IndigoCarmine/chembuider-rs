@@ -4,7 +4,8 @@
 //!
 //! **What corresponds** is the largest connected part two structures have in common
 //! ([`common_part`]), since a reactant is seldom whole in its product: a leaving group goes, a bond
-//! changes its order. Hydrogens are left out, and a label (`Ph`, `OMe`) is an atom of its own kind.
+//! changes its order. Hydrogens are left out, and an abbreviation (`Ph`, `OMe`) is an atom of its own kind.
+//! The label of a compound ([`super::compound`]) is the structure it stands for, which is not turned.
 //! No atom of a product is taken for two reactants.
 //!
 //! **How they are turned**: by the angle that brings the common part nearest to the one it is to lie
@@ -513,13 +514,46 @@ impl Molecule {
         extents: Option<&Extents>,
         mut settle: impl FnMut(&mut Molecule, &[u32]),
     ) -> Laid {
+        let resolved = self.resolve_compounds();
+        if resolved.owner.is_empty() {
+            return self.align_steps(arrows, extents, HashSet::new(), settle);
+        }
+        // A label is gone by as the structure it stands for, and is not turned itself.
+        let put_in: HashSet<u32> = resolved.owner.keys().copied().collect();
+        let mut whole = resolved.molecule.into_owned();
+        let laid = whole.align_steps(arrows, extents, put_in.clone(), |mol, structure| {
+            if !structure.iter().any(|a| put_in.contains(a)) {
+                settle(mol, structure);
+            }
+        });
+        let is: HashMap<u32, &super::Atom> = whole.atoms.iter().map(|a| (a.id, a)).collect();
+        for a in &mut self.atoms {
+            if let Some(now) = is.get(&a.id) {
+                a.clone_from(now);
+            }
+        }
+        for (o, now) in self.objects.iter_mut().zip(whole.objects) {
+            if matches!(o, PageObject::Text(_) | PageObject::Arrow(_) | PageObject::Shape(_) | PageObject::Curly(_)) {
+                *o = now;
+            }
+        }
+        laid
+    }
+
+    /// [`align_reactions`](Self::align_reactions) of a drawing without labels, `fixed` being left as it is.
+    fn align_steps(
+        &mut self,
+        arrows: &[u32],
+        extents: Option<&Extents>,
+        mut fixed: HashSet<u32>,
+        mut settle: impl FnMut(&mut Molecule, &[u32]),
+    ) -> Laid {
         let sides = |id: &u32| {
             let sides = self.reaction_sides(Some(self.object_by_id(*id)?.as_arrow()?));
             let reference = self.reference(&sides.reactants, &sides.products);
             (!sides.reactants.is_empty() && !sides.products.is_empty()).then_some((sides, reference))
         };
         let mut steps: Vec<_> = arrows.iter().filter_map(sides).collect();
-        let mut fixed: HashSet<u32> = HashSet::new();
         let mut laid = Laid::default();
         /// The reactant a step goes by.
         fn first((sides, reference): &(TableColumns, Option<Reference>)) -> &Vec<u32> {

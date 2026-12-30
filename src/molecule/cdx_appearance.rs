@@ -98,7 +98,7 @@ pub(crate) fn tag_text(tag: &CdxObject) -> Option<String> {
 /// `value` (the text of one of this module's tags) without its version word, when its version
 /// is one this reads: none given, or `v=1` ([`TAG_VERSION`]). `None` for any other version,
 /// or a `v` that does not read.
-fn without_known_version(value: &str) -> Option<String> {
+pub(crate) fn without_known_version(value: &str) -> Option<String> {
     let mut version = 1;
     let mut words = Vec::new();
     for word in value.split_whitespace() {
@@ -112,7 +112,7 @@ fn without_known_version(value: &str) -> Option<String> {
 
 /// The text of `obj`'s object tag named `name` without its version word
 /// ([`without_known_version`]), if it has such a tag holding text of a version this reads.
-fn tag_value(obj: &CdxObject, name: &str) -> Option<String> {
+pub(crate) fn tag_value(obj: &CdxObject, name: &str) -> Option<String> {
     without_known_version(&tag_text(tag_named(obj, name)?)?)
 }
 

@@ -14,7 +14,7 @@ use super::Molecule;
 use super::page::{ArrowKind, PageArrow, PageObject, PageText, ReactionTable, TableEntry, TextAlign, WrittenEntry};
 use super::reaction_cleanup::{Bounds, caption_of, riding_on};
 use crate::reaction::MolecularFormula;
-use crate::reaction::conditions::{Amounts, WrittenReagent, identity, is_list, plain_text, read_conditions};
+use crate::reaction::conditions::{Amounts, WrittenReagent, identity, is_list, plain_text, read_conditions_with};
 use crate::reaction::edit::{CellRef, Field, ParseError, field_at, parse_value, set_field};
 use crate::reaction::model::{Analysis, Mass, Product, Reactant};
 use crate::reaction::table::{BlockKind, PRODUCT_ROWS, REACTANT_ROWS, TableBlock, product_cells, reactant_cells};
@@ -242,14 +242,33 @@ impl Molecule {
     /// arrow is of that one and no other; one that only lies there is the arrow's as a structure is. The
     /// caption of a structure is neither; but between a structure over the arrow and the shaft a list of
     /// conditions ([`is_list`](crate::reaction::conditions::is_list)) is no caption.
+    ///
+    /// A label in them ([`super::compound`]) is read as the structure it stands for, as that is now.
     pub fn written_reagents(&self, arrow: &PageArrow) -> Vec<WrittenReagent> {
+        let mut labels = Vec::new();
+        let mut all = String::new();
+        let mut from = 0;
+        for text in self.texts_at(arrow) {
+            let plain = plain_text(text);
+            labels.extend(self.labels_in(text).into_iter().map(|(r, named)| (r.start + from..r.end + from, named)));
+            from += plain.chars().count() + 1;
+            all += &plain;
+            all.push('\n');
+        }
+        read_conditions_with(all.trim_end_matches('\n'), &labels)
+    }
+
+    /// The texts over and under `arrow` that say what is there.
+    fn texts_at(&self, arrow: &PageArrow) -> Vec<&PageText> {
+        // What a structure is called is not said of an arrow it lies by.
+        let captions: HashSet<u32> = self.compounds.iter().filter_map(|c| c.caption).collect();
         let on = |id: u32| self.on_arrows.iter().find(|on| on.what.objects.contains(&id));
         let mut structures: Option<Vec<(Bounds, Vec<u32>)>> = None;
         let mut texts: Vec<&PageText> = self
             .objects
             .iter()
             .filter_map(PageObject::as_text)
-            .filter(|text| !text.is_blank())
+            .filter(|text| !text.is_blank() && !captions.contains(&text.id))
             .filter(|text| match on(text.id) {
                 Some(on) => on.arrow == arrow.id && on.what.atoms.is_empty(),
                 None => {
@@ -270,14 +289,21 @@ impl Molecule {
                     });
                     structures.iter().filter(|(bounds, _)| caption_of(bounds, &own)).all(|(bounds, atoms)| {
                         let further = riding_on(arrow, bounds).is_some_and(|s| s * off > 0.0 && s.abs() > off.abs());
-                        further && is_list(&plain_text(text), &MolecularFormula::of(&self.substructure(atoms)))
+                        further && {
+                            let drawn = MolecularFormula::of(&self.substructure(atoms));
+                            is_list(&plain_text(text), &drawn, &self.labels_in(text))
+                        }
                     })
                 }
             })
             .collect();
         texts.sort_by(|a, b| a.pos[1].total_cmp(&b.pos[1]).then(a.pos[0].total_cmp(&b.pos[0])));
-        let texts: Vec<String> = texts.into_iter().map(plain_text).collect();
-        read_conditions(&texts.join("\n"))
+        texts
+    }
+
+    /// All the texts at the arrows.
+    pub(crate) fn arrow_texts(&self) -> Vec<&PageText> {
+        self.arrows().flat_map(|a| self.texts_at(a)).collect()
     }
 
     pub fn reaction_table_columns(&self, table: &ReactionTable) -> TableColumns {
@@ -285,13 +311,27 @@ impl Molecule {
     }
 
     /// A copy of the atoms `atoms` and the bonds among them: one structure on its own, to take
-    /// its formula from.
+    /// its formula from. A label is in it as one, with what it stands for.
     pub fn substructure(&self, atoms: &[u32]) -> Molecule {
         let keep: HashSet<u32> = atoms.iter().copied().collect();
         let mut m = Molecule::default();
         m.atoms = self.atoms.iter().filter(|a| keep.contains(&a.id)).cloned().collect();
         m.bonds = self.bonds.iter().filter(|b| keep.contains(&b.begin) && keep.contains(&b.end)).cloned().collect();
-        m.next_id = m.atoms.iter().map(|a| a.id).chain(m.bonds.iter().map(|b| b.id)).max().map_or(1, |x| x + 1);
+        m.compounds = self.compounds_labelled(&m.atoms);
+        let ids = m.atoms.iter().map(|a| a.id).chain(m.bonds.iter().map(|b| b.id));
+        m.next_id = ids.chain(m.compounds.iter().map(|c| c.id)).max().map_or(1, |x| x + 1);
+        m
+    }
+
+    /// The structure a column is of: the atoms `atoms` with the brackets on them, which say how often what is in
+    /// them counts.
+    fn column_structure(&self, atoms: &[u32]) -> Molecule {
+        let mut m = self.substructure(atoms);
+        let on_it = |b: &super::Bracket| !b.atoms.is_empty() && b.atoms.iter().all(|a| atoms.contains(a));
+        let brackets: Vec<PageObject> =
+            self.brackets().filter(|b| on_it(b)).cloned().map(PageObject::Bracket).collect();
+        m.next_id = brackets.iter().map(|b| b.id() + 1).fold(m.next_id, u32::max);
+        m.objects = brackets;
         m
     }
 }
@@ -324,15 +364,23 @@ pub fn match_entries(mol: &Molecule, entries: &[TableEntry], structures: &[Vec<u
     out.into_iter().map(|e| e.expect("filled above")).collect()
 }
 
-/// For each of the substances written, which of `entries` is its own: that of its name, whichever of its
-/// names that is. Of several of one name it is the one of which the text said the same; where that does
-/// not tell, none is, rather than another's.
-fn own_entries(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<Option<usize>> {
+/// For each of the substances written, which of `entries` is its own: a compound of the drawing has those with its
+/// key (`keys`, for each of `written`), and any other substance those of its name, whichever of its names that
+/// is. Of several it is the one of which the text said the same; where that does not tell, none is, rather
+/// than another's.
+fn own_entries(entries: &[WrittenEntry], written: &[WrittenReagent], keys: &[Option<String>]) -> Vec<Option<usize>> {
     let mut own = vec![None; written.len()];
     let mut used = vec![false; entries.len()];
-    let same = |e: &WrittenEntry, w: &WrittenReagent| identity(&e.name) == identity(&w.name);
+    let keyed = |k: usize| keys[k].is_some() && entries.iter().any(|e| e.compound == keys[k]);
+    let keyed: Vec<bool> = (0..written.len()).map(keyed).collect();
+    let same = |e: &WrittenEntry, k: usize| match (&e.compound, keyed[k]) {
+        // One typed before the compound had its name goes by that, as long as there is no other.
+        (None, false) => identity(&e.name) == identity(&written[k].name),
+        (Some(key), true) => Some(key) == keys[k].as_ref(),
+        _ => false,
+    };
     for (k, w) in written.iter().enumerate() {
-        let exact = (0..entries.len()).find(|&i| !used[i] && same(&entries[i], w) && entries[i].said == w.amounts);
+        let exact = (0..entries.len()).find(|&i| !used[i] && same(&entries[i], k) && entries[i].said == w.amounts);
         if let Some(i) = exact {
             used[i] = true;
             own[k] = Some(i);
@@ -342,8 +390,9 @@ fn own_entries(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<Opti
         if own[k].is_some() {
             continue;
         }
-        let left: Vec<usize> = (0..entries.len()).filter(|&i| !used[i] && same(&entries[i], &written[k])).collect();
-        let others = (0..written.len()).filter(|&o| own[o].is_none() && same_name(&written[o], &written[k])).count();
+        let left: Vec<usize> = (0..entries.len()).filter(|&i| !used[i] && same(&entries[i], k)).collect();
+        let alike = |o: usize| keys[o] == keys[k] && (keys[k].is_some() || same_name(&written[o], &written[k]));
+        let others = (0..written.len()).filter(|&o| own[o].is_none() && alike(o)).count();
         // Those of a file that does not tell are in the order of the text.
         let untold = left.iter().all(|&i| entries[i].said == Amounts::default());
         if let [first, rest @ ..] = &left[..]
@@ -360,30 +409,104 @@ fn same_name(a: &WrittenReagent, b: &WrittenReagent) -> bool {
     identity(&a.name) == identity(&b.name)
 }
 
-/// What was typed for each of the substances written.
-fn match_written(entries: &[WrittenEntry], written: &[WrittenReagent]) -> Vec<TableEntry> {
+/// What was typed for each of the substances written, whose compounds have the keys `keys`.
+fn match_written(entries: &[WrittenEntry], written: &[WrittenReagent], keys: &[Option<String>]) -> Vec<TableEntry> {
     let entry = |i: Option<usize>| i.map(|i| entries[i].entry.clone()).unwrap_or_default();
-    own_entries(entries, written).into_iter().map(entry).collect()
+    own_entries(entries, written, keys).into_iter().map(entry).collect()
 }
 
-/// What was typed for each of the substances written, by its name.
-fn written_entries(written: &[WrittenReagent], entries: &[TableEntry]) -> Vec<WrittenEntry> {
-    let entry = |(w, e): (&WrittenReagent, &TableEntry)| WrittenEntry {
+/// What was typed for each of the substances written, by its name or its key.
+fn written_entries(written: &[WrittenReagent], keys: &[Option<String>], entries: &[TableEntry]) -> Vec<WrittenEntry> {
+    let entry = |((w, key), e): ((&WrittenReagent, &Option<String>), &TableEntry)| WrittenEntry {
         name: w.name.clone(),
         entry: e.clone(),
         said: w.amounts,
+        compound: key.clone(),
     };
-    written.iter().zip(entries).map(entry).collect()
+    written.iter().zip(keys).zip(entries).map(entry).collect()
+}
+
+impl Molecule {
+    /// The key of the compound that each of `written` is.
+    pub(super) fn written_keys(&self, written: &[WrittenReagent]) -> Vec<Option<String>> {
+        let key = |w: &WrittenReagent| Some(self.compound_by_id(w.compound?)?.key.clone());
+        written.iter().map(key).collect()
+    }
+
+    /// Have the values typed for a compound of the drawing be its own by its key, those that go by its name still:
+    /// before that is another.
+    pub(super) fn tie_written_entries(&mut self) {
+        if self.compounds.is_empty() {
+            return;
+        }
+        let untied = |e: &WrittenEntry| e.compound.is_none();
+        for i in 0..self.objects.len() {
+            let PageObject::Table(table) = &self.objects[i] else { continue };
+            let Some(entries) = table.written.as_ref().filter(|e| e.iter().any(untied)) else { continue };
+            let written = self.reaction_table_arrow(table).map(|a| self.written_reagents(a)).unwrap_or_default();
+            let keys = self.written_keys(&written);
+            let own = own_entries(entries, &written, &keys);
+            let ties: Vec<(usize, String)> =
+                own.into_iter().zip(keys).filter_map(|(i, key)| Some((i?, key?))).collect();
+            let PageObject::Table(table) = &mut self.objects[i] else { continue };
+            for (k, key) in ties {
+                table.written.iter_mut().flatten().skip(k).take(1).for_each(|e| e.compound = Some(key.clone()));
+            }
+        }
+    }
+
+    /// Call compound `id`, which is `old` still, `new` wherever a text has a label of it. A text at an arrow that
+    /// grows so far that it would be no more keeps its middle.
+    pub(super) fn rename_in_texts(&mut self, id: u32, new: &str) {
+        let mut texts: Vec<(u32, Vec<_>)> = Vec::new();
+        for t in self.objects.iter().filter_map(PageObject::as_text) {
+            let own = |name: &str| self.compound_in(t.id, name).is_some_and(|c| c.id == id);
+            let ranges: Vec<_> = t.labels().into_iter().filter(|(_, name)| own(name)).map(|(range, _)| range).collect();
+            if !ranges.is_empty() {
+                texts.push((t.id, ranges));
+            }
+        }
+        if texts.is_empty() {
+            return;
+        }
+        let at_arrows = |m: &Self| m.arrow_texts().iter().map(|t| t.id).collect::<HashSet<u32>>();
+        let before = at_arrows(self);
+        let mut grown: Vec<(u32, f32)> = Vec::new();
+        for (text, ranges) in texts {
+            let Some(PageObject::Text(t)) = self.object_by_id_mut(text) else { continue };
+            let was = super::cdx_page::text_width(t);
+            t.relabel(&ranges.into_iter().map(|range| (range, new.to_owned())).collect::<Vec<_>>());
+            let by = super::cdx_page::text_width(t) - was;
+            grown.push((
+                text,
+                match t.align {
+                    TextAlign::Left => -by / 2.0,
+                    TextAlign::Center => 0.0,
+                    TextAlign::Right => by / 2.0,
+                },
+            ));
+        }
+        let after = at_arrows(self);
+        for (text, by) in grown.into_iter().filter(|(id, _)| before.contains(id) && !after.contains(id)) {
+            if let Some(PageObject::Text(t)) = self.object_by_id_mut(text) {
+                t.pos[0] += by;
+            }
+        }
+    }
 }
 
 /// The names of the values [`written_tag`] says were typed.
 const TYPED: [&str; 5] = ["eq", "mass", "weight", "molarity", "volume"];
 
+/// Before the key of a compound of the drawing, among the values that were typed.
+const KEY: &str = "key=";
+
 /// What the grid of a file says of the column of `name`: the name, and behind a tab which of its values were
-/// typed and are not the text's.
-pub(super) fn written_tag(name: &str, entry: &TableEntry) -> String {
+/// typed and are not the text's, and the key of the compound of the drawing that it is.
+pub(super) fn written_tag(name: &str, entry: &TableEntry, key: Option<&str>) -> String {
     let values = [entry.equivalents, entry.sample_mass, entry.percent_weight, entry.molarity, entry.volume];
-    let typed: Vec<&str> = TYPED.into_iter().zip(values).filter(|(_, v)| v.is_some()).map(|(name, _)| name).collect();
+    let typed = TYPED.into_iter().zip(values).filter(|(_, v)| v.is_some()).map(|(name, _)| name.to_string());
+    let typed: Vec<String> = typed.chain(key.map(|key| format!("{KEY}{key}"))).collect();
     format!("{name}\t{}", typed.join(","))
 }
 
@@ -396,8 +519,9 @@ pub(crate) fn adopt_written(mol: &mut Molecule) {
         let Some(entries) = &table.written else { continue };
         let written = mol.reaction_table_arrow(table).map(|a| mol.written_reagents(a)).unwrap_or_default();
         let mut entries = entries.clone();
+        let keys = mol.written_keys(&written);
         let mut used = vec![false; written.len()];
-        for WrittenEntry { name, entry, said: told } in &mut entries {
+        for WrittenEntry { name, entry, said: told, compound } in &mut entries {
             entry.formula = None;
             entry.fragment = None;
             let typed: Option<Vec<String>> =
@@ -405,7 +529,14 @@ pub(crate) fn adopt_written(mol: &mut Molecule) {
             if let Some((own, _)) = name.split_once('\t') {
                 *name = own.to_string();
             }
-            let own = |(k, w): (usize, &WrittenReagent)| !used[k] && identity(&w.name) == identity(name);
+            *compound = typed.iter().flatten().find_map(|t| t.strip_prefix(KEY)).map(String::from);
+            let own = |(k, w): (usize, &WrittenReagent)| {
+                !used[k]
+                    && match compound {
+                        Some(key) => keys[k].as_ref() == Some(key),
+                        None => identity(&w.name) == identity(name),
+                    }
+            };
             let Some(k) = written.iter().enumerate().position(own) else { continue };
             used[k] = true;
             let said = written[k].amounts;
@@ -486,7 +617,7 @@ impl TableState {
         let products = match_entries(mol, &table.products, &columns.products);
         let mut analysis = Analysis::new();
         for (k, (atoms, e)) in columns.reactants.iter().zip(&reactants).enumerate() {
-            let mut r = reactant(mol.substructure(atoms), e);
+            let mut r = reactant(mol.column_structure(atoms), e);
             r.reagent = table.written.is_some() && k >= main;
             analysis.add_reactant(r);
         }
@@ -494,7 +625,8 @@ impl TableState {
             (Some(_), Some(arrow)) => mol.written_reagents(arrow),
             _ => Vec::new(),
         };
-        let typed = match_written(table.written.as_deref().unwrap_or_default(), &written);
+        let keys = mol.written_keys(&written);
+        let typed = match_written(table.written.as_deref().unwrap_or_default(), &written, &keys);
         for (w, e) in written.iter().zip(&typed) {
             let mut r = reactant(Molecule::default(), e);
             r.name = Some(w.name.clone());
@@ -512,7 +644,7 @@ impl TableState {
         }
         reactants.extend(typed);
         for (atoms, e) in columns.products.iter().zip(&products) {
-            let mut p = Product::new(mol.substructure(atoms));
+            let mut p = Product::new(mol.column_structure(atoms));
             p.equivalents = e.equivalents;
             p.percent_completion = e.percent_completion;
             p.measured_mass = e.measured_mass.map(Mass::grams);
@@ -661,9 +793,10 @@ pub fn edit_cell(
     state.entries_from_analysis(cell);
     let typed = state.reactants.split_off(state.columns.reactants.len());
     let written = table.written.as_ref().map(|old| {
-        let mut entries = written_entries(&state.written, &typed);
+        let keys = mol.written_keys(&state.written);
+        let mut entries = written_entries(&state.written, &keys, &typed);
         // What was typed for a substance that is not in the text now is there again when it is.
-        let own = own_entries(old, &state.written);
+        let own = own_entries(old, &state.written, &keys);
         let gone = old.iter().enumerate().filter(|(i, e)| !own.contains(&Some(*i)) && e.entry != TableEntry::default());
         entries.extend(gone.map(|(_, e)| {
             let mut e = e.clone();
@@ -725,7 +858,7 @@ pub fn new_table(mol: &Molecule, arrow: Option<u32>) -> Option<ReactionTable> {
         arrow: arrow.map(|a| a.id),
         reactants,
         products,
-        written: Some(written_entries(&written, &blank)),
+        written: Some(written_entries(&written, &mol.written_keys(&written), &blank)),
         source: None,
     })
 }

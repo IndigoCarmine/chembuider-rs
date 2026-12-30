@@ -12,7 +12,8 @@ use super::bracket::Bracket;
 use super::cdx_shape::object::PageShape;
 use super::curly::{CurlyArrow, CurlyEnd};
 use crate::reaction::conditions::Amounts;
-use crate::widget::rich_text::RichText;
+use crate::widget::rich_text::{RichText, has_labels};
+use crate::widget::text_format::markup_of;
 
 /// What an arrow means, which decides how it is drawn and written to ChemDraw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
@@ -103,9 +104,43 @@ pub struct PageText {
 }
 
 impl PageText {
-    /// Each line of the text as rich text, in order (an empty text has one empty line).
+    /// Each line of the text as rich text, in order (an empty text has one empty line). As it is drawn: what
+    /// is marked as a label is not told ([`rich`](Self::rich)).
     pub fn lines(&self) -> Vec<RichText> {
-        self.text.split('\n').map(RichText::parse).collect()
+        self.text.split('\n').map(|line| RichText::parse_marked(line).unmarked()).collect()
+    }
+
+    /// The whole text with its line breaks, and with what is marked as a label.
+    pub fn rich(&self) -> RichText {
+        let mut rich = RichText::new();
+        for (k, line) in self.text.split('\n').enumerate() {
+            if k > 0 {
+                rich = rich.text("\n");
+            }
+            rich = RichText::parse_marked(line).spans.into_iter().fold(rich, |rich, s| rich.span(s.text, s.style));
+        }
+        rich
+    }
+
+    /// Have each of the characters `labels` (in order) be the label of that name.
+    pub(crate) fn relabel(&mut self, labels: &[(std::ops::Range<usize>, String)]) {
+        let labels: Vec<_> = labels.iter().map(|(range, name)| (range.clone(), Some(name.clone()))).collect();
+        self.text = markup_of(&self.rich().with_labels(&labels));
+    }
+
+    /// Have the labels of the text that `keep` does not take be ordinary text.
+    pub(crate) fn unlabel(&mut self, keep: impl Fn(&str) -> bool) {
+        let gone: Vec<_> =
+            self.labels().into_iter().filter(|(_, name)| !keep(name)).map(|(range, _)| (range, None)).collect();
+        if !gone.is_empty() {
+            self.text = markup_of(&self.rich().with_labels(&gone));
+        }
+    }
+
+    /// The runs of the text that are marked as labels: where each is in the characters of
+    /// [`rich`](Self::rich), and the name it says.
+    pub fn labels(&self) -> Vec<(std::ops::Range<usize>, String)> {
+        if has_labels(&self.text) { self.rich().labels() } else { Vec::new() }
     }
 
     /// True when there is nothing to draw: every line is blank.
@@ -169,6 +204,10 @@ pub struct WrittenEntry {
     /// What the text said of it then: which of two of the same name this one is.
     #[serde(skip_serializing_if = "is_blank")]
     pub said: Amounts,
+    /// The key of the compound of the drawing that it is ([`Compound::key`](super::Compound::key)): the values
+    /// are that one's then, whatever it is called.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compound: Option<String>,
 }
 
 fn is_blank(said: &Amounts) -> bool {

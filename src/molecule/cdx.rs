@@ -7,7 +7,8 @@
 //!   folded into a label ("NH2") are not nodes, only the count;
 //! - a label that is no element ("Ph", "CO_2Et") is a node of no element with its text;
 //! - what the editor does not model (isotopes, query data, other programs' tags) is kept per
-//!   atom or bond and written back while still true (`cdx_kept`).
+//!   atom or bond and written back while still true (`cdx_kept`);
+//! - the label of a compound has the structure it stands for inside it (`cdx_compound`).
 //!
 //! Positions are in 1/65536 pt, y down: [`SCALE`] maps the editor's 1.5-unit bond onto
 //! ChemDraw's 14.4 pt one.
@@ -18,7 +19,8 @@ use super::depict;
 use super::lookup::{AtomLookup, MolIndex};
 use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
 use super::{
-    cdx_appearance, cdx_bracket, cdx_colors, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page, cdx_shape, cdx_table,
+    cdx_appearance, cdx_bracket, cdx_colors, cdx_compound, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page,
+    cdx_shape, cdx_table,
 };
 use crate::widget::fonts::FontName;
 use crate::widget::rich_text::{RichSpan, RichText, Script, SpanStyle};
@@ -385,7 +387,8 @@ pub(super) fn is_node(mol: &impl AtomLookup, atom_id: u32) -> bool {
 /// The node `atom` is written as (see [`NodeRules`]). A writer asks this of every atom, so it
 /// passes a [`MolIndex`] built once rather than the molecule, whose lookups scan.
 pub(super) fn node_rules(mol: &impl AtomLookup, atom: &super::Atom) -> NodeRules {
-    let z = elements::element_of_label(&atom.element);
+    // The name of a compound is no element, whatever it reads (`C`, `S`).
+    let z = elements::element_of_label(&atom.element).filter(|_| atom.compound.is_none());
     let kind = match z {
         Some(6) => NodeKind::Carbon,
         Some(z) => NodeKind::Element(z),
@@ -715,6 +718,7 @@ pub(crate) fn fragments_mapped(
     if let Some(look) = &mol.look {
         look.write_crossings(&mut out, &ids.bond_of);
     }
+    cdx_compound::embed(mol, &mut out, ids, shift, next, colors, fonts);
     out
 }
 
@@ -816,6 +820,8 @@ fn molecule_document(mol: &Molecule) -> CdxObject {
     page.children.extend(shapes);
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut page.children);
+    let names = cdx_compound::bind_names(mol, &mut page.children, &ids, &mut next);
+    page.children.extend(names);
     colors.store(&mut doc);
     if let Some(bbox) = page.children.iter().filter_map(page_extent).reduce(|a, b| union(Some(a), b)) {
         doc.props.insert(1, (PROP_BOUNDING_BOX, rect(bbox)));
@@ -869,6 +875,7 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     });
     for page in doc.children.iter_mut().filter(|c| c.tag == OBJ_PAGE) {
         cdx_page::take_owned(page, &mut owned, &fonts, &colors);
+        cdx_compound::unbind_names(page);
         strip_structures(page);
     }
     if !doc.children.iter().any(|c| c.tag == OBJ_PAGE) {
@@ -886,6 +893,8 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
     new.extend(cdx_shape::save::add(&doc, mol, shift, &mut next, &mut colors, &mut over));
     // Last, so the ids and colours of everything else are what they are without fills.
     cdx_appearance::insert_ring_fills(mol, shift, &mut next, &ids, &mut colors, &mut new);
+    let names = cdx_compound::bind_names(mol, &mut new, &ids, &mut next);
+    new.extend(names);
     colors.store(&mut doc);
     let page = doc.children.iter_mut().find(|c| c.tag == OBJ_PAGE).expect("a page");
     page.children.extend(new);
@@ -908,7 +917,19 @@ pub fn merge_into_cdx(original: &[u8], mol: &Molecule) -> Vec<u8> {
 /// abbreviation, which ChemDraw keeps as a fragment inside its node). `colors` and `fonts` are
 /// the document's tables; `colors` should already be [`ColorTable::inside`] the container.
 pub(crate) fn read_fragment(frag: &CdxObject, mol: &mut Molecule, colors: &ColorTable, fonts: &cdx_fonts::FontTable) {
-    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts, &mut cdx_look::Reader::none());
+    read_fragment_mapped(frag, mol, &mut HashMap::new(), colors, fonts, &mut Readers::none());
+}
+
+/// What reads more of the structures as they are read.
+struct Readers {
+    look: cdx_look::Reader,
+    compounds: cdx_compound::Reader,
+}
+
+impl Readers {
+    fn none() -> Self {
+        Self { look: cdx_look::Reader::none(), compounds: cdx_compound::Reader::none() }
+    }
 }
 
 /// [`read_fragment`], recording in `atoms_of` the atom each node became (and, under the
@@ -919,7 +940,7 @@ fn read_fragment_mapped(
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
     fonts: &cdx_fonts::FontTable,
-    look: &mut cdx_look::Reader,
+    more: &mut Readers,
 ) {
     // The colour of the fragment's nodes and bonds that name none of their own.
     let colors = &colors.inside(frag);
@@ -1009,7 +1030,8 @@ fn read_fragment_mapped(
             a.label_style = label_style;
         }
         cdx_kept::read_node(node, mol);
-        look.node(node, atom, fonts);
+        more.look.node(node, atom, fonts);
+        more.compounds.node(node, atom, colors, fonts);
         positions.insert(atom, pos);
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);
@@ -1061,7 +1083,7 @@ fn read_fragment_mapped(
                 last.underlay = cdx_appearance::read_underlay(bond);
             }
             if let Some(last) = mol.bonds.last() {
-                look.bond(bond, frag, last.id);
+                more.look.bond(bond, frag, last.id);
             }
             bond_ends.insert(bond.id, [a, b]);
             cdx_kept::read_bond(bond, written, (positions[&a], positions[&b]), mol);
@@ -1086,6 +1108,7 @@ fn read_fragment_mapped(
     }
     // The atoms' bonds, hydrogens included, for what is kept of their stereo.
     cdx_kept::note_bonds(mol, first, first_bond);
+    more.compounds.fragment(frag, mol.atoms.get(first).map(|a| a.id));
     // The fragment's drop shadow: every atom of it casts it, as `set_shadow` has a structure.
     if let Some(shadow) = cdx_appearance::read_shadow(frag) {
         for a in &mut mol.atoms[first..] {
@@ -1116,6 +1139,8 @@ pub(crate) fn count_structures(obj: &CdxObject, atoms: &mut usize, bonds: &mut u
                             let h = hydrogen_count(c).unwrap_or(0);
                             *atoms += 1 + h;
                             *bonds += h;
+                            // The structure inside a label is read too.
+                            count_structures(c, atoms, bonds);
                         }
                         OBJ_BOND => *bonds += 1,
                         _ => {}
@@ -1138,7 +1163,7 @@ fn read_container(
     atoms_of: &mut HashMap<u32, Vec<u32>>,
     colors: &ColorTable,
     fonts: &cdx_fonts::FontTable,
-    look: &mut cdx_look::Reader,
+    more: &mut Readers,
 ) {
     // The colour what `obj` holds is in when it names none.
     let colors = &colors.inside(obj);
@@ -1146,12 +1171,12 @@ fn read_container(
         match child.tag {
             OBJ_FRAGMENT => {
                 let before = mol.atoms.len();
-                read_fragment_mapped(child, mol, atoms_of, colors, fonts, look);
+                read_fragment_mapped(child, mol, atoms_of, colors, fonts, more);
                 if let Some(a) = mol.atoms.get(before) {
                     first_atom.insert(child.id, a.id);
                 }
             }
-            OBJ_GROUP => read_container(child, mol, first_atom, atoms_of, colors, fonts, look),
+            OBJ_GROUP => read_container(child, mol, first_atom, atoms_of, colors, fonts, more),
             _ => {}
         }
     }
@@ -1170,8 +1195,50 @@ pub fn read_cdxml(xml: &str) -> Option<CdxImport> {
     read_document(&cdxml_document(xml)?)
 }
 
-/// A CDXML document as the object tree a CDX file holds.
+/// Elements of a CDXML document are not nested deeper than this, as in CDX: what reads them does so by
+/// recursion.
+const MAX_XML_DEPTH: usize = 256;
+
+/// Whether the elements of `xml` are nested deeper than [`MAX_XML_DEPTH`].
+fn too_deep(xml: &str) -> bool {
+    let bytes = xml.as_bytes();
+    let (mut depth, mut at) = (0usize, 0);
+    while let Some(open) = bytes[at..].iter().position(|&b| b == b'<').map(|k| at + k) {
+        // A comment ends at its own mark, a tag at the first `>` that is not in quotes.
+        if bytes[open..].starts_with(b"<!--") {
+            at = xml[open..].find("-->").map_or(bytes.len(), |k| open + k + 3);
+            continue;
+        }
+        let mut quote = None;
+        let end = bytes[open..].iter().position(|&b| {
+            match quote {
+                Some(q) if b == q => quote = None,
+                None if matches!(b, b'"' | b'\'') => quote = Some(b),
+                _ => {}
+            }
+            quote.is_none() && b == b'>'
+        });
+        let Some(end) = end.map(|k| open + k) else { return false };
+        match bytes.get(open + 1) {
+            Some(b'/') => depth = depth.saturating_sub(1),
+            Some(b'!' | b'?') => {}
+            _ if bytes[end - 1] == b'/' => {}
+            _ => depth += 1,
+        }
+        if depth > MAX_XML_DEPTH {
+            return true;
+        }
+        at = end + 1;
+    }
+    false
+}
+
+/// A CDXML document as the object tree a CDX file holds. `None` for one that is none, or is nested
+/// deeper than any that ChemDraw writes.
 pub fn cdxml_document(xml: &str) -> Option<CdxObject> {
+    if too_deep(xml) {
+        return None;
+    }
     let mut doc = cdx_file_rs::cdxml::parse_cdxml(&cdx_table::widths_from_cdxml(xml)).ok().map(CdxObject::from)?;
     imply_flags(&mut doc);
     Some(doc)
@@ -1346,7 +1413,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
     }
     let fonts = cdx_fonts::FontTable::of(doc);
     let colors = ColorTable::of(doc);
-    let mut look = cdx_look::Reader::new(doc);
+    let mut more = Readers { look: cdx_look::Reader::new(doc), compounds: Default::default() };
     let mut molecule = Molecule::default();
     // What is read as something to edit, or as a fill of its ring.
     let mut taken = HashSet::new();
@@ -1361,8 +1428,8 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
         let before = fills.len();
         cdx_appearance::read_ring_fills(page, &colors, &mut fills);
         taken.extend(fills[before..].iter().map(|(id, _)| *id));
-        read_container(page, &mut molecule, &mut first_atom, &mut atoms_of, &colors, &fonts, &mut look);
-        look.boxes(page, &colors);
+        read_container(page, &mut molecule, &mut first_atom, &mut atoms_of, &colors, &fonts, &mut more);
+        more.look.boxes(page, &colors);
         let mut bonds = HashMap::new();
         cdx_curly::bond_nodes(page, &mut bonds);
         for mut c in converted {
@@ -1384,7 +1451,7 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
         }
     }
     for page in pages() {
-        look.marks(page, &object_of, &colors, &fonts);
+        more.look.marks(page, &object_of, &colors, &fonts);
     }
     cdx_appearance::link_ring_fills(&mut molecule, fills.into_iter().map(|(_, f)| f).collect());
     let steps: Vec<&CdxObject> = pages().flat_map(cdx_page::reaction_steps).collect();
@@ -1393,8 +1460,10 @@ fn read_document(doc: &CdxObject) -> Option<CdxImport> {
             cdx_page::link_table(table, &first_atom, &object_of, &steps);
         }
     }
+    more.look.finish(&mut molecule);
+    more.compounds.finish(&mut molecule, pages(), &atoms_of, &object_of);
+    // What the text says is read with the drawing's names.
     super::reaction_table::adopt_written(&mut molecule);
-    look.finish(&mut molecule);
     let other_objects = cdx_shape::read(doc, &taken, &colors, &mut molecule);
     Some(CdxImport { molecule, other_objects })
 }

@@ -159,7 +159,7 @@ pub struct Naming {
 }
 
 /// The IUPAC name of everything drawn in `mol` (every connected structure, joined by "; "),
-/// expanding abbreviations with the built-in fragment set.
+/// expanding abbreviations with the built-in fragment set. The label of a compound is its structure.
 pub fn iupac_name(mol: &Molecule) -> NameResult {
     iupac_name_with_config(mol, &Config::default())
 }
@@ -176,6 +176,7 @@ pub fn iupac_name_with_notes(mol: &Molecule) -> (NameResult, Vec<String>) {
 }
 
 fn name_and_notes(mol: &Molecule, config: &Config) -> (NameResult, Vec<String>) {
+    let mol = &*mol.resolve_compounds().molecule;
     if let Some(refused) = refused_brackets(mol) {
         return (refused, vec![]);
     }
@@ -205,6 +206,7 @@ pub fn iupac_naming(mol: &Molecule) -> Naming {
 
 /// [`iupac_naming`] with the abbreviations of `config`.
 pub fn iupac_naming_with_config(mol: &Molecule, config: &Config) -> Naming {
+    let mol = &*mol.resolve_compounds().molecule;
     if let Some(name) = refused_brackets(mol) {
         return Naming { name, notes: vec![], alternatives: vec![] };
     }
@@ -293,7 +295,7 @@ pub fn iupac_names_with_config(mol: &Molecule, config: &Config) -> Vec<NameResul
 
 /// [`iupac_names_with_config`], with the notes of [`iupac_name_with_notes`].
 fn names_and_notes(mol: &Molecule, config: &Config) -> (Vec<NameResult>, Vec<String>) {
-    let c = compounds(mol, config, Style::Preferred, false);
+    let c = compounds(&mol.resolve_compounds().molecule, config, Style::Preferred, false);
     (c.names, c.notes)
 }
 
@@ -317,7 +319,12 @@ fn compounds(mol: &Molecule, config: &Config, style: Style, alternatives: bool) 
     let mut refused_ion = None;
     for atoms in graph::components(mol) {
         let mut alts = alternatives.then(Vec::new);
-        match name_component(mol, &atoms, config, style, &mut notes, alts.as_mut()) {
+        let nameless = atoms.iter().map(|&i| &mol.atoms[i]).find(|a| a.compound.is_some());
+        let named = match nameless {
+            Some(label) => Err(format!("unknown label \u{201c}{}\u{201d}", label.element)),
+            None => name_component(mol, &atoms, config, style, &mut notes, alts.as_mut()),
+        };
+        match named {
             Ok(Component::Ions(found)) => {
                 if salt_at.is_none() {
                     salt_at = Some(names.len());

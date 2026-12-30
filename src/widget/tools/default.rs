@@ -207,7 +207,7 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
                 // A label with no reading is reported (`unexpanded_label`), unless it is a plain
                 // element, which has nothing to expand.
                 let mut readable = interact::key_targets(editor, atom_id);
-                readable.retain(|&id| interact::label_reading(editor, id).is_some());
+                readable.retain(|&id| interact::is_expandable(editor, id));
                 if !readable.is_empty() {
                     for id in readable {
                         interact::expand_label(editor, id);

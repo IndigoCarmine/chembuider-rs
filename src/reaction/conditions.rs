@@ -55,6 +55,11 @@ use super::written_formula::{is_metal, written_formula};
 use crate::molecule::PageText;
 use crate::widget::fonts::display_text;
 
+/// The labels of the drawing's own structures.
+#[path = "written_labels.rs"]
+mod labels;
+pub use labels::{Named, read_conditions_with};
+
 /// What is written of an item's quantity, in the units of [`Reactant`](super::Reactant).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -94,11 +99,14 @@ pub struct WrittenReagent {
     /// Its content or concentration is stated, but not so that it can be used: what of it there is to weigh
     /// out is not known, however much of the substance is meant.
     pub unclear: bool,
+    /// The compound of the drawing that it is, by [`Named::id`].
+    pub compound: Option<u32>,
 }
 
 impl WrittenReagent {
     fn unknown(name: String) -> Self {
-        Self { name, formula: None, kind: Kind::Reagent, amounts: Amounts::default(), unclear: false }
+        let amounts = Amounts::default();
+        Self { name, formula: None, kind: Kind::Reagent, amounts, unclear: false, compound: None }
     }
 }
 
@@ -1621,6 +1629,9 @@ fn sum(parts: Vec<(usize, MolecularFormula)>) -> Option<MolecularFormula> {
 
 /// The one substance `name` is, if that is known.
 fn substance(name: &str) -> Option<WrittenReagent> {
+    if let Some(own) = labels::substance(name) {
+        return Some(own);
+    }
     let written = |formula, kind| WrittenReagent { formula, kind, ..WrittenReagent::unknown(name.to_string()) };
     if let Some(k) = known(name) {
         return Some(written(k.formula.clone(), k.kind));
@@ -2138,6 +2149,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
                 open = false;
                 continue;
             }
+            // `1) NaH; 2) 5 g`: of another step.
+            open &= step(&item, skip_spaces(&item, 0)).is_none();
             // `2h` is a time, unless an amount follows.
             number = is_compound_number(&word).then_some(word);
             if condition {
@@ -2253,8 +2266,8 @@ pub fn read_conditions(text: &str) -> Vec<WrittenReagent> {
 /// Whether `text`, which stands where the caption of a drawn structure would, is a list of conditions and none:
 /// it has two entries or more, substances, temperatures and times, one of them a substance that is known, and
 /// none that is unknown or may be the structure itself, of the formula `drawn`.
-pub fn is_list(text: &str, drawn: &MolecularFormula) -> bool {
-    let read = read_conditions(text);
+pub fn is_list(text: &str, drawn: &MolecularFormula, labels: &[(std::ops::Range<usize>, Named)]) -> bool {
+    let read = read_conditions_with(text, labels);
     let others = read.iter().all(|r| r.formula.as_ref().is_some_and(|f| f != drawn));
     // A yield is found in a caption, too.
     let condition = |item: &Vec<char>| {

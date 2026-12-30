@@ -704,6 +704,7 @@ pub(crate) fn grid_object(
     next: &mut u32,
 ) -> CdxObject {
     let state = TableState::of(mol, table);
+    let keys = mol.written_keys(&state.written);
     let result = state.analysis.compute();
     let [reactant_block, product_block] = state.blocks();
     let (reactant_values, product_values) = column_values(&result);
@@ -731,8 +732,8 @@ pub(crate) fn grid_object(
             fragment: fragment(state.reactants[k].atom),
             written: k
                 .checked_sub(structures)
-                .and_then(|of| state.written.get(of))
-                .map(|w| written_tag(&w.name, &state.reactants[k])),
+                .and_then(|of| Some((state.written.get(of)?, keys.get(of)?)))
+                .map(|(w, key)| written_tag(&w.name, &state.reactants[k], key.as_deref())),
             data: column_data(&REACTANT_PROPS, &reactant_formulas[k], cells, &reactant_values[k], limit_moles),
         });
     }

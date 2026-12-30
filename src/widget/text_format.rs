@@ -21,7 +21,7 @@ use std::ops::Range;
 
 use super::ChemStructEditor;
 use super::fonts::{self, FontName};
-use super::rich_text::{RichText, Script, SpanStyle};
+use super::rich_text::{NEW_LABEL, RichText, Script, SpanStyle};
 use crate::molecule::depict::{atom_label, should_show_label};
 use crate::molecule::lookup::MolIndex;
 use crate::molecule::{LabelStyle, PageObject, TextAlign};
@@ -66,6 +66,9 @@ pub enum FormatChange {
     /// In Symbol (true) or back in the base font (false); with nothing selected in the text box,
     /// Symbol typing on or off.
     Symbol(bool),
+    /// The label of the structure of that name, or text again: the selection has to be the name of one
+    /// ([`ChemStructEditor::can_mark_label`]).
+    Label(bool),
 }
 
 /// The characters `text` holds once its font goes from `from` to `to`, keeping how they look:
@@ -126,6 +129,7 @@ pub fn apply_to(rich: &RichText, range: Range<usize>, change: FormatChange) -> R
             FormatChange::Bold(b) => style.bold = b,
             FormatChange::Italic(i) => style.italic = i,
             FormatChange::Script(s) => style.script = s,
+            FormatChange::Label(on) => style.label = on.then_some(NEW_LABEL),
             FormatChange::Font(_) | FormatChange::Symbol(_) => {}
         }
         match font {
@@ -231,7 +235,7 @@ impl ChemStructEditor {
         let labels = self.selected_labels().len();
         let selected = self.selected_texts();
         if let Some(first) = selected.first().and_then(|id| self.molecule.object_by_id(*id)).and_then(|o| o.as_text()) {
-            let style = first.lines().iter().find_map(|l| l.spans.first().map(|s| s.style)).unwrap_or_default();
+            let style = first.rich().spans.iter().find(|s| s.text != "\n").map(|s| s.style).unwrap_or_default();
             let style = with_named_style(style);
             return TextFormat { style, symbol_typing: false, target: FormatTarget::Selected(selected.len()), labels };
         }
@@ -357,6 +361,7 @@ impl ChemStructEditor {
             FormatChange::Bold(b) => self.new_text_style.bold = b,
             FormatChange::Italic(i) => self.new_text_style.italic = i,
             FormatChange::Script(_) | FormatChange::Symbol(_) => {}
+            FormatChange::Label(on) => return self.mark_label(on),
         }
         if let Some(edit) = self.text_edit.as_mut() {
             let (rich, map) = RichText::parse_mapped(&edit.text);
@@ -408,16 +413,7 @@ impl ChemStructEditor {
         let mut changed: Vec<(u32, String)> = Vec::new();
         for id in ids {
             let Some(PageObject::Text(t)) = self.molecule.object_by_id(id) else { continue };
-            // Lines are parsed apart, as the text is drawn.
-            let mut rich = RichText::new();
-            for (k, line) in t.lines().into_iter().enumerate() {
-                if k > 0 {
-                    rich = rich.text("\n");
-                }
-                for span in line.spans {
-                    rich = rich.span(span.text, span.style);
-                }
-            }
+            let rich = t.rich();
             let out = markup_of(&apply_to(&rich, 0..rich.char_count(), change));
             if out != t.text {
                 changed.push((id, out));
@@ -506,7 +502,7 @@ impl ChemStructEditor {
             .split('\n')
             .map(|line| {
                 let mut out = RichText::new();
-                for span in RichText::parse(line).spans {
+                for span in RichText::parse_marked(line).spans {
                     let mut style = span.style;
                     fill_style(&mut style, &self.new_text_style);
                     out = out.span(span.text, style);

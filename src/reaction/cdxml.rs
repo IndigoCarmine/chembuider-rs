@@ -34,11 +34,13 @@ use super::scheme::{
     measure_scheme,
 };
 use super::style::ReactionStyle;
+use crate::molecule::cdx_compound::{
+    OBJ_CHEMICAL_PROPERTY, PROP_BASIS_OBJECTS, PROP_CHEMICAL_PROPERTY_DISPLAY_ID, label_property,
+};
 
 const OBJ_GRAPHIC: u16 = 0x8007;
 const OBJ_REACTION_SCHEME: u16 = 0x800D;
 const OBJ_REACTION_STEP: u16 = 0x800E;
-const OBJ_CHEMICAL_PROPERTY: u16 = 0x8020;
 const OBJ_ARROW: u16 = 0x8021;
 
 const PROP_SUPERSEDED_BY: u16 = 0x0013;
@@ -48,10 +50,6 @@ const PROP_JUSTIFICATION: u16 = 0x0701;
 const PROP_GRAPHIC_TYPE: u16 = 0x0A00;
 const PROP_ARROW_TYPE: u16 = 0x0A02;
 const PROP_ARROWHEAD_SIZE: u16 = 0x0A20;
-const PROP_BASIS_OBJECTS: u16 = 0x0B82;
-const PROP_CHEMICAL_PROPERTY_TYPE: u16 = 0x0BB0;
-const PROP_CHEMICAL_PROPERTY_DISPLAY_ID: u16 = 0x0BB1;
-const PROP_CHEMICAL_PROPERTY_IS_ACTIVE: u16 = 0x0BB2;
 const PROP_STEP_REACTANTS: u16 = 0x0C01;
 const PROP_STEP_PRODUCTS: u16 = 0x0C02;
 const PROP_STEP_ARROWS: u16 = 0x0C04;
@@ -62,8 +60,6 @@ const GRAPHIC_LINE: i16 = 1;
 const ARROW_FULL_HEAD: i16 = 2;
 /// `Justification="Center"`.
 const JUSTIFY_CENTER: u8 = 1;
-/// The chemical property type ChemDraw 26 gives a structure's displayed label.
-const CHEMICAL_PROPERTY_LABEL: u32 = 22;
 /// The arrow head size ChemDraw writes (`HeadSize="2250"`).
 const ARROWHEAD_SIZE: i16 = 2250;
 /// Where the figure starts on the page, in points.
@@ -284,11 +280,7 @@ impl<'a> Writer<'a> {
     fn bind_label(&mut self, text: u32, frags: &[(u32, Vec<u32>)]) {
         let basis: Vec<u32> = frags.iter().flat_map(|f| f.1.iter().copied()).collect();
         let id = self.id();
-        let mut p = CdxObject::new(OBJ_CHEMICAL_PROPERTY, id);
-        p.set(PROP_CHEMICAL_PROPERTY_DISPLAY_ID, text.to_le_bytes().to_vec());
-        p.set(PROP_CHEMICAL_PROPERTY_IS_ACTIVE, vec![1]);
-        p.set(PROP_CHEMICAL_PROPERTY_TYPE, CHEMICAL_PROPERTY_LABEL.to_le_bytes().to_vec());
-        p.set(PROP_BASIS_OBJECTS, ids_value(&basis));
+        let p = label_property(id, text, &basis);
         self.page.children.push(p);
     }
 

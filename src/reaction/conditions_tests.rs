@@ -1,4 +1,5 @@
 use super::*;
+use crate::widget::rich_text::RichText;
 
 /// Each substance as `name=formula`, `?` for none, and its amounts.
 fn read(text: &str) -> Vec<String> {
@@ -1192,4 +1193,237 @@ fn a_solution_in_a_solvent_and_amounts_first() {
         }
     }
     assert!(wrong.is_empty(), "{}\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
+}
+
+/// The text `markup`, read with its labels, which are all of one structure (C9H10O) for each name.
+fn read_marked(markup: &str) -> Vec<WrittenReagent> {
+    let rich = RichText::parse_marked(markup);
+    let mut names: Vec<String> = Vec::new();
+    let labels = rich.labels().into_iter().map(|(range, name)| {
+        let id = names.iter().position(|n| *n == name).unwrap_or_else(|| {
+            names.push(name.clone());
+            names.len() - 1
+        });
+        (range, Named { id: id as u32, name, formula: MolecularFormula::parse("C9H10O").unwrap() })
+    });
+    let labels: Vec<_> = labels.collect();
+    read_conditions_with(&rich.chars().collect::<String>(), &labels)
+}
+
+/// Names that are also reagents, elements, units, times, or numbers.
+const NAMES: [&str; 31] = [
+    "NBS", "THF", "S", "I2", "Zn", "PCC", "Py", "O2", "H2", "S8", "C", "Pd", "In", "Ca", "N2", "A", "Et3N", "h", "g",
+    "M", "K", "rac-4", "(S)-5", "2a", "1", "7", "12", "3h", "1g", "rt", "80 °C",
+];
+
+/// A label is the structure, whatever its name is and however and wherever it is written, and nothing else is read
+/// in another way.
+#[test]
+fn a_label_reads_the_same_whatever_it_is_called() {
+    let mut bad = Vec::new();
+    for name in NAMES {
+        for (written, amount) in [
+            ("@", false),
+            ("@, 2 eq", true),
+            ("@ 2 eq", true),
+            ("@ (2 eq)", true),
+            ("@(2 eq)", true),
+            ("@: 2 eq", true),
+            ("2 eq @", true),
+        ] {
+            for place in [
+                "@",
+                "@, K2CO3",
+                "K2CO3, @",
+                "MeOH, @, K2CO3",
+                "K2CO3\n@, MeOH",
+                "1) @, K2CO3; 2) HCl",
+                "1) K2CO3 2) @; 3) HCl",
+                "(1) @, K2CO3",
+                "NaH and @",
+                "@ and NaH",
+                "NaH/@",
+                "@ in DMF",
+                "@, 80 °C, 12 h",
+                "80 °C, @",
+                "@, 1,4-dioxane",
+                "@, 9-BBN, toluene (3 mL)",
+                "3 h, 1 g, @",
+            ] {
+                let text = place.replace('@', written);
+                let read = read_marked(&text.replace('@', &format!("{{#:{name}}}")));
+                // As a substance that is known by nothing but its name.
+                let like = read_marked(&text.replace('@', "{#:Qq}"));
+                let of = |all: Vec<WrittenReagent>| {
+                    all.into_iter()
+                        .map(|r| (r.compound.is_none().then_some(r.name), r.formula, r.amounts, r.unclear))
+                        .collect::<Vec<_>>()
+                };
+                let own: Vec<&WrittenReagent> = read.iter().filter(|r| r.compound.is_some()).collect();
+                let told = own.len() == 1
+                    && own[0].name == name
+                    && own[0].formula.is_some()
+                    && (own[0].amounts.equivalents.is_none() || (amount && own[0].amounts.equivalents == Some(2.0)));
+                if !told || of(read.clone()) != of(like) {
+                    bad.push(format!("{name} in {text:?}: {read:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}:\n{}", bad.len(), bad[..bad.len().min(20)].join("\n"));
+    let equivalents = |text: &str| read_marked(text)[0].amounts.equivalents;
+    for text in [
+        "{#:3h} (1.2 eq)",
+        "{#:3h}(1.2 eq)",
+        "{#:3h}, 1.2 eq",
+        "{#:3h}: 1.2 eq",
+        "1.2 eq {#:3h}",
+        "1) {#:3h} (1.2 eq); 2) HCl",
+    ] {
+        assert_eq!(equivalents(text), Some(1.2), "{text}");
+    }
+}
+
+/// What is not marked is read as without labels, with one beside it or not.
+#[test]
+fn what_is_not_marked_is_no_label() {
+    let kind = |text: &str| read_marked(text).into_iter().map(|r| (r.name, r.compound.is_some())).collect::<Vec<_>>();
+    assert_eq!(kind("{#:3h} (1 eq), 3h"), [("3h".into(), true)]);
+    assert_eq!(kind("{#:S} (1 eq), S (2 eq)"), [("S".into(), true), ("S".into(), false)]);
+    assert_eq!(kind("Pd/C, {#:C}"), [("Pd/C".into(), false), ("C".into(), true)]);
+    for line in AMOUNTS.lines().filter(|l| !l.starts_with('#')) {
+        let text = line.split(" =>").next().unwrap().replace("\\n", "\n");
+        let mut with = {
+            let chars = text.chars().count() + 1;
+            let named = Named { id: 1, name: "3h".into(), formula: MolecularFormula::parse("C9H10O").unwrap() };
+            read_conditions_with(&format!("{text}\n3h"), &[(chars..chars + 2, named)])
+        };
+        // A list with several lines is another; what each is, is not.
+        assert_eq!(with.pop().and_then(|r| r.compound), Some(1), "{text:?}");
+        let names = |all: Vec<WrittenReagent>| all.into_iter().map(|r| (r.name, r.formula)).collect::<Vec<_>>();
+        assert_eq!(names(with), names(read_conditions(&text)), "{text:?}");
+    }
+}
+
+/// With something else to it that makes another substance, a label is there with no formula: never a wrong one.
+#[test]
+fn a_label_that_is_part_of_something_has_no_formula() {
+    for (text, name, formula) in [
+        ("{#:S} (white solid)", "S", true),
+        ("compound {#:1}", "compound 1", true),
+        ("aldehyde {#:1} (1 eq)", "aldehyde 1", true),
+        ("({#:1})", "(1)", true),
+        ("({#:1}) (1.2 eq)", "(1)", true),
+        ("{#:S}·HCl", "S·HCl", false),
+        ("{#:1} HCl", "1 HCl", false),
+        ("{#:1} (HCl salt)", "1 (HCl salt)", false),
+        ("{#:1}-Li", "1-Li", false),
+        ("{#:1} hydrochloride", "1 hydrochloride", false),
+        ("Na{#:1}", "Na1", false),
+        ("{#:1}*", "1*", false),
+        ("{#:1}* (1 eq)", "1*", false),
+        ("*{#:1}", "*1", false),
+    ] {
+        let read = read_marked(text);
+        let own = read.iter().find(|r| r.compound.is_some()).unwrap_or_else(|| panic!("{text}: {read:?}"));
+        assert_eq!((own.name.as_str(), own.formula.is_some()), (name, formula), "{text}: {read:?}");
+        assert!(own.formula.is_none() || own.formula == MolecularFormula::parse("C9H10O"), "{text}");
+    }
+    // Two in one, and what the reader makes no substance of.
+    for (text, want) in [
+        ("{#:1} {#:2}", 2),
+        ("{#:1}{#:2}", 2),
+        ("{#:1}*, {#:1}", 2),
+        ("{#:1}/{#:2}", 2),
+        ("1 {#:S}, THF", 1),
+        ("0.1 M in {#:1}", 1),
+        ("{#:1} acylation", 1),
+        ("{#:1}, {#:1}", 1),
+    ] {
+        let read = read_marked(text);
+        assert_eq!(read.iter().filter(|r| r.compound.is_some()).count(), want, "{text}: {read:?}");
+    }
+}
+
+/// The amounts of a label are read as those of anything else: right, or blank.
+#[test]
+fn a_label_has_its_amounts_as_any_substance_has() {
+    for item in AMOUNTS.lines().filter(|l| l.starts_with("Et3N") || l.starts_with("MeI")) {
+        let text = item.split(" =>").next().unwrap().replace("\\n", "\n");
+        let first = if text.starts_with("Et3N") { "Et3N" } else { "MeI" };
+        let read = |name: &str| {
+            let read = read_marked(&text.replacen(first, &format!("{{#:{name}}}"), 1));
+            read.into_iter().map(|r| (r.compound, r.amounts, r.unclear)).collect::<Vec<_>>()
+        };
+        assert_eq!(read("3h"), read("Qq"), "{text}");
+    }
+    let own = |text: &str| {
+        let read = read_marked(text);
+        let own = read.iter().find(|r| r.compound.is_some()).expect(text);
+        (own.amounts.equivalents, own.amounts.sample_mass)
+    };
+    assert_eq!(own("{#:2a} (1.2 eq, 50 mg)"), (Some(1.2), Some(0.05)));
+    assert_eq!(own("{#:2a} (2-3 eq)"), (None, None));
+}
+
+/// Whatever is written and marked, every label is there.
+#[test]
+fn no_label_is_lost_in_any_text() {
+    let pieces = [
+        "{#:1}",
+        "{#:3h}",
+        "{#:C}",
+        "1",
+        "C",
+        "/",
+        " ",
+        " ",
+        ", ",
+        ";",
+        "(",
+        ")",
+        "[",
+        "]",
+        "**",
+        "\u{2103}",
+        "THF",
+        "NaH",
+        "(1.2 eq)",
+        "5 mol%",
+        "h",
+        "in",
+        " and ",
+        "+",
+        "\u{b7}",
+        "\u{1401}",
+        "\u{89e6}\u{5a92}",
+        "rt",
+        "-",
+        "'",
+        ".",
+        "2 M",
+        "aq.",
+    ];
+    let mut seed = 99u64;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) as usize % n
+    };
+    for _ in 0..10_000 {
+        let markup: String = (0..1 + random(9)).map(|_| pieces[random(pieces.len())]).collect();
+        let read = read_marked(&markup);
+        for (_, name) in RichText::parse_marked(&markup).labels() {
+            assert!(read.iter().any(|r| r.name.contains(&name)), "{markup:?}: {name} in {read:?}");
+        }
+        assert!(read.iter().all(|r| !r.name.chars().any(|c| ('\u{1402}'..='\u{166c}').contains(&c))), "{markup:?}");
+    }
+}
+
+/// An amount that begins a step is not that of what is in the step before.
+#[test]
+fn an_amount_of_another_step_is_not_of_the_one_before() {
+    for text in ["1) NaH; 2) 5 g", "i) NaH; ii) 5 g, DCM"] {
+        assert_eq!(read_conditions(text)[0].amounts, Amounts::default(), "{text}");
+    }
+    assert_eq!(read_conditions("1) NaH, 5 g; 2) HCl")[0].amounts.sample_mass, Some(5.0));
 }
