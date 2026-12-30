@@ -63,7 +63,7 @@
 mod alternatives;
 mod cip;
 mod engine;
-mod graph;
+pub(crate) mod graph;
 mod hetero;
 mod inorganic;
 mod ions;

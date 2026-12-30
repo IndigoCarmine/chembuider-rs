@@ -1237,6 +1237,29 @@ impl Molecule {
     /// `flip`  = mirror the fragment across the attach→next axis.
     /// Returns IDs of all newly created atoms.
     pub fn insert_fragment(&mut self, frag: &fragment::Fragment, attach_to: u32, angle: f32, flip: bool) -> Vec<u32> {
+        self.put_in_fragment(frag, attach_to, angle, flip, true)
+    }
+
+    /// [`insert_fragment`](Self::insert_fragment) that fuses nothing: every atom of the fragment is a new one,
+    /// also where one is drawn already. For what a label stands for, which is a structure of its own.
+    pub(crate) fn insert_fragment_apart(
+        &mut self,
+        frag: &fragment::Fragment,
+        attach_to: u32,
+        angle: f32,
+        flip: bool,
+    ) -> Vec<u32> {
+        self.put_in_fragment(frag, attach_to, angle, flip, false)
+    }
+
+    fn put_in_fragment(
+        &mut self,
+        frag: &fragment::Fragment,
+        attach_to: u32,
+        angle: f32,
+        flip: bool,
+        fuse: bool,
+    ) -> Vec<u32> {
         let positions = self.fragment_placement(frag, attach_to, angle, flip);
         if positions.is_empty() {
             return vec![];
@@ -1252,7 +1275,8 @@ impl Molecule {
             }
             let new_pos = positions[i];
             // Snap: if an existing atom is within SNAP_RADIUS, reuse it instead of creating a duplicate
-            let new_id = if let Some(existing) = self.find_atom_near(new_pos, Self::SNAP_RADIUS) {
+            let drawn = if fuse { self.find_atom_near(new_pos, Self::SNAP_RADIUS) } else { None };
+            let new_id = if let Some(existing) = drawn {
                 existing
             } else {
                 self.add_fragment_atom(fa.element.to_string(), new_pos, fa.charge)

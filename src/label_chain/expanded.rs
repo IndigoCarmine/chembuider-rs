@@ -1,7 +1,7 @@
 //! A drawing with its labels expanded, for what is counted of it: what Expand puts in the place of each
 //! label ([`expansion`](super::expansion)) with the bonds the label has, and so on for the labels that
 //! brings in. Only what is bonded to what matters, so nothing is laid out, and the drawing itself is not
-//! touched.
+//! touched. [`expanded_drawing`] is the same laid out, for what reads the places of the atoms as well.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -9,10 +9,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::Unexpanded;
+use crate::config::Config;
 use crate::molecule::elements::{GROUP_LABELS, element_of_label};
 use crate::molecule::fragment::Fragment;
-use crate::molecule::{BondStereo, Molecule};
+use crate::molecule::{Atom, BondStereo, Molecule};
 use crate::reaction::{atomic_weight, is_metal, is_parsable};
+use crate::widget::{ChemStructEditor, interact};
 
 /// The most atoms put in for the labels of a drawing: a fragment may hold others that hold others, each
 /// more than once.
@@ -68,11 +70,9 @@ pub(crate) struct Bonds {
     pub to_metal: i16,
 }
 
-/// `mol` with every label expanded that can be; `expansion` is [`super::expansion`], or what it said before.
-///
-/// A label with no bonds stays (what it means alone is what it says), and one that bridges a metal and
-/// something else: the metal takes nothing of its hydrogens.
-pub(crate) fn expanded<'a>(mol: &'a Molecule, expansion: impl Fn(&str, i16, i8) -> Expansion) -> Expanded<'a> {
+/// `mol` with every label expanded that can be; `expansion` is [`super::expansion`], or what it said before, of
+/// a label, what its bonds come to and its charge. The names of structures that are not resolved stay.
+pub(crate) fn expanded<'a>(mol: &'a Molecule, expansion: impl Fn(&str, Bonds, i8) -> Expansion) -> Expanded<'a> {
     let mut out = Expanded { molecule: Cow::Borrowed(mol), owner: HashMap::new(), endless: HashSet::new() };
     let labels = mol.atoms.iter().filter(|a| a.compound.is_none() && is_label(&a.element));
     let labels: HashSet<u32> = labels.map(|a| a.id).collect();
@@ -96,12 +96,9 @@ pub(crate) fn expanded<'a>(mol: &'a Molecule, expansion: impl Fn(&str, i16, i8) 
     let mut put_in = 0;
     while let Some((id, within)) = todo.pop() {
         let own = bonds.get(&id).copied().unwrap_or_default();
-        if own.valence == 0 || (own.to_metal > 0 && own.valence > 1) {
-            continue;
-        }
         let atom = &out.molecule.atoms[at[&id]];
         let label = atom.element.clone();
-        let expansion = expansion(&label, own.valence, atom.charge);
+        let expansion = expansion(&label, own, atom.charge);
         let Ok(frag) = &*expansion else { continue };
         let mut outer = within.as_ref();
         while let Some(w) = outer.filter(|w| w.label != label) {
@@ -155,6 +152,80 @@ pub(crate) fn expanded<'a>(mol: &'a Molecule, expansion: impl Fn(&str, i16, i8) 
     for id in with_h {
         out.molecule.to_mut().consume_excess_group_h(id);
     }
+    out
+}
+
+/// A drawing with its labels expanded in depth and laid out: see [`expanded_drawing`].
+#[derive(Debug, Clone)]
+pub struct ExpandedDrawing {
+    /// The atoms of the drawing keep their ids and places; a label's own atom is the one it is attached by.
+    pub molecule: Molecule,
+    /// The label of the drawing that each atom put in is of, those of labels in a fragment too.
+    pub of_label: HashMap<u32, u32>,
+    /// The labels that stay, with the reason: those of the drawing, and those a fragment brought in.
+    pub left: Vec<(String, Unexpanded)>,
+    /// Labels that would be expanded for ever, or to more atoms than are laid out.
+    pub endless: Vec<String>,
+}
+
+/// The most atoms laid out for the labels of a drawing.
+const MOST_LAID_OUT: usize = 10_000;
+
+/// `mol` as it is once Expand has been used on every label, and on the labels that brings in. What `x` leaves,
+/// for want of room for its bonds or a place for its charge too, is [left](ExpandedDrawing::left): it stands for
+/// no structure here. (Deuterium and tritium are atoms, unless a fragment of the user's has the name.)
+///
+/// What is made of the structures of a drawing (3D models, SMILES) is to read it so: the formula and the namer
+/// go by the same readings.
+pub fn expanded_drawing(mol: &Molecule, config: &Config) -> ExpandedDrawing {
+    let is_atom = |label: &str| {
+        let is_it = |f: Fragment| f.atoms.len() == 1 && f.atoms[0].element == label;
+        element_of_label(label).is_some()
+            || (matches!(label, "D" | "T") && config.resolve_fragment(label).is_none_or(is_it))
+    };
+    let is_label = |a: &Atom| a.compound.is_none() && !is_atom(&a.element);
+    let mut out =
+        ExpandedDrawing { molecule: mol.clone(), of_label: HashMap::new(), left: Vec::new(), endless: Vec::new() };
+    let mut labels: Vec<u32> = mol.atoms.iter().filter(|a| is_label(a)).map(|a| a.id).collect();
+    if labels.is_empty() {
+        return out;
+    }
+    let mut editor = ChemStructEditor::default();
+    editor.config = config.clone();
+    editor.molecule = mol.clone();
+    // The labels that each label came out of.
+    let mut within: HashMap<u32, Vec<String>> = HashMap::new();
+    let mut put_in = 0;
+    // Each round expands the labels the last one brought in.
+    while !labels.is_empty() {
+        for id in std::mem::take(&mut labels) {
+            let Some(label) = editor.molecule.atom_by_id(id).map(|a| a.element.clone()) else { continue };
+            if let Some(why) = interact::why_not_expanded(&editor, id) {
+                out.left.push((label, why));
+                continue;
+            }
+            let mut outer = within.remove(&id).unwrap_or_default();
+            if outer.contains(&label) || put_in > MOST_LAID_OUT {
+                out.endless.push(label);
+                continue;
+            }
+            let drawn: HashSet<u32> = editor.molecule.atoms.iter().map(|a| a.id).collect();
+            interact::expand_label(&mut editor, id);
+            outer.push(label);
+            let owner = out.of_label.get(&id).copied().unwrap_or(id);
+            for atom in editor.molecule.atoms.iter().filter(|a| a.id == id || !drawn.contains(&a.id)) {
+                if atom.id != id {
+                    put_in += 1;
+                    out.of_label.insert(atom.id, owner);
+                }
+                if is_label(atom) {
+                    within.insert(atom.id, outer.clone());
+                    labels.push(atom.id);
+                }
+            }
+        }
+    }
+    out.molecule = editor.molecule;
     out
 }
 

@@ -214,19 +214,44 @@ fn unit_names(config: &Config) -> Vec<&str> {
     names.extend(ALIASES.iter().map(|(from, _)| *from));
     names.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
     names.dedup();
-    let spelled_out: Vec<&str> = config
-        .fragments
-        .iter()
-        .filter(|def| def.atoms.len() > 1)
-        .filter(|def| {
-            let others: Vec<&str> = names.iter().copied().filter(|n| *n != def.name).collect();
-            read_with(config, &others, &def.name, None, 0, true)
-                .is_some_and(|(spelled, _)| same_heavy_atoms(&spelled, &def.to_fragment()))
-        })
-        .map(|def| def.name.as_str())
-        .collect();
-    names.retain(|n| !spelled_out.contains(n));
+    let spelled_out = spelled_out(config, &names);
+    names.retain(|n| !spelled_out.iter().any(|s| s == n));
     names
+}
+
+/// The fragments that [`unit_names`] leaves out, of `names`. Reading every name takes long beside reading one
+/// label, so it is done once for a list of fragments.
+fn spelled_out(config: &Config, names: &[&str]) -> std::rc::Rc<Vec<String>> {
+    use std::hash::{Hash, Hasher};
+    type Known = Option<(u64, std::rc::Rc<Vec<String>>)>;
+    thread_local! {
+        static KNOWN: std::cell::RefCell<Known> = const { std::cell::RefCell::new(None) };
+    }
+    // All of the fragments that a reading goes by.
+    let mut hasher = std::hash::DefaultHasher::new();
+    for def in &config.fragments {
+        (&def.name, def.attach_idx, def.atoms.len(), def.bonds.len()).hash(&mut hasher);
+        def.atoms.iter().for_each(|a| (&a.element, a.charge).hash(&mut hasher));
+        def.bonds.iter().for_each(|b| (b.begin, b.end, b.order.valence()).hash(&mut hasher));
+    }
+    let fragments = hasher.finish();
+    let known = KNOWN.with_borrow(|k| k.as_ref().filter(|(of, _)| *of == fragments).map(|(_, s)| s.clone()));
+    known.unwrap_or_else(|| {
+        let spelled_out: Vec<String> = config
+            .fragments
+            .iter()
+            .filter(|def| def.atoms.len() > 1)
+            .filter(|def| {
+                let others: Vec<&str> = names.iter().copied().filter(|n| *n != def.name).collect();
+                read_with(config, &others, &def.name, None, 0, true)
+                    .is_some_and(|(spelled, _)| same_heavy_atoms(&spelled, &def.to_fragment()))
+            })
+            .map(|def| def.name.clone())
+            .collect();
+        let spelled_out = std::rc::Rc::new(spelled_out);
+        KNOWN.set(Some((fragments, spelled_out.clone())));
+        spelled_out
+    })
 }
 
 /// Whether two fragments are the same structure, attached through the same atom, hydrogens

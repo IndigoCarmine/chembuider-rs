@@ -299,7 +299,12 @@ impl GroupTable {
 
     /// `mol` with its labels expanded.
     pub(super) fn expanded<'a>(&self, mol: &'a Molecule) -> Expanded<'a> {
-        expanded(mol, |label, bonds, charge| {
+        expanded(mol, |label, Bonds { valence: bonds, to_metal }, charge| {
+            // A label with no bonds is what it says, and a metal takes nothing of the hydrogens of one that it
+            // shares with something else.
+            if bonds == 0 || (to_metal > 0 && bonds > 1) {
+                return Expansion::new(Err(Unexpanded::Unknown));
+            }
             let expansion = self.expansion(label, Some(bonds), charge);
             // A charge with no place takes nothing from what the label says without it: on one bond, or on as few
             // as it has any reading for (`NMe` between two atoms).
