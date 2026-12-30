@@ -45,8 +45,8 @@ pub(crate) mod expanded;
 pub(crate) use condensed::ALIASES;
 
 use crate::config::Config;
-use crate::molecule::BondOrder;
 use crate::molecule::fragment::{FragAtom, FragBond, Fragment};
+use crate::molecule::{BondOrder, charged_max_valence, charged_valence};
 
 /// Length of a link bond between two tokens, matching `widget::DEFAULT_BOND_LENGTH` and the
 /// spacing the fragment JSON files are drawn at.
@@ -73,74 +73,174 @@ pub fn resolve_label(config: &Config, label: &str) -> Option<Fragment> {
 /// bonds and has no reading at a chain end, where it would come out as an aldehyde. An atom
 /// with no bond yet takes any group. Fragment names are not held to this.
 pub fn resolve_label_on(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
-    resolve_as_typed(config, label, bonds).or_else(|| {
-        let plain = condensed::plain(label);
-        let mut frag =
-            (!condensed::splits(config, &plain)).then(|| condensed::fragment_but_for_case(config, &plain)).flatten()?;
-        frag.name = label.to_string();
-        Some(frag)
-    })
+    resolve_as_typed(config, label, bonds).or_else(|| but_for_case(config, label))
 }
 
-/// [`resolve_label_on`] with the case of the letters as it is: `ph` is nothing.
-fn resolve_as_typed(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
-    // Exact name first.
-    if let Some(frag) = config.resolve_fragment(label) {
-        return Some(frag);
-    }
-
+/// The one fragment `label` is but for the case of its letters.
+fn but_for_case(config: &Config, label: &str) -> Option<Fragment> {
     let plain = condensed::plain(label);
-    let read = |text: &str, element_first: bool| {
-        condensed::fragment_named(config, text).or_else(|| condensed::read(config, text, bonds, element_first))
-    };
     let mut frag =
-        read(&plain, false).or_else(|| condensed::reversed(config, &plain).and_then(|text| read(&text, true)))?;
+        (!condensed::splits(config, &plain)).then(|| condensed::fragment_but_for_case(config, &plain)).flatten()?;
     frag.name = label.to_string();
     Some(frag)
 }
 
-/// Why a label is not expanded where it stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Unexpanded {
-    /// It has no reading there.
-    Unread,
-    /// It is a fragment whose attachment atom has no room for the bonds.
-    NoRoom,
+/// [`resolve_label_on`] with the case of the letters as it is: `ph` is nothing.
+fn resolve_as_typed(config: &Config, label: &str, bonds: Option<i16>) -> Option<Fragment> {
+    read_as_typed(config, label, bonds, 0).map(|(frag, _)| frag)
 }
 
-/// What Expand puts in the place of `label` on an atom whose bonds to the rest of the structure come to
-/// `bonds`. They all go to the fragment's attachment atom. When that has no room for them (`Ph` written
+/// What `label` reads as on an atom with `bonds` and `charge`; and whether that is a formula that begins with
+/// an element, which then has the charge.
+fn read_as_typed(config: &Config, label: &str, bonds: Option<i16>, charge: i8) -> Option<(Fragment, bool)> {
+    // Exact name first.
+    if let Some(frag) = config.resolve_fragment(label) {
+        return Some((frag, false));
+    }
+
+    let plain = condensed::plain(label);
+    let read = |text: &str, element_first: bool| {
+        let named = condensed::fragment_named(config, text).map(|frag| (frag, false));
+        named.or_else(|| condensed::read(config, text, bonds, charge, element_first))
+    };
+    let (mut frag, element) =
+        read(&plain, false).or_else(|| condensed::reversed(config, &plain).and_then(|text| read(&text, true)))?;
+    frag.name = label.to_string();
+    Some((frag, element))
+}
+
+/// Why a label is not expanded where it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unexpanded {
+    /// It stands for no structure, or not with so few bonds.
+    Unknown,
+    /// It is known, but its atom has no room for the bonds.
+    NoRoom,
+    /// It is known and has room, but not with its charge.
+    Charge,
+}
+
+/// What Expand puts in the place of `label` on an atom of `charge` whose bonds to the rest of the structure come
+/// to `bonds`. They all go to the fragment's attachment atom. When that has no room for them (`Ph` written
 /// between two carbons: the ipso carbon already has three bond orders in the ring), the expansion would
 /// be over-valent, so the label is left as it is, like a label with no reading. The fragment's own
 /// hydrogens do not count: one too many is dropped (`SiH3` on a silicon with two bonds).
 ///
+/// The charge is added to the attachment atom's, and is in the fragment given back. It must have its place
+/// there: with it the atom has the valence for all its bonds (`NMe2` between two atoms has it only as
+/// N+), and the hydrogens the label says, no more (`NH2` as N+ on one bond would be NH3). A fragment that
+/// has a net charge of its own is as it is with that charge drawn on the label or none.
+///
 /// Both the command and the formula of a label ([`expanded`]) go by this.
-pub(crate) fn expansion(config: &Config, label: &str, bonds: i16) -> Result<Fragment, Unexpanded> {
-    with_room(resolve_label_on(config, label, Some(bonds)), bonds)
+pub(crate) fn expansion(config: &Config, label: &str, bonds: i16, charge: i8) -> Result<Fragment, Unexpanded> {
+    if charge == 0 {
+        return with_room(resolve_label_on(config, label, Some(bonds)), bonds);
+    }
+    match expansion_as_typed(config, label, Some(bonds), charge) {
+        Err(Unexpanded::Unknown) => charged(but_for_case(config, label).ok_or(Unexpanded::Unknown)?, bonds, charge),
+        read => read,
+    }
 }
 
 /// [`expansion`] with the case of the letters as it is, and also where it is not said how many `bonds` there
 /// are (one, then).
-pub(crate) fn expansion_as_typed(config: &Config, label: &str, bonds: Option<i16>) -> Result<Fragment, Unexpanded> {
-    with_room(resolve_as_typed(config, label, bonds), bonds.unwrap_or(1))
+pub(crate) fn expansion_as_typed(
+    config: &Config,
+    label: &str,
+    bonds: Option<i16>,
+    charge: i8,
+) -> Result<Fragment, Unexpanded> {
+    match read_as_typed(config, label, bonds, charge).ok_or(Unexpanded::Unknown)? {
+        (frag, _) if charge == 0 => with_room(Some(frag), bonds.unwrap_or(1)),
+        // The reading of a formula has made sure of its first atom.
+        (frag, true) if as_the_neutral_one(config, label, &frag, bonds.unwrap_or(1)) => Ok(frag),
+        (_, true) => Err(Unexpanded::Charge),
+        (frag, false) => charged(frag, bonds.unwrap_or(1), charge),
+    }
+}
+
+/// Whether `frag`, read of the formula `label` with a charge on an atom with `bonds`, is what the label is without
+/// one, on as many bonds as the charge makes of its own: a charge only makes room for a bond or takes it. `COOH`
+/// as C+ between two atoms would be a peroxide. Nor may there be hydrogens that are atoms on sulfur or
+/// phosphorus, which would not show them all.
+fn as_the_neutral_one(config: &Config, label: &str, frag: &Fragment, bonds: i16) -> bool {
+    let root = &frag.atoms[frag.attach_idx];
+    let valence = |charge| charged_valence(&root.element, charge);
+    let (Some(ion), Some(neutral)) = (valence(root.charge), valence(0)) else { return true };
+    let expands = charged_max_valence(&root.element, root.charge) != Some(ion);
+    let its_own = bonds - (ion - neutral);
+    let fits = |bonds| resolve_as_typed(config, label, Some(bonds)).is_some();
+    !(expands && within(frag).1 > 0) && !(1..its_own).any(fits)
+}
+
+/// Why [`expansion`] leaves `label` as it is, if it does.
+pub(crate) fn why_not_expanded(config: &Config, label: &str, bonds: i16, charge: i8) -> Option<Unexpanded> {
+    expansion(config, label, bonds, charge).err()?;
+    let neutral = |bonds| expansion(config, label, bonds, 0);
+    Some(match neutral(bonds) {
+        Ok(_) => Unexpanded::Charge,
+        Err(Unexpanded::Unknown) if !(1..bonds).any(|fewer| neutral(fewer).is_ok()) => Unexpanded::Unknown,
+        Err(_) => Unexpanded::NoRoom,
+    })
+}
+
+/// The bond orders to other atoms than hydrogen, and the hydrogens, that the attachment atom of `frag` has in it.
+fn within(frag: &Fragment) -> (i16, i16) {
+    let (mut heavy, mut hydrogens) = (0, 0);
+    for b in &frag.bonds {
+        let other = match frag.attach_idx {
+            at if b.begin == at => b.end,
+            at if b.end == at => b.begin,
+            _ => continue,
+        };
+        match frag.atoms.get(other) {
+            Some(a) if a.element == "H" => hydrogens += 1,
+            Some(_) => heavy += b.order.valence(),
+            None => {}
+        }
+    }
+    (heavy, hydrogens)
 }
 
 fn with_room(frag: Option<Fragment>, bonds: i16) -> Result<Fragment, Unexpanded> {
-    let frag = frag.ok_or(Unexpanded::Unread)?;
+    let frag = frag.ok_or(Unexpanded::Unknown)?;
     let root = &frag.atoms[frag.attach_idx];
-    if let Some(limit) = crate::molecule::charged_max_valence(&root.element, root.charge) {
-        let other = |b: &FragBond| match frag.attach_idx {
-            at if b.begin == at => Some(b.end),
-            at if b.end == at => Some(b.begin),
-            _ => None,
-        };
-        let heavy = |b: &&FragBond| other(b).and_then(|i| frag.atoms.get(i)).is_some_and(|a| a.element != "H");
-        let internal: i16 = frag.bonds.iter().filter(heavy).map(|b| b.order.valence()).sum();
-        if bonds + internal > limit {
-            return Err(Unexpanded::NoRoom);
-        }
+    match charged_max_valence(&root.element, root.charge) {
+        Some(limit) if bonds + within(&frag).0 > limit => Err(Unexpanded::NoRoom),
+        _ => Ok(frag),
     }
-    Ok(frag)
+}
+
+/// The fragment `frag` with `charge` on its attachment atom, on an atom with `bonds`; see [`expansion`].
+fn charged(mut frag: Fragment, bonds: i16, charge: i8) -> Result<Fragment, Unexpanded> {
+    let net: i32 = frag.atoms.iter().map(|a| a.charge as i32).sum();
+    if net != 0 {
+        return if net == charge as i32 { with_room(Some(frag), bonds) } else { Err(Unexpanded::Charge) };
+    }
+    let (heavy, hydrogens) = within(&frag);
+    let alone = frag.atoms.len() == 1 && bonds == 0;
+    let root = &mut frag.atoms[frag.attach_idx];
+    let own = root.charge;
+    root.charge = own.checked_add(charge).ok_or(Unexpanded::Charge)?;
+    let (Some(valence), Some(most)) =
+        (charged_valence(&root.element, root.charge), charged_max_valence(&root.element, root.charge))
+    else {
+        return Ok(frag);
+    };
+    // The hydrogens the label says, on one bond, and those the atom would have here.
+    let said = charged_valence(&root.element, own).map_or(0, |v| (v - heavy - 1).max(hydrogens));
+    let mut here = valence - bonds - heavy;
+    // Sulfur and phosphorus have more valences, two by two.
+    if here < 0 && here % 2 == 0 && bonds + heavy <= most {
+        here = 0;
+    }
+    // One is dropped for each bond too many, as from a neutral group; but not from sulfur and phosphorus, which
+    // would keep those that are atoms.
+    let fewest = (said - (bonds - 1).max(0)).max(0);
+    let kept = here >= hydrogens || most == valence;
+    // An atom on its own shows no hydrogens.
+    let shown = !alone || here == 0;
+    if (fewest..=said).contains(&here) && kept && shown { Ok(frag) } else { Err(Unexpanded::Charge) }
 }
 
 // --- Tokenizer ---

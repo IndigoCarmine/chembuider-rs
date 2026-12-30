@@ -449,10 +449,15 @@ pub struct ChemStructEditor {
     /// While Some, keyboard input goes to the text field instead of shortcuts.
     pub label_edit: Option<(u32, String)>,
 
-    /// The label `x` was last pressed on without effect, because it has no reading
-    /// ([`label_chain::resolve_label_on`](crate::label_chain::resolve_label_on)). The editor
+    /// The label `x` was last pressed on without effect, because it has no reading there or no room for its
+    /// bonds or its charge. The editor
     /// only sets it; a host that tells the user takes it (`Option::take`) after `show`.
     pub unexpanded_label: Option<String>,
+
+    /// The labels the last `x` left as they are, each once, with the reason: the one it was pressed on first
+    /// (it is [`unexpanded_label`](Self::unexpanded_label) too), then others of the selection. The editor
+    /// only sets it; a host that tells the user takes it after `show`.
+    pub unexpanded_labels: Vec<(String, crate::label_chain::Unexpanded)>,
 
     /// What there is to tell of the named structures and their labels: why an edit was not made, or what
     /// became of a name. The editor only adds to it; a host that tells the user takes them after `show`.
@@ -641,6 +646,7 @@ impl Default for ChemStructEditor {
             config: Config::default(),
             label_edit: None,
             unexpanded_label: None,
+            unexpanded_labels: Vec::new(),
             compound_notices: Vec::new(),
             seen: None,
             carried_keys: Vec::new(),

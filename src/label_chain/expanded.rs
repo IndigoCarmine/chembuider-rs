@@ -71,13 +71,8 @@ pub(crate) struct Bonds {
 /// `mol` with every label expanded that can be; `expansion` is [`super::expansion`], or what it said before.
 ///
 /// A label with no bonds stays (what it means alone is what it says), and one that bridges a metal and
-/// something else: the metal takes nothing of its hydrogens. So does one that `is_whole` with its charge and
-/// what its bonds come to.
-pub(crate) fn expanded<'a>(
-    mol: &'a Molecule,
-    expansion: impl Fn(&str, i16) -> Expansion,
-    is_whole: impl Fn(&str, i8, i16) -> bool,
-) -> Expanded<'a> {
+/// something else: the metal takes nothing of its hydrogens.
+pub(crate) fn expanded<'a>(mol: &'a Molecule, expansion: impl Fn(&str, i16, i8) -> Expansion) -> Expanded<'a> {
     let mut out = Expanded { molecule: Cow::Borrowed(mol), owner: HashMap::new(), endless: HashSet::new() };
     let labels = mol.atoms.iter().filter(|a| a.compound.is_none() && is_label(&a.element));
     let labels: HashSet<u32> = labels.map(|a| a.id).collect();
@@ -105,11 +100,8 @@ pub(crate) fn expanded<'a>(
             continue;
         }
         let atom = &out.molecule.atoms[at[&id]];
-        if is_whole(&atom.element, atom.charge, own.valence) {
-            continue;
-        }
         let label = atom.element.clone();
-        let expansion = expansion(&label, own.valence);
+        let expansion = expansion(&label, own.valence, atom.charge);
         let Ok(frag) = &*expansion else { continue };
         let mut outer = within.as_ref();
         while let Some(w) = outer.filter(|w| w.label != label) {

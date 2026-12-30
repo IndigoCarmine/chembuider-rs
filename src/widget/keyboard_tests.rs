@@ -1291,6 +1291,48 @@ fn x_on_an_unreadable_label_reports_it_and_leaves_no_undo_step() {
     assert_eq!(expanded.unexpanded_label, None);
 }
 
+/// `x` on a known label that has no room for its bonds, or on one whose charge has no place, changes nothing and
+/// says which it is. On a selection, the labels that can are expanded in one step, and those that stay are told
+/// of, each once, the one it was pressed on first.
+#[test]
+fn x_tells_why_a_known_label_stays() {
+    use crate::label_chain::Unexpanded::{Charge, NoRoom, Unknown};
+    let pressed = |labels: &[(usize, &str, i8)], select: bool| {
+        let mut editor = type_keys("c 1 1 1 1 1 1 1 1 1 1 1");
+        // Each carbon by its place in the chain.
+        let ids: Vec<u32> = editor.molecule.atoms.iter().map(|a| a.id).collect();
+        for &(at, label, charge) in labels {
+            let atom = editor.molecule.atom_by_id_mut(ids[at]).unwrap();
+            (atom.element, atom.charge) = (label.to_string(), charge);
+        }
+        editor.selected_atoms = labels.iter().filter(|_| select).map(|(at, ..)| ids[*at]).collect();
+        editor.hotspot_atom = Some(ids[labels[0].0]);
+        let before = (editor.molecule.clone(), editor.undo_stack.len());
+        crate::testkit::type_keys_into(&mut editor, "x");
+        (editor, before)
+    };
+    for (label, charge, why) in [("Ph", 0, NoRoom), ("NHBoc", 0, NoRoom), ("Ph", 1, NoRoom), ("NH2", -1, Charge)] {
+        let (editor, (molecule, steps)) = pressed(&[(2, label, charge)], false);
+        assert_eq!((&editor.molecule, editor.undo_stack.len()), (&molecule, steps), "{label}: nothing is done");
+        assert_eq!(editor.unexpanded_labels, [(label.to_string(), why)]);
+        assert_eq!(editor.unexpanded_label.as_deref(), Some(label));
+    }
+    // An ammonium keeps its charge and both hydrogens, in one step that is undone in one.
+    let (mut editor, (molecule, steps)) = pressed(&[(2, "NMe2", 1)], false);
+    let nitrogen = editor.molecule.atoms.iter().find(|a| a.element == "N").unwrap();
+    assert_eq!((nitrogen.charge, editor.molecule.atoms.len()), (1, molecule.atoms.len() + 2));
+    assert_eq!((editor.undo_stack.len(), editor.unexpanded_labels.len()), (steps + 1, 0));
+    editor.undo();
+    assert_eq!(editor.molecule, molecule);
+
+    let labels = [(5, "Ph", 0), (1, "Bn", 0), (3, "Qq", 0), (7, "Ph", 0), (9, "NH2", 1)];
+    let (editor, (_, steps)) = pressed(&labels, true);
+    assert_eq!(editor.unexpanded_labels, [("Ph".to_string(), NoRoom), ("Qq".to_string(), Unknown)]);
+    assert_eq!(editor.undo_stack.len(), steps + 1);
+    let left = |e: &str| editor.molecule.atoms.iter().filter(|a| a.element == e).count();
+    assert_eq!((left("Bn"), left("Ph"), left("N")), (0, 2, 1));
+}
+
 /// One undo takes an expansion back to the label it came from, and redo expands it again.
 #[test]
 fn undo_takes_an_expansion_back_to_its_label() {
