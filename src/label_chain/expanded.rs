@@ -12,7 +12,7 @@ use super::Unexpanded;
 use crate::molecule::elements::{GROUP_LABELS, element_of_label};
 use crate::molecule::fragment::Fragment;
 use crate::molecule::{BondStereo, Molecule};
-use crate::reaction::{atomic_weight, is_metal};
+use crate::reaction::{atomic_weight, is_metal, is_parsable};
 
 /// The most atoms put in for the labels of a drawing: a fragment may hold others that hold others, each
 /// more than once.
@@ -48,6 +48,9 @@ pub(crate) fn is_label(element: &str) -> bool {
 pub(crate) fn begins_with_metal(label: &str) -> bool {
     if label.len() == 1 {
         return is_metal(label);
+    }
+    if !is_parsable(label) {
+        return false;
     }
     let plain = super::condensed::plain(label);
     let mut chars = plain.chars().skip_while(|c| "([{".contains(*c));

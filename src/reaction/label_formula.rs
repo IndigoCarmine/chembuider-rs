@@ -43,7 +43,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use super::formula::{
-    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_in,
+    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_in, is_parsable,
 };
 use super::written_formula::has_metal;
 use crate::config::{Config, FragmentDef};
@@ -276,7 +276,7 @@ impl GroupTable {
         if let Some(known) = self.read.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
             return known.clone();
         }
-        let expansion = Expansion::new(match self.is_ligand(label) {
+        let expansion = Expansion::new(match !is_parsable(label) || self.is_ligand(label) {
             true => Err(Unexpanded::Unread),
             false => expansion_as_typed(&self.names, label, bonds),
         });
@@ -983,10 +983,11 @@ mod tests {
     #[test]
     fn long_labels_are_read_without_recursion() {
         let start = std::time::Instant::now();
+        // (Made here: what is to need no stack is the reading.)
+        let table = table();
         std::thread::Builder::new()
             .stack_size(64 * 1024)
-            .spawn(|| {
-                let table = table();
+            .spawn(move || {
                 assert!(parse_with_groups(&"CoCOCNOMe".repeat(2_000), &table).is_ok());
                 assert!(parse_with_groups(&format!("{}q", "CO".repeat(10_000)), &table).is_err());
                 assert!(parse_with_groups(&"(".repeat(20_000), &table).is_err());

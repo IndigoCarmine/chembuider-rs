@@ -196,7 +196,7 @@ impl MolecularFormula {
         use crate::molecule::elements::GROUP_LABELS;
         // `Ac`, `Pr` and `Ts` are acetyl, propyl and tosyl in a label, never the elements.
         let element = atomic_weight(label).is_some() && !GROUP_LABELS.contains(&label);
-        if element || label.matches('{').count() > MAX_GROUP_DEPTH {
+        if element || !is_parsable(label) {
             return Err(LabelFormulaError::NotAFormula);
         }
         let rich = RichText::parse(label);
@@ -277,6 +277,12 @@ fn multiplicity(mol: &Molecule, id: u32) -> Option<usize> {
         .try_fold(1usize, |n, k| n.checked_mul(k))
 }
 
+/// Whether the markup of `label` is one to parse: no more braces than any label has, for the work of the parser
+/// grows with them.
+pub(crate) fn is_parsable(label: &str) -> bool {
+    label.matches('{').count() <= MAX_GROUP_DEPTH
+}
+
 /// The symbol of a name that stands for nothing: itself, unless it is an element's.
 fn unknown(name: &str) -> String {
     if atomic_weight(name).is_some() { bracketed(name) } else { name.to_string() }
@@ -284,6 +290,9 @@ fn unknown(name: &str) -> String {
 
 /// The symbol of a name that is known, but not what it is here: `[Ph]`.
 fn bracketed(label: &str) -> String {
+    if !is_parsable(label) {
+        return format!("[{label}]");
+    }
     let plain: String = RichText::parse(label).spans.iter().map(|s| s.text.as_str()).collect();
     format!("[{plain}]")
 }
@@ -876,6 +885,8 @@ mod tests {
     /// overflowing a small stack.
     #[test]
     fn deeply_nested_labels_are_unknown_without_recursion() {
+        // (Made here: what is to need no stack is the reading.)
+        formula_groups();
         let deep = format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000));
         let just_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH), ")".repeat(MAX_GROUP_DEPTH));
         let too_deep = format!("{}C{}", "(".repeat(MAX_GROUP_DEPTH + 1), ")".repeat(MAX_GROUP_DEPTH + 1));
@@ -900,6 +911,36 @@ mod tests {
         assert_eq!(result.2.as_deref(), Some("C"), "nesting up to the limit still counts");
         assert_eq!(result.3, None, "one level more is refused");
         assert_eq!(MolecularFormula::parse("Ca((OH)2)3").map(|f| f.plain()).as_deref(), Some("CaH6O6"));
+    }
+
+    /// The same of a label with bonds, which is read as Expand reads it, and of one next to a label: names
+    /// from a file may be anything.
+    #[test]
+    fn hostile_labels_with_bonds_are_unknown_without_recursion() {
+        formula_groups();
+        let start = std::time::Instant::now();
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                for text in [
+                    format!("{}{}", "_{C".repeat(20_000), "}".repeat(20_000)),
+                    format!("{}C{}", "(".repeat(20_000), ")".repeat(20_000)),
+                    "CH2OMe".repeat(20_000) + "q",
+                    "{".repeat(20_000),
+                    "//".repeat(20_000),
+                ] {
+                    let mut m = Molecule::default();
+                    let ids = [text.as_str(), "C", "q"].map(|l| m.add_atom(l.into(), [0.0, 0.0], 0));
+                    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+                        m.add_bond(ids[a], ids[b], BondOrder::Double);
+                    }
+                    assert_eq!(MolecularFormula::of(&m).weight(), None);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "{:?}", start.elapsed());
     }
 
     /// Markup groups nested past [`MAX_GROUP_DEPTH`] (`_{C_{C…}}`) leave a label unknown.
