@@ -593,6 +593,20 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
     }
 
+    /// The built-in fragments have a formula and a weight here as in any other host.
+    #[test]
+    fn a_fragment_with_labels_in_it_has_a_weight() {
+        let mut mol = Molecule::default();
+        let x = mol.add_atom("TDP".to_string(), [0.0, 0.0], 0);
+        let c = mol.add_atom("C".to_string(), [1.5, 0.0], 0);
+        mol.add_bond(x, c, BondOrder::Single);
+        let path = PathBuf::from("no-such-file.cdx");
+        let source = Source::File { path, original: None, on_disk: None };
+        let tab = Tab::new(0, String::new(), source, Some(&cdx::molecule_to_cdx_document(&mol)), Language::En);
+        let formula = crate::reaction::MolecularFormula::of(&tab.editor.molecule);
+        assert_eq!((formula.plain().as_str(), formula.weight().map(f64::round)), ("C43H80O3", Some(645.0)));
+    }
+
     /// A directory under the temp dir for one test, removed when the test ends (passed or not).
     struct TempDir(PathBuf);
     impl TempDir {

@@ -16,7 +16,7 @@ use crate::molecule::Molecule;
 use crate::molecule::depict::{displayed_h_count, is_folded_h};
 use crate::widget::rich_text::{RichText, Script, SpanStyle};
 
-use super::label_formula::LabelFormulaError;
+use super::label_formula::{GroupTable, LabelFormulaError, formula_groups};
 
 /// Standard atomic weight in g/mol (IUPAC conventional values, 2021), or `None` for a symbol
 /// that is not a plain element (a group label such as `OMe`).
@@ -185,6 +185,11 @@ impl MolecularFormula {
     /// unit is neither an element nor a known group; [`LabelFormulaError::UnbalancedBrackets`]
     /// when the brackets do not match.
     pub fn of_label(label: &str) -> Result<Self, LabelFormulaError> {
+        Self::of_label_in(label, &formula_groups())
+    }
+
+    /// [`MolecularFormula::of_label`] with the groups of `table`.
+    fn of_label_in(label: &str, table: &GroupTable) -> Result<Self, LabelFormulaError> {
         use crate::molecule::elements::GROUP_LABELS;
         // `Ac`, `Pr` and `Ts` are acetyl, propyl and tosyl in a label, never the elements.
         let element = atomic_weight(label).is_some() && !GROUP_LABELS.contains(&label);
@@ -196,7 +201,7 @@ impl MolecularFormula {
             return Err(LabelFormulaError::NotAFormula);
         }
         let plain: String = rich.spans.iter().map(|s| s.text.as_str()).collect();
-        super::label_formula::parse_with_groups(&plain, &super::label_formula::formula_groups())
+        super::label_formula::parse_with_groups(&plain, table)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -272,7 +277,12 @@ fn multiplicity(mol: &Molecule, id: u32) -> Option<usize> {
 /// Element counts of the atoms of `mol` that `keep` accepts (each with its hydrogens), the
 /// brackets taken into account as [`MolecularFormula::of`] says, already as a formula. When
 /// a count overflows, the formula is just [`UNCOUNTABLE`] — unknown, with no weight.
-pub(super) fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> MolecularFormula {
+fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> MolecularFormula {
+    counts_in(mol, keep, &formula_groups())
+}
+
+/// [`counts_of`] with labels read by the groups of `table`.
+pub(super) fn counts_in(mol: &Molecule, keep: impl Fn(u32) -> bool, table: &GroupTable) -> MolecularFormula {
     let counts = (|| {
         let has_brackets = mol.brackets().next().is_some();
         let mut counts: BTreeMap<String, usize> = BTreeMap::new();
@@ -289,7 +299,7 @@ pub(super) fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> Molecular
                 add(&mut counts, name, times)?;
                 continue;
             }
-            match MolecularFormula::of_label(&atom.element) {
+            match MolecularFormula::of_label_in(&atom.element, table) {
                 Ok(label) => {
                     for (el, n) in label.counts {
                         add(&mut counts, el, n.checked_mul(times)?)?;
@@ -303,6 +313,11 @@ pub(super) fn counts_of(mol: &Molecule, keep: impl Fn(u32) -> bool) -> Molecular
                     continue;
                 }
                 Err(_) => {}
+            }
+            // Argon has no bonds: this is aryl, of which no weight is known.
+            if atom.element == "Ar" && !mol.bonds_for_atom(atom.id).is_empty() {
+                add(&mut counts, "[Ar]".to_string(), times)?;
+                continue;
             }
             add(&mut counts, atom.element.clone(), times)?;
             let h = displayed_h_count(mol, atom.id) as usize;
@@ -482,6 +497,17 @@ mod tests {
         }
         m.add_bracket(&[ids[1], ids[2]].into(), crate::molecule::BracketUsage::Sru);
         (m, ids)
+    }
+
+    /// `Ar` on a bond is aryl: no weight, rather than argon's. On its own it is argon.
+    #[test]
+    fn aryl_is_not_weighed_as_argon() {
+        let mut m = Molecule::default();
+        let ar = m.add_atom("Ar".into(), [0.0, 0.0], 0);
+        assert_eq!(MolecularFormula::of(&m).weight(), Some(39.95));
+        let c = m.add_atom("C".into(), [1.5, 0.0], 0);
+        m.add_bond(ar, c, crate::molecule::BondOrder::Single);
+        assert_eq!((MolecularFormula::of(&m).plain().as_str(), molecular_weight(&m)), ("CH3[Ar]", None));
     }
 
     #[test]

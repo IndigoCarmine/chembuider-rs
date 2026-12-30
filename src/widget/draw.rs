@@ -1209,6 +1209,61 @@ mod tests {
         }
     }
 
+    /// A name is one unit: `TDP` is no T, D and P, so with its bond on the right it reads as it is
+    /// typed, ends on the atom and is moved whole inside a longer label. A name that is spelled
+    /// from the pieces of its own structure (`OMe`, `CO2Me`, `BPin`) is still turned round.
+    #[test]
+    fn a_name_is_never_reversed_letter_by_letter() {
+        for (text, shown, anchor) in [
+            ("TDP", "TDP", "P"),
+            ("TTP", "TTP", "P"),
+            ("TEG", "TEG", "G"),
+            ("TMS", "TMS", "S"),
+            ("TBS", "TBS", "S"),
+            ("TES", "TES", "S"),
+            ("TIPS", "TIPS", "S"),
+            ("TBDPS", "TBDPS", "S"),
+            ("TBDMS", "TBDMS", "S"),
+            ("PMB", "PMB", "B"),
+            ("OTBS", "TBSO", "O"),
+            ("OTBDPS", "TBDPSO", "O"),
+            ("NHPMB", "PMBHN", "N"),
+            ("CH_2OTIPS", "TIPSOH2C", "C"),
+            // As before: one unit, and what is made of its own pieces.
+            ("Boc", "Boc", "Boc"),
+            ("Fmoc", "Fmoc", "Fmoc"),
+            ("NHBoc", "BocHN", "N"),
+            ("OTf", "TfO", "O"),
+            ("OTs", "TsO", "O"),
+            ("OMe", "MeO", "O"),
+            ("CO_2Me", "MeO2C", "C"),
+            ("CF_3", "F3C", "C"),
+            ("NO_2", "O2N", "N"),
+            ("N_3", "N3", "N"),
+            ("MgBr", "BrMg", "Mg"),
+            ("BPin", "PinB", "B"),
+            ("SiH_3", "SiH3", "Si"),
+            ("C_{12}H_{25}", "C12H25", "C"),
+            ("OC_{12}H_{25}", "C12H25O", "O"),
+            // No name: letters that are no known one are still units.
+            ("QXZ", "ZXQ", "Q"),
+        ] {
+            let mut m = Molecule::default();
+            let x = m.add_atom(text.to_string(), [0.0, 0.0], 0);
+            let c = m.add_atom("C".to_string(), [1.5, 0.0], 0);
+            m.add_bond(x, c, BondOrder::Single);
+            let label = atom_label(&m, m.atom_by_id(x).unwrap());
+            let flat: Vec<char> = label.rich.spans.iter().flat_map(|s| s.text.chars()).collect();
+            assert_eq!(flat.iter().collect::<String>(), shown, "{text}");
+            assert_eq!(flat[label.anchor_chars.clone()].iter().collect::<String>(), anchor, "{text} on the atom");
+            // From the left everything reads as typed, from its first symbol on.
+            m.atom_by_id_mut(c).unwrap().pos = [-1.5, 0.0];
+            let label = atom_label(&m, m.atom_by_id(x).unwrap());
+            let flat: String = label.rich.spans.iter().map(|s| s.text.as_str()).collect();
+            assert_eq!((flat, label.anchor_chars.start), (text.replace(['_', '{', '}'], ""), 0));
+        }
+    }
+
     /// The mirrored label is laid out to the left of the atom with its O on it, so the bond
     /// from the right, trimmed at the label rect, reaches the O instead of running under C₂H₅.
     #[test]

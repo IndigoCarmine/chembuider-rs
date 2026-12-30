@@ -93,7 +93,7 @@ Expand する経路でも同じ結果になります。
 | `Benz` | ベンジル基（–CH₂–C₆H₅）。CH₂ が接続点で、ラベルの原子がそのまま CH₂ になる | `assets/fragments/Benz.json`（組み込み） |
 | `Ts` | トシル基（*p*-トルエンスルホニル、CH₃–C₆H₄–SO₂–）。S が接続点 | `assets/fragments/Ts.json`（組み込み） |
 | `TEG` | トリエチレングリコール鎖（–O–CH₂CH₂–O–CH₂CH₂–O–CH₂CH₂–O–CH₃）。先頭の O が接続点 | `assets/fragments/TEG.json`（組み込み） |
-| `TDP` | 3,4,5-トリス(ドデシルオキシ)フェニル基。3 本の腕は `OC12H25` ラベルのまま置かれる。ipso 炭素が接続点 | `assets/fragments/TDP.json`（組み込み） |
+| `TDP` | 3,4,5-トリス(ドデシルオキシ)フェニル基。3 本の腕は `OC12H25` ラベルのまま置かれる（ラベル `TDP` の組成式と分子量には腕も含む）。ipso 炭素が接続点 | `assets/fragments/TDP.json`（組み込み） |
 | `TTP` | 3,4,5-トリス(TEG)フェニル基。3 本の腕は `TEG` ラベルのまま置かれる（`TEG` をさらに展開できる）。ipso 炭素が接続点 | `assets/fragments/TTP.json`（組み込み） |
 | `C2H5` | エチル鎖（炭素 2 個） | `fragments/C2H5.json`（ユーザー追加） |
 | `C3H7` | *n*-プロピル鎖（炭素 3 個） | `fragments/C3H7.json`（ユーザー追加） |

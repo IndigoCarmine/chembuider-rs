@@ -1833,6 +1833,27 @@ mod tests {
         assert_eq!(triple, 1);
     }
 
+    /// A fragment's name whose bond comes from the right is in the file as it is, not letter by
+    /// letter backwards, so it is still that fragment when the file is opened: formula and weight.
+    #[test]
+    fn a_name_with_its_bond_on_the_right_comes_back_as_that_name() {
+        use crate::reaction::MolecularFormula;
+        for name in ["TDP", "TTP", "TEG", "TMS", "TIPS", "PMB", "OMe", "CO_2Me", "OTBS"] {
+            let mut mol = Molecule::default();
+            let x = mol.add_atom(name.to_string(), [0.0, 0.0], 0);
+            let c = mol.add_atom("C".to_string(), [1.5, 0.0], 0);
+            mol.add_bond(x, c, BondOrder::Single);
+            let (formula, weight) = (MolecularFormula::of(&mol), MolecularFormula::of(&mol).weight());
+            assert!(weight.is_some(), "{name}");
+            let xml = molecule_to_cdxml(&mol);
+            for back in
+                [cdx_bytes_to_molecule(&molecule_to_cdx_document(&mol)).unwrap(), read_cdxml(&xml).unwrap().molecule]
+            {
+                assert_eq!(MolecularFormula::of(&back), formula, "{name}: {:?}", elements_of(&back));
+            }
+        }
+    }
+
     #[test]
     fn writing_moves_structures_onto_the_page_once() {
         let mut mol = Molecule::default();
