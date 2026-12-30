@@ -1159,7 +1159,7 @@ pub(super) fn label_rects(
     let text_style = RichTextStyle::drawing(size, Color32::BLACK);
     let anchor = xf.apply(t.pos);
     let mut out = Vec::new();
-    for (k, line) in t.text.split('\n').map(RichText::parse).enumerate() {
+    for (k, line) in t.text.split('\n').map(RichText::parse_marked).enumerate() {
         let labels = line.labels();
         if labels.is_empty() {
             continue;

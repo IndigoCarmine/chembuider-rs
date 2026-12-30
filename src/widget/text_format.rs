@@ -21,7 +21,7 @@ use std::ops::Range;
 
 use super::ChemStructEditor;
 use super::fonts::{self, FontName};
-use super::rich_text::{RichText, Script, SpanStyle};
+use super::rich_text::{NEW_LABEL, RichText, Script, SpanStyle};
 use crate::molecule::depict::{atom_label, should_show_label};
 use crate::molecule::lookup::MolIndex;
 use crate::molecule::{LabelStyle, PageObject, TextAlign};
@@ -129,7 +129,7 @@ pub fn apply_to(rich: &RichText, range: Range<usize>, change: FormatChange) -> R
             FormatChange::Bold(b) => style.bold = b,
             FormatChange::Italic(i) => style.italic = i,
             FormatChange::Script(s) => style.script = s,
-            FormatChange::Label(on) => style.label = on,
+            FormatChange::Label(on) => style.label = on.then_some(NEW_LABEL),
             FormatChange::Font(_) | FormatChange::Symbol(_) => {}
         }
         match font {
@@ -235,7 +235,7 @@ impl ChemStructEditor {
         let labels = self.selected_labels().len();
         let selected = self.selected_texts();
         if let Some(first) = selected.first().and_then(|id| self.molecule.object_by_id(*id)).and_then(|o| o.as_text()) {
-            let style = first.lines().iter().find_map(|l| l.spans.first().map(|s| s.style)).unwrap_or_default();
+            let style = first.rich().spans.iter().find(|s| s.text != "\n").map(|s| s.style).unwrap_or_default();
             let style = with_named_style(style);
             return TextFormat { style, symbol_typing: false, target: FormatTarget::Selected(selected.len()), labels };
         }
@@ -502,7 +502,7 @@ impl ChemStructEditor {
             .split('\n')
             .map(|line| {
                 let mut out = RichText::new();
-                for span in RichText::parse(line).spans {
+                for span in RichText::parse_marked(line).spans {
                     let mut style = span.style;
                     fill_style(&mut style, &self.new_text_style);
                     out = out.span(span.text, style);

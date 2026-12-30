@@ -16,7 +16,7 @@ use std::ops::Range;
 use super::{ChemStructEditor, TextEditState};
 use crate::molecule::compound::compound_name;
 use crate::molecule::{CompoundNotice, Molecule, PageObject, TextAlign};
-use crate::widget::rich_text::{RichText, Script, SpanStyle, has_labels};
+use crate::widget::rich_text::{NEW_LABEL, RichText, Script, SpanStyle, has_labels};
 use crate::widget::text_format::{FormatChange, apply_to, markup_of, markup_range, text_range};
 
 /// How far a label placed by a command is from everything else at least, in molecule units.
@@ -367,7 +367,7 @@ impl ChemStructEditor {
         let at = self.selected_in_box().map_or(at.end..at.end, |(range, _)| range);
         let near = at.start.saturating_sub(usize::from(at.is_empty()));
         let style = rich.styles_in(near..near + 1).first().copied().unwrap_or_default();
-        let style = SpanStyle { label: true, script: Script::Normal, ..style };
+        let style = SpanStyle { label: Some(NEW_LABEL), script: Script::Normal, ..style };
         let style = if style.is_symbol() { SpanStyle { font: None, ..style } } else { style };
         let behind = at.start + name.chars().count();
         let parts = rich.part(0..at.start).span(name, style);
@@ -403,7 +403,10 @@ impl ChemStructEditor {
     /// After the text box changed `before` into the current text: what was typed in or beside a label is not of
     /// it, and what no longer says the name is no label. Pasted labels are.
     pub(super) fn typed_by_labels(&mut self, before: &str) {
-        let Some(edit) = self.text_edit.as_ref().filter(|e| has_labels(&e.text)) else { return };
+        // Beside a bracket it is text.
+        let bracket = |id: u32| matches!(self.molecule.object_by_id(id), Some(PageObject::Bracket(_)));
+        let edit = self.text_edit.as_ref().filter(|e| has_labels(&e.text) && !e.id.is_some_and(bracket));
+        let Some(edit) = edit else { return };
         let (old, new): (Vec<char>, Vec<char>) = (before.chars().collect(), edit.text.chars().collect());
         let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
         let suffix = old[prefix..].iter().rev().zip(new[prefix..].iter().rev()).take_while(|(a, b)| a == b).count();
@@ -419,6 +422,21 @@ impl ChemStructEditor {
             let cursor = edit.selection.clone().map_or(0, |s| text_range(&map, s).end);
             self.write_in_box(&out, cursor..cursor);
         }
+    }
+
+    /// What is copied from the text box is its text for other programs, without what marks the labels in it. Put into a
+    /// text again ([`paste_labels`]) they are there.
+    pub(super) fn copy_labels(&mut self, ctx: &egui::Context) {
+        ctx.output_mut(|o| {
+            for command in &mut o.commands {
+                let egui::OutputCommand::CopyText(text) = command else { continue };
+                self.copied_labels = has_labels(text).then(|| {
+                    let marked = std::mem::take(text);
+                    *text = markup_of(&RichText::parse_mapped(&marked).0.unmarked());
+                    (text.clone(), marked)
+                });
+            }
+        });
     }
 
     /// Tell of a text that was one of an arrow's and is none now that it is another, where a table shows what is
@@ -437,6 +455,19 @@ impl ChemStructEditor {
 
 /// The colour of the labels in a text that is pointed at or edited. On the screen alone.
 pub(super) const LABEL_COLOR: egui::Color32 = egui::Color32::from_rgb(20, 130, 90);
+
+/// Have what this frame pastes be `marked`, what was copied from a text box, where it says `plain`.
+pub(super) fn paste_labels(ctx: &egui::Context, plain: &str, marked: &str) {
+    ctx.input_mut(|i| {
+        for event in &mut i.events {
+            if let egui::Event::Paste(text) = event
+                && text.replace('\r', "") == plain
+            {
+                marked.clone_into(text);
+            }
+        }
+    });
+}
 
 /// Lays out the markup of a text box, `size` pixels high, with its labels on a ground of their own.
 pub(super) fn box_layouter(

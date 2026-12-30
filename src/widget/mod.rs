@@ -586,6 +586,8 @@ pub struct ChemStructEditor {
 
     /// The page text being typed, while the text box is open. Keyboard input goes to it.
     pub text_edit: Option<TextEditState>,
+    /// What was last copied from the text box with labels in it: as text, and as it is.
+    copied_labels: Option<(String, String)>,
 
     /// Set while [`text_edit`](Self::text_edit) is the box of an arrow's conditions.
     conditions: Option<conditions::Conditions>,
@@ -678,6 +680,7 @@ impl Default for ChemStructEditor {
             selected_objects: HashSet::new(),
             hovered_object: None,
             text_edit: None,
+            copied_labels: None,
             conditions: None,
             table_edit: None,
             last_object_rects: std::collections::HashMap::new(),
@@ -2918,6 +2921,9 @@ impl ChemStructEditor {
         }
         let before = edit.text.clone();
         let symbol = edit.symbol;
+        if let Some((plain, marked)) = &self.copied_labels {
+            compound::paste_labels(ui.ctx(), plain, marked);
+        }
         let keeps_tab = self.conditions.is_some();
         let area =
             egui::Area::new(egui::Id::unique("chembuilder_page_text_edit")).fixed_pos(top_left).show(ui.ctx(), |ui| {
@@ -2949,6 +2955,7 @@ impl ChemStructEditor {
                 output.response
             });
         let response = area.inner;
+        self.copy_labels(ui.ctx());
         // While a popup is open (a host's font list, with its search box) it has the keyboard,
         // and its Enter and Escape are its own.
         if !popup {

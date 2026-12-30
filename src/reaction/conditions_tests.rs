@@ -1197,7 +1197,7 @@ fn a_solution_in_a_solvent_and_amounts_first() {
 
 /// The text `markup`, read with its labels, which are all of one structure (C9H10O) for each name.
 fn read_marked(markup: &str) -> Vec<WrittenReagent> {
-    let rich = RichText::parse(markup);
+    let rich = RichText::parse_marked(markup);
     let mut names: Vec<String> = Vec::new();
     let labels = rich.labels().into_iter().map(|(range, name)| {
         let id = names.iter().position(|n| *n == name).unwrap_or_else(|| {
@@ -1320,6 +1320,9 @@ fn a_label_that_is_part_of_something_has_no_formula() {
         ("{#:1}-Li", "1-Li", false),
         ("{#:1} hydrochloride", "1 hydrochloride", false),
         ("Na{#:1}", "Na1", false),
+        ("{#:1}*", "1*", false),
+        ("{#:1}* (1 eq)", "1*", false),
+        ("*{#:1}", "*1", false),
     ] {
         let read = read_marked(text);
         let own = read.iter().find(|r| r.compound.is_some()).unwrap_or_else(|| panic!("{text}: {read:?}"));
@@ -1329,6 +1332,8 @@ fn a_label_that_is_part_of_something_has_no_formula() {
     // Two in one, and what the reader makes no substance of.
     for (text, want) in [
         ("{#:1} {#:2}", 2),
+        ("{#:1}{#:2}", 2),
+        ("{#:1}*, {#:1}", 2),
         ("{#:1}/{#:2}", 2),
         ("1 {#:S}, THF", 1),
         ("0.1 M in {#:1}", 1),
@@ -1407,7 +1412,7 @@ fn no_label_is_lost_in_any_text() {
     for _ in 0..10_000 {
         let markup: String = (0..1 + random(9)).map(|_| pieces[random(pieces.len())]).collect();
         let read = read_marked(&markup);
-        for (_, name) in RichText::parse(&markup).labels() {
+        for (_, name) in RichText::parse_marked(&markup).labels() {
             assert!(read.iter().any(|r| r.name.contains(&name)), "{markup:?}: {name} in {read:?}");
         }
         assert!(read.iter().all(|r| !r.name.chars().any(|c| ('\u{1402}'..='\u{166c}').contains(&c))), "{markup:?}");

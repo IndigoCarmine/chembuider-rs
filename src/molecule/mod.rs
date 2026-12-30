@@ -459,6 +459,16 @@ impl From<MoleculeData> for Molecule {
         for (at, shape) in std::mem::take(&mut d.shapes) {
             d.objects.insert(at.min(d.objects.len()), PageObject::Shape(shape));
         }
+        if d.compounds.is_empty() {
+            // It has no labels: what looks like one was only typed, by a version that knew none.
+            for object in &mut d.objects {
+                if let PageObject::Text(t) = object
+                    && crate::widget::rich_text::has_labels(&t.text)
+                {
+                    t.text = crate::widget::rich_text::without_labels(&t.text);
+                }
+            }
+        }
         let max_id = d
             .atoms
             .iter()

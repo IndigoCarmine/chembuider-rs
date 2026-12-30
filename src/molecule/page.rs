@@ -107,7 +107,7 @@ impl PageText {
     /// Each line of the text as rich text, in order (an empty text has one empty line). As it is drawn: what
     /// is marked as a label is not told ([`rich`](Self::rich)).
     pub fn lines(&self) -> Vec<RichText> {
-        self.text.split('\n').map(|line| RichText::parse(line).unmarked()).collect()
+        self.text.split('\n').map(|line| RichText::parse_marked(line).unmarked()).collect()
     }
 
     /// The whole text with its line breaks, and with what is marked as a label.
@@ -117,7 +117,7 @@ impl PageText {
             if k > 0 {
                 rich = rich.text("\n");
             }
-            rich = RichText::parse(line).spans.into_iter().fold(rich, |rich, s| rich.span(s.text, s.style));
+            rich = RichText::parse_marked(line).spans.into_iter().fold(rich, |rich, s| rich.span(s.text, s.style));
         }
         rich
     }

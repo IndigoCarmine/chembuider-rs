@@ -305,7 +305,7 @@ fn a_name_is_marked_as_a_label_like_bold() {
     assert!(b.e.can_mark_label());
     b.mark(true);
     assert_eq!(b.boxed(), "{#:1} (1.2 eq), K2CO3");
-    assert!(b.e.text_format().style.label);
+    assert!(b.e.text_format().style.label.is_some());
     b.mark(false);
     assert_eq!(b.boxed(), "1 (1.2 eq), K2CO3");
     b.mark(true);
@@ -386,7 +386,7 @@ fn a_label_is_one_as_long_as_it_says_the_name() {
     // With the cursor behind a label the button takes it off.
     let mut b = marked();
     b.select(4..4);
-    assert!(b.e.text_format().style.label);
+    assert!(b.e.text_format().style.label.is_some());
     b.mark(false);
     assert_eq!(b.boxed(), "1, NaH");
 }
@@ -412,6 +412,85 @@ fn a_label_is_put_in_from_the_list() {
     b.select(0..1);
     b.mark(true);
     assert_eq!(b.boxed(), "1");
+}
+
+/// With the box closed and the text selected, too, it goes on and off.
+#[test]
+fn a_selected_text_is_made_a_label_and_text_again() {
+    let mut b = typing("");
+    b.key("Escape");
+    let text = b.e.molecule.add_text([20.0, 20.0], "1");
+    b.e.selected_objects = [text].into();
+    let says = |b: &Bench| b.e.molecule.object_by_id(text).unwrap().as_text().unwrap().text.clone();
+    for _ in 0..2 {
+        assert!(b.e.text_format().style.label.is_none());
+        assert!(b.e.apply_text_format(FormatChange::Label(true)));
+        assert_eq!((says(&b).as_str(), b.e.text_format().style.label.is_some()), ("{#:1}", true));
+        assert!(b.e.apply_text_format(FormatChange::Label(false)));
+        assert_eq!(says(&b), "1");
+    }
+}
+
+/// Labels side by side are each one: never the label of what they say together.
+#[test]
+fn labels_side_by_side_are_each_one() {
+    let mut b = typing("{#:1} is");
+    let id = b.e.molecule.compounds()[0].id;
+    for (at, name) in [([12.0, -4.0], "2"), ([12.0, -10.0], "12")] {
+        let atoms = b.put("CC", at);
+        b.e.molecule.name_compound(atoms[0], name, None).unwrap();
+    }
+    let two = b.e.molecule.compounds()[1].id;
+    b.e.text_edit.as_mut().unwrap().text.clear();
+    b.select(0..0);
+    assert!(b.e.insert_label(id) && b.e.insert_label(two) && b.e.insert_label(id));
+    b.frame(vec![]);
+    assert_eq!(b.boxed(), "{#:1}{#:2}{#:1}");
+    // Between two, and with the comma between two deleted.
+    b.select(5..5);
+    assert!(b.e.insert_label(id));
+    assert_eq!(b.boxed(), "{#:1}{#:1}{#:2}{#:1}");
+    let edit = b.e.text_edit.as_mut().unwrap();
+    edit.text = "{#:1},{#:2}".into();
+    b.select(6..6);
+    b.key("Backspace");
+    assert_eq!(b.boxed(), "{#:1}{#:2}");
+    b.key("Enter");
+    let both = [("1".to_owned(), true), ("2".to_owned(), true)];
+    assert_eq!(b.written(), both);
+    use crate::molecule::cdx::{molecule_to_cdxml, read_cdxml};
+    b.e.molecule = read_cdxml(&molecule_to_cdxml(&b.e.molecule)).unwrap().molecule;
+    assert_eq!(b.written(), both);
+    let text = b.e.molecule.objects.iter().filter_map(PageObject::as_text).next_back().unwrap();
+    assert_eq!(text.text, "{#:1}{#:2}");
+}
+
+/// Copied, a label is its name for any other program; put into a text here, it is the label.
+#[test]
+fn a_copied_label_is_plain_text_elsewhere() {
+    let mut b = typing("1, H_2O");
+    b.select(0..1);
+    b.mark(true);
+    let end = b.boxed().chars().count();
+    b.select(0..end);
+    let raw = egui::RawInput {
+        screen_rect: Some(CANVAS),
+        events: vec![egui::Event::Copy],
+        focused: true,
+        ..Default::default()
+    };
+    let output = crate::testkit::run_ui(&b.ctx, raw, |ui| _ = b.e.ui(ui));
+    let copied = output.platform_output.commands.iter().find_map(|c| match c {
+        egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    });
+    assert_eq!(copied.as_deref(), Some("1, H_2O"));
+    b.select(end..end);
+    b.frame(vec![egui::Event::Paste("1, H_2O".into())]);
+    assert_eq!(b.boxed(), "{#:1}, H_2O{#:1}, H_2O");
+    // What was copied elsewhere is only text.
+    b.frame(vec![egui::Event::Paste(" 1".into())]);
+    assert_eq!(b.boxed(), "{#:1}, H_2O{#:1}, H_2O 1");
 }
 
 /// A label in a text shows on the screen alone: the drawing is drawn, exported and measured as without.

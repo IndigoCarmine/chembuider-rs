@@ -78,18 +78,28 @@ pub struct Named {
     pub formula: MolecularFormula,
 }
 
+/// What a letter in the place of a label stands for.
+#[derive(Clone)]
+struct Stands {
+    letter: char,
+    id: u32,
+    name: String,
+    /// `None` where it is not surely the structure alone: `1*`.
+    formula: Option<MolecularFormula>,
+}
+
 thread_local! {
     /// The letters in the text being read, and what each stands for: what is to be known of a name is asked in
     /// many places, and all but this is the same for every text.
-    static STANDS: RefCell<Vec<(char, Named)>> = const { RefCell::new(Vec::new()) };
+    static STANDS: RefCell<Vec<Stands>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The structure that `name` is, in a text that is being read with labels.
 pub(super) fn substance(name: &str) -> Option<WrittenReagent> {
     let letter = Some(name.chars().next()?).filter(|c| name.len() == c.len_utf8() && LETTERS.contains(&(*c as u32)))?;
     STANDS.with_borrow(|all| {
-        let (_, named) = all.iter().find(|(c, _)| *c == letter)?;
-        Some(WrittenReagent { formula: Some(named.formula.clone()), ..WrittenReagent::unknown(name.to_string()) })
+        let stands = all.iter().find(|s| s.letter == letter)?;
+        Some(WrittenReagent { formula: stands.formula.clone(), ..WrittenReagent::unknown(name.to_string()) })
     })
 }
 
@@ -100,26 +110,36 @@ pub fn read_conditions_with(text: &str, labels: &[(Range<usize>, Named)]) -> Vec
         return read_conditions(text);
     }
     let mut free = LETTERS.filter_map(char::from_u32).filter(|c| !text.contains(*c));
-    let mut stands: Vec<(char, Named)> = Vec::new();
+    let mut stands: Vec<Stands> = Vec::new();
     let chars: Vec<char> = text.chars().collect();
+    let star = |at: Option<usize>| at.is_some_and(|at| chars.get(at) == Some(&'*'));
     let mut standing = String::new();
     let mut from = 0;
     for (range, named) in labels {
         if range.start < from || range.is_empty() || range.end > chars.len() {
             continue;
         }
-        let known = stands.iter().find(|(_, s)| s.id == named.id).map(|(c, _)| *c);
+        // The reader leaves out a star, which may say anything.
+        let (before, behind) = (range.start > from && star(range.start.checked_sub(1)), star(Some(range.end)));
+        let name = format!("{}{}{}", if before { "*" } else { "" }, named.name, if behind { "*" } else { "" });
+        let known = stands.iter().find(|s| s.id == named.id && s.name == name).map(|s| s.letter);
         let Some(letter) = known.or_else(|| free.next()) else { break };
         if known.is_none() {
-            stands.push((letter, named.clone()));
+            let formula = (!before && !behind).then(|| named.formula.clone());
+            stands.push(Stands { letter, id: named.id, name, formula });
         }
-        standing.extend(&chars[from..range.start]);
-        standing.push(letter);
-        // Of a name with a bracket right behind only the known ones are told by it.
-        if chars.get(range.end) == Some(&'(') {
+        let (start, end) = (range.start - usize::from(before), range.end + usize::from(behind));
+        // Two side by side are two.
+        if start == from && from > 0 {
             standing.push(' ');
         }
-        from = range.end;
+        standing.extend(&chars[from..start]);
+        standing.push(letter);
+        // Of a name with a bracket right behind only the known ones are told by it.
+        if chars.get(end) == Some(&'(') {
+            standing.push(' ');
+        }
+        from = end;
     }
     standing.extend(&chars[from..]);
 
@@ -136,21 +156,21 @@ pub fn read_conditions_with(text: &str, labels: &[(Range<usize>, Named)]) -> Vec
 
     let mut left = stands.clone();
     for reagent in &mut read {
-        let own: Vec<&(char, Named)> = stands.iter().filter(|(c, _)| reagent.name.contains(*c)).collect();
-        left.retain(|(c, _)| !reagent.name.contains(*c));
-        if let [(letter, named)] = own[..] {
-            reagent.compound = Some(named.id);
-            reagent.formula = is_only(&reagent.name, *letter).then(|| named.formula.clone());
+        let own: Vec<&Stands> = stands.iter().filter(|s| reagent.name.contains(s.letter)).collect();
+        left.retain(|s| !reagent.name.contains(s.letter));
+        if let [one] = own[..] {
+            reagent.compound = Some(one.id);
+            reagent.formula = one.formula.clone().filter(|_| is_only(&reagent.name, one.letter));
         }
-        for (letter, named) in own {
-            reagent.name = reagent.name.replace(*letter, &named.name);
+        for one in own {
+            reagent.name = reagent.name.replace(one.letter, &one.name);
         }
     }
     // What the text makes something else of (a solvent of a solution, say) is there all the same.
-    read.extend(left.into_iter().map(|(_, named)| WrittenReagent {
-        formula: Some(named.formula),
-        compound: Some(named.id),
-        ..WrittenReagent::unknown(named.name)
+    read.extend(left.into_iter().map(|one| WrittenReagent {
+        formula: one.formula,
+        compound: Some(one.id),
+        ..WrittenReagent::unknown(one.name)
     }));
     read
 }

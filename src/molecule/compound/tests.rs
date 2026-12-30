@@ -922,6 +922,41 @@ fn what_is_marked_and_no_name_is_text() {
     assert_eq!(text_of(&other, new.objects[&text]), "1");
 }
 
+/// What an older drawing has in its texts and labels is what it said: it had no labels.
+#[test]
+fn an_old_text_that_looks_like_a_label_is_as_it_was() {
+    let mut m = Molecule::default();
+    m.add_atom("{#:x}".into(), [0.0, 0.0], 0);
+    let json = |text: &str| {
+        let mut m = m.clone();
+        m.add_text([0.0, 5.0], "@@");
+        serde_json::to_string(&m).unwrap().replace("@@", &text.replace('\\', "\\\\"))
+    };
+    for (text, shows) in [
+        ("{#:5}", "{#:5}"),
+        ("{#:x", "{#:x"),
+        ("a_{#:5}b", "a#:5b"),
+        ("\\{#:5}", "{#:5}"),
+        ("{@Georgia:a{#:5}b", "a{#:5b"),
+        ("**{#:5}**\\n{#:", "{#:5}\n{#:"),
+    ] {
+        let read: Molecule = serde_json::from_str(&json(text).replace("\\\\n", "\\n")).unwrap();
+        let said = |m: &Molecule| {
+            let t = m.objects[0].as_text().unwrap();
+            let lines: Vec<String> = t.lines().iter().map(|l| l.chars().collect()).collect();
+            (lines.join("\n"), t.labels().len())
+        };
+        assert_eq!(said(&read), (shows.to_owned(), 0), "{text}");
+        assert_eq!(said(&saved(&read)), (shows.to_owned(), 0), "{text}");
+        // And with a structure of that name since.
+        let mut read = read;
+        named(&mut read, "CCO", "5", [30.0, 0.0]);
+        assert_eq!(said(&saved(&read)), (shows.to_owned(), 0), "{text}");
+        let shown: String = RichText::parse(&read.atoms[0].element).chars().collect();
+        assert_eq!(shown, "{#:x}");
+    }
+}
+
 /// A copied text is of the structure it was of, called what that is called now.
 #[test]
 fn a_pasted_label_in_a_text_is_called_what_it_is_called_here() {
