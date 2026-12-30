@@ -67,7 +67,8 @@ pub use edit::{
 pub use formula::{MolecularFormula, PolymerFormula, atomic_weight, molecular_weight};
 pub use ion::{Adduct, ELECTRON_MASS, Ion, IonError};
 pub use isotopes::isotopes;
-pub use label_formula::{FormulaGroup, LabelFormulaError, fragment_groups, set_formula_groups};
+pub(crate) use label_formula::formula_groups;
+pub use label_formula::{FormulaGroup, LabelFormulaError, fragment_groups, fragment_groups_with, set_formula_groups};
 pub use model::{Analysis, FILE_FORMAT, FILE_VERSION, Mass, Product, Reactant, Reaction, StructureRole};
 pub use properties::{FormulaAnalysis, IsotopePeak, REPORT_MIN_RELATIVE};
 pub use scheme::{Arrow, ArrowLabel, ReactionScheme, SchemeItem, SchemeLayout, SchemeStructure, StructureId};

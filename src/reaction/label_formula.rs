@@ -7,7 +7,8 @@
 //!
 //! The abbreviations are [`FormulaGroup`]s. They are process-wide ([`set_formula_groups`])
 //! because [`MolecularFormula::of`] is called with nothing but a molecule. Until the app sets
-//! its own, they are the built-in fragments, counted as the substituent each expands into.
+//! its own, they are the built-in fragments, counted as the substituent each expands into, down
+//! to the labels a fragment holds itself (the three `OC12H25` of `TDP`).
 //!
 //! # Grammar
 //!
@@ -42,7 +43,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 
 use super::formula::{
-    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_of,
+    ABBREVIATION_SYMBOLS, ABBREVIATIONS, MAX_GROUP_DEPTH, MolecularFormula, add, atomic_weight, counts_in,
 };
 use crate::config::FragmentDef;
 use crate::molecule::BondOrder;
@@ -77,33 +78,6 @@ impl FormulaGroup {
             written: true,
         })
     }
-
-    /// A fragment as the group its name stands for: the atoms Expand puts on a singly bonded
-    /// atom, i.e. one hydrogen less on the attachment atom (`Ph` is C6H5).
-    ///
-    /// `None` for a fragment whose name is itself a formula of elements (`OH`, `CF3`; except
-    /// `Pr`, which is propyl), whose name cannot be written in a formula, or that holds an atom
-    /// that is no plain element.
-    pub fn of_fragment(def: &FragmentDef) -> Option<Self> {
-        let name = def.name.as_str();
-        let spelled =
-            (atomic_number(name).is_some() || MolecularFormula::parse(name).is_some()) && !GROUP_LABELS.contains(&name);
-        if spelled || !valid_name(name) || def.validate().is_err() {
-            return None;
-        }
-        let plain = |element: &str| atomic_weight(element).is_some() && !GROUP_LABELS.contains(&element);
-        if !def.atoms.iter().all(|a| plain(&a.element)) {
-            return None;
-        }
-        let mut mol = def.to_fragment().to_molecule();
-        let attach = mol.atoms.get(def.attach_idx)?.id;
-        // The bond the label's atom has to the rest of the structure.
-        let rest = mol.add_atom("C".to_string(), [0.0, 0.0], 0);
-        mol.add_bond(attach, rest, BondOrder::Single);
-        let formula = counts_of(&mol, |id| id != rest);
-        formula.weight()?;
-        Some(Self { name: name.to_string(), aliases: Vec::new(), formula, written: false })
-    }
 }
 
 /// Whether `name` can be a group's name in a formula: not empty, starting with a letter, and
@@ -115,10 +89,94 @@ pub fn valid_name(name: &str) -> bool {
             .any(|c| is_open(c) || is_close(c) || is_adduct_dot(c) || c.is_whitespace() || "^_{}".contains(c))
 }
 
-/// The groups of `fragments` ([`FormulaGroup::of_fragment`]), under the other spellings Expand
-/// reads for the built-in ones (`t-Bu`).
+/// The groups of `fragments`, for labels that name nothing but fragments: see
+/// [`fragment_groups_with`].
 pub fn fragment_groups(fragments: &[FragmentDef]) -> Vec<FormulaGroup> {
-    let mut groups: Vec<FormulaGroup> = fragments.iter().filter_map(FormulaGroup::of_fragment).collect();
+    fragment_groups_with(fragments, &[])
+}
+
+/// The groups the names of `fragments` stand for, under the other spellings Expand reads for the
+/// built-in ones (`t-Bu`): the atoms Expand puts on a singly bonded atom, i.e. one hydrogen less
+/// on the attachment atom (`Ph` is C6H5).
+///
+/// An atom of a fragment may itself be a label (the `TEG` of `TTP`): it counts as it does in a
+/// drawing, by the other fragments and `others`. One that stands for nothing (`R`), or for a
+/// fragment that holds this one, stays a symbol in the formula, which then has no weight; the
+/// group is there all the same, so its name is not read as anything else.
+///
+/// A fragment named like an element is none, and neither is one whose name spells its own formula
+/// (`OH`, `CF3`).
+pub fn fragment_groups_with(fragments: &[FragmentDef], others: &[FormulaGroup]) -> Vec<FormulaGroup> {
+    // What fragments count as, while they are not known: a symbol of their own (no label has it).
+    let unknown = |k: usize| format!("\0{k}");
+    let of_unknown = |symbol: &str| symbol.strip_prefix('\0').and_then(|k| k.parse::<usize>().ok());
+    let is_element = |name: &str| atomic_number(name).is_some() && !GROUP_LABELS.contains(&name);
+    let named = |k: usize, formula: MolecularFormula| FormulaGroup {
+        name: fragments[k].name.clone(),
+        aliases: Vec::new(),
+        formula,
+        written: false,
+    };
+
+    let own: Vec<usize> = (0..fragments.len())
+        .filter(|&k| {
+            !fragments[k].name.is_empty() && !is_element(&fragments[k].name) && fragments[k].validate().is_ok()
+        })
+        .collect();
+    let symbol = |k: usize| named(k, MolecularFormula { counts: vec![(unknown(k), 1)] });
+    let table = GroupTable::new(others.iter().cloned().chain(with_aliases(own.iter().map(|&k| symbol(k)))).collect());
+
+    // Each fragment in the symbols of those it holds; then these, from the inside out.
+    let mut formulas: Vec<Option<MolecularFormula>> = vec![None; fragments.len()];
+    let mut waiting: Vec<(usize, MolecularFormula)> =
+        own.iter().filter_map(|&k| Some((k, substituent(&fragments[k], &table)?))).collect();
+    loop {
+        let before = waiting.len();
+        waiting.retain(|(k, formula)| {
+            let mut counts = Counts::new();
+            for (symbol, n) in &formula.counts {
+                let inner = match of_unknown(symbol) {
+                    None => Counts::from([(symbol.clone(), 1)]),
+                    Some(inner) => match &formulas[inner] {
+                        Some(f) => f.counts.iter().cloned().collect(),
+                        None => return true,
+                    },
+                };
+                if merge(&mut counts, inner, *n).is_err() {
+                    return true;
+                }
+            }
+            formulas[*k] = Some(MolecularFormula::from_counts(counts));
+            false
+        });
+        if waiting.len() == before {
+            break;
+        }
+    }
+    // Those left hold themselves, or more than can be counted.
+    for (k, _) in waiting {
+        let name = &fragments[k].name;
+        // (`Ts` is no tennessine.)
+        let symbol = if atomic_weight(name).is_some() { format!("[{name}]") } else { name.clone() };
+        formulas[k] = Some(MolecularFormula { counts: vec![(symbol, 1)] });
+    }
+    let groups = own.into_iter().filter_map(|k| Some(named(k, formulas[k].take()?)));
+    with_aliases(groups.filter(|g| MolecularFormula::parse(&g.name).as_ref() != Some(&g.formula)))
+}
+
+/// The formula of the fragment `def` on a singly bonded atom, its labels read with `table`.
+fn substituent(def: &FragmentDef, table: &GroupTable) -> Option<MolecularFormula> {
+    let mut mol = def.to_fragment().to_molecule();
+    let attach = mol.atoms.get(def.attach_idx)?.id;
+    // The bond the label's atom has to the rest of the structure.
+    let rest = mol.add_atom("C".to_string(), [0.0, 0.0], 0);
+    mol.add_bond(attach, rest, BondOrder::Single);
+    Some(counts_in(&mol, |id| id != rest, table))
+}
+
+/// `groups` with the other spellings of the built-in fragments among their aliases.
+fn with_aliases(groups: impl Iterator<Item = FormulaGroup>) -> Vec<FormulaGroup> {
+    let mut groups: Vec<FormulaGroup> = groups.collect();
     for (alias, name) in crate::label_chain::ALIASES {
         // A fragment saved under the spelling itself is the one meant.
         if groups.iter().any(|g| g.name == alias) {
@@ -160,8 +218,12 @@ pub struct GroupTable {
     groups: Vec<FormulaGroup>,
     /// Spelling → group. A later group takes a spelling an earlier one had.
     exact: HashMap<String, usize>,
-    /// The spellings that also read as a formula of elements (`COD`, `DBU`).
+    /// The spellings that also read as a formula of elements (`COD`, `DBU`), or that the grammar
+    /// cannot hold (see [`valid_name`]; a fragment may have any name): groups only on their own.
     spelled: HashSet<String>,
+    /// The spellings that are not made of the pieces of what they stand for: `TDP` holds no T, D
+    /// and P, while `OMe` is an O and a Me. See [`GroupTable::whole_name`].
+    whole: HashSet<String>,
     /// The longest spelling, in characters.
     longest: usize,
 }
@@ -176,8 +238,46 @@ impl GroupTable {
             }
         }
         let longest = exact.keys().map(|spelling| spelling.chars().count()).max().unwrap_or(0);
-        let spelled = exact.keys().filter(|spelling| spells_elements(spelling)).cloned().collect();
-        Self { groups, exact, spelled, longest }
+        let spelled = exact.keys().filter(|s| spells_elements(s) || !valid_name(s)).cloned().collect();
+        let mut table = Self { groups, exact, spelled, whole: HashSet::new(), longest };
+        let whole = |(spelling, &i): (&String, &usize)| {
+            (!table.is_made_of_pieces(spelling, &table.groups[i].formula)).then(|| spelling.clone())
+        };
+        table.whole = table.exact.iter().filter_map(whole).collect();
+        table
+    }
+
+    /// Whether `spelling` says what `formula` is made of: as shorter names and elements that come
+    /// to it (`CO2Me`), or, where a piece is no known name (the `Pin` of `BPin`), with every
+    /// element it names there.
+    fn is_made_of_pieces(&self, spelling: &str, formula: &MolecularFormula) -> bool {
+        let chars: Vec<char> = spelling.chars().collect();
+        let read = read_run_of(&chars, self, chars.len().saturating_sub(1));
+        if read.is_ok_and(|counts| MolecularFormula::from_counts(counts) == *formula) {
+            return true;
+        }
+        let mut at = 0;
+        while at < chars.len() {
+            let small = chars[at + 1..].iter().take_while(|c| c.is_ascii_lowercase()).count();
+            let piece: String = chars[at..=at + small].iter().collect();
+            let named = small > 0 && atomic_weight(&piece).is_none();
+            if !chars[at].is_ascii_uppercase() || !(named || formula.counts.iter().any(|(el, _)| *el == piece)) {
+                return false;
+            }
+            at += 1 + small;
+            at += chars[at..].iter().take_while(|c| c.is_ascii_digit()).count();
+        }
+        true
+    }
+
+    /// How many characters of `label` from `at` on are a name that is one unit, not to be taken
+    /// apart where a label is written the other way round: the longest there is.
+    pub(crate) fn whole_name(&self, label: &[char], at: usize) -> Option<usize> {
+        (1..=self.longest.min(label.len() - at)).rev().find(|&len| {
+            let text: String = label[at..at + len].iter().collect();
+            let ends = label.get(at + len).is_none_or(|c| !c.is_ascii_lowercase());
+            ends && self.whole.contains(&text) && (len == label.len() || !self.spelled.contains(&text))
+        })
     }
 
     pub fn groups(&self) -> &[FormulaGroup] {
@@ -288,6 +388,10 @@ pub fn parse_with_groups(text: &str, table: &GroupTable) -> Result<MolecularForm
     let chars: Vec<char> = text.chars().map(narrow).collect();
     let text: String = chars.iter().collect();
     let text = text.as_str();
+    // A fragment's own name, whatever it looks like (`4-FC6H4` begins with no count).
+    if let Some(group) = table.exact(text.trim()) {
+        return Ok(group.formula.clone());
+    }
     // Brackets are matched, and their nesting bounded, before anything recurses: labels are
     // user input.
     let mut open: Vec<char> = Vec::new();
@@ -306,8 +410,8 @@ pub fn parse_with_groups(text: &str, table: &GroupTable) -> Result<MolecularForm
     if deepest > MAX_GROUP_DEPTH || chars.is_empty() {
         return Err(LabelFormulaError::NotAFormula);
     }
-    // Reagent abbreviations that happen to spell elements (`NBS`), unless a group has the name.
-    if ABBREVIATIONS.contains(&text) && table.exact(text).is_none() {
+    // Reagent abbreviations that happen to spell elements (`NBS`); no group has the name.
+    if ABBREVIATIONS.contains(&text) {
         return Err(LabelFormulaError::NotAFormula);
     }
     // A hole can be named only in a label with some structure around it; a label that is one
@@ -427,11 +531,11 @@ struct Token {
     counts: Counts,
 }
 
-/// The tokens that can start at `run[pos]`, best first: the longest first, and a group before
+/// The tokens of at most `longest` characters that can start at `run[pos]`, best first: the longest first, and a group before
 /// an element of its length.
-fn tokens_at(run: &[char], pos: usize, table: &GroupTable) -> Vec<Token> {
+fn tokens_at(run: &[char], pos: usize, table: &GroupTable, longest: usize) -> Vec<Token> {
     let mut tokens: Vec<Token> = Vec::new();
-    for len in (1..=table.longest.max(2).min(run.len() - pos)).rev() {
+    for len in (1..=longest.min(run.len() - pos)).rev() {
         let text: String = run[pos..pos + len].iter().collect();
         if let Some(group) = table.token(&text) {
             tokens.push(Token { len, counts: group_counts(group) });
@@ -445,6 +549,11 @@ fn tokens_at(run: &[char], pos: usize, table: &GroupTable) -> Vec<Token> {
 
 /// Read a run of tokens with their counts (`PdCl2`, `PPh3`, `CH2Cl2`): no brackets inside.
 fn read_run(run: &[char], table: &GroupTable) -> Result<Counts, Unread> {
+    read_run_of(run, table, table.longest.max(2))
+}
+
+/// [`read_run`] with tokens of at most `longest` characters.
+fn read_run_of(run: &[char], table: &GroupTable, longest: usize) -> Result<Counts, Unread> {
     let unknown = || Unread::Unknown(run.iter().collect());
     // After a token, its count: all the digits that follow.
     let after = |pos: usize, token: &Token| {
@@ -456,7 +565,7 @@ fn read_run(run: &[char], table: &GroupTable) -> Result<Counts, Unread> {
     let mut readable = vec![false; run.len() + 1];
     readable[run.len()] = true;
     for pos in (0..run.len()).rev() {
-        readable[pos] = tokens_at(run, pos, table).iter().any(|t| readable[after(pos, t)]);
+        readable[pos] = tokens_at(run, pos, table, longest).iter().any(|t| readable[after(pos, t)]);
     }
     if !readable[0] {
         return Err(unknown());
@@ -464,7 +573,8 @@ fn read_run(run: &[char], table: &GroupTable) -> Result<Counts, Unread> {
     let mut counts = Counts::new();
     let mut pos = 0;
     while pos < run.len() {
-        let token = tokens_at(run, pos, table).into_iter().find(|t| readable[after(pos, t)]).ok_or_else(unknown)?;
+        let token =
+            tokens_at(run, pos, table, longest).into_iter().find(|t| readable[after(pos, t)]).ok_or_else(unknown)?;
         let digits_at = pos + token.len;
         let end = after(pos, &token);
         let times = if end == digits_at { 1 } else { number(&run[digits_at..end]).ok_or(Unread::Malformed)? };

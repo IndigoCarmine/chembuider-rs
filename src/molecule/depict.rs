@@ -65,19 +65,28 @@ fn element_token_len(flat: &str) -> usize {
 /// is an element token, its count and the hydrogens after it; one heavy atom with hydrogens is
 /// mirrored too (`OC_2H_5` → `C₂H₅O`, `CH_2OH` → `HOH₂C`). Characters keep their style.
 ///
-/// Returns the mirrored text and the char index the attachment atom's symbol starts at, or
-/// `None` when there is nothing to mirror (a single unit: `Ph`, `Cl`) or the label is not a
+/// A name is one unit too, unless it is made of the pieces of what it stands for (`OMe`): `OTBS`
+/// is `TBSO`, and `TDP` stays `TDP`, its last letter on the atom, where ChemDraw has it.
+///
+/// Returns the mirrored text and the chars of it that are the attachment atom's symbol, or
+/// `None` when there is nothing to mirror (a single symbol: `Ph`, `Cl`) or the label is not a
 /// plain run of element tokens and counts (italic `tBu`, `N(CH_3)_2`): those are kept as typed.
-fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
+fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, std::ops::Range<usize>)> {
     type Run = Vec<(char, SpanStyle)>;
     #[derive(Default)]
     struct Unit {
         symbol: Run,
         count: Run,
         hydrogens: Run,
+        /// The symbol in it the bond goes to: all of an element's, the last capital and what
+        /// follows it of a name.
+        anchor: std::ops::Range<usize>,
     }
     let chars: Run = element.spans.iter().flat_map(|s| s.text.chars().map(|c| (c, s.style))).collect();
     let normal = |style: &SpanStyle| style.script == Script::Normal;
+    let text: Vec<char> = chars.iter().map(|(c, _)| *c).collect();
+    // One symbol is no name to look up.
+    let groups = (text.iter().filter(|c| c.is_ascii_uppercase()).count() > 1).then(crate::reaction::formula_groups);
     let mut units: Vec<Unit> = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -85,12 +94,17 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
         if !(c.is_ascii_uppercase() && normal(&style)) {
             return None;
         }
-        let mut symbol = vec![chars[i]];
+        let start = i;
         i += 1;
         while i < chars.len() && chars[i].0.is_ascii_lowercase() && normal(&chars[i].1) {
-            symbol.push(chars[i]);
             i += 1;
         }
+        if let Some(name) = groups.as_ref().and_then(|g| g.whole_name(&text, start)) {
+            i = i.max(start + name);
+        }
+        let symbol = chars[start..i].to_vec();
+        let last = text[start..i].iter().rposition(|c| c.is_ascii_uppercase()).unwrap_or(0);
+        let anchor = last..last + element_token_len(&text[start + last..i].iter().collect::<String>());
         let mut count = Vec::new();
         while i < chars.len() && chars[i].0.is_ascii_digit() {
             count.push(chars[i]);
@@ -103,15 +117,15 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
                 unit.hydrogens = symbol;
                 unit.hydrogens.extend(count);
             }
-            _ => units.push(Unit { symbol, count, hydrogens: Vec::new() }),
+            _ => units.push(Unit { symbol, count, hydrogens: Vec::new(), anchor }),
         }
     }
-    if units.len() < 2 {
+    if units.len() < 2 && units.first()?.anchor.start == 0 {
         return None;
     }
 
     let mut out: Run = Vec::new();
-    let mut anchor_start = 0usize;
+    let mut anchor = 0..0;
     for (k, unit) in units.iter().enumerate().rev() {
         // One heavy atom and its hydrogens reads mirrored too (H₃C, HO); a counted formula
         // (C₂H₅) is kept as written.
@@ -120,7 +134,7 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
             out.extend(&unit.hydrogens);
         }
         if k == 0 {
-            anchor_start = out.len();
+            anchor = out.len() + unit.anchor.start..out.len() + unit.anchor.end;
         }
         out.extend(&unit.symbol);
         out.extend(&unit.count);
@@ -129,7 +143,7 @@ fn mirrored_condensed_label(element: &RichText) -> Option<(RichText, usize)> {
         }
     }
     let rich = out.into_iter().fold(RichText::new(), |rich, (c, style)| rich.span(c.to_string(), style));
-    Some((rich, anchor_start))
+    Some((rich, anchor))
 }
 
 /// Build the styled atom label: hydrogen count as a subscript (CH₃), the charge as a trailing
@@ -145,22 +159,24 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
     let side = if h >= 1 || mirror.is_some() { h_side(mol, atom.id) } else { HSide::Right };
 
     let mut rich = RichText::new();
-    let mut anchor_start = 0usize;
+    // Anchor on the element token; degenerate labels fall back to the first char.
+    let mut anchor_chars = 0..element_token_len(&element_flat).max(1);
     match (side, mirror) {
-        (HSide::Left, Some((mirrored, start))) => {
+        (HSide::Left, Some((mirrored, anchor))) => {
             rich = mirrored;
-            anchor_start = start;
+            anchor_chars = anchor;
         }
         _ => {
             if side == HSide::Left {
                 // Hydrogens first: "H", then the count subscript ("H₂N").
                 rich = rich.text("H");
-                anchor_start = 1;
+                let mut before = 1;
                 if h > 1 {
                     let count = h.to_string();
-                    anchor_start += count.chars().count();
+                    before += count.chars().count();
                     rich = rich.subscript(count);
                 }
+                anchor_chars = anchor_chars.start + before..anchor_chars.end + before;
             }
             for span in element.spans {
                 rich = rich.span(span.text, span.style);
@@ -194,10 +210,7 @@ pub(crate) fn atom_label(mol: &impl AtomLookup, atom: &crate::molecule::Atom) ->
         }
     }
 
-    // Anchor on the element token; degenerate labels fall back to the first char.
-    let token_len = element_token_len(&element_flat);
-    let (start, len) = if token_len == 0 { (0, 1) } else { (anchor_start, token_len) };
-    AtomLabel { rich, anchor_chars: start..start + len, mirrored: side == HSide::Left }
+    AtomLabel { rich, anchor_chars, mirrored: side == HSide::Left }
 }
 
 /// A hydrogen that is drawn inside its heavy neighbour's label instead of on the canvas,

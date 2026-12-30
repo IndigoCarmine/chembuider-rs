@@ -2772,6 +2772,34 @@ mod tests {
         }
     }
 
+    /// Every built-in fragment, and every other spelling of one, counts as a label what it counts
+    /// once expanded: the same formula and the same weight, whichever side its bond comes from.
+    #[test]
+    fn a_fragment_label_has_the_formula_of_its_expansion() {
+        use crate::reaction::MolecularFormula;
+        let config = crate::config::Config::embedded();
+        let aliases = crate::label_chain::ALIASES.iter().map(|(alias, _)| alias.to_string());
+        let names: Vec<String> = config.fragments.iter().map(|f| f.name.clone()).chain(aliases).collect();
+        assert!(names.len() > 70, "{}", names.len());
+        let mut wrong = Vec::new();
+        for name in &names {
+            for x in [1.5, -1.5] {
+                let mut editor = ChemStructEditor::default();
+                let c = editor.molecule.add_atom("C".into(), [0.0, 0.0], 0);
+                let g = editor.molecule.add_atom(name.clone(), [x, 0.0], 0);
+                editor.molecule.add_bond(c, g, BondOrder::Single);
+                let label = MolecularFormula::of(&editor.molecule);
+                assert!(expand_label(&mut editor, g), "{name} expands");
+                let drawn = MolecularFormula::of(&editor.molecule);
+                assert!(drawn.weight().is_some(), "{name}: {}", drawn.plain());
+                if label != drawn {
+                    wrong.push(format!("{name} at {x}: {} for {}", label.plain(), drawn.plain()));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     /// Bond tool: dragging from an atom into empty space draws a bond to a new atom there.
     #[test]
     fn bond_tool_drag_from_atom_to_empty_space_creates_bonded_atom() {
