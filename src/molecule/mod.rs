@@ -14,6 +14,7 @@ pub(crate) mod cdx_look;
 pub(crate) mod cdx_page;
 pub(crate) mod cdx_shape;
 pub(crate) mod cdx_table;
+pub(crate) mod cdx_table_arrow;
 #[cfg(test)]
 mod chemdraw_look_tests;
 pub mod cleanup;

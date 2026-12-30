@@ -176,6 +176,12 @@ and cannot be read as a number by weight (`≤77%`, `30% w/v`, `conc.`) leaves t
 before this are left without the text's columns (`ReactionTable::written`). In a ChemDraw file a tag on the
 column says that it is of the text; a grid without such tags keeps the columns it has.
 
+A ChemDraw file does not say which arrow a table is of, and a reader takes the nearest. Where that is not the
+table's own, the arrow and the grid are marked with the same key (`molecule::cdx_table_arrow` has the rules), so
+that the table finds its arrow again after another program saved the file. When the arrow is no longer there, the
+table goes to no other: it keeps the columns it has in the file (`ReactionTable::ARROW_GONE`). Insert it anew to
+have its columns follow the drawing.
+
 With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
 of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
 selected whole is not written over: there the key acts on the one atom.

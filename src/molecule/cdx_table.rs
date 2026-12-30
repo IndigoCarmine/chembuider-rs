@@ -23,6 +23,8 @@
 //!
 //! A column of a substance that a text at the arrow names has no fragment, as one whose structure is gone.
 //! What tells them apart is an `objecttag` of our own in the component, [`WRITTEN_TAG`], with the name.
+//! Which arrow the grid is of is in another, where that is not the nearest one
+//! ([`cdx_table_arrow`](super::cdx_table_arrow)).
 //!
 //! Reading takes the entered quantities (and each column's fragment and shown formula);
 //! everything else is recomputed.
@@ -805,6 +807,14 @@ pub(crate) fn grid_object(
         grid.children.push(o);
     }
     grid
+}
+
+/// The first header of `grid`, or its first component.
+pub(crate) fn first_header(grid: &mut CdxObject) -> Option<&mut CdxObject> {
+    let component = |c: &CdxObject| c.tag == OBJ_SG_COMPONENT;
+    let header = grid.children.iter().position(|c| component(c) && flag(c, PROP_COMPONENT_IS_HEADER));
+    let at = header.or_else(|| grid.children.iter().position(component))?;
+    grid.children.get_mut(at)
 }
 
 /// Move a grid (its corner and the text of every datum) by `delta` (CDX units). The hidden
