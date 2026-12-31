@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn implicit_hydrogen_counting() {
-        // A lone atom carries no implicit H: the editor draws a bare "O".
+        // A neutral lone atom carries no implicit H: the editor draws a bare "O".
         let mut m = Molecule::default();
         m.add_atom("O".into(), [0.0, 0.0], 0);
         assert_eq!(plain(&m), "O");

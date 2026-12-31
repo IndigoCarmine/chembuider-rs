@@ -485,6 +485,14 @@ fn labels_and_explicit_hydrogens() {
     m.add_bond(b, h, BondOrder::Single);
     assert_eq!(iupac_name(&m), NameResult::Ok("ethane".into()));
 
+    // Ammonium chloride, its cation an N or a label.
+    for cation in ["N", "NH4", "NH_4"] {
+        let mut m = Molecule::default();
+        m.add_atom(cation.into(), [0.0, 0.0], 1);
+        m.add_atom("Cl".into(), [5.0, 0.0], -1);
+        assert_eq!(iupac_name(&m), NameResult::Ok("ammonium chloride".into()), "{cation}");
+    }
+
     // An unknown label is refused.
     let mut m = Molecule::default();
     let a = m.add_atom("C".into(), [0.0, 0.0], 0);

@@ -3003,6 +3003,8 @@ mod tests {
             ("CO", 1, "1", "C+1", "C2H3O"),
             // Alone, where the label is all of the ion.
             ("NMe4", 1, "", "N+1", "C4H12N"),
+            ("NH4", 1, "", "N+1", "H4N"),
+            ("Me", 1, "", "C+1", "CH3"),
             ("OMe", -1, "", "O-1", "CH3O"),
             ("OAc", -1, "", "O-1", "C2H3O2"),
             ("OH", -1, "", "O-1", "HO"),

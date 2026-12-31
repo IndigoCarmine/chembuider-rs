@@ -781,7 +781,7 @@ mod tests {
 
     // ── hydrogens ──────────────────────────────────────────────────────────────
 
-    /// For every bonded atom of every fixture, the SMILES hydrogen count is the label's
+    /// For every bonded or charged atom of every fixture, the SMILES hydrogen count is the label's
     /// ([`displayed_h_count`](crate::molecule::depict::displayed_h_count)).
     #[test]
     fn implicit_hydrogen_matches_the_drawn_label() {
@@ -789,14 +789,15 @@ mod tests {
         for (name, m) in all_fixtures() {
             let sk = Skeleton::build(&m);
             for (k, &id) in sk.ids.iter().enumerate() {
-                if m.bonds_for_atom(id).is_empty() {
-                    continue; // see `a_lone_atom_still_gets_its_hydrogens`
+                let atom = m.atom_by_id(id).expect("id came from the molecule");
+                if atom.charge == 0 && m.bonds_for_atom(id).is_empty() {
+                    continue; // see `a_neutral_lone_atom_still_gets_its_hydrogens`
                 }
                 assert_eq!(
                     sk.h[k],
                     displayed_h_count(&m, id) as u32,
                     "{name}: atom {id} ({}) disagrees with its label",
-                    m.atom_by_id(id).expect("id came from the molecule").element,
+                    atom.element,
                 );
             }
         }
@@ -844,16 +845,17 @@ mod tests {
         assert_eq!(to_smiles(&bridge), "B[H]B");
     }
 
-    /// A lone atom gets its hydrogens in SMILES, although its label shows none
+    /// A neutral lone atom gets its hydrogens in SMILES, although its label shows none
     /// ([`displayed_h_count`](crate::molecule::depict::displayed_h_count)): the one place the two
     /// counts differ, on purpose.
     #[test]
-    fn a_lone_atom_still_gets_its_hydrogens() {
+    fn a_neutral_lone_atom_still_gets_its_hydrogens() {
         use crate::molecule::depict::displayed_h_count;
-        let m = mol(&[("N", 1)], &[]);
-        assert_eq!(displayed_h_count(&m, m.atoms[0].id), 0, "the label shows a bare N⁺");
-        assert_eq!(to_smiles(&m), "[NH4+]", "the chemistry is ammonium");
-        assert_eq!(to_smiles(&mol(&[("C", 0)], &[])), "C", "and a lone carbon is methane");
+        for el in ["C", "N", "O"] {
+            let m = mol(&[(el, 0)], &[]);
+            assert_eq!(displayed_h_count(&m, m.atoms[0].id), 0, "the label shows a bare {el}");
+            assert_eq!(to_smiles(&m), el, "which SMILES reads as methane, ammonia, water");
+        }
     }
 
     // ── spelling ───────────────────────────────────────────────────────────────

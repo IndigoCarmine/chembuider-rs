@@ -113,7 +113,7 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `a` / `3` | benzene ring |
 | `4`–`8` | 4- to 8-membered ring |
 | `z` / `Z` | zig-zag chain |
-| `+` / `-` | increase / decrease charge |
+| `+` / `-` | increase / decrease charge (on a lone N: NH₄⁺ / NH₂⁻) |
 | `Ctrl`+`K` | clean up layout |
 | `Ctrl`+`Z` | undo |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |

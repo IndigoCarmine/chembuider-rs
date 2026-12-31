@@ -165,7 +165,7 @@ fn of_a_structure_cut_in_two_the_piece_with_the_first_atom_has_the_name() {
     assert_eq!(formula(&m, &[label]), "C2H6");
     // Without that atom the next is gone by.
     edit(&mut m, |m| m.remove_atom(atoms[0])).unwrap();
-    assert_eq!(formula(&m, &[label]), "C", "an atom on its own shows no hydrogens");
+    assert_eq!(formula(&m, &[label]), "C", "a neutral atom on its own shows no hydrogens");
     // What is drawn on to it is part of it.
     edit(&mut m, |m| {
         let n = m.add_atom("N".into(), [-5.0, 0.0], 0);

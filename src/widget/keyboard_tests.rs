@@ -382,6 +382,31 @@ fn an_ion_typed_into_a_label_is_a_charged_element() {
     }
 }
 
+/// The charge keys give a lone atom the hydrogens of its ion, the opposite key and undo take
+/// them back, and a bond drawn from the ion takes the place of one. None of them is an atom.
+#[test]
+fn the_charge_keys_give_a_lone_atom_its_hydrogens() {
+    use crate::molecule::depict::displayed_h_count;
+    let formula = |e: &crate::ChemStructEditor| crate::reaction::MolecularFormula::of(&e.molecule).plain();
+    for (keys, atoms, first, whole) in [
+        ("N +", 1, 4, "H4N"),
+        ("n +", 1, 4, "H4N"),
+        ("N -", 1, 2, "H2N"),
+        ("O -", 1, 1, "HO"),
+        ("N + -", 1, 0, "N"),
+        ("O - +", 1, 0, "O"),
+        ("N + Ctrl+Z", 1, 0, "N"),
+        ("N + Ctrl+Z Ctrl+Y", 1, 4, "H4N"),
+        ("N + 1", 2, 3, "CH6N"),
+        ("N + 1 Ctrl+Z", 1, 4, "H4N"),
+        ("O - 1", 2, 0, "CH3O"),
+    ] {
+        let e = type_keys(keys);
+        let shown = displayed_h_count(&e.molecule, e.molecule.atoms[0].id);
+        assert_eq!((e.molecule.atoms.len(), shown, formula(&e)), (atoms, first, whole.to_string()), "`{keys}`");
+    }
+}
+
 /// Ctrl+1/2/3/4 switch tools; without this the keyboard cannot leave the Bond tool.
 #[test]
 fn tool_switching_is_reachable_by_keyboard() {
