@@ -287,9 +287,10 @@ pub fn is_valence_invalid(mol: &crate::molecule::Molecule, atom_id: u32) -> bool
 pub(crate) fn displayed_h_count(mol: &impl AtomLookup, atom_id: u32) -> u8 {
     let Some(atom) = mol.atom_by_id(atom_id) else { return 0 };
     let Some(effective) = charged_valence(&atom.element, atom.charge) else { return 0 };
-    // A lone atom (no bonds yet) shows just its symbol — placing "O"/"N"/"S" at the cursor
-    // should read as O/N/S, not OH2/NH3/SH2. Implicit H appears once it gets a bond.
-    if mol.bonds_for_atom(atom_id).is_empty() {
+    // A neutral lone atom (no bonds yet) shows just its symbol — placing "O"/"N"/"S" at the
+    // cursor should read as O/N/S, not OH2/NH3/SH2. Implicit H appears once it gets a bond or a
+    // charge: a lone N⁺ is ammonium, NH4+.
+    if atom.charge == 0 && mol.bonds_for_atom(atom_id).is_empty() {
         return 0;
     }
     let bond_sum_heavy: i16 = mol

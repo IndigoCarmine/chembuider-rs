@@ -6,8 +6,9 @@
 //! butanedioate". Names are kept in parts ([`IonName`], [`Salt`]) so that a translation can
 //! render them.
 
-use crate::molecule::{Molecule, charged_valence};
+use crate::molecule::charged_valence;
 
+use super::graph::Raw;
 use super::words::{MAX_NUMERAL, enclose, multiplier, multiplier_complex};
 
 /// A cation named from a table: one atom of `symbol` with `hydrogens` hydrogens and `charge`.
@@ -59,25 +60,25 @@ pub(crate) fn cation_name(symbol: &str, charge: i8) -> &'static str {
         .name
 }
 
-/// The cation of [`CATIONS`] that the connected structure `atoms` (indices into `mol.atoms`)
-/// is, if any: one heavy atom with its charge and hydrogens, drawn or implicit.
-pub(crate) fn recognise_cation(mol: &Molecule, atoms: &[usize]) -> Option<&'static Cation> {
-    let mut heavy = atoms.iter().filter(|&&i| mol.atoms[i].element != "H");
-    let &a = heavy.next()?;
+/// The cation of [`CATIONS`] that the connected structure `raw` is, if any: one heavy atom with
+/// its charge and hydrogens, drawn or implicit.
+pub(crate) fn recognise_cation(raw: &Raw) -> Option<&'static Cation> {
+    let mut heavy = (0..raw.label.len()).filter(|&i| raw.label[i] != "H");
+    let a = heavy.next()?;
     if heavy.next().is_some() {
         return None;
     }
-    let atom = &mol.atoms[a];
-    let drawn_h = atoms.len() as i16 - 1;
+    let (symbol, charge) = (&raw.label[a], raw.charge[a]);
+    let drawn_h = raw.label.len() as i16 - 1;
     // Every bond is one of those hydrogens' (a lone hydrogen is a component of its own).
-    let bonds = mol.bonds.iter().filter(|b| b.begin == atom.id || b.end == atom.id).count() as i16;
-    if bonds != drawn_h || atoms.iter().any(|&i| i != a && mol.atoms[i].charge != 0) {
+    let bonds = raw.bonds.iter().filter(|b| b.0 == a || b.1 == a).count() as i16;
+    if bonds != drawn_h || raw.charge.iter().enumerate().any(|(i, &q)| i != a && q != 0) {
         return None;
     }
     // A metal gets no implicit hydrogens (the editor knows no valence for it).
-    let implicit = (charged_valence(&atom.element, atom.charge).unwrap_or(0) - bonds).max(0);
+    let implicit = (charged_valence(symbol, charge).unwrap_or(0) - bonds).max(0);
     let h = drawn_h + implicit;
-    CATIONS.iter().find(|c| c.symbol == atom.element && c.charge == atom.charge && c.hydrogens as i16 == h)
+    CATIONS.iter().find(|c| c.symbol == symbol && c.charge == charge && c.hydrogens as i16 == h)
 }
 
 /// The name of an ion, in parts.

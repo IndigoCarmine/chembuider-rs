@@ -247,7 +247,6 @@ fn charged(mut frag: Fragment, bonds: i16, charge: i8) -> Result<Fragment, Unexp
         return if net == charge as i32 { with_room(Some(frag), bonds) } else { Err(Unexpanded::Charge) };
     }
     let (heavy, hydrogens) = within(&frag);
-    let alone = frag.atoms.len() == 1 && bonds == 0;
     let root = &mut frag.atoms[frag.attach_idx];
     let own = root.charge;
     root.charge = own.checked_add(charge).ok_or(Unexpanded::Charge)?;
@@ -267,9 +266,7 @@ fn charged(mut frag: Fragment, bonds: i16, charge: i8) -> Result<Fragment, Unexp
     // would keep those that are atoms.
     let fewest = (said - (bonds - 1).max(0)).max(0);
     let kept = here >= hydrogens || most == valence;
-    // An atom on its own shows no hydrogens.
-    let shown = !alone || here == 0;
-    if (fewest..=said).contains(&here) && kept && shown { Ok(frag) } else { Err(Unexpanded::Charge) }
+    if (fewest..=said).contains(&here) && kept { Ok(frag) } else { Err(Unexpanded::Charge) }
 }
 
 // --- Tokenizer ---

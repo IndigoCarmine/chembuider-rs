@@ -17,7 +17,7 @@ use super::cdx_codec::{self, CdxObject};
 use super::cdx_colors::ColorTable;
 use super::depict;
 use super::lookup::{AtomLookup, MolIndex};
-use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, elements};
+use super::{BondOrder, BondStereo, DoublePosition, Molecule, PageObject, charged_valence, elements};
 use super::{
     cdx_appearance, cdx_bracket, cdx_colors, cdx_compound, cdx_curly, cdx_fonts, cdx_kept, cdx_look, cdx_page,
     cdx_shape, cdx_table, cdx_table_arrow,
@@ -945,7 +945,7 @@ fn read_fragment_mapped(
     // The colour of the fragment's nodes and bonds that name none of their own.
     let colors = &colors.inside(frag);
     let mut atoms: HashMap<u32, u32> = HashMap::new();
-    // Atoms ChemDraw gives a hydrogen count (NH4+, H2O on their own), with their position.
+    // Atoms ChemDraw gives a hydrogen count (H2O on its own), with their position.
     let mut hydrogens: Vec<(u32, [f32; 2], usize)> = Vec::new();
     // The fragment's bonds (lower id first) and atoms they join: the atoms are new, so only
     // these can be repeated, and checking here keeps reading linear.
@@ -1023,6 +1023,8 @@ fn read_fragment_mapped(
             },
         };
         let pos = [x as f32, y as f32];
+        // The hydrogens an ion on its own shows without having them as atoms (NH4+).
+        let implied = if charge == 0 { None } else { charged_valence(&element, charge) };
         let atom = mol.add_atom(element, pos, charge);
         if let Some(a) = mol.atoms.last_mut() {
             a.color = color;
@@ -1036,7 +1038,7 @@ fn read_fragment_mapped(
         atoms.insert(node.id, atom);
         atoms_of.insert(node.id, vec![atom]);
         atoms_of.entry(frag.id).or_default().push(atom);
-        if let Some(h) = hydrogen_count(node) {
+        if let Some(h) = hydrogen_count(node).filter(|&h| implied != Some(h as i16)) {
             hydrogens.push((atom, pos, h));
         }
     }
@@ -1093,8 +1095,8 @@ fn read_fragment_mapped(
     for (ring, color) in cdx_look::colored_rings(frag, &bond_ends) {
         mol.set_ring_fill(ring, colors.rgba(color).unwrap_or([0, 0, 0, 255]));
     }
-    // An atom on its own shows no hydrogens here unless it has them: ChemDraw's NH4+ would
-    // come back as N+. They are the label's (group) hydrogens, as an `n` key's NH2 has.
+    // A neutral atom on its own shows no hydrogens here unless it has them: ChemDraw's H2O would
+    // come back as O. They are the label's (group) hydrogens, as an `n` key's NH2 has.
     for (atom, at, count) in hydrogens {
         if bonded.contains(&atom) {
             continue;
@@ -1117,8 +1119,8 @@ fn read_fragment_mapped(
     }
 }
 
-/// The hydrogens an element node's count (NH4+) gives it, as many as [`read_fragment`] adds
-/// for them: at most 8 (and only to a node that ends up with no bonds).
+/// The hydrogens an element node's count (H2O) gives it, the most [`read_fragment`] adds for
+/// them: at most 8 (and only to a node that ends up with no bonds and does not imply them).
 fn hydrogen_count(node: &CdxObject) -> Option<usize> {
     if node.prop_i16(PROP_NODE_TYPE).unwrap_or(NODE_ELEMENT) != NODE_ELEMENT {
         return None;
@@ -1558,10 +1560,10 @@ mod tests {
         let mol = cdx_bytes_to_molecule(bytes).expect("parses");
         let heavy = Molecule { atoms: mol.atoms.iter().filter(|a| a.element != "H").cloned().collect(), ..mol.clone() };
         assert_eq!(elements_of(&heavy), ["C", "C", "C", "N", "N", "O", "O"]);
-        // The ammonium on its own keeps its four hydrogens (in its label, "NH4+").
+        // The ammonium on its own has its four hydrogens (in its label, "NH4+"), none of them an atom.
         let ammonium = mol.atoms.iter().find(|a| a.element == "N" && a.charge == 1).unwrap();
         assert_eq!(depict::displayed_h_count(&mol, ammonium.id), 4);
-        assert!(mol.atoms.iter().filter(|a| a.element == "H").all(|h| h.group_h && depict::is_folded_h(&mol, h.id)));
+        assert_eq!(mol.atoms.len(), heavy.atoms.len());
         // And they go back to ChemDraw as its hydrogen count, not as atoms.
         let doc = cdx_codec::parse(&molecule_to_cdx_document(&mol)).unwrap();
         let mut nodes = Vec::new();
@@ -1577,6 +1579,53 @@ mod tests {
         // Narrow end on the stereocentre (a carbon), wide end on the nitrogen.
         assert_eq!(mol.atom_by_id(wedge.begin).unwrap().element, "C");
         assert_eq!(mol.atom_by_id(wedge.end).unwrap().element, "N");
+    }
+
+    /// Ions on their own come back from CDX and CDXML with the hydrogens they had, and as the
+    /// drawing they were: no hydrogen becomes an atom. So the opposite charge leaves a plain
+    /// atom. Water, whose hydrogens a neutral atom does not imply, has them as atoms.
+    #[test]
+    fn lone_ions_come_back_with_their_hydrogens() {
+        for (el, charge, h) in [
+            ("N", 1, 4),
+            ("N", -1, 2),
+            ("O", -1, 1),
+            ("O", 1, 3),
+            ("S", -1, 1),
+            ("Cl", -1, 0),
+            ("Na", 1, 0),
+            ("N", 0, 0),
+        ] {
+            let mut m = Molecule::default();
+            m.add_atom(el.to_string(), [0.0, 0.0], charge);
+            let from_cdx = read_cdx(&molecule_to_cdx_document(&m)).expect("CDX reads").molecule;
+            let from_cdxml = read_cdxml(&molecule_to_cdxml(&m)).expect("CDXML reads").molecule;
+            for mut back in [from_cdx, from_cdxml] {
+                assert_eq!(back.atoms.len(), 1, "{el}{charge:+}");
+                assert_eq!((back.atoms[0].element.as_str(), back.atoms[0].charge), (el, charge));
+                assert_eq!(depict::displayed_h_count(&back, back.atoms[0].id), h, "{el}{charge:+}");
+                back.atoms[0].charge = 0;
+                assert_eq!(depict::displayed_h_count(&back, back.atoms[0].id), 0, "{el}{charge:+} neutralised");
+            }
+        }
+        let mut water = Molecule::default();
+        let o = water.add_atom("O".to_string(), [0.0, 0.0], 0);
+        for k in 0..2 {
+            let h = water.add_fragment_atom("H".to_string(), [1.0, k as f32], 0);
+            water.add_bond(o, h, BondOrder::Single);
+        }
+        let back = read_cdx(&molecule_to_cdx_document(&water)).expect("CDX reads").molecule;
+        assert_eq!((back.atoms.len(), depict::displayed_h_count(&back, back.atoms[0].id)), (3, 2));
+        // An ion that has its hydrogens as atoms (from SMILES) counts each once.
+        let mut ammonium = Molecule::default();
+        let n = ammonium.add_atom("N".to_string(), [0.0, 0.0], 1);
+        for k in 0..4 {
+            let h = ammonium.add_fragment_atom("H".to_string(), [1.0, k as f32], 0);
+            ammonium.add_bond(n, h, BondOrder::Single);
+        }
+        assert_eq!(crate::reaction::MolecularFormula::of(&ammonium).plain(), "H4N");
+        let back = read_cdx(&molecule_to_cdx_document(&ammonium)).expect("CDX reads").molecule;
+        assert_eq!((back.atoms.len(), crate::reaction::MolecularFormula::of(&back).plain()), (1, "H4N".into()));
     }
 
     #[test]
