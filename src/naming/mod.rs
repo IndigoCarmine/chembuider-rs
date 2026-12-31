@@ -386,13 +386,13 @@ fn name_component(
     notes: &mut Vec<String>,
     alternatives: Option<&mut Vec<(NameKind, String)>>,
 ) -> Result<Component, String> {
-    if let Some(c) = ions::recognise_cation(mol, atoms) {
+    let raw = graph::expand(mol, atoms, config)?;
+    if let Some(c) = ions::recognise_cation(&raw) {
         return Ok(Component::Ions(vec![ions::Ion {
             name: ions::IonName::Table { name: c.name, compound: false },
             charge: c.charge.into(),
         }]));
     }
-    let raw = graph::expand(mol, atoms, config)?;
     if let Some(found) = inorganic::name(&raw) {
         return Ok(match found? {
             inorganic::Inorganic::Element(e) => {

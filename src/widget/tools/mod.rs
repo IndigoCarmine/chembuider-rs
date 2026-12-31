@@ -94,7 +94,7 @@ pub(crate) use interact::PressedKey;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum KeyFlow {
     Continue,
-    /// The rest of the frame's keys have been handed on (the backtick that opens the label box
+    /// The rest of the frame's keys have been handed on (the `t` that opens the label box
     /// does this: what follows it is the label's text).
     Stop,
 }

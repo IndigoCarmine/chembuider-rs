@@ -683,7 +683,7 @@ fn search(all: &[Step], at: usize, partial: Partial, want: Want, tried: &mut usi
 /// reading. A reversed label is read so.
 ///
 /// With a `charge` an element that comes first has it, and the valences it leaves are those of the ion; with no
-/// bonds, the label must then be all of it (`NMe4`). Also whether an element comes first.
+/// bonds, the label must then be all of it (`NMe4`, `NH4`). Also whether an element comes first.
 pub(super) fn read(
     config: &Config,
     label: &str,
@@ -729,9 +729,7 @@ fn read_with(
             if let Some((nodes, orders)) = search(all, 0, Partial::default(), want, &mut tried) {
                 let layout = Layout { nodes: &nodes, orders: &orders, atoms: Vec::new(), bonds: Vec::new() };
                 let element = matches!(nodes[0].kind, Kind::Elem(_));
-                // An atom on its own shows no hydrogens (`NH4`).
-                let bare = ion && nodes.len() == 1;
-                return layout.fragment().filter(|_| !bare).map(|frag| (frag, element));
+                return layout.fragment().map(|frag| (frag, element));
             }
         }
     }

@@ -636,13 +636,48 @@ mod tests {
         crate::Config::embedded().resolve_fragment("NH2").expect("NH2 is a built-in fragment")
     }
 
-    /// A lone (unbonded) atom shows just its symbol, no implicit H.
+    /// A neutral lone (unbonded) atom shows just its symbol, no implicit H.
     #[test]
     fn lone_atoms_show_bare_symbol() {
         let mut m = Molecule::default();
         for el in ["O", "N", "S", "Br", "C", "P", "F"] {
             let id = m.add_atom(el.to_string(), [0.0, 0.0], 0);
             assert_eq!(label(&m, id), el, "lone {el} should render as '{el}'");
+        }
+    }
+
+    /// A lone ion shows and counts the hydrogens it has, as its SMILES does; one that has none,
+    /// or no standard valence, gains none. A bonded ion fills what its bonds leave.
+    #[test]
+    fn lone_ions_show_their_hydrogens() {
+        use crate::molecule::smiles::to_smiles;
+        use crate::reaction::formula::MolecularFormula;
+        for (el, charge, shown, formula, smiles) in [
+            ("N", 1, "NH4+", "H4N", "[NH4+]"),
+            ("N", -1, "NH2-", "H2N", "[NH2-]"),
+            ("O", 1, "OH3+", "H3O", "[OH3+]"),
+            ("O", -1, "OH-", "HO", "[OH-]"),
+            ("S", -1, "SH-", "HS", "[SH-]"),
+            ("O", -2, "O2-", "O", "[O-2]"),
+            ("Cl", -1, "Cl-", "Cl", "[Cl-]"),
+            ("Na", 1, "Na+", "Na", "[Na+]"),
+            ("Fe", 2, "Fe2+", "Fe", "[Fe+2]"),
+            ("H", 1, "H+", "H", "[H+]"),
+        ] {
+            let mut m = Molecule::default();
+            let x = m.add_atom(el.to_string(), [0.0, 0.0], charge);
+            let got = (label(&m, x), MolecularFormula::of(&m).plain(), to_smiles(&m));
+            assert_eq!(got, (shown.into(), formula.into(), smiles.into()), "{el}{charge:+} alone");
+        }
+        for (el, charge, shown, formula, smiles) in
+            [("N", 1, "NH3+", "CH6N", "C[NH3+]"), ("O", -1, "O-", "CH3O", "C[O-]")]
+        {
+            let mut m = Molecule::default();
+            let c = m.add_atom("C".to_string(), [0.0, 0.0], 0);
+            let x = m.add_atom(el.to_string(), [1.0, 0.0], charge);
+            m.add_bond(c, x, BondOrder::Single);
+            let got = (label(&m, x), MolecularFormula::of(&m).plain(), to_smiles(&m));
+            assert_eq!(got, (shown.into(), formula.into(), smiles.into()), "C-{el}{charge:+}");
         }
     }
 

@@ -113,7 +113,7 @@ While hovering the canvas, single keys place elements, fragments, and templates.
 | `a` / `3` | benzene ring |
 | `4`–`8` | 4- to 8-membered ring |
 | `z` / `Z` | zig-zag chain |
-| `+` / `-` | increase / decrease charge |
+| `+` / `-` | increase / decrease charge (on a lone N: NH₄⁺ / NH₂⁻) |
 | `Ctrl`+`K` | clean up layout |
 | `Ctrl`+`Z` | undo |
 | `Ctrl`+`Y` / `Ctrl`+`Shift`+`Z` | redo |
@@ -140,7 +140,7 @@ ahead of the atom under the pointer, until the pointer moves. Chains, `e` and ri
 the pointer on a ring atom `1` `q` is a methoxy group. The others leave the target alone. After a ring
 it is the atom where the same ring key again finds room; it is marked, and every key acts on it.
 
-Over a reaction arrow `` ` `` opens a box for the conditions above it, and `Tab` the one below (so
+Over a reaction arrow `t` opens a box for the conditions above it, and `Tab` the one below (so
 does a double-click with the Select tool; `edit_conditions_from_menu()` for a host's menu). They are ordinary
 texts, placed on the arrow as below, and clear of a structure drawn there; the ones an arrow has are
 opened again.
@@ -182,8 +182,8 @@ that the table finds its arrow again after another program saved the file. When 
 table goes to no other: it keeps the columns it has in the file (`ReactionTable::ARROW_GONE`). Insert it anew to
 have its columns follow the drawing.
 
-With two or more atoms selected, an atom key, `x` or a label (`` ` ``) used on one of them goes to all
-of them in one undo step: click three OH groups, press `` ` ``, type `OC12H25`, `Enter`. A molecule
+With two or more atoms selected, an atom key, `x` or a label (`t`) used on one of them goes to all
+of them in one undo step: click three OH groups, press `t`, type `OC12H25`, `Enter`. A molecule
 selected whole is not written over: there the key acts on the one atom.
 
 Selected atoms can be nudged with `Shift`+arrows (or `Ctrl`+arrows) and rotated with
@@ -208,7 +208,7 @@ instead of striking through the text. Rendering across many structures can be ch
 `cargo run --example render_gallery`, which draws the RDKit-generated fixtures in
 `tests/fixtures/rendering/` headlessly (raw and after 2D clean-up) into BMP contact sheets.
 
-Custom labels (press `` ` `` on an atom to edit) and the standalone `RichLabel` widget accept
+Custom labels (press `t` on an atom to edit; `` ` `` does the same) and the standalone `RichLabel` widget accept
 a lightweight markup:
 
 | syntax          | result                                |

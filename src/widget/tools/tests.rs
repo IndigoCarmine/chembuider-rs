@@ -80,6 +80,54 @@ fn a_bond_key_does_the_same_in_every_tool() {
     }
 }
 
+/// `t` opens the label box, Caps Lock on or not, as the backtick does, and its own letter is no
+/// part of the label, even with the label typed in the same frame.
+#[test]
+fn t_opens_the_label_box() {
+    for (k, own) in [("t", "t"), ("T", "T"), ("`", "`")] {
+        let ctx = egui::Context::default();
+        let (mut editor, a, _, _) = two_carbons(Tool::Bond);
+        point(&ctx, &mut editor, mid());
+        let mut events = chord(k).0;
+        events.insert(1, egui::Event::Text(own.into()));
+        events.extend(chord("o").0);
+        events.push(egui::Event::Text("OMe".into()));
+        frame(&ctx, &mut editor, events);
+        for _ in 0..3 {
+            frame(&ctx, &mut editor, Vec::new());
+        }
+        assert_eq!(editor.label_edit, Some((a, "OMe".to_string())), "{k}");
+        key(&ctx, &mut editor, "Enter");
+        frame(&ctx, &mut editor, Vec::new());
+        assert_eq!(element(&editor, a), "OMe", "{k}");
+    }
+}
+
+/// A `t` the user's own configuration gives a meaning keeps it; the backtick still opens the box.
+#[test]
+fn a_configured_t_comes_before_the_label_box() {
+    let ctx = egui::Context::default();
+    let (mut editor, _, _, _) = two_carbons(Tool::Bond);
+    let own = serde_json::json!({ "key": "t", "chain": 3 });
+    editor.config.atom_shortcuts.push(serde_json::from_value(own).unwrap());
+    point(&ctx, &mut editor, mid());
+    let before = editor.molecule.atoms.len();
+    key(&ctx, &mut editor, "t");
+    assert!(editor.label_edit.is_none());
+    assert_eq!(editor.molecule.atoms.len(), before + 3);
+    // On the end of the chain just drawn, where the keys go on from.
+    let end = editor.molecule.atoms.last().unwrap().id;
+    key(&ctx, &mut editor, "`");
+    assert_eq!(editor.label_edit.as_ref().map(|(id, _)| *id), Some(end));
+}
+
+/// The shipped keys leave `t` to the label box.
+#[test]
+fn no_shipped_shortcut_takes_t() {
+    let editor = ChemStructEditor::default();
+    assert!(!["t", "T"].iter().any(|k| interact::is_configured_key(&editor, k)));
+}
+
 /// The backtick opens the label box, and `x` expands a label, in every tool.
 #[test]
 fn label_keys_work_in_every_tool() {
