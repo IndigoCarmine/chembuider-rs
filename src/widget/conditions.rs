@@ -1,6 +1,6 @@
 //! The conditions of a reaction, typed over and under its arrow without the Text tool.
 //!
-//! The backtick with the pointer over a straight arrow, or a double-click on one, opens the text box
+//! `t` with the pointer over a straight arrow, or a double-click on one, opens the text box
 //! above it ([`ChemStructEditor::edit_conditions_of`]); Tab goes on to the one below. What is
 //! typed is an ordinary page text, placed on the arrow ([`crate::molecule::on_arrow`]). A text that is
 //! there already is opened instead of a second: one so placed, or else one that lies there, which is
@@ -432,8 +432,8 @@ mod tests {
     #[test]
     fn keys_of_one_frame_go_to_the_box_they_are_for() {
         let (ctx, mut editor, _) = over_arrow(Tool::Bond, [-2.0, 0.0], [2.0, 0.0]);
-        let mut events = chord("`").0;
-        events.insert(1, egui::Event::Text("`".into()));
+        let mut events = chord("t").0;
+        events.insert(1, egui::Event::Text("t".into()));
         for (text, k) in [("over", "Tab"), ("under", "Enter")] {
             // A letter is a key and its text.
             events.extend(chord("o").0);

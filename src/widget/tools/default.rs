@@ -117,7 +117,7 @@ pub(crate) fn on_drag_start(
 /// Besides those: arrows walk the hotspot (Shift: aim at the bond that way), or with a selection
 /// and a modifier move or turn it (the configured selection shortcuts); Enter and `g` take the
 /// hovered atom as the hotspot (`g` also adds it to the selection); Space and Tab drop the
-/// hotspot; `x` expands a label; `` ` `` opens the label box, or over an arrow (or with one selected
+/// hotspot; `x` expands a label; `t` (or `` ` ``) opens the label box, or over an arrow (or with one selected
 /// and no atom to aim at) that of its conditions; Delete removes the selection, or
 /// else what is under the pointer, or the keyboard's target; Escape clears the selection (an
 /// Escape that gave up a drag or closed a box is spent on that, and does not reach here).
@@ -211,8 +211,9 @@ pub(crate) fn on_key(editor: &mut ChemStructEditor, cx: &Cx, k: &PressedKey) -> 
                 return KeyFlow::Continue;
             }
         }
-        // Open the label box.
-        "`" => {
+        // Open the label box. The backtick is awkward to reach on some layouts (Shift+@ on a
+        // Japanese one), so `t`, for text, is the key; a saved configuration's own `t` comes first.
+        "`" | "t" | "T" if key == "`" || !interact::is_configured_key(editor, key) => {
             // Over an arrow, that of its conditions, ahead of an atom the keyboard was left on.
             if editor.hovered_atom.is_none()
                 && let Some(id) = editor.arrow_under_pointer(cx.center)

@@ -468,8 +468,8 @@ pub struct ChemStructEditor {
     ///
     /// A quick typist, or a slow frame, puts several keystrokes in one frame, and they must
     /// come out as they would one per frame. Three cases cannot be handled within the frame:
-    /// - what follows the backtick that opens [`label_edit`](Self::label_edit) is the label's
-    ///   text (`` `Ph ``), but the editor only reads input from the next frame on;
+    /// - what follows the `t` that opens [`label_edit`](Self::label_edit) is the label's
+    ///   text (`tPh`), but the editor only reads input from the next frame on;
     /// - undo and redo act ahead of the tools' keys, so one with keys before it, or a second
     ///   one, waits for the next frame together with everything after it;
     /// - the canvas sits out the frame in which a click closes the label editor, so the keys

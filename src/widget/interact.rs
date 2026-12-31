@@ -1247,7 +1247,7 @@ pub(crate) fn finish_arrow(editor: &mut ChemStructEditor, tail: [f32; 2], head: 
 
 // --- Keys ---
 
-/// Open the label box on atom `atom_id`, the backtick having been pressed at event `index`.
+/// Open the label box on atom `atom_id`, its key having been pressed at event `index`.
 pub(crate) fn open_label_edit(editor: &mut ChemStructEditor, ui: &egui::Ui, atom_id: u32, index: usize) {
     let current = editor.molecule.atom_by_id(atom_id).map(|a| a.element.clone()).unwrap_or_default();
     editor.label_edit = Some((atom_id, current));
@@ -1256,7 +1256,7 @@ pub(crate) fn open_label_edit(editor: &mut ChemStructEditor, ui: &egui::Ui, atom
 
 /// Hand what is typed in this frame after event `index`, which has opened a box, on to that box.
 pub(crate) fn type_on_into_box(editor: &mut ChemStructEditor, ui: &egui::Ui, index: usize) {
-    // Whatever follows the backtick in this frame is the label's text, not more shortcuts. The
+    // Whatever follows that key in this frame is the label's text, not more shortcuts. The
     // box first reads input next frame, so it gets them then (ahead of any keystrokes an undo
     // chord already handed on: they came later).
     let mut carry = keystrokes_after(ui, index);
@@ -1731,6 +1731,11 @@ pub(crate) enum KeyOutcome {
 /// Whether `key` has a bond shortcut, whatever it then does on a given bond.
 pub(crate) fn is_bond_key(editor: &ChemStructEditor, key: &str) -> bool {
     editor.config.bond_shortcuts.iter().any(|s| s.key == key && !s.ctrl && !s.alt)
+}
+
+/// Whether the configuration has a shortcut for `key` on an atom or a bond.
+pub(crate) fn is_configured_key(editor: &ChemStructEditor, key: &str) -> bool {
+    is_bond_key(editor, key) || editor.config.atom_shortcuts.iter().any(|s| s.key == key && !s.ctrl && !s.alt)
 }
 
 pub(crate) fn dispatch_bond_key(editor: &mut ChemStructEditor, bond_id: u32, key: &str) -> KeyOutcome {
@@ -2496,7 +2501,7 @@ pub(crate) fn pressed_keys(ui: &egui::Ui, map: &dyn InputMap) -> Vec<PressedKey>
 /// less the text the press itself typed.
 fn keystrokes_after(ui: &egui::Ui, index: usize) -> Vec<egui::Event> {
     ui.input(|i| {
-        // The press's own character (a backtick's "`") comes after it, before the next press.
+        // The press's own character (a `t`'s "t") comes after it, before the next press.
         let mut own_text = true;
         i.events
             .iter()
