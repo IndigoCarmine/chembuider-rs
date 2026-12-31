@@ -7,6 +7,7 @@
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
+use super::fused::{self, Fused};
 use super::hetero::{self, Hetero};
 use crate::config::Config;
 use crate::label_chain::expanded::{Expansion, expanded};
@@ -381,7 +382,7 @@ pub(crate) struct Perceived {
     pub amine: Vec<bool>,
     /// Nitro nitrogens.
     pub nitro: Vec<bool>,
-    /// The rings, each a monocycle; no two share an atom.
+    /// The ring systems; no two share an atom.
     pub rings: Vec<Ring>,
     /// The ring parents the structure may be named from: every ring on its own, except that
     /// identical rings joined by single bonds form one ring assembly (P-28).
@@ -391,9 +392,10 @@ pub(crate) struct Perceived {
     pub principal: Option<Class>,
 }
 
-/// A ring system of a structure: a monocycle, or two rings sharing atoms ([`Poly`]).
+/// A ring system of a structure: a monocycle, two rings sharing atoms ([`Poly`]), or a fused
+/// system with a name of its own ([`Fused`]).
 pub(crate) struct Ring {
-    /// Its atoms: a monocycle's in cyclic order, a bicycle's or spiro system's in the order of
+    /// Its atoms: a monocycle's in cyclic order, any other system's in the order of
     /// one of its numberings.
     pub atoms: Vec<usize>,
     /// A benzene ring (six carbons, alternating double bonds).
@@ -402,6 +404,8 @@ pub(crate) struct Ring {
     pub hetero: Option<Hetero>,
     /// For two rings sharing atoms: the von Baeyer system.
     pub poly: Option<Poly>,
+    /// For a fused system: which one, and how it may be numbered.
+    pub fused: Option<Fused>,
     pub rank: Rank,
 }
 
@@ -437,6 +441,14 @@ pub(crate) struct Rank {
     double: usize,
 }
 
+impl Rank {
+    /// Whether the criteria of P-44.2.1, common to all ring systems, leave the choice open.
+    pub(crate) fn same_ring_criteria(&self, other: &Rank) -> bool {
+        let key = |r: &Rank| (r.nitrogen, r.first_hetero, r.rings, r.size, r.heteroatoms, r.by_element);
+        key(self) == key(other)
+    }
+}
+
 /// A ring parent: one ring, or an unbranched assembly of identical rings joined by single
 /// bonds (1,1'-biphenyl, 1,1'-bi(cyclohexane), 1,1':4',1''-terphenyl).
 pub(crate) struct RingParent {
@@ -446,6 +458,9 @@ pub(crate) struct RingParent {
     pub joins: Vec<(usize, usize)>,
     pub atoms: Vec<usize>,
 }
+
+/// The most fused systems an assembly may have: each may be numbered in several ways.
+const MAX_FUSED_ASSEMBLY: usize = 4;
 
 /// The most rings an assembly may have: its multiplying prefixes run from "bi" to "deci".
 pub(crate) const MAX_ASSEMBLY: usize = 10;
@@ -703,7 +718,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
     if !g.el.contains(&El::C) {
         return Err("no carbon atom".into());
     }
-    let (cycles, systems, in_ring) = find_rings(g)?;
+    let RingSystems { cycles, poly: systems, fused, in_ring } = find_rings(g)?;
     let mut rings: Vec<Ring> = Vec::new();
     for atoms in cycles {
         let k = atoms.len();
@@ -724,6 +739,7 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
             benzene,
             hetero,
             poly: None,
+            fused: None,
         });
     }
     for poly in systems {
@@ -743,6 +759,30 @@ pub(crate) fn perceive(g: &Graph) -> Result<Perceived, Unsupported> {
             benzene: false,
             hetero: None,
             poly: Some(poly),
+            fused: None,
+        });
+    }
+    for system in fused {
+        let atoms = system.numberings[0].clone();
+        let mut double = 0;
+        for (i, &a) in atoms.iter().enumerate() {
+            let orders: Vec<u8> = atoms[i + 1..].iter().map(|&b| g.order(a, b)).collect();
+            if orders.iter().any(|&o| o > 2) {
+                return Err("triple bond in a fused ring system (didehydro…)".into());
+            }
+            double += orders.iter().filter(|&&o| o == 2).count();
+        }
+        let doubles_at = |a: usize| atoms.iter().filter(|&&b| g.order(a, b) == 2).count();
+        if atoms.iter().any(|&a| doubles_at(a) > 1) {
+            return Err("cumulated double bonds in a fused ring system".into());
+        }
+        rings.push(Ring {
+            rank: rank(g, &atoms, system.kind.rings, system.kind.hetero_locants(), double, double),
+            atoms,
+            benzene: false,
+            hetero: None,
+            poly: None,
+            fused: Some(system),
         });
     }
     let parents = ring_parents(g, &rings)?;
@@ -1043,17 +1083,27 @@ fn rank(g: &Graph, atoms: &[usize], rings: usize, hetero_locants: Vec<usize>, mu
 }
 
 const MORE_RINGS: &str = "more than one ring sharing atoms: a ring system of more than two rings \
-                          (tricyclo…, dispiro…, fused polycycles)";
+                          that is not among the supported fused systems (tricyclo…, dispiro…, \
+                          benzo[a]pyrene)";
 
 const FUSED: &str = "more than one ring sharing atoms: two ortho-fused rings of five or more \
-                     members, named by fusion nomenclature (decahydronaphthalene, indole, \
-                     P-52.2.4.1), which is not supported";
+                     members, named by fusion nomenclature (P-52.2.4.1), and not among the \
+                     supported fused systems (naphthalene, indole, 1-benzofuran…)";
 
-/// The ring systems of a structure: the monocycles, each in cyclic order; the systems of two
-/// rings sharing atoms (bicycles, monospiro systems); and which atoms are in a ring. Systems of
-/// more rings, and ortho-fused bicycles that take fusion names, are refused.
-#[allow(clippy::type_complexity)]
-fn find_rings(g: &Graph) -> Result<(Vec<Vec<usize>>, Vec<Poly>, Vec<bool>), Unsupported> {
+/// The ring systems of a structure.
+struct RingSystems {
+    /// The monocycles, each in cyclic order.
+    cycles: Vec<Vec<usize>>,
+    /// Bicycles and monospiro systems.
+    poly: Vec<Poly>,
+    fused: Vec<Fused>,
+    /// Which atoms are in a ring.
+    in_ring: Vec<bool>,
+}
+
+/// Find the ring systems. Fused systems outside the table of `fused.rs`, and other systems of
+/// more than two rings, are refused.
+fn find_rings(g: &Graph) -> Result<RingSystems, Unsupported> {
     let n = g.len();
     // Bridges (bonds on no cycle), by an iterative depth-first search with low-links.
     let mut disc = vec![usize::MAX; n];
@@ -1102,6 +1152,7 @@ fn find_rings(g: &Graph) -> Result<(Vec<Vec<usize>>, Vec<Poly>, Vec<bool>), Unsu
     let mut seen = vec![false; n];
     let mut rings = Vec::new();
     let mut systems = Vec::new();
+    let mut fused = Vec::new();
     for start in 0..n {
         if !in_ring[start] || seen[start] {
             continue;
@@ -1121,7 +1172,14 @@ fn find_rings(g: &Graph) -> Result<(Vec<Vec<usize>>, Vec<Poly>, Vec<bool>), Unsu
             k += 1;
         }
         let bonds = system.iter().map(|&a| ring_nbrs[a].len()).sum::<usize>() / 2;
-        match bonds + 1 - system.len() {
+        let count = bonds + 1 - system.len();
+        if count > 1
+            && let Some(known) = fused::recognise(g, &ring_nbrs, &system)
+        {
+            fused.push(known);
+            continue;
+        }
+        match count {
             1 => {
                 // A monocycle: walk it in cyclic order.
                 let mut ring = vec![start];
@@ -1141,7 +1199,7 @@ fn find_rings(g: &Graph) -> Result<(Vec<Vec<usize>>, Vec<Poly>, Vec<bool>), Unsu
             _ => return Err(MORE_RINGS.into()),
         }
     }
-    Ok((rings, systems, in_ring))
+    Ok(RingSystems { cycles: rings, poly: systems, fused, in_ring })
 }
 
 /// A ring system of two rings (`system`, its atoms; `nb`, the ring bonds of every atom): a
@@ -1351,6 +1409,21 @@ fn ring_parents(g: &Graph, rings: &[Ring]) -> Result<Vec<RingParent>, Unsupporte
             if ri.atoms.len() != rj.atoms.len() {
                 continue;
             }
+            match (&ri.fused, &rj.fused) {
+                (None, None) => {}
+                (Some(p), Some(q)) if std::ptr::eq(p.kind, q.kind) => {
+                    if !p.mancude || !q.mancude || p.kind.name.starts_with(|c: char| c.is_ascii_digit()) {
+                        return Err("ring assembly of fused ring systems that are hydrogenated, have \
+                                    indicated hydrogen or a name with locants (tetrahydro-1,2'-binaphthalene, \
+                                    2,2'-biindole)"
+                            .into());
+                    }
+                    links[i].push((j, a, b));
+                    continue;
+                }
+                // Different ring systems: one is a substituent of the other.
+                _ => continue,
+            }
             match (&ri.poly, &rj.poly) {
                 (None, None) => {}
                 (Some(p), Some(q)) if p.descriptor == q.descriptor => {
@@ -1397,6 +1470,9 @@ fn ring_parents(g: &Graph, rings: &[Ring]) -> Result<Vec<RingParent>, Unsupporte
         }
         if order.len() > MAX_ASSEMBLY {
             return Err(format!("ring assembly of more than {MAX_ASSEMBLY} rings"));
+        }
+        if rings[start].fused.is_some() && order.len() > MAX_FUSED_ASSEMBLY {
+            return Err(format!("ring assembly of more than {MAX_FUSED_ASSEMBLY} fused ring systems"));
         }
         if order.len() > 1
             && let Some(h) = &rings[start].hetero

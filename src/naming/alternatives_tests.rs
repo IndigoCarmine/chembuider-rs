@@ -307,7 +307,7 @@ fn alternatives_of_several_compounds() {
             (Systematic, "methanol; methanal".to_string()),
         ]
     );
-    assert!(alternatives("CO.C1CCC2CCCCC2C1").is_empty());
+    assert!(alternatives("CO.C1CCC2=NCCCN2CC1").is_empty());
     assert!(alternatives("").is_empty());
 }
 
@@ -330,7 +330,7 @@ fn salts_without_multiplying_prefixes() {
 /// Structures without alternatives have none, and those the namer refuses none either.
 #[test]
 fn no_alternatives() {
-    for smiles in ["CC(C)C(C)CC", "CCC(C)=O", "C1CCC2CCCCC2C1", "[Na+].[Cl-]"] {
+    for smiles in ["CC(C)C(C)CC", "CCC(C)=O", "C1CCC2=NCCCN2CC1", "[Na+].[Cl-]"] {
         assert!(alternatives(smiles).is_empty(), "{smiles}: {:?}", alternatives(smiles));
     }
 }

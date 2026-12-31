@@ -12,10 +12,10 @@ Tests are `src/naming/<file>.rs::<fn>`; `words::tests` is the test module of `sr
 
 | status | count |
 |---|---|
-| pass | 162 |
+| pass | 163 |
 | IUPAC-2013 override | 22 |
 | out of scope | 2 |
-| gap | 7 |
+| gap | 6 |
 | rule, no structure | 3 |
 | **total (Wikipedia’s English names)** | **196** |
 | extension (not in Wikipedia) | 3 |
@@ -24,13 +24,12 @@ Tests are `src/naming/<file>.rs::<fn>`; `words::tests` is the test module of `sr
 
 Gaps:
 
-- Replacement nomenclature (figure, DBU), bicycloundecene (figure: 6- and 7-membered rings fused, C=C in the 7-ring): two ortho-fused rings of five or more members take fusion names (P-52.2.4.1); fusion nomenclature is not implemented, so the structure is refused with that reason.
-- Replacement nomenclature (figure, DBU), diazabicycloundecene (figure): fusion name, as above. The figure puts the C=N in the seven-membered ring: an isomer of DBU, whose amidine is in the six-membered ring.
-- Replacement nomenclature (figure, DBU), DBU (text): fusion names are not implemented; real DBU (C1CCC2=NCCCN2CC1) is refused with the reason. Wikipedia’s fusion name fits the drawn isomer, not DBU.
+- Replacement nomenclature (figure, DBU), diazabicycloundecene (figure): a fusion name outside the table of `fused.rs`, which is not constructed. The figure puts the C=N in the seven-membered ring: an isomer of DBU, whose amidine is in the six-membered ring.
+- Replacement nomenclature (figure, DBU), DBU (text): fusion names outside the table of `fused.rs` are not constructed; real DBU (C1CCC2=NCCCN2CC1) is refused with the reason. Wikipedia’s fusion name fits the drawn isomer, not DBU.
 - General rules: seniority of groups (P-41), acid + anhydride: refused: an anhydride as a substituent (acyloxycarbonyl) is not built.
 - General rules: seniority of groups (P-41), anhydride + ester: refused: “anhydride together with an ester” (the ester would be an alkoxycarbonyl prefix of one acid, which is not built).
 - General rules: seniority of groups (P-41), amine + imine: imines are not supported (refused: “nitrogen group other than amine…”, also with an amine present: 4-iminopentan-1-amine).
-- Penicillin G walk-through, Step 1: azete and thiazole fused: fusion nomenclature is not implemented. With a four-membered ring the von Baeyer name is the PIN (P-52.2.4.1; Wikipedia also takes it), so only this alternative is missing.
+- Penicillin G walk-through, Step 1: azete and thiazole fused: fusion names outside the table of `fused.rs` are not constructed. With a four-membered ring the von Baeyer name is the PIN (P-52.2.4.1; Wikipedia also takes it), so only this alternative is missing.
 
 ## Examples
 
@@ -52,9 +51,9 @@ Gaps:
 | Conjunctive nomenclature (figure) | CH3OH (figure) | methanol | PIN | `tests::table_of_names` | pass |  |
 | Conjunctive nomenclature (figure) | C6H11–CH2OH | cyclohexanemethanol | alternative (conjunctive) | `alternatives_tests::conjunctive_names` | pass |  |
 | Conjunctive nomenclature (figure) | C6H11–CH2OH | cyclohexylmethanol | PIN | `alternatives_tests::conjunctive_names` | pass | P-15.6.0: conjunctive names are not used in PINs |
-| Replacement nomenclature (figure, DBU) | bicycloundecene (figure: 6- and 7-membered rings fused, C=C in the 7-ring) | (a fusion name) | PIN | `tests::wikipedia_ring_examples` | gap | two ortho-fused rings of five or more members take fusion names (P-52.2.4.1); fusion nomenclature is not implemented, so the structure is refused with that reason |
-| Replacement nomenclature (figure, DBU) | diazabicycloundecene (figure) | (a fusion name; the von Baeyer replacement name as an alternative) | PIN | `tests::wikipedia_ring_examples` | gap | fusion name, as above. The figure puts the C=N in the seven-membered ring: an isomer of DBU, whose amidine is in the six-membered ring |
-| Replacement nomenclature (figure, DBU) | DBU (text) | 2,3,4,5,8,9,10,11-octahydropyrido[2,1-b][1,3]diazepine (Wikipedia) | alternative | `tests::wikipedia_ring_examples` | gap | fusion names are not implemented; real DBU (C1CCC2=NCCCN2CC1) is refused with the reason. Wikipedia’s fusion name fits the drawn isomer, not DBU |
+| Replacement nomenclature (figure, DBU) | bicycloundecene (figure: 6- and 7-membered rings fused, C=C in the 7-ring) | 2,3,4,4a,5,6,7,8-octahydro-1H-benzo[7]annulene | PIN | `tests::wikipedia_ring_examples` | pass | Wikipedia’s name is the von Baeyer one; two ortho-fused rings of five or more members take a fusion name (P-52.2.4.1) |
+| Replacement nomenclature (figure, DBU) | diazabicycloundecene (figure) | (a fusion name; the von Baeyer replacement name as an alternative) | PIN | `tests::wikipedia_ring_examples` | gap | a fusion name outside the table of `fused.rs`, which is not constructed. The figure puts the C=N in the seven-membered ring: an isomer of DBU, whose amidine is in the six-membered ring |
+| Replacement nomenclature (figure, DBU) | DBU (text) | 2,3,4,5,8,9,10,11-octahydropyrido[2,1-b][1,3]diazepine (Wikipedia) | alternative | `tests::wikipedia_ring_examples` | gap | fusion names outside the table of `fused.rs` are not constructed; real DBU (C1CCC2=NCCCN2CC1) is refused with the reason. Wikipedia’s fusion name fits the drawn isomer, not DBU |
 | General rules: seniority of groups (P-41) | Wikipedia’s list as a whole | carboxy > anhydride > ester > amide > nitrile > aldehyde > ketone > alcohol > amine > imine > (ether, nitro, halo) | rule | `tests::wikipedia_seniority_of_groups` | rule, no structure | checked pair by pair below |
 | General rules: seniority of groups (P-41) | acid + anhydride | — | rule pair | `tests::wikipedia_seniority_of_groups` | gap | refused: an anhydride as a substituent (acyloxycarbonyl) is not built |
 | General rules: seniority of groups (P-41) | acid + nitrile: HOOC–CH2CH2–CN | 3-cyanopropanoic acid | PIN | `tests::wikipedia_seniority_of_groups` | pass |  |
@@ -227,7 +226,7 @@ Gaps:
 | Rings | –NH–CO–(CH2)5– (ring) | hexano-6-lactam | alternative (systematic) | `alternatives_tests::systematic_names` | IUPAC-2013 override | Wikipedia: “6-hexanelactam” (older rules); P-66.1.5.1 method (2) |
 | Rings | –NH–CO–(CH2)5– (ring) | ε-caprolactam | alternative (traditional) | `alternatives_tests::traditional_names` | pass |  |
 | Penicillin G walk-through | Step 1: “thienam” ring (trivial name) | — | alternative (trivial) | — | out of scope | Wikipedia itself rejects it (trivial, not recommended); trivial names of ring systems of natural products are not produced |
-| Penicillin G walk-through | Step 1: azete and thiazole fused | 2,3,6,6a-tetrahydro-5H-azeto[2,3-b]thiazole (Wikipedia) | alternative | — | gap | fusion nomenclature is not implemented. With a four-membered ring the von Baeyer name is the PIN (P-52.2.4.1; Wikipedia also takes it), so only this alternative is missing |
+| Penicillin G walk-through | Step 1: azete and thiazole fused | 2,3,6,6a-tetrahydro-5H-azeto[2,3-b]thiazole (Wikipedia) | alternative | — | gap | fusion names outside the table of `fused.rs` are not constructed. With a four-membered ring the von Baeyer name is the PIN (P-52.2.4.1; Wikipedia also takes it), so only this alternative is missing |
 | Penicillin G walk-through | Step 1 figure | bicyclo[3.2.0]heptane | PIN | `tests::wikipedia_ring_examples` | pass |  |
 | Penicillin G walk-through | Step 2: thia and aza by replacement | 4-thia-1-azabicyclo[3.2.0]heptane | PIN | `tests::wikipedia_ring_examples` | pass | N lowest |
 | Penicillin G walk-through | Step 2 figure (the lactam) | 4-thia-1-azabicyclo[3.2.0]heptan-7-one | PIN | `tests::wikipedia_ring_examples` | IUPAC-2013 override | figure: “…heptane-7-one”; the final “e” is elided before a vowel (P-16.7.1). Test case added in OPE-20 |

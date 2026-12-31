@@ -13,6 +13,9 @@
 //! - monocyclic N/O/S heterocycles of the table in `hetero.rs`, senior to carbocycles
 //!   (P-44.2.1.2): "2-phenylpyridine";
 //! - von Baeyer bicycles and monospiro systems (P-23.2, P-24.2.1): "bicyclo[2.2.1]heptane";
+//! - fused systems with a name of their own (P-25.1, P-25.2; the table in `fused.rs`), with their
+//!   "hydro" prefixes, indicated and added hydrogen (P-31.2.3.3, P-58.2): "naphthalen-1-ol",
+//!   "2,3-dihydro-1H-indole", "3,4-dihydronaphthalen-1(2H)-one";
 //! - lactones, lactams, cyclic anhydrides and imides as pseudoketones (P-64.3.1, P-64.7.2):
 //!   "oxepan-2-one";
 //! - principal characteristic groups as suffixes, junior ones as prefixes (P-41);
@@ -23,8 +26,9 @@
 //! - substituent groups drawn with attachment points (P-29): "propane-1,3-diyl";
 //! - R/S and E/Z descriptors (P-9, P-93; `stereo.rs`, ranked in `cip.rs`): "(2R)-butan-2-ol".
 //!
-//! Not supported: ring systems of three or more rings and fused rings; heterocycles outside
-//! the table or partly hydrogenated; sulfur other than in thiols; elements other than C, H, N,
+//! Not supported: fused systems outside the table, whose names are built from components
+//! ("benzo[a]pyrene"), and other ring systems of three or more rings; monocyclic heterocycles
+//! outside the table or partly hydrogenated; sulfur other than in thiols; elements other than C, H, N,
 //! O, S and the halogens in organic structures; most charged species and organometallics;
 //! salts of metals of more than one common charge (they need an oxidation number,
 //! IR-5.4.2.2), coordination compounds, hydrates and molecular inorganic compounds; functional
@@ -63,6 +67,7 @@
 mod alternatives;
 mod cip;
 mod engine;
+mod fused;
 pub(crate) mod graph;
 mod hetero;
 mod inorganic;
@@ -72,6 +77,8 @@ mod words;
 
 #[cfg(test)]
 mod alternatives_tests;
+#[cfg(test)]
+mod fused_tests;
 #[cfg(test)]
 mod inorganic_tests;
 #[cfg(test)]

@@ -750,3 +750,34 @@ fn long_chain() {
     let n = name(&mol);
     assert!(n.starts_with("(2R)-2-bromo"), "{n}");
 }
+
+/// The centres of a hydrogenated fused system, the fusion atoms with their letters.
+#[test]
+fn fused_ring_centres() {
+    let hexagon = |cx: f32| {
+        [(0.0, 1.0), (0.866, 0.5), (0.866, -0.5), (0.0, -1.0), (-0.866, -0.5), (-0.866, 0.5)].map(|(x, y)| (cx + x, y))
+    };
+    // The left ring is benzene; the right one has C1 at its top, with a hydroxy group.
+    let (left, right) = (hexagon(0.0), hexagon(1.732));
+    let mut atoms: Atoms = left.iter().map(|&(x, y)| ("C", x, y)).collect();
+    atoms.extend([right[0], right[1], right[2], right[3]].map(|(x, y)| ("C", x, y)));
+    atoms.push(("O", 1.732, 2.0));
+    let ring = |aromatic: bool| -> Bonds {
+        let d = if aromatic { '=' } else { '-' };
+        vec![(0, 1, '-'), (1, 2, d), (2, 3, '-'), (3, 4, d), (4, 5, '-'), (5, 0, d)]
+    };
+    let rest: Bonds = vec![(1, 6, '-'), (6, 7, '-'), (7, 8, '-'), (8, 9, '-'), (9, 2, '-')];
+    // O > C8a > C2 > H, seen from the front (the hydroxy group is up, H down): O at the top, C8a
+    // lower left, C2 lower right: anticlockwise, S.
+    let tetralol = [ring(true), rest, vec![(6, 10, 'w')]].concat();
+    assert_eq!(name(&draw(&atoms, &tetralol)), "(1S)-1,2,3,4-tetrahydronaphthalen-1-ol");
+    assert_eq!(name(&mirrored(draw(&atoms, &tetralol))), "(1R)-1,2,3,4-tetrahydronaphthalen-1-ol");
+    // C4a with a methyl group, toward the viewer; C8a=C1 and the ketone C2 are in the right ring.
+    // C8a > C4 > C5 > CH3; C8a below, C4 upper right, C5 upper left: anticlockwise from the side
+    // of the methyl group, so R.
+    atoms[10] = ("C", 0.866, 1.5);
+    atoms.push(("O", 3.464, -1.0));
+    let rest: Bonds = vec![(1, 6, '-'), (6, 7, '-'), (7, 8, '-'), (8, 9, '-'), (9, 2, '='), (8, 11, '=')];
+    let enone = [ring(false), rest, vec![(1, 10, 'w')]].concat();
+    assert_eq!(name(&draw(&atoms, &enone)), "(4aR)-4a-methyl-4,4a,5,6,7,8-hexahydronaphthalen-2(3H)-one");
+}
