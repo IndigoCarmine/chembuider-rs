@@ -938,17 +938,18 @@ impl RichGalley {
     }
 
     /// Every glyph of the laid-out text, positioned (relative to the galley's top-left) so a
-    /// non-egui backend can reproduce egui's exact layout. `baseline_y` uses egui's own glyph
-    /// baseline (`row.pos.y + glyph.pos.y`), which is what SVG's `<text>` anchors to.
+    /// non-egui backend can reproduce egui's exact layout. `baseline_y` is the text's baseline (for
+    /// a glyph in its main font egui's own, `row.pos.y + glyph.pos.y`), which is what SVG's
+    /// `<text>` anchors to.
     pub fn glyph_placements(&self) -> Vec<PlacedGlyph> {
         let mut out = Vec::new();
         for part in &self.parts {
             for row in &part.galley.rows {
-                for glyph in &row.row.glyphs {
+                for glyph in row.row.glyphs.iter().filter(|g| !is_repeated(g)) {
                     out.push(PlacedGlyph {
                         chr: glyph.chr,
                         x: part.offset.x + row.pos.x + glyph.pos.x,
-                        baseline_y: part.offset.y + row.pos.y + glyph.pos.y,
+                        baseline_y: part.offset.y + row.pos.y + glyph_baseline(&part.galley, glyph),
                         size: part.size,
                         italic: part.italic,
                         bold_offset: part.bold_offset,
@@ -1015,6 +1016,27 @@ impl RichGalley {
     }
 }
 
+/// The baseline of the text `glyph` is in, in its row of `galley` (all in one format). egui centres
+/// a fallback font on the main one's line by their metrics, and `glyph.pos.y` is where that puts the
+/// font's baseline; on the canvas the font's own shift moves it to the text's, which is this for
+/// any other renderer.
+fn glyph_baseline(galley: &egui::Galley, glyph: &egui::epaint::text::Glyph) -> f32 {
+    let main = glyph.font_face_ascent == glyph.font_ascent && glyph.font_face_height == glyph.font_height;
+    if main {
+        glyph.pos.y
+    } else {
+        // On a whole pixel, as egui puts the main font's.
+        (glyph.font_ascent * galley.pixels_per_point).round() / galley.pixels_per_point
+    }
+}
+
+/// Whether `glyph` only stands for a character of a text from right to left that has its glyph
+/// already: egui ends such a text with some of its characters again, without width or picture.
+fn is_repeated(glyph: &egui::epaint::text::Glyph) -> bool {
+    let right_to_left = matches!(glyph.chr, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}');
+    right_to_left && glyph.advance_width == 0.0 && glyph.uv_rect.is_nothing()
+}
+
 /// Baseline of a single-row galley, measured from its top. epaint stores glyph positions
 /// relative to the baseline, so any glyph gives it away; with no glyph it falls back to a
 /// typographic estimate.
@@ -1024,7 +1046,7 @@ fn galley_baseline(galley: &egui::Galley) -> f32 {
         .first()
         .and_then(|row| {
             let glyph = row.row.glyphs.first()?;
-            Some(row.pos.y + glyph.pos.y)
+            Some(row.pos.y + glyph_baseline(galley, glyph))
         })
         .unwrap_or(galley.rect.height() * 0.8)
 }

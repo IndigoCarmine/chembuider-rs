@@ -6,9 +6,11 @@
 //! is ([`crate::molecule::svg::molecule_to_svg_with`]).
 
 use super::display::{Cap, DisplayList, Item, Layer, Prim};
-use crate::widget::fonts::{DRAWING_FONTS, FontName, TABLE_FONTS, drawing_font, split_styled_name};
-use crate::widget::rich_text::RichGalley;
-use std::sync::{Arc, OnceLock};
+use crate::widget::fonts::{
+    BUILT_IN, DRAWING_FONTS, FontName, FontSet, drawing_font, drawn_as, split_styled_name, stand_in, with_fonts,
+};
+use crate::widget::rich_text::{PlacedGlyph, RichGalley};
+use std::sync::Arc;
 
 /// Extra pixels of empty space around the drawn structure.
 pub const MARGIN_PX: f32 = 12.0;
@@ -23,6 +25,20 @@ pub enum SvgFont {
     EguiBundled,
     /// The viewer's `sans-serif`, for a picture another program shows with its own fonts.
     HostSansSerif,
+    /// The font the library brings, which has Arial's metrics, for a picture that is the same on
+    /// every system: for a renderer with [`font_database`].
+    BuiltIn,
+}
+
+impl SvgFont {
+    /// Run `f`, which lays the picture out or writes it, with its fonts. What goes to other
+    /// programs is laid out alike on every system.
+    pub(crate) fn scope<R>(self, f: impl FnOnce() -> R) -> R {
+        match self {
+            SvgFont::EguiBundled => f(),
+            SvgFont::HostSansSerif | SvgFont::BuiltIn => with_fonts(FontSet::BuiltIn, f),
+        }
+    }
 }
 
 /// How [`molecule_to_svg_with`](crate::molecule::svg::molecule_to_svg_with) draws.
@@ -41,30 +57,11 @@ impl Default for SvgOptions {
     }
 }
 
-/// System fonts plus egui's own bundled proportional font, loaded once. The returned family name
-/// is egui's font, the last resort for a drawing's text (so that SVG labels rasterize with the
-/// glyphs the widget shows); it falls back to `"sans-serif"` if that font can't be extracted.
-pub(crate) fn egui_font() -> (Arc<fontdb::Database>, String) {
-    static DB: OnceLock<(Arc<fontdb::Database>, String)> = OnceLock::new();
-    DB.get_or_init(|| {
-        // The system fonts (named fonts in text are drawn with them), read once for everything.
-        let mut db = crate::widget::fonts::system_database().clone();
-        let mut family = String::from("sans-serif");
-        let defs = egui::FontDefinitions::default();
-        if let Some(first) = defs.families.get(&egui::FontFamily::Proportional).and_then(|names| names.first())
-            && let Some(data) = defs.font_data.get(first)
-        {
-            let before: Vec<fontdb::ID> = db.faces().map(|f| f.id).collect();
-            db.load_font_data((*data.font).as_ref().to_vec());
-            if let Some(face) = db.faces().find(|f| !before.contains(&f.id))
-                && let Some((fam, _)) = face.families.first()
-            {
-                family = fam.clone();
-            }
-        }
-        (Arc::new(db), family)
-    })
-    .clone()
+/// The fonts an SVG for the raster paths ([`SvgFont::EguiBundled`], [`SvgFont::BuiltIn`]) is drawn
+/// with, by the names it gives them: the system's, and those the text is laid out in besides.
+/// Ask for them once the SVG is written.
+pub fn font_database() -> Arc<fontdb::Database> {
+    stand_in::database()
 }
 
 fn xml_escape(c: char) -> String {
@@ -88,44 +85,45 @@ fn svg_paint(attr: &str, rgba: [u8; 4]) -> String {
     }
 }
 
-/// A glyph's SVG font family: its span's named font first, then `font`'s; for the standard font
-/// of drawings ([`drawing_font`]) that one, then the others with its metrics.
-fn glyph_family(named: Option<FontName>, font: SvgFont) -> String {
-    let family = match font {
-        SvgFont::EguiBundled => egui_font().1,
-        SvgFont::HostSansSerif => String::from("sans-serif"),
-    };
-    let standard = drawing_font().map(|f| f.as_str());
-    let named = named.map(|f| split_styled_name(f.as_str()).0);
-    match (named.or(standard), standard) {
-        (None, _) => family,
-        (Some(f), Some(standard)) if f.eq_ignore_ascii_case(standard) => {
-            let alike = DRAWING_FONTS.into_iter().filter(|a| *a != standard);
-            let mut list: Vec<String> = std::iter::once(standard).chain(alike).map(svg_family).collect();
-            list.push(family);
-            if font == SvgFont::EguiBundled {
-                list.push(String::from("sans-serif"));
-            }
-            list.join(", ")
-        }
-        // A table's font, on a system without it: the others like it.
-        (Some(f), _) if TABLE_FONTS.contains(&f) => {
-            let alike = TABLE_FONTS.into_iter().filter(|a| *a != f);
-            let mut list: Vec<String> = std::iter::once(f).chain(alike).map(svg_family).collect();
-            list.push(family);
-            if font == SvgFont::EguiBundled {
-                list.push(String::from("sans-serif"));
-            }
-            list.join(", ")
-        }
-        (Some(f), _) => format!("{}, {family}", svg_family(f)),
+/// A glyph's SVG font family: the font it is laid out in where its span's lacks it; then the span's
+/// named font, or for the standard font of drawings ([`drawing_font`]) that one, then the others
+/// with its metrics; then `font`'s.
+fn glyph_family(glyph: &PlacedGlyph, font: SvgFont) -> String {
+    let own = font != SvgFont::HostSansSerif;
+    let mut list: Vec<String> = Vec::new();
+    if let Some(stands_in) = stand_in::of(glyph.font, glyph.chr) {
+        list.push(svg_family(if own { &stands_in.key } else { &stands_in.family }));
     }
+    let last = if own { stand_in::egui_family() } else { "sans-serif" };
+    if let Some(named) = glyph.font.or_else(drawing_font) {
+        // Another program is told the font named, whatever this system draws it in.
+        let (family, ..) = if own { drawn_as(named.as_str()) } else { split_styled_name(named.as_str()) };
+        let is = |f: &str| f.eq_ignore_ascii_case(family);
+        // It knows the built-in font as Arial, or one like it.
+        if own || family != BUILT_IN {
+            list.push(svg_family(family));
+        }
+        if own && family == BUILT_IN {
+            list.push(last.to_owned());
+            return list.join(", ");
+        }
+        if family == BUILT_IN || DRAWING_FONTS.into_iter().any(is) {
+            list.extend(DRAWING_FONTS.into_iter().filter(|a| !is(a)).map(svg_family));
+            list.push(last.to_owned());
+            if own {
+                list.push(String::from("sans-serif"));
+            }
+            return list.join(", ");
+        }
+    }
+    list.push(last.to_owned());
+    list.join(", ")
 }
 
 /// The weight and style attributes of a glyph: `italic`, or what its named font's own name says
 /// ("Arial Bold").
 fn glyph_style(named: Option<FontName>, italic: bool) -> &'static str {
-    let (_, bold, slanted) = named.map_or(("", false, false), |f| split_styled_name(f.as_str()));
+    let (_, bold, slanted) = named.map_or(("", false, false), |f| drawn_as(f.as_str()));
     match (bold, italic || slanted) {
         (false, false) => "",
         (false, true) => r#" font-style="italic""#,
@@ -233,7 +231,7 @@ fn push_glyphs_in(s: &mut String, base: egui::Pos2, galley: &RichGalley, font: S
         let ch = xml_escape(g.chr);
         let style_attr = glyph_style(g.font, g.italic);
         let y = base.y + g.baseline_y;
-        let family = glyph_family(g.font, font);
+        let family = glyph_family(&g, font);
         let fill = svg_paint("fill", g.color.to_srgba_unmultiplied());
         let mut emit = |gx: f32| {
             s.push_str(&format!(

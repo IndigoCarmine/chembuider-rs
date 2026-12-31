@@ -14,7 +14,7 @@ use crate::widget::scene::{MoleculeScene, RenderTransform};
 use egui::Vec2;
 use std::sync::Arc;
 
-pub use crate::render::svg::{SvgFont, SvgOptions};
+pub use crate::render::svg::{SvgFont, SvgOptions, font_database};
 
 // --- Shared scene bounds ---
 
@@ -50,16 +50,19 @@ pub(super) fn molecule_to_svg_styled(mol: &Molecule, style: &StyleConfig) -> Opt
 /// `mol` in `style` as an SVG: transparent background with a margin, in pixels at
 /// [`SCALE_FACTOR`] per unit. `None` when there is nothing to draw.
 pub fn molecule_to_svg_with(mol: &Molecule, style: &StyleConfig, opts: &SvgOptions) -> Option<String> {
-    let (scene, bounds) = layout_scene(mol, style)?;
-    let list = DisplayList::from_scene(&scene, &RenderOpts { shadows: opts.shadows });
-    Some(to_svg(&list, bounds, opts.font))
+    opts.font.scope(|| {
+        let (scene, bounds) = layout_scene(mol, style)?;
+        let list = DisplayList::from_scene(&scene, &RenderOpts { shadows: opts.shadows });
+        Some(to_svg(&list, bounds, opts.font))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::molecule::{BondOrder, Shadow};
-    use crate::render::svg::egui_font;
+    use crate::widget::fonts::BUILT_IN;
+    use crate::widget::fonts::stand_in::egui_family;
 
     /// Ethanol with its O labelled, a text with a named font and one without, all shadowed.
     fn sample() -> Molecule {
@@ -91,30 +94,68 @@ mod tests {
 
     #[test]
     fn text_is_written_in_the_font_asked_for() {
-        let egui = egui_font().1;
+        let egui = egui_family().to_owned();
         let bundled = with(SvgFont::EguiBundled, true);
         assert!(bundled.contains(&format!(r#"font-family="{egui}""#)), "{bundled}");
         assert!(bundled.contains(&format!(r#"font-family="'Times New Roman', {egui}""#)), "{bundled}");
 
         let host = with(SvgFont::HostSansSerif, true);
-        assert!(host.contains(r#"font-family="sans-serif""#), "{host}");
+        // A program that shows it knows the font by the names of those with its metrics.
+        let arial = r#"font-family="'Arial', 'Liberation Sans', 'Arimo', 'Helvetica', sans-serif""#;
+        assert!(host.contains(arial) && !host.contains(BUILT_IN), "{host}");
         assert!(host.contains(r#"font-family="'Times New Roman', sans-serif""#), "{host}");
+
         // Only the font differs: the glyphs are laid out (and placed) alike.
-        assert_eq!(host.replace("sans-serif", &egui).len(), bundled.len(), "{host}\n{bundled}");
+        let own = with(SvgFont::BuiltIn, true);
+        let ours = format!(r#"font-family="'{BUILT_IN}', {egui}""#);
+        assert_eq!(own.replace(&ours, arial).replace(&format!(", {egui}"), ", sans-serif"), host);
+    }
+
+    /// What the text's font lacks is drawn in the font it is laid out in, so each character is
+    /// as wide as its place; on one baseline with the rest.
+    #[test]
+    fn a_character_of_another_font_is_drawn_in_the_font_it_is_laid_out_in() {
+        // A font no other test adds, with a character only it has here.
+        let mut data = egui::FontData::from_static(include_bytes!("../../assets/fonts/Arimo-Regular.ttf"));
+        data.tweak.scale = 1.0;
+        crate::widget::fonts::add_fallback_font("a-host's", data);
+        let mut mol = Molecule::default();
+        // egui's fonts have no Cyrillic koppa; Times New Roman may have.
+        mol.add_text([0.0, 0.0], "{@No Such Font 1:x\u{480}y}");
+        for font in [SvgFont::EguiBundled, SvgFont::HostSansSerif] {
+            let svg = molecule_to_svg_with(&mol, &StyleConfig::default(), &SvgOptions { font, shadows: true }).unwrap();
+            let glyph = |c: char| {
+                let end = svg.find(&format!(">{c}</text>")).unwrap();
+                let tag = &svg[svg[..end].rfind("<text").unwrap()..end];
+                let of = |name: &str| tag.split(&format!(" {name}=\"")).nth(1).unwrap().split('"').next().unwrap();
+                (of("x").parse::<f32>().unwrap(), of("y").to_owned(), of("font-family").to_owned())
+            };
+            let ((_, y, first), (at, y2, koppa), (next, ..)) = (glyph('x'), glyph('\u{480}'), glyph('y'));
+            let stands_in = if font == SvgFont::EguiBundled { "'stand-in:a-hosts'" } else { "'Arimo'" };
+            assert!(koppa.starts_with(stands_in) && !first.contains(stands_in), "{koppa}; {first}");
+            assert_eq!(y, y2, "one baseline");
+            // Its advance in Arimo.
+            let face = ttf_parser::Face::parse(include_bytes!("../../assets/fonts/Arimo-Regular.ttf"), 0).unwrap();
+            let advance = face.glyph_hor_advance(face.glyph_index('\u{480}').unwrap()).unwrap();
+            let size = 25.0 / 0.48;
+            assert!((next - at - f32::from(advance) / 2048.0 * size).abs() < 1.0, "{at} {next}");
+        }
+        let named = |c: &str| font_database().faces().any(|f| f.families.iter().any(|(n, _)| n.contains(c)));
+        assert!(named("stand-in:") && named(BUILT_IN));
     }
 
     /// Text without a font is named by the standard font of drawings, then the fonts like it, then
-    /// the one asked for.
+    /// the one asked for. For another program that font is Arial, whatever this system has.
     #[test]
     fn standard_text_is_named_arial_or_a_font_like_it() {
         crate::widget::fonts::tests::with_drawing_font(|font| {
-            let egui = egui_font().1;
-            for (asked, last) in [
-                (SvgFont::EguiBundled, format!("{egui}, sans-serif")),
-                (SvgFont::HostSansSerif, "sans-serif".to_owned()),
+            let egui = egui_family().to_owned();
+            for (asked, first, last) in [
+                (SvgFont::EguiBundled, font.as_str(), format!("{egui}, sans-serif")),
+                (SvgFont::HostSansSerif, "Arial", "sans-serif".to_owned()),
             ] {
                 let svg = with(asked, true);
-                let first = format!(r#"font-family="'{}', '"#, font.as_str());
+                let first = format!(r#"font-family="'{first}', '"#);
                 assert!(svg.contains(&first) && svg.contains(&format!(r#"', {last}" fill"#)), "{svg}");
                 let named = last.trim_end_matches(", sans-serif");
                 assert!(svg.contains(&format!(r#"font-family="'Times New Roman', {named}""#)), "{svg}");

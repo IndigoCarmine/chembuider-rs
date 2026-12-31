@@ -330,3 +330,6 @@ ChemDraw 文書への保存（`molecule::cdx::merge_into_cdx`。CDXML での保�
 Copyright © 2026 IndigoCarmine.
 
 [MIT](LICENSE-MIT) または [Apache-2.0](LICENSE-APACHE) のどちらか好きな方（MIT OR Apache-2.0）の下でライセンスされています。
+
+`assets/fonts` のフォントは [Arimo](https://github.com/googlefonts/arimo) で、
+[SIL Open Font License 1.1](assets/fonts/OFL.txt) の下で配布されています。このライブラリを使ったプログラムにも入ります。

@@ -907,7 +907,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_canvas_shadow_is_the_png_exports() {
-        use crate::render::svg::{MARGIN_PX, SvgFont, egui_font, push_label_mask_svg, push_shadows_svg, svg_open};
+        use crate::render::svg::{MARGIN_PX, SvgFont, font_database, push_label_mask_svg, push_shadows_svg, svg_open};
         let shadows = [
             crate::molecule::Shadow::default(),
             crate::molecule::Shadow { color: [20, 30, 40, 160], offset: [0.15, 0.2], blur: 0.2 },
@@ -931,7 +931,7 @@ mod tests {
             let masked = push_label_mask_svg(&mut svg, &list, bounds);
             push_shadows_svg(&mut svg, &list, bounds, masked, SvgFont::EguiBundled);
             svg.push_str("</g></svg>");
-            let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
+            let opt = resvg::usvg::Options { fontdb: font_database(), ..Default::default() };
             let tree = resvg::usvg::Tree::from_str(&svg, &opt).unwrap();
             let (w, h) = (tree.size().width().ceil() as usize, tree.size().height().ceil() as usize);
             let mut pixmap = resvg::tiny_skia::Pixmap::new(w as u32, h as u32).unwrap();
