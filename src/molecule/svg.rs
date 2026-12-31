@@ -145,17 +145,17 @@ mod tests {
     }
 
     /// Text without a font is named by the standard font of drawings, then the fonts like it, then
-    /// the one asked for.
+    /// the one asked for. For another program that font is Arial, whatever this system has.
     #[test]
     fn standard_text_is_named_arial_or_a_font_like_it() {
         crate::widget::fonts::tests::with_drawing_font(|font| {
             let egui = egui_family().to_owned();
-            for (asked, last) in [
-                (SvgFont::EguiBundled, format!("{egui}, sans-serif")),
-                (SvgFont::HostSansSerif, "sans-serif".to_owned()),
+            for (asked, first, last) in [
+                (SvgFont::EguiBundled, font.as_str(), format!("{egui}, sans-serif")),
+                (SvgFont::HostSansSerif, "Arial", "sans-serif".to_owned()),
             ] {
                 let svg = with(asked, true);
-                let first = format!(r#"font-family="'{}', '"#, font.as_str());
+                let first = format!(r#"font-family="'{first}', '"#);
                 assert!(svg.contains(&first) && svg.contains(&format!(r#"', {last}" fill"#)), "{svg}");
                 let named = last.trim_end_matches(", sans-serif");
                 assert!(svg.contains(&format!(r#"font-family="'Times New Roman', {named}""#)), "{svg}");
