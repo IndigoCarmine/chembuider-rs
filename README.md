@@ -347,3 +347,6 @@ Pre-1.0 and evolving; the public API may change between minor versions.
 Copyright © 2026 IndigoCarmine.
 
 Licensed under the either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option (MIT OR Apache-2.0).
+
+The fonts in `assets/fonts` are [Arimo](https://github.com/googlefonts/arimo), under the
+[SIL Open Font License 1.1](assets/fonts/OFL.txt). A program built with this library contains them.

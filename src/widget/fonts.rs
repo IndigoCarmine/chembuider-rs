@@ -2,8 +2,9 @@
 //! and the system fonts those names are drawn with.
 //!
 //! A span names its font by family; `None` is the text's base font: for a drawing's text Arial,
-//! as in ChemDraw, or a font with its metrics ([`drawing_font`]). Names are interned so
-//! [`FontName`] is `Copy`.
+//! as in ChemDraw, or a font with its metrics ([`drawing_font`]). One comes with the library
+//! ([`BUILT_IN`]), for a system without any and for pictures that are the same on every system
+//! ([`with_fonts`]). Names are interned so [`FontName`] is `Copy`.
 //!
 //! [`SystemFontProvider`] installs, for a [`FontFamily::Name`], the system font of that name
 //! followed by egui's proportional fonts as fallbacks. A name with no system font keeps its name
@@ -270,8 +271,65 @@ pub fn system_database() -> &'static fontdb::Database {
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        for data in ARIMO {
+            for id in db.load_font_source(fontdb::Source::Binary(Arc::new(data))) {
+                rename(&mut db, id, BUILT_IN);
+            }
+        }
         db
     })
+}
+
+/// Call the face `id` of `db` `family`, and nothing else.
+#[cfg(not(target_arch = "wasm32"))]
+fn rename(db: &mut fontdb::Database, id: fontdb::ID, family: &str) {
+    if let Some(mut face) = db.face(id).cloned() {
+        db.remove_face(id);
+        face.families = vec![(family.to_owned(), fontdb::Language::English_UnitedStates)];
+        db.push_face_info(face);
+    }
+}
+
+/// The family in [`system_database`] of the font that comes with the library: Arimo, which has
+/// Arial's metrics (see `scripts/drawing-fonts.py`), under a name no installed font has. It is on
+/// no list of fonts and in no document.
+pub(crate) const BUILT_IN: &str = "chembuilder-drawing";
+
+#[cfg(not(target_arch = "wasm32"))]
+const ARIMO: [&[u8]; 4] = [
+    include_bytes!("../../assets/fonts/Arimo-Regular.ttf"),
+    include_bytes!("../../assets/fonts/Arimo-Bold.ttf"),
+    include_bytes!("../../assets/fonts/Arimo-Italic.ttf"),
+    include_bytes!("../../assets/fonts/Arimo-BoldItalic.ttf"),
+];
+
+/// What a drawing's text that names no font is set in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum FontSet {
+    /// The system's Arial or a font like it, else the library's own: the canvas.
+    #[default]
+    Standard,
+    /// The library's own: a picture that is the same on every system.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    BuiltIn,
+    /// As `Standard`, and tables in the font Office's own are in: the pictures for Office.
+    #[cfg(windows)]
+    Office,
+}
+
+thread_local!(static FONT_SET: std::cell::Cell<FontSet> = const { std::cell::Cell::new(FontSet::Standard) });
+
+/// Run `f`, which lays a drawing out or writes it, with the fonts of `set`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn with_fonts<R>(set: FontSet, f: impl FnOnce() -> R) -> R {
+    struct Back(FontSet);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            FONT_SET.set(self.0);
+        }
+    }
+    let _back = Back(FONT_SET.replace(set));
+    f()
 }
 
 /// The families of the installed fonts, sorted case-insensitively, without duplicates. Always
@@ -284,7 +342,7 @@ pub fn system_families() -> &'static [String] {
         #[cfg(not(target_arch = "wasm32"))]
         for face in system_database().faces() {
             // The first family name is the English one, which is what documents store.
-            if let Some((name, _)) = face.families.first() {
+            if let Some((name, _)) = face.families.first().filter(|(name, _)| name != BUILT_IN) {
                 names.push(name.clone());
             }
         }
@@ -296,7 +354,9 @@ pub fn system_families() -> &'static [String] {
 
 /// Whether the system has a font of family `name` (case-insensitive). Symbol always counts.
 pub fn is_installed(name: &str) -> bool {
-    name.eq_ignore_ascii_case(SYMBOL) || system_families().iter().any(|f| f.eq_ignore_ascii_case(name))
+    name.eq_ignore_ascii_case(SYMBOL)
+        || (name == BUILT_IN && cfg!(not(target_arch = "wasm32")))
+        || system_families().iter().any(|f| f.eq_ignore_ascii_case(name))
 }
 
 // ─── CJK UI font ─────────────────────────────────────────────────────────────
@@ -395,6 +455,24 @@ pub fn split_styled_name(name: &str) -> (&str, bool, bool) {
     }
 }
 
+/// The family and style the font `name` is drawn in: its own ([`split_styled_name`]). Arial,
+/// which is what a text without a font is in, is the picture's own font where it has one
+/// ([`FontSet::BuiltIn`]), and on a system without it, as each of [`DRAWING_FONTS`], one like it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn drawn_as(name: &str) -> (&str, bool, bool) {
+    let (rest, italic) = name.strip_suffix(" Italic").map_or((name, false), |r| (r, true));
+    let (family, bold) = rest.strip_suffix(" Bold").map_or((rest, false), |r| (r, true));
+    let is = |f: &str| f.eq_ignore_ascii_case(family);
+    if is(DRAWING_FONTS[0]) && FONT_SET.get() == FontSet::BuiltIn {
+        (BUILT_IN, bold, italic)
+    } else if DRAWING_FONTS.into_iter().any(is) && !is_installed(family) {
+        let alike = DRAWING_FONTS.into_iter().find(|f| system_face(f, false, false).is_some());
+        (alike.unwrap_or(BUILT_IN), bold, italic)
+    } else {
+        split_styled_name(name)
+    }
+}
+
 /// The system's face of `family` in the style asked for, if it has that very one.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn system_face(family: &str, bold: bool, italic: bool) -> Option<fontdb::ID> {
@@ -419,12 +497,15 @@ pub(crate) fn system_face(family: &str, bold: bool, italic: bool) -> Option<font
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) const DRAWING_FONTS: [&str; 4] = ["Arial", "Liberation Sans", "Arimo", "Helvetica"];
 
-/// The first of [`DRAWING_FONTS`] the system has; `None` where there is none (or no system fonts,
-/// on the web), and a drawing's text is then in egui's proportional font.
+/// The first of [`DRAWING_FONTS`] the system has, else the library's own ([`BUILT_IN`]). `None` on
+/// the web, where a drawing's text is in egui's proportional font.
 ///
 /// The unit tests draw as such a system does, so that what they pin is the same on every machine;
 /// [`tests::with_drawing_font`] sets the system's.
 pub fn drawing_font() -> Option<FontName> {
+    if FONT_SET.get() == FontSet::BuiltIn {
+        return Some(FontName::new(BUILT_IN));
+    }
     #[cfg(test)]
     return tests::DRAWING_FONT.get();
     #[cfg(not(test))]
@@ -437,7 +518,9 @@ fn system_drawing_font() -> Option<FontName> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         static FONT: OnceLock<Option<FontName>> = OnceLock::new();
-        *FONT.get_or_init(|| first_drawing_font(|f| system_face(f, false, false).is_some()))
+        *FONT.get_or_init(|| {
+            first_drawing_font(|f| system_face(f, false, false).is_some()).or_else(|| Some(FontName::new(BUILT_IN)))
+        })
     }
     #[cfg(target_arch = "wasm32")]
     None
@@ -448,31 +531,20 @@ fn first_drawing_font(installed: impl Fn(&str) -> bool) -> Option<FontName> {
     DRAWING_FONTS.into_iter().find(|f| installed(f)).map(FontName::new)
 }
 
-/// The fonts a reaction table of the editor's own is set in, the first the system has: a plain
-/// sans-serif whose digits are all as wide, so that numbers line up.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const TABLE_FONTS: [&str; 3] = ["Segoe UI", "Helvetica Neue", "Noto Sans"];
-
-/// The first of [`TABLE_FONTS`] the system has, else the [`drawing_font`]. The unit tests have it
-/// where they have the drawing font.
+/// The font a reaction table of the editor's own is set in: the drawing's, whose digits are all as
+/// wide, so that numbers line up. In the pictures for Office, [`OFFICE_TABLE_FONT`] where the
+/// system has it.
 pub fn table_font() -> Option<FontName> {
     let standard = drawing_font();
-    #[cfg(test)]
-    standard?;
-    system_table_font().or(standard)
+    #[cfg(windows)]
+    if FONT_SET.get() == FontSet::Office && standard.is_some() && is_installed(OFFICE_TABLE_FONT) {
+        return Some(FontName::new(OFFICE_TABLE_FONT));
+    }
+    standard
 }
 
-/// [`table_font`]'s own, looked up once.
-fn system_table_font() -> Option<FontName> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        static FONT: OnceLock<Option<FontName>> = OnceLock::new();
-        *FONT
-            .get_or_init(|| TABLE_FONTS.into_iter().find(|f| system_face(f, false, false).is_some()).map(FontName::new))
-    }
-    #[cfg(target_arch = "wasm32")]
-    None
-}
+#[cfg(windows)]
+const OFFICE_TABLE_FONT: &str = "Segoe UI";
 
 /// The egui family of a drawing's text that names no font ([`drawing_font`]). The program's own
 /// texts (menus, panels) are not a drawing's: they stay in the host's fonts.
@@ -508,14 +580,14 @@ impl StyledFace {
 pub(crate) fn styled_face(font: FontName, bold: bool, italic: bool) -> Option<Arc<StyledFace>> {
     type Cache = Mutex<std::collections::HashMap<(FontName, bool, bool), Option<Arc<StyledFace>>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    let key = (font, bold, italic);
+    // The name may say a style itself ("Arial Bold").
+    let (family, named_bold, named_italic) = drawn_as(font.as_str());
+    let (bold, italic) = (bold || named_bold, italic || named_italic);
+    let key = (FontName::new(family), bold, italic);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return found.clone();
     }
-    // The name may say a style itself ("Arial Bold").
-    let (family, named_bold, named_italic) = split_styled_name(font.as_str());
-    let (bold, italic) = (bold || named_bold, italic || named_italic);
     let wanted: &[bool] = if bold && italic { &[true, false] } else { &[italic] };
     let found = wanted.iter().find_map(|&italic| {
         let id = system_face(family, bold, italic)?;
@@ -537,14 +609,44 @@ pub(crate) fn styled_face(font: FontName, bold: bool, italic: bool) -> Option<Ar
 /// Fonts that named families fall back on after egui's own ([`add_fallback_font`]).
 static FALLBACKS: Mutex<Vec<(String, FontData)>> = Mutex::new(Vec::new());
 
+/// What finds a font for a character none of the others has ([`set_fallback_provider`]).
+static FALLBACK_PROVIDER: Mutex<Option<Arc<dyn FontProvider>>> = Mutex::new(None);
+
 /// Draw with `data` what a named font, or a drawing's standard font, and egui's own fonts lack
-/// (Japanese, say). `FontDefinitions` does this only for its own families, so a host that adds a
-/// font there for its texts adds it here too, before `ctx.set_fonts`. A font added under the same
-/// `name` replaces the one before. [`add_cjk_ui_font`] calls this.
+/// (Japanese, say): on the canvas, in the pictures, and in their layout. `FontDefinitions` does
+/// this only for its own families, so a host that adds a font there for its texts adds it here
+/// too, before `ctx.set_fonts`. A font added under the same `name` replaces the one before.
+/// [`add_cjk_ui_font`] calls this.
 pub fn add_fallback_font(name: &str, data: FontData) {
     let mut fonts = FALLBACKS.lock().unwrap_or_else(|e| e.into_inner());
     fonts.retain(|(n, _)| n != name);
     fonts.push((name.to_owned(), data));
+    drop(fonts);
+    #[cfg(not(target_arch = "wasm32"))]
+    stand_in::forget();
+}
+
+/// Find a font for what all of these lack with `provider`, in the pictures: a host that has one in
+/// its context (the system's fallback fonts) gives it here too, or such a character is laid out in
+/// a picture as wide as a box.
+pub fn set_fallback_provider(provider: Arc<dyn FontProvider>) {
+    *FALLBACK_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(provider);
+    #[cfg(not(target_arch = "wasm32"))]
+    stand_in::forget();
+}
+
+/// How far down, in font sizes, `font` has to go for its baseline to be that of `main`, on whose
+/// line egui centres it.
+#[cfg(not(target_arch = "wasm32"))]
+fn baseline_shift(main: &FontData, font: &FontData) -> Option<f32> {
+    let metrics = |data: &FontData| {
+        let face = ttf_parser::Face::parse(data.bytes(), data.index).ok()?;
+        let em = f32::from(face.units_per_em());
+        let [up, down, gap] = [face.ascender(), face.descender(), face.line_gap()].map(|v| f32::from(v) / em);
+        Some((up, up - down + gap))
+    };
+    let ((main_up, main_line), (up, line)) = (metrics(main)?, metrics(font)?);
+    Some(main_up - (up + 0.5 * (main_line - line)))
 }
 
 /// The face the system font `name` stands for ([`split_styled_name`]), loaded once and shared.
@@ -552,13 +654,13 @@ pub fn add_fallback_font(name: &str, data: FontData) {
 fn system_font_data(name: &str) -> Option<FontData> {
     type Cache = Mutex<std::collections::HashMap<String, Option<FontData>>>;
     static CACHE: OnceLock<Cache> = OnceLock::new();
-    let key = name.to_lowercase();
+    let (family, bold, italic) = drawn_as(name);
+    let key = styled_name(family, bold, italic).to_lowercase();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(found) = cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         return found.clone();
     }
     let db = system_database();
-    let (family, bold, italic) = split_styled_name(name);
     let data = system_face(family, bold, italic).and_then(|id| {
         db.with_face_data(id, |bytes, index| {
             let mut data = FontData::from_owned(bytes.to_vec());
@@ -598,8 +700,18 @@ impl FontProvider for SystemFontProvider {
                 out.push(FontInsert::new(font, (**data).clone(), to_family(FontPriority::Lowest)));
             }
         }
-        for (name, data) in FALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
-            out.push(FontInsert::new(name, data.clone(), to_family(FontPriority::Lowest)));
+        #[cfg(not(target_arch = "wasm32"))]
+        let main = out.first().map(|font| font.data.clone());
+        for (fallback, data) in FALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            #[allow(unused_mut)]
+            let (mut key, mut data) = (fallback.clone(), data.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(shift) = main.as_ref().and_then(|main| baseline_shift(main, &data)) {
+                data.tweak.y_offset_factor += shift;
+                // egui keeps one font a name, and the shift is this family's.
+                key = format!("{key}:{name}");
+            }
+            out.push(FontInsert::new(&key, data, to_family(FontPriority::Lowest)));
         }
         out
     }
@@ -624,7 +736,164 @@ pub fn install(ctx: &egui::Context) {
 /// laying text out away from a context (the image exports).
 pub fn standalone_fonts() -> egui::epaint::text::Fonts {
     egui::epaint::text::Fonts::new(egui::epaint::text::TextOptions::default(), egui::FontDefinitions::default())
-        .with_font_providers(vec![Arc::new(SystemFontProvider)])
+        .with_font_providers(
+            std::iter::once(Arc::new(SystemFontProvider) as Arc<dyn FontProvider>)
+                .chain(FALLBACK_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()).clone())
+                .collect(),
+        )
+}
+
+/// The font a picture draws a character in that the text's own font lacks: the one egui lays it
+/// out in, so that it is as wide as its place. A renderer left to itself takes any font that has
+/// the character.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod stand_in {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// A font that stands in for others.
+    pub(crate) struct StandIn {
+        /// What [`database`] calls it.
+        pub key: String,
+        /// Its own name, for a program that may have it installed.
+        pub family: String,
+        data: FontData,
+    }
+
+    impl StandIn {
+        fn new(name: &str, data: &FontData) -> Self {
+            let mut db = fontdb::Database::new();
+            db.load_font_source(fontdb::Source::Binary(data.font.clone()));
+            let face = db.faces().find(|f| f.index == data.index);
+            let family = face.and_then(|f| f.families.first()).map_or_else(String::new, |(name, _)| name.clone());
+            Self { key: format!("stand-in:{name}"), family, data: data.clone() }
+        }
+
+        fn has(&self, c: char) -> bool {
+            ttf_parser::Face::parse(self.data.bytes(), self.data.index).is_ok_and(|face| face.glyph_index(c).is_some())
+        }
+    }
+
+    #[derive(Default)]
+    struct Known {
+        /// egui's own fonts and [`FALLBACKS`], in egui's order, then what the provider has found.
+        fonts: Vec<Arc<StandIn>>,
+        listed: bool,
+        of: HashMap<(FontName, char), Option<Arc<StandIn>>>,
+        database: Option<Arc<fontdb::Database>>,
+    }
+
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+
+    /// The fonts have changed.
+    pub(super) fn forget() {
+        *KNOWN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
+    impl Known {
+        fn list(&mut self) {
+            if std::mem::replace(&mut self.listed, true) {
+                return;
+            }
+            let defaults = egui::FontDefinitions::default();
+            for name in defaults.families.get(&FontFamily::Proportional).into_iter().flatten() {
+                if let Some(data) = defaults.font_data.get(name) {
+                    self.fonts.push(Arc::new(StandIn::new(name, data)));
+                }
+            }
+            for (name, data) in FALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+                self.fonts.push(Arc::new(StandIn::new(name, data)));
+            }
+        }
+
+        fn find(&mut self, font: FontName, c: char) -> Option<Arc<StandIn>> {
+            self.list();
+            let (family, bold, italic) = drawn_as(font.as_str());
+            if let Some(id) = system_face(family, bold, italic) {
+                let has = |bytes: &[u8], index| {
+                    ttf_parser::Face::parse(bytes, index).is_ok_and(|face| face.glyph_index(c).is_some())
+                };
+                if system_database().with_face_data(id, has)? {
+                    return None;
+                }
+            } else if self.fonts.first().is_some_and(|f| f.has(c)) {
+                return None; // egui's font is this one's already
+            }
+            if let Some(found) = self.fonts.iter().find(|f| f.has(c)) {
+                return Some(found.clone());
+            }
+            let provider = FALLBACK_PROVIDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+            let mut utf8 = [0; 4];
+            let request = egui::epaint::text::FallbackRequest {
+                cluster: c.encode_utf8(&mut utf8),
+                family: &FontFamily::Name(font.as_str().into()),
+            };
+            let insert = provider.font_for(&request)?;
+            let found = Arc::new(StandIn::new(&insert.name, &insert.data));
+            self.fonts.push(found.clone());
+            self.database = None;
+            Some(found)
+        }
+    }
+
+    /// The font that stands in for `font` (a drawing's own when `None`) at `c`; `None` when none
+    /// has to, or none has it.
+    pub(crate) fn of(font: Option<FontName>, c: char) -> Option<Arc<StandIn>> {
+        let font = font.or_else(drawing_font)?;
+        if c.is_whitespace() || c.is_control() {
+            return None;
+        }
+        // Arial is another font in another set.
+        let (family, bold, italic) = drawn_as(font.as_str());
+        let key = (FontName::new(&styled_name(family, bold, italic)), c);
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let known = known.get_or_insert_default();
+        if let Some(found) = known.of.get(&key) {
+            return found.clone();
+        }
+        let found = known.find(font, c);
+        known.of.insert(key, found.clone());
+        found
+    }
+
+    /// The system's fonts, egui's own under its own name, and those that stand in under their
+    /// keys: all that a picture's text is drawn in.
+    pub(crate) fn database() -> Arc<fontdb::Database> {
+        let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+        let known = known.get_or_insert_default();
+        known.list();
+        if let Some(db) = &known.database {
+            return db.clone();
+        }
+        let mut db = system_database().clone();
+        for (i, font) in known.fonts.iter().enumerate() {
+            let load = |db: &mut fontdb::Database| db.load_font_source(fontdb::Source::Binary(font.data.font.clone()));
+            if i == 0 {
+                load(&mut db);
+            }
+            for id in load(&mut db) {
+                if db.face(id).is_some_and(|face| face.index == font.data.index) {
+                    rename(&mut db, id, &font.key);
+                } else {
+                    db.remove_face(id);
+                }
+            }
+        }
+        let db = Arc::new(db);
+        known.database = Some(db.clone());
+        db
+    }
+
+    /// The name of egui's own proportional font.
+    pub(crate) fn egui_family() -> &'static str {
+        static FAMILY: OnceLock<String> = OnceLock::new();
+        FAMILY.get_or_init(|| {
+            let mut known = Known::default();
+            known.list();
+            let first = known.fonts.first().map(|f| f.family.clone());
+            first.filter(|f| !f.is_empty()).unwrap_or_else(|| "sans-serif".into())
+        })
+    }
 }
 
 #[cfg(test)]

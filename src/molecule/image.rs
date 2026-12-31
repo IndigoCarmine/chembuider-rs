@@ -17,11 +17,12 @@ use super::svg::{layout_scene, molecule_to_svg_styled};
 use crate::config::StyleConfig;
 #[cfg(test)]
 use crate::render::emf::{EMF_UNITS, OutlineSegment, glyph_outlines};
-use crate::render::svg::egui_font;
+use crate::render::svg::font_database;
 #[cfg(test)]
 use crate::render::svg::{MARGIN_PX, push_glyphs_svg};
 use crate::render::{DisplayList, RenderOpts};
 use crate::widget::SCALE_FACTOR;
+use crate::widget::fonts::{FontSet, with_fonts};
 
 /// Render the molecule in `style` to an RGBA pixmap. `background` paints an opaque fill (e.g.
 /// white); None leaves the background transparent.
@@ -33,8 +34,8 @@ fn render_pixmap(
     if mol.draws_nothing() {
         return None;
     }
-    let svg = molecule_to_svg_styled(mol, style)?;
-    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
+    let svg = with_fonts(FontSet::Office, || molecule_to_svg_styled(mol, style))?;
+    let opt = resvg::usvg::Options { fontdb: font_database(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
 
     let size = tree.size();
@@ -61,8 +62,8 @@ pub fn preview_png(mol: &Molecule, max_side: u32) -> Option<(Vec<u8>, [f32; 2])>
     if mol.draws_nothing() {
         return None;
     }
-    let svg = molecule_to_svg_styled(mol, &StyleConfig::chemdraw())?;
-    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
+    let svg = with_fonts(FontSet::Office, || molecule_to_svg_styled(mol, &StyleConfig::chemdraw()))?;
+    let opt = resvg::usvg::Options { fontdb: font_database(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt).ok()?;
     let size = tree.size();
     let scale = (max_side as f32 / size.width().max(size.height())).min(1.0);
@@ -151,9 +152,11 @@ pub fn molecule_to_emf_styled(mol: &Molecule, style: &StyleConfig) -> Option<isi
     if mol.draws_nothing() {
         return None;
     }
-    let (scene, bounds) = layout_scene(mol, style)?;
-    let list = DisplayList::from_scene(&scene, &RenderOpts::default());
-    crate::render::emf::to_emf(&list, bounds)
+    with_fonts(FontSet::Office, || {
+        let (scene, bounds) = layout_scene(mol, style)?;
+        let list = DisplayList::from_scene(&scene, &RenderOpts::default());
+        crate::render::emf::to_emf(&list, bounds)
+    })
 }
 
 #[cfg(test)]

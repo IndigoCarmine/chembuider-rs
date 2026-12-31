@@ -12,7 +12,7 @@
 //! converts to).
 
 use super::display::{DisplayList, Item, Prim};
-use super::svg::{MARGIN_PX, SvgFont, egui_font, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open};
+use super::svg::{MARGIN_PX, SvgFont, font_database, push_glyphs_svg, push_label_mask_svg, push_shadows_svg, svg_open};
 use egui::{Pos2, Rect};
 
 /// Metafile units per scene pixel: GDI coordinates are whole numbers, so the metafile is drawn
@@ -114,7 +114,7 @@ fn parse_outlines(svg: &str, slots: usize) -> Vec<Vec<Outline>> {
         }
     }
 
-    let opt = usvg::Options { fontdb: egui_font().0, ..Default::default() };
+    let opt = usvg::Options { fontdb: font_database(), ..Default::default() };
     let mut out: Vec<Vec<Outline>> = (0..slots).map(|_| Vec::new()).collect();
     if let Ok(tree) = usvg::Tree::from_str(svg, &opt) {
         collect(tree.root(), None, 0, &mut out);
@@ -175,7 +175,7 @@ pub(crate) fn textured_bitmap(list: &DisplayList, bounds: Rect) -> Option<([f32;
 /// width and height in bitmap pixels) and its pixels, premultiplied BGRA, top row first. `None`
 /// when it is empty or too large.
 fn raster(svg: &str, scale: f32) -> Option<([u32; 4], Vec<u8>)> {
-    let opt = resvg::usvg::Options { fontdb: egui_font().0, ..Default::default() };
+    let opt = resvg::usvg::Options { fontdb: font_database(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
     let (w, h) = ((tree.size().width() * scale).ceil() as u32, (tree.size().height() * scale).ceil() as u32);
     if w == 0 || h == 0 || w > 4000 || h > 4000 {
