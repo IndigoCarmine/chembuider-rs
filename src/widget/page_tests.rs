@@ -302,6 +302,29 @@ fn cell_center(d: &Driver, id: u32, cell: crate::reaction::edit::CellRef) -> egu
     d.editor.last_table_cells[&id].iter().find(|(c, _)| *c == cell).expect("painted").1.center()
 }
 
+/// The box of a table cell leaves an input method composing: full-width digits are values too.
+#[test]
+fn an_input_method_composes_in_a_table_cell() {
+    use super::ime_tests::{frame, preedit};
+    use crate::reaction::BlockKind;
+    use crate::reaction::edit::CellRef;
+    let mut d = Driver::new(Tool::Select);
+    d.editor.config.style.label_size = 6.0;
+    reaction(&mut d);
+    let id = d.editor.insert_reaction_table().expect("there is a reaction");
+    d.frame(Vec::new());
+    d.editor.edit_table_cell(id, CellRef::new(BlockKind::Reactants, 0, 4));
+    for _ in 0..3 {
+        d.frame(Vec::new());
+    }
+    d.editor.table_edit.as_mut().unwrap().text.clear();
+    for typed in ["\u{ff13}", "\u{ff13}\u{ff10}"] {
+        assert!(frame(&d.ctx, &mut d.editor, vec![preedit(typed)]));
+        assert!(frame(&d.ctx, &mut d.editor, vec![]));
+        assert_eq!(d.editor.table_edit.as_ref().unwrap().text, typed);
+    }
+}
+
 #[test]
 fn a_reaction_table_is_inserted_edited_moved_and_deleted() {
     use crate::reaction::BlockKind;
