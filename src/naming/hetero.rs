@@ -24,6 +24,13 @@ impl HeteroRing {
     pub(crate) fn hetero_locants(&self) -> Vec<usize> {
         (1..=self.atoms.len()).filter(|&l| self.atoms[l - 1] != El::C).collect()
     }
+
+    /// The fully unsaturated ring of the same six atoms: "pyrimidine" for 1,3-diazinane. (One of
+    /// five has indicated hydrogen, which is not worked out here.)
+    pub(crate) fn mancude_form(&self) -> Option<&'static str> {
+        let same = |k: &&HeteroRing| k.mancude && k.atoms == self.atoms;
+        (!self.mancude && self.atoms.len() == 6).then(|| RINGS.iter().find(same).map(|k| k.name))?
+    }
 }
 
 const fn ring(name: &'static str, atoms: &'static [El], mancude: bool) -> HeteroRing {
@@ -66,6 +73,12 @@ pub(crate) const RINGS: &[HeteroRing] = &[
     ring("pyrrolidine", &[N, C, C, C, C], false),
     ring("thiolane", &[S, C, C, C, C], false),
     ring("1,3-dioxolane", &[O, C, O, C, C], false),
+    ring("imidazolidine", &[N, C, N, C, C], false),
+    ring("pyrazolidine", &[N, N, C, C, C], false),
+    ring("1,3-oxazolidine", &[O, C, N, C, C], false),
+    ring("1,2-oxazolidine", &[O, N, C, C, C], false),
+    ring("1,3-thiazolidine", &[S, C, N, C, C], false),
+    ring("1,2-thiazolidine", &[S, N, C, C, C], false),
     ring("oxane", &[O, C, C, C, C, C], false),
     ring("piperidine", &[N, C, C, C, C, C], false),
     ring("thiane", &[S, C, C, C, C, C], false),
@@ -73,6 +86,9 @@ pub(crate) const RINGS: &[HeteroRing] = &[
     ring("1,4-dioxane", &[O, C, C, O, C, C], false),
     ring("morpholine", &[O, C, C, N, C, C], false),
     ring("piperazine", &[N, C, C, N, C, C], false),
+    ring("1,2-diazinane", &[N, N, C, C, C, C], false),
+    ring("1,3-diazinane", &[N, C, N, C, C, C], false),
+    ring("1,3,5-triazinane", &[N, C, N, C, N, C], false),
     ring("oxepane", &[O, C, C, C, C, C, C], false),
     ring("azepane", &[N, C, C, C, C, C, C], false),
     ring("thiepane", &[S, C, C, C, C, C, C], false),

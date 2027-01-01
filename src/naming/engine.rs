@@ -224,6 +224,9 @@ pub(crate) enum Style {
     Retained,
     /// "per" for a chain fully substituted by one halogen: "perbromoethane" (P-14.3.4.5).
     Per,
+    /// A saturated ring of ketones as the mancude ring with added hydrogen (P-64.3.1):
+    /// "pyrimidine-2,4,6(1H,3H,5H)-trione" for 1,3-diazinane-2,4,6-trione.
+    AddedHydrogen,
 }
 
 pub(crate) struct Namer<'a> {
@@ -1046,7 +1049,7 @@ impl<'a> Namer<'a> {
         }
         let groups = group_prefixes(named);
         let special = match e.shape {
-            Shape::Ring { hetero: Some(h), .. } => Some(hetero_name(e, h, suffix, &groups)),
+            Shape::Ring { hetero: Some(h), .. } => Some(hetero_name(e, h, suffix, &groups, self.style)),
             Shape::Poly { ring } => {
                 let poly = self.p.rings[ring].poly.as_ref().expect("a von Baeyer system");
                 Some(poly_name(g, e, poly, suffix, &groups)?)
@@ -1624,17 +1627,33 @@ fn assembly_name(
 
 /// The name of a heterocyclic parent (P-22.2, P-31.1.4.2.4): "1-methyl-1H-pyrrole". Every
 /// locant is cited, even for a single prefix, since the ring is not homogeneous.
-fn hetero_name(e: &Eval, h: &HeteroRing, suffix: Suffix, groups: &[(Prefix, Vec<Loc>)]) -> (String, usize, Vec<Loc>) {
+fn hetero_name(
+    e: &Eval,
+    h: &HeteroRing,
+    suffix: Suffix,
+    groups: &[(Prefix, Vec<Loc>)],
+    style: Style,
+) -> (String, usize, Vec<Loc>) {
     let indicated = if h.indicated { "1H-" } else { "" };
+    let mut name = h.name;
+    let mut added = String::new();
+    if style == Style::AddedHydrogen
+        && suffix == Suffix::Class(Class::Ketone)
+        && let Some(mancude) = h.mancude_form()
+        && let Some(hydrogens) = added_hydrogens(e)
+    {
+        name = mancude;
+        added = hydrogens;
+    }
     let core = match suffix {
         Suffix::None => format!("{indicated}{}", h.name),
         _ => {
             let word = multiplied(e.suffix.len(), suffix_word(suffix, true));
-            let mut stem = h.name;
+            let mut stem = name;
             if starts_with_vowel(&word) {
                 stem = stem.strip_suffix('e').unwrap_or(stem);
             }
-            format!("{indicated}{stem}-{}-{word}", loc_list(&e.suffix))
+            format!("{indicated}{stem}-{}{added}-{word}", loc_list(&e.suffix))
         }
     };
     let (prefixes, depth, order) = compose(groups, false);
@@ -1646,6 +1665,19 @@ fn hetero_name(e: &Eval, h: &HeteroRing, suffix: Suffix, groups: &[(Prefix, Vec<
         format!("{prefixes}{core}")
     };
     (text, depth, order)
+}
+
+/// The added hydrogen of a six-membered ring of ketones, "(1H,3H,5H)": one on each of the other
+/// ring atoms. `None` where two of those are neighbours, which would be "dihydro" instead
+/// ("5,6-dihydropyrimidine-2,4(1H,3H)-dione").
+fn added_hydrogens(e: &Eval) -> Option<String> {
+    let n = e.locs.len();
+    let ketone = |i: usize| e.suffix.contains(&e.locs[i % n]);
+    if (0..n).any(|i| !ketone(i) && !ketone(i + 1)) {
+        return None;
+    }
+    let added: Vec<String> = (0..n).filter(|&i| !ketone(i)).map(|i| format!("{}H", loc_text(e.locs[i]))).collect();
+    (!added.is_empty()).then(|| format!("({})", added.join(",")))
 }
 
 /// The name of a fused parent `name` with its hydrogens (P-31.2.3.3.2, P-58.2):

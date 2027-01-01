@@ -45,6 +45,35 @@ fn check_absent(cases: &[(&str, &str)]) {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Saturated rings of ketones as the mancude ring with added hydrogen (P-64.3.1).
+#[test]
+fn added_hydrogen_names() {
+    check(&[
+        ("O=C1CC(=O)NC(=O)N1", "1,3-diazinane-2,4,6-trione", Systematic, "pyrimidine-2,4,6(1H,3H,5H)-trione"),
+        (
+            "C1=CC(=CC=C1C=C1C(=O)NC(=O)NC1=O)O",
+            "5-[(4-hydroxyphenyl)methylidene]-1,3-diazinane-2,4,6-trione",
+            Systematic,
+            "5-[(4-hydroxyphenyl)methylidene]pyrimidine-2,4,6(1H,3H,5H)-trione",
+        ),
+        (
+            "CN1C(=O)CC(=O)N(C)C1=O",
+            "1,3-dimethyl-1,3-diazinane-2,4,6-trione",
+            Systematic,
+            "1,3-dimethylpyrimidine-2,4,6(1H,3H,5H)-trione",
+        ),
+        ("O=C1C(=O)C(=O)NC(=O)N1", "1,3-diazinane-2,4,5,6-tetrone", Systematic, "pyrimidine-2,4,5,6(1H,3H)-tetrone"),
+        ("O=C1NC(=O)NC(=O)N1", "1,3,5-triazinane-2,4,6-trione", Systematic, "1,3,5-triazine-2,4,6(1H,3H,5H)-trione"),
+    ]);
+    // These need "dihydro" too, or are no ring of ketones.
+    check_absent(&[
+        ("O=C1NC(=O)CCN1", "pyrimidin"),
+        ("O=C1CCNCC1", "pyridin"),
+        ("C1CNCNC1", "pyrimidin"),
+        ("O=C1CNC(=O)N1", "imidazol"),
+    ]);
+}
+
 /// Functional class names (P-63.1.5, P-63.2.1.1, P-61.3.2) and "…amine" (P-62.2.1.1.2).
 #[test]
 fn radicofunctional_names() {

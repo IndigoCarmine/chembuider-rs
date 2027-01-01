@@ -229,9 +229,10 @@ pub fn iupac_naming_with_config(mol: &Molecule, config: &Config) -> Naming {
 }
 
 /// The styles of the engine that give alternatives, and their kind.
-const STYLES: [(Style, NameKind); 3] = [
+const STYLES: [(Style, NameKind); 4] = [
     (Style::Retained, NameKind::Retained),
     (Style::Systematic, NameKind::Systematic),
+    (Style::AddedHydrogen, NameKind::Systematic),
     (Style::Per, NameKind::Traditional),
 ];
 
