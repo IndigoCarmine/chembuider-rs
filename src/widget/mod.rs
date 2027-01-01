@@ -13,6 +13,8 @@ mod feel_tests;
 pub mod fonts;
 #[cfg(test)]
 mod frame_timing_tests;
+#[cfg(test)]
+pub(crate) mod ime_tests;
 pub mod interact;
 #[cfg(test)]
 mod keyboard_solver;
@@ -358,6 +360,25 @@ impl std::fmt::Display for Tool {
     }
 }
 
+/// Give `field` the keyboard unless it has it. Asking for it again would end what an input method is
+/// composing in it, so a box that asked every frame could not be typed Japanese into.
+pub(crate) fn keep_focus(field: &egui::Response) {
+    if !field.has_focus() {
+        field.request_focus();
+    }
+}
+
+/// Whether an input method is composing text after this frame's events, or `None` if they do not say.
+fn composing(ui: &egui::Ui) -> Option<bool> {
+    ui.input(|i| {
+        i.events.iter().rev().find_map(|e| match e {
+            egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => Some(!text.is_empty()),
+            egui::Event::Ime(egui::ImeEvent::Commit(_)) => Some(false),
+            _ => None,
+        })
+    })
+}
+
 /// A page text being typed or edited ([`ChemStructEditor::text_edit`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TextEditState {
@@ -377,6 +398,9 @@ pub struct TextEditState {
     pub symbol: bool,
     /// An atom of the structure that a new text is to be the name of.
     pub names: Option<u32>,
+    /// While an input method composes text (Japanese before it is converted and confirmed): the text
+    /// before that. What is composed is in [`text`](Self::text) already, and is not to be rewritten.
+    pub composing_from: Option<String>,
 }
 
 impl TextEditState {
@@ -391,6 +415,7 @@ impl TextEditState {
             pending_selection: None,
             symbol: false,
             names: None,
+            composing_from: None,
         }
     }
 }
@@ -2965,13 +2990,7 @@ impl ChemStructEditor {
         // While a popup is open (a host's font list, with its search box) it has the keyboard,
         // and its Enter and Escape are its own.
         if !popup {
-            response.request_focus();
-        }
-        if self.text_edit.as_ref().is_some_and(|e| e.text != before) {
-            self.typed_by_labels(&before);
-            if symbol {
-                self.symbol_typed(&before);
-            }
+            keep_focus(&response);
         }
         let (enter, escape) =
             ui.input(|i| (i.key_pressed(egui::Key::Enter) && !i.modifiers.shift, i.key_pressed(egui::Key::Escape)));
@@ -2983,6 +3002,22 @@ impl ChemStructEditor {
             && ui
                 .input(|i| i.pointer.interact_pos())
                 .is_some_and(|p| !area.response.rect.contains(p) && !keep.iter().any(|r| r.contains(p)));
+        // Text an input method composes is looked at as a whole, once it is confirmed or the box closes.
+        let composing = composing(ui);
+        if let Some(edit) = &mut self.text_edit {
+            if composing == Some(true) && edit.composing_from.is_none() {
+                edit.composing_from = Some(before.clone());
+            }
+            if edit.composing_from.is_none() || composing == Some(false) || clicked_elsewhere {
+                let typed_from = edit.composing_from.take().unwrap_or_else(|| before.clone());
+                if edit.text != typed_from {
+                    self.typed_by_labels(&typed_from);
+                    if symbol {
+                        self.symbol_typed(&typed_from);
+                    }
+                }
+            }
+        }
         if escape {
             self.text_edit = None;
             self.conditions = None;
@@ -3093,7 +3128,7 @@ impl ChemStructEditor {
                 response
             });
         let response = area.inner;
-        response.request_focus();
+        keep_focus(&response);
         let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
         let clicked_elsewhere = ui.input(|i| i.pointer.any_pressed())
             && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| !area.response.rect.contains(p));

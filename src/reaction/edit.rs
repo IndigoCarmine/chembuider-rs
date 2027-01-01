@@ -1388,7 +1388,7 @@ impl ReactionEditor {
                     .inner
             });
         let response = area.inner;
-        response.request_focus();
+        crate::widget::keep_focus(&response);
         if let Some(e) = self.edit.as_mut() {
             e.text = text;
         }
@@ -3095,6 +3095,34 @@ mod tests {
         assert!(editor.editing().is_none(), "a drag never leaves the box open behind it");
         assert_eq!(editor.error(), Some("not a number"));
         assert_eq!(ctx.memory(|m| m.focused()), None);
+    }
+
+    /// The box of a cell leaves an input method composing.
+    #[test]
+    fn an_input_method_composes_in_a_cell() {
+        use crate::widget::ime_tests::preedit;
+        let mut reaction = demo::williamson_ether_synthesis();
+        let mut editor = ReactionEditor::new();
+        let ctx = egui::Context::default();
+        let mut frame = |events| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 900.0)));
+            let raw = egui::RawInput { screen_rect, events, focused: true, ..Default::default() };
+            let output = crate::testkit::run_ui(&ctx, raw, |ui| {
+                if editor.editing().is_none() {
+                    editor.begin_edit(EditTarget::Cell(CellRef::new(BlockKind::Reactants, 0, 4)), &reaction);
+                }
+                editor.show(ui, &mut reaction);
+            });
+            let on = output.platform_output.ime.is_some_and(|ime| !ime.should_interrupt_composition);
+            (on, editor.editing().map(|(_, t)| t.to_owned()).unwrap_or_default())
+        };
+        for _ in 0..3 {
+            frame(vec![]);
+        }
+        for typed in ["\u{ff13}", "\u{ff13}\u{ff10}"] {
+            assert_eq!(frame(vec![preedit(typed)]), (true, typed.to_owned()));
+            assert_eq!(frame(vec![]), (true, typed.to_owned()));
+        }
     }
 
     /// The interactive path allocates and paints exactly what the plain view does.
